@@ -35,7 +35,14 @@ impl Rig {
         let kb = VirtualKeyboard::with_config(&mut ui, &mut input, config);
         kb.set_enabled(true);
         kb.set_layouts(&mut ui, vec![KeyboardLayout::english()]);
-        let mut r = Rig { ui, input, typed: Vec::new(), _kb: kb, t: 0.0, size: (w, h) };
+        let mut r = Rig {
+            ui,
+            input,
+            typed: Vec::new(),
+            _kb: kb,
+            t: 0.0,
+            size: (w, h),
+        };
         r.input.set_focus(&mut r.ui, &mut r.typed, Some(target));
         r.settle();
         r
@@ -45,7 +52,8 @@ impl Rig {
         for _ in 0..3 {
             self.tick(0.0);
             self.ui.step(0.3);
-            self.ui.layout(self.size.0, self.size.1, &mut FixedWidthText(7.0));
+            self.ui
+                .layout(self.size.0, self.size.1, &mut FixedWidthText(7.0));
         }
     }
 
@@ -57,9 +65,18 @@ impl Rig {
 
     fn key(&self, name: &str) -> NodeId {
         let tree = self.ui.accessibility_tree();
-        tree.iter().find(|a| a.name == name).map(|a| a.id).unwrap_or_else(|| {
-            panic!("no {name}: {:?}", tree.iter().filter(|a| a.role == Role::Button).map(|a| &a.name).collect::<Vec<_>>())
-        })
+        tree.iter()
+            .find(|a| a.name == name)
+            .map(|a| a.id)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {name}: {:?}",
+                    tree.iter()
+                        .filter(|a| a.role == Role::Button)
+                        .map(|a| &a.name)
+                        .collect::<Vec<_>>()
+                )
+            })
     }
 
     fn center(&self, name: &str) -> (f32, f32) {
@@ -69,18 +86,27 @@ impl Rig {
 
     fn send(&mut self, e: Event) {
         self.input.dispatch(&mut self.ui, &mut self.typed, e);
-        self.ui.layout(self.size.0, self.size.1, &mut FixedWidthText(7.0));
+        self.ui
+            .layout(self.size.0, self.size.1, &mut FixedWidthText(7.0));
     }
 
     fn down(&mut self, name: &str) -> (f32, f32) {
         let (x, y) = self.center(name);
         self.send(Event::PointerMove { x, y });
-        self.send(Event::PointerDown { x, y, button: PointerButton::Primary });
+        self.send(Event::PointerDown {
+            x,
+            y,
+            button: PointerButton::Primary,
+        });
         (x, y)
     }
 
     fn up(&mut self, (x, y): (f32, f32)) {
-        self.send(Event::PointerUp { x, y, button: PointerButton::Primary });
+        self.send(Event::PointerUp {
+            x,
+            y,
+            button: PointerButton::Primary,
+        });
         self.settle();
     }
 
@@ -96,8 +122,17 @@ fn ctrl_is_held_for_the_next_key_only() {
     r.tap("ctrl");
     r.tap("c");
     r.tap("d");
-    let ctrl = KeyModifiers { control: true, ..Default::default() };
-    assert_eq!(r.typed, [("c".to_owned(), ctrl), ("d".to_owned(), KeyModifiers::default())]);
+    let ctrl = KeyModifiers {
+        control: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        r.typed,
+        [
+            ("c".to_owned(), ctrl),
+            ("d".to_owned(), KeyModifiers::default())
+        ]
+    );
     // pressed twice: let go again, nothing held
     r.tap("alt");
     r.tap("alt");
@@ -145,22 +180,45 @@ fn a_key_still_down_when_the_next_comes_is_typed_first() {
     assert_eq!(keys, ["s", "d"]);
 }
 
-
 #[test]
 fn a_tablets_terminal_keyboard_is_a_laptops() {
     let mut r = Rig::with(KeyboardConfig::terminal_tablet(), 1024.0, 768.0);
     // one page: the number row, ctrl where caps lock is, esc/alt/arrows below
-    for k in ["`", "1", "0", "=", "Tab", "[", "\\", "ctrl", ";", "'", "Shift", "/", "Escape", "alt", "ArrowLeft", "ArrowRight"] {
+    for k in [
+        "`",
+        "1",
+        "0",
+        "=",
+        "Tab",
+        "[",
+        "\\",
+        "ctrl",
+        ";",
+        "'",
+        "Shift",
+        "/",
+        "Escape",
+        "alt",
+        "ArrowLeft",
+        "ArrowRight",
+    ] {
         r.key(k);
     }
     let (c, a) = (r.ui.rect(r.key("ctrl")), r.ui.rect(r.key("a")));
-    assert!((c.y - a.y).abs() < 1.0 && c.x < a.x, "ctrl just left of a, in its row");
+    assert!(
+        (c.y - a.y).abs() < 1.0 && c.x < a.x,
+        "ctrl just left of a, in its row"
+    );
     // shift for the number row's other half
     r.tap("Shift");
     r.tap("4");
     r.tap("ctrl");
     r.tap("c");
-    let typed: Vec<(&str, bool)> = r.typed.iter().map(|(k, m)| (k.as_str(), m.control)).collect();
+    let typed: Vec<(&str, bool)> = r
+        .typed
+        .iter()
+        .map(|(k, m)| (k.as_str(), m.control))
+        .collect();
     assert_eq!(typed, [("$", false), ("c", true)]);
 }
 

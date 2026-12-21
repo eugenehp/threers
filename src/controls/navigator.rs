@@ -46,7 +46,11 @@ fn ang_diff(a: f64, b: f64) -> f64 {
 
 /// The unit direction for a heading and pitch.
 pub fn direction(heading: f64, pitch: f64) -> V3 {
-    [pitch.cos() * heading.sin(), pitch.sin(), -pitch.cos() * heading.cos()]
+    [
+        pitch.cos() * heading.sin(),
+        pitch.sin(),
+        -pitch.cos() * heading.cos(),
+    ]
 }
 
 /// Heading and pitch of a unit direction.
@@ -79,7 +83,12 @@ struct Patch {
 
 impl HeightField {
     pub fn new(cell: f64) -> Self {
-        Self { cell, patches: Vec::new(), min: f64::INFINITY, max: f64::NEG_INFINITY }
+        Self {
+            cell,
+            patches: Vec::new(),
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -105,7 +114,12 @@ impl HeightField {
         if n == 0 {
             return;
         }
-        let (mut x0, mut z0, mut x1, mut z1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let (mut x0, mut z0, mut x1, mut z1) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
         for p in positions.chunks_exact(3) {
             let (x, z) = (p[0] as f64, p[2] as f64);
             x0 = x0.min(x);
@@ -150,7 +164,15 @@ impl HeightField {
                 self.max = self.max.max(v as f64);
             }
         }
-        self.patches.push(Patch { x0, z0, x1: x0 + nx as f64 * c, z1: z0 + nz as f64 * c, nx, nz, h });
+        self.patches.push(Patch {
+            x0,
+            z0,
+            x1: x0 + nx as f64 * c,
+            z1: z0 + nz as f64 * c,
+            nx,
+            nz,
+            h,
+        });
     }
 
     /// The surface's top at (x, z), where there is surface.
@@ -251,7 +273,12 @@ enum Grip {
     /// Street view: turn the view with the pointer.
     Look,
     /// Two pointers: pinch, twist, and both moving up or down to tilt.
-    Two { centre: (f64, f64), spread: f64, angle: f64, pivot: V3 },
+    Two {
+        centre: (f64, f64),
+        spread: f64,
+        angle: f64,
+        pivot: V3,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -327,7 +354,12 @@ impl Default for MapNavigator {
 impl MapNavigator {
     pub fn new() -> Self {
         Self {
-            pose: NavPose { pos: [0.0, 100.0, 0.0], heading: 0.0, pitch: -0.8, fov: 50.0 },
+            pose: NavPose {
+                pos: [0.0, 100.0, 0.0],
+                heading: 0.0,
+                pitch: -0.8,
+                fov: 50.0,
+            },
             mode: NavMode::Map,
             terrain: HeightField::new(2.0),
             ground: 0.0,
@@ -373,7 +405,11 @@ impl MapNavigator {
         let f = direction(self.pose.heading, self.pose.pitch);
         let l = f[0].hypot(f[2]).max(1e-9);
         let r = [-f[2] / l, 0.0, f[0] / l];
-        let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+        let u = [
+            r[1] * f[2] - r[2] * f[1],
+            r[2] * f[0] - r[0] * f[2],
+            r[0] * f[1] - r[1] * f[0],
+        ];
         (f, r, u)
     }
 
@@ -410,17 +446,24 @@ impl MapNavigator {
     pub fn pick(&self, sx: f64, sy: f64) -> Option<V3> {
         let d = self.ray(sx, sy);
         let o = self.pose.pos;
-        self.terrain.raycast(o, d, 4.0 * self.max_distance).or_else(|| {
-            let s = (self.ground - o[1]) / d[1];
-            (d[1] < -1e-3 && s > 0.0).then(|| add_scaled(o, d, s))
-        })
+        self.terrain
+            .raycast(o, d, 4.0 * self.max_distance)
+            .or_else(|| {
+                let s = (self.ground - o[1]) / d[1];
+                (d[1] < -1e-3 && s > 0.0).then(|| add_scaled(o, d, s))
+            })
     }
 
     /// The point in the middle of the view, or 200 m ahead at the sky.
     pub fn look_point(&self) -> V3 {
         let (w, h) = self.viewport;
-        self.pick(w / 2.0, h / 2.0)
-            .unwrap_or_else(|| add_scaled(self.pose.pos, direction(self.pose.heading, self.pose.pitch), 200.0))
+        self.pick(w / 2.0, h / 2.0).unwrap_or_else(|| {
+            add_scaled(
+                self.pose.pos,
+                direction(self.pose.heading, self.pose.pitch),
+                200.0,
+            )
+        })
     }
 
     /// Height of the camera above the surface below it.
@@ -451,7 +494,11 @@ impl MapNavigator {
         let p = self.pose.pos;
         let f = direction(self.pose.heading, self.pose.pitch);
         camera.position = Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32);
-        camera.target = Vector3::new((p[0] + f[0]) as f32, (p[1] + f[1]) as f32, (p[2] + f[2]) as f32);
+        camera.target = Vector3::new(
+            (p[0] + f[0]) as f32,
+            (p[1] + f[1]) as f32,
+            (p[2] + f[2]) as f32,
+        );
         camera.up = Vector3::new(0.0, 1.0, 0.0);
         camera.fov = (self.pose.fov as f32).to_radians();
         let alt = self.altitude().max(1.0);
@@ -469,8 +516,19 @@ impl MapNavigator {
     fn start_flight(&mut self, to: NavPose, secs: f64, then: Then) {
         let from = self.pose;
         let dist = (to.pos[0] - from.pos[0]).hypot(to.pos[2] - from.pos[2]);
-        let arc = if dist > 150.0 { (dist * 0.3).min(600.0) } else { 0.0 };
-        self.flight = Some(Flight { from, to, t: 0.0, secs: secs.max(1e-3), arc, then });
+        let arc = if dist > 150.0 {
+            (dist * 0.3).min(600.0)
+        } else {
+            0.0
+        };
+        self.flight = Some(Flight {
+            from,
+            to,
+            t: 0.0,
+            secs: secs.max(1e-3),
+            arc,
+            then,
+        });
         self.pan_vel = (0.0, 0.0);
     }
 
@@ -478,7 +536,11 @@ impl MapNavigator {
         let Some(fl) = &mut self.flight else { return };
         fl.t += dt;
         let u = (fl.t / fl.secs).min(1.0);
-        let e = if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 };
+        let e = if u < 0.5 {
+            4.0 * u * u * u
+        } else {
+            1.0 - (-2.0 * u + 2.0).powi(3) / 2.0
+        };
         let (a, b) = (fl.from, fl.to);
         let mut pos = [0, 1, 2].map(|k| lerp(a.pos[k], b.pos[k], e));
         pos[1] += fl.arc * (PI * e).sin();
@@ -499,14 +561,22 @@ impl MapNavigator {
 
     /// A map view looking at `p` from `r` metres.
     pub fn orbit_pose(&self, p: V3, r: f64, heading: f64, pitch: f64) -> NavPose {
-        NavPose { pos: add_scaled(p, direction(heading, pitch), -r), heading, pitch, fov: self.map_fov }
+        NavPose {
+            pos: add_scaled(p, direction(heading, pitch), -r),
+            heading,
+            pitch,
+            fov: self.map_fov,
+        }
     }
 
     /// The whole of the stations' path, seen across it; the terrain's middle
     /// without stations.
     pub fn overview(&self) -> NavPose {
         if self.stations.is_empty() {
-            let [x0, z0, x1, z1] = self.terrain.bounds().unwrap_or([-100.0, -100.0, 100.0, 100.0]);
+            let [x0, z0, x1, z1] = self
+                .terrain
+                .bounds()
+                .unwrap_or([-100.0, -100.0, 100.0, 100.0]);
             let c = [(x0 + x1) / 2.0, self.ground, (z0 + z1) / 2.0];
             return self.orbit_pose(c, (x1 - x0).max(z1 - z0).max(100.0) * 0.8, 0.0, -0.8);
         }
@@ -517,7 +587,10 @@ impl MapNavigator {
                 m[k] += s.pos[k] / n;
             }
         }
-        let (a, b) = (self.stations[0].pos, self.stations[self.stations.len() - 1].pos);
+        let (a, b) = (
+            self.stations[0].pos,
+            self.stations[self.stations.len() - 1].pos,
+        );
         let span = (a[0] - b[0]).hypot(a[2] - b[2]).max(300.0);
         let along = (b[0] - a[0]).atan2(-(b[2] - a[2]));
         self.orbit_pose(m, span * 0.62, along - PI / 2.0, -0.8)
@@ -545,7 +618,10 @@ impl MapNavigator {
     pub fn reset_north(&mut self) {
         let to = match self.mode {
             NavMode::Map => self.orbit_about(self.look_point(), Some(0.0), None),
-            NavMode::Street => NavPose { heading: 0.0, ..self.pose },
+            NavMode::Street => NavPose {
+                heading: 0.0,
+                ..self.pose
+            },
         };
         self.fly_to(to, 0.6);
     }
@@ -590,12 +666,19 @@ impl MapNavigator {
         let r = len(sub(self.pose.pos, pivot));
         let heading = heading.unwrap_or(self.pose.heading);
         let pitch = pitch.unwrap_or(self.pose.pitch).clamp(-1.55, -0.05);
-        NavPose { fov: self.pose.fov, ..self.orbit_pose(pivot, r, heading, pitch) }
+        NavPose {
+            fov: self.pose.fov,
+            ..self.orbit_pose(pivot, r, heading, pitch)
+        }
     }
 
     /// Turn by `dh` and tilt by `dp` (radians) about `pivot`.
     pub fn rotate_tilt(&mut self, dh: f64, dp: f64, pivot: V3) {
-        self.pose = self.orbit_about(pivot, Some(self.pose.heading + dh), Some(self.pose.pitch + dp));
+        self.pose = self.orbit_about(
+            pivot,
+            Some(self.pose.heading + dh),
+            Some(self.pose.pitch + dp),
+        );
         self.keep_above_ground();
     }
 
@@ -636,14 +719,26 @@ impl MapNavigator {
     /// Stand at station `i`: looking its imagery's way, or keeping the
     /// current heading; animated over `secs` if that is above 0.
     pub fn go_to(&mut self, i: usize, keep_look: bool, secs: f64) {
-        let Some(s) = self.stations.get(i).copied() else { return };
+        let Some(s) = self.stations.get(i).copied() else {
+            return;
+        };
         self.current = i;
         self.drive_t = i as f64;
         let (h, p) = heading_pitch(s.forward);
         let to = if keep_look {
-            NavPose { pos: s.pos, heading: self.pose.heading, pitch: self.pose.pitch.clamp(-0.6, 0.4), fov: self.pose.fov }
+            NavPose {
+                pos: s.pos,
+                heading: self.pose.heading,
+                pitch: self.pose.pitch.clamp(-0.6, 0.4),
+                fov: self.pose.fov,
+            }
         } else {
-            NavPose { pos: s.pos, heading: h, pitch: p, fov: s.fov }
+            NavPose {
+                pos: s.pos,
+                heading: h,
+                pitch: p,
+                fov: s.fov,
+            }
         };
         self.set_mode(NavMode::Street);
         if secs > 0.0 {
@@ -674,7 +769,11 @@ impl MapNavigator {
     /// Back up to the map, above where street view was.
     pub fn exit_street(&mut self) {
         let p = self.pose.pos;
-        let g = [p[0], self.terrain.height_at(p[0], p[2]).unwrap_or(p[1] - 1.6), p[2]];
+        let g = [
+            p[0],
+            self.terrain.height_at(p[0], p[2]).unwrap_or(p[1] - 1.6),
+            p[2],
+        ];
         self.set_mode(NavMode::Map);
         let to = self.orbit_pose(g, 180.0, self.pose.heading, -0.75);
         self.fly_to(to, 1.1);
@@ -767,7 +866,13 @@ impl MapNavigator {
         self.driving = false;
         if self.pointers.len() == 2 {
             let grip = self.two_finger();
-            self.drag = Some(Drag { grip, last: (x, y), start: (x, y), t0: self.time, moved: true });
+            self.drag = Some(Drag {
+                grip,
+                last: (x, y),
+                start: (x, y),
+                t0: self.time,
+                moved: true,
+            });
             return;
         }
         if self.pointers.len() > 2 {
@@ -781,7 +886,13 @@ impl MapNavigator {
                 None => Grip::Orbit(self.look_point()),
             },
         };
-        self.drag = Some(Drag { grip, last: (x, y), start: (x, y), t0: self.time, moved: false });
+        self.drag = Some(Drag {
+            grip,
+            last: (x, y),
+            start: (x, y),
+            t0: self.time,
+            moved: false,
+        });
     }
 
     /// Turning and tilting about the middle of the view from a control (a
@@ -790,8 +901,18 @@ impl MapNavigator {
         self.pointers.retain(|p| p.0 != id);
         self.pointers.push((id, (x, y)));
         self.flight = None;
-        let grip = if self.mode == NavMode::Map { Grip::Orbit(self.look_point()) } else { Grip::Look };
-        self.drag = Some(Drag { grip, last: (x, y), start: (x, y), t0: self.time, moved: true });
+        let grip = if self.mode == NavMode::Map {
+            Grip::Orbit(self.look_point())
+        } else {
+            Grip::Look
+        };
+        self.drag = Some(Drag {
+            grip,
+            last: (x, y),
+            start: (x, y),
+            t0: self.time,
+            moved: true,
+        });
     }
 
     fn two_finger(&self) -> Grip {
@@ -801,7 +922,9 @@ impl MapNavigator {
             centre,
             spread: (a.0 - b.0).hypot(a.1 - b.1).max(1.0),
             angle: (b.1 - a.1).atan2(b.0 - a.0),
-            pivot: self.pick(centre.0, centre.1).unwrap_or_else(|| self.look_point()),
+            pivot: self
+                .pick(centre.0, centre.1)
+                .unwrap_or_else(|| self.look_point()),
         }
     }
 
@@ -825,16 +948,33 @@ impl MapNavigator {
         let (dx, dy) = (x - drag.last.0, y - drag.last.1);
         drag.last = (x, y);
         match drag.grip {
-            Grip::Two { centre, spread, angle, pivot } => {
+            Grip::Two {
+                centre,
+                spread,
+                angle,
+                pivot,
+            } => {
                 if self.pointers.len() < 2 {
                     return;
                 }
-                let Grip::Two { centre: c, spread: s, angle: a, .. } = self.two_finger() else { unreachable!() };
+                let Grip::Two {
+                    centre: c,
+                    spread: s,
+                    angle: a,
+                    ..
+                } = self.two_finger()
+                else {
+                    unreachable!()
+                };
                 match self.mode {
                     NavMode::Map => {
                         self.zoom_at(c.0, c.1, spread / s, 0.0);
                         // Both fingers moving up or down together tilt.
-                        let tilt = if (s - spread).abs() < 4.0 { (centre.1 - c.1) * 0.004 } else { 0.0 };
+                        let tilt = if (s - spread).abs() < 4.0 {
+                            (centre.1 - c.1) * 0.004
+                        } else {
+                            0.0
+                        };
                         self.rotate_tilt(-ang_diff(angle, a), tilt, pivot);
                     }
                     NavMode::Street => {
@@ -842,7 +982,12 @@ impl MapNavigator {
                         self.pose.heading -= ang_diff(angle, a);
                     }
                 }
-                drag.grip = Grip::Two { centre: c, spread: s, angle: a, pivot };
+                drag.grip = Grip::Two {
+                    centre: c,
+                    spread: s,
+                    angle: a,
+                    pivot,
+                };
             }
             Grip::Look => {
                 // Grab the scene: it moves with the pointer.
@@ -871,7 +1016,13 @@ impl MapNavigator {
                     NavMode::Map => self.pick(px, py).map_or(Grip::Look, Grip::Pan),
                     NavMode::Street => Grip::Look,
                 };
-                self.drag = Some(Drag { grip, last: (px, py), start: (px, py), t0: self.time, moved: true });
+                self.drag = Some(Drag {
+                    grip,
+                    last: (px, py),
+                    start: (px, py),
+                    t0: self.time,
+                    moved: true,
+                });
             }
             return;
         }
@@ -895,7 +1046,9 @@ impl MapNavigator {
         }
         let Some(p) = self.pick(x, y) else { return };
         let within = if self.picking { 120.0 } else { 40.0 };
-        let Some(i) = self.nearest_station(p, within) else { return };
+        let Some(i) = self.nearest_station(p, within) else {
+            return;
+        };
         if self.picking {
             self.enter_street(i);
         } else if i != self.current {
@@ -914,7 +1067,9 @@ impl MapNavigator {
     pub fn wheel(&mut self, x: f64, y: f64, dx: f64, dy: f64, ctrl: bool) {
         self.flight = None;
         match self.mode {
-            NavMode::Street => self.pose.fov = (self.pose.fov * (dy * 0.001).exp()).clamp(15.0, 100.0),
+            NavMode::Street => {
+                self.pose.fov = (self.pose.fov * (dy * 0.001).exp()).clamp(15.0, 100.0)
+            }
             NavMode::Map if !ctrl && dx.abs() > dy.abs() => {
                 if let Some(g) = self.pick(x, y) {
                     self.pan_to(g, x - dx, y - dy);
@@ -981,7 +1136,8 @@ impl MapNavigator {
             "-" | "_" if !street => self.zoom_at(w / 2.0, h / 2.0, 2.0, 0.3),
             "+" | "=" => self.pose.fov = (self.pose.fov / 1.4).clamp(15.0, 100.0),
             "-" | "_" => self.pose.fov = (self.pose.fov * 1.4).clamp(15.0, 100.0),
-            "w" | "a" | "s" | "d" | "q" | "e" | "shift" | "arrowleft" | "arrowright" | "arrowup" | "arrowdown" => {
+            "w" | "a" | "s" | "d" | "q" | "e" | "shift" | "arrowleft" | "arrowright"
+            | "arrowup" | "arrowdown" => {
                 self.keys.insert(k.clone());
                 return k.starts_with("arrow");
             }
@@ -1014,7 +1170,10 @@ impl MapNavigator {
         if self.drag.is_some() {
             if dt > 0.0 {
                 let v = (self.pan_step.0 / dt, self.pan_step.1 / dt);
-                self.pan_vel = (lerp(self.pan_vel.0, v.0, 0.5), lerp(self.pan_vel.1, v.1, 0.5));
+                self.pan_vel = (
+                    lerp(self.pan_vel.0, v.0, 0.5),
+                    lerp(self.pan_vel.1, v.1, 0.5),
+                );
             }
         } else if self.pan_vel != (0.0, 0.0) {
             self.pose.pos[0] += self.pan_vel.0 * dt;
@@ -1045,7 +1204,10 @@ impl MapNavigator {
         d[1] += s * axis("e", "q");
         match self.mode {
             NavMode::Map if has("shift") => {
-                let (turn, tilt) = (axis("arrowright", "arrowleft"), axis("arrowup", "arrowdown"));
+                let (turn, tilt) = (
+                    axis("arrowright", "arrowleft"),
+                    axis("arrowup", "arrowdown"),
+                );
                 if turn != 0.0 || tilt != 0.0 {
                     self.flight = None;
                     let pivot = self.look_point();
@@ -1085,7 +1247,12 @@ mod tests {
         let mut n = MapNavigator::new();
         n.terrain.add_triangles(&pos);
         n.set_viewport(800.0, 600.0);
-        n.pose = NavPose { pos: [0.0, 150.0, 200.0], heading: 0.0, pitch: -0.6, fov: 50.0 };
+        n.pose = NavPose {
+            pos: [0.0, 150.0, 200.0],
+            heading: 0.0,
+            pitch: -0.6,
+            fov: 50.0,
+        };
         n
     }
 
@@ -1096,7 +1263,12 @@ mod tests {
     #[test]
     fn picks_the_hilltop_not_the_ground_plane() {
         let mut n = hilly();
-        n.pose = NavPose { pos: [0.0, 100.0, 0.0], heading: 0.0, pitch: -PI / 2.0 + 1e-3, fov: 50.0 };
+        n.pose = NavPose {
+            pos: [0.0, 100.0, 0.0],
+            heading: 0.0,
+            pitch: -PI / 2.0 + 1e-3,
+            fov: 50.0,
+        };
         let p = n.pick(400.0, 300.0).unwrap();
         assert!((p[1] - 20.0).abs() < 0.5, "{p:?}");
         // The ray's own point projects back to where it was picked.
@@ -1113,7 +1285,10 @@ mod tests {
             n.pointer_move(1, 300.0 + 12.0 * k as f64, 350.0 - 6.0 * k as f64);
         }
         let (sx, sy, _) = n.project(g).unwrap();
-        assert!((sx - 420.0).abs() < 1.0 && (sy - 290.0).abs() < 1.0, "{sx} {sy}");
+        assert!(
+            (sx - 420.0).abs() < 1.0 && (sy - 290.0).abs() < 1.0,
+            "{sx} {sy}"
+        );
         n.pointer_up(1, 420.0, 290.0);
     }
 
@@ -1138,7 +1313,11 @@ mod tests {
         n.pointer_move(1, 480.0, 260.0);
         n.pointer_up(1, 480.0, 260.0);
         assert!(n.pose.heading > 0.1 && n.pose.pitch > -0.6);
-        assert!(near(n.look_point(), mid, 0.5), "{:?} vs {mid:?}", n.look_point());
+        assert!(
+            near(n.look_point(), mid, 0.5),
+            "{:?} vs {mid:?}",
+            n.look_point()
+        );
     }
 
     #[test]
@@ -1181,7 +1360,11 @@ mod tests {
         let mut n = hilly();
         for i in 0..10 {
             let z = 150.0 - 10.0 * i as f64;
-            n.stations.push(Station { pos: [100.0, 1.6, z], forward: [0.0, 0.0, -1.0], fov: 40.0 });
+            n.stations.push(Station {
+                pos: [100.0, 1.6, z],
+                forward: [0.0, 0.0, -1.0],
+                fov: 40.0,
+            });
         }
         n.picking = true;
         let (sx, sy, _) = n.project([100.0, 0.0, 120.0]).unwrap();

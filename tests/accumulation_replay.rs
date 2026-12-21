@@ -24,7 +24,14 @@ const NOISE_PIXELS: usize = 2;
 
 /// Whether `a` and `b` agree up to the full path's own noise.
 fn same_picture(a: &[u8], b: &[u8]) -> Result<(), String> {
-    let (n, max) = (differing(a, b), a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0));
+    let (n, max) = (
+        differing(a, b),
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0),
+    );
     if n <= NOISE_PIXELS && max <= 1 {
         Ok(())
     } else {
@@ -46,7 +53,12 @@ fn lit_scene(glass: Option<TransparencyMode>) -> Scene {
         })
         .collect();
     let mut floor = PhysicalMaterial::new(Color::WHITE);
-    floor.map = Some(Arc::new(Texture::new(64, 64, TextureFormat::Rgba8UnormSrgb, checks)));
+    floor.map = Some(Arc::new(Texture::new(
+        64,
+        64,
+        TextureFormat::Rgba8UnormSrgb,
+        checks,
+    )));
     let mut ground = Object3D::mesh(Mesh::new(PlaneGeometry::new(6.0, 6.0), floor.into()));
     ground.rotate_x(-std::f32::consts::FRAC_PI_2);
     ground.position = Vector3::new(0.0, -0.6, 0.0);
@@ -66,7 +78,10 @@ fn lit_scene(glass: Option<TransparencyMode>) -> Scene {
         let m = PhysicalMaterial::new(Color::WHITE)
             .with_transmission(1.0, 1.5, 0.5)
             .with_transparency(mode);
-        scene.add(Object3D::mesh(Mesh::new(SphereGeometry::new(0.4, 24, 12), m.into())));
+        scene.add(Object3D::mesh(Mesh::new(
+            SphereGeometry::new(0.4, 24, 12),
+            m.into(),
+        )));
     }
     scene
 }
@@ -124,7 +139,10 @@ fn replay_matches_drawing_every_sample() {
             };
             let (fast, replayed) = accumulate(&mut scene, &**camera, ss, msaa, true).unwrap();
             assert!(!full_replayed, "replay off draws every sample");
-            assert!(replayed, "{name} ss {ss} msaa {msaa}: an opaque lit scene replays");
+            assert!(
+                replayed,
+                "{name} ss {ss} msaa {msaa}: an opaque lit scene replays"
+            );
             if let Err(e) = same_picture(&full, &fast) {
                 panic!("{name} ss {ss} msaa {msaa}: replay changed the picture: {e}");
             }
@@ -153,7 +171,11 @@ fn replayed_samples_are_jittered() {
 #[test]
 fn frames_that_cannot_replay_fall_back() {
     let camera = perspective();
-    for mode in [TransparencyMode::Oit, TransparencyMode::Refract, TransparencyMode::Blend] {
+    for mode in [
+        TransparencyMode::Oit,
+        TransparencyMode::Refract,
+        TransparencyMode::Blend,
+    ] {
         let mut scene = lit_scene(Some(mode));
         let Some((full, _)) = accumulate(&mut scene, &camera, 1, 4, false) else {
             return;
@@ -165,7 +187,6 @@ fn frames_that_cannot_replay_fall_back() {
         }
     }
 }
-
 
 /// Blended transparency (no glass): its pass is recorded and replayed with
 /// the main one, since under jitter the back-to-front order cannot change.

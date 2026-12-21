@@ -216,7 +216,8 @@ pub fn run(mut app: App, options: WindowOptions) {
                 }
                 WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                     view.set_pixel_ratio(scale_factor as f32);
-                    if let Some(touch) = app.world.get_resource_mut::<crate::touch::TouchControls>() {
+                    if let Some(touch) = app.world.get_resource_mut::<crate::touch::TouchControls>()
+                    {
                         touch.scale = scale_factor as f32;
                     }
                 }

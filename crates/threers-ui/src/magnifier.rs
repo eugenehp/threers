@@ -68,7 +68,12 @@ impl Ui {
         let inner = self.magnifier_window(node);
         let z = m.zoom.max(1e-3);
         let (w, h) = (inner.width / z, inner.height / z);
-        Some(Rect { x: m.focus.0 - w / 2.0, y: m.focus.1 - h / 2.0, width: w, height: h })
+        Some(Rect {
+            x: m.focus.0 - w / 2.0,
+            y: m.focus.1 - h / 2.0,
+            width: w,
+            height: h,
+        })
     }
 
     /// The magnifier's box inside its border.
@@ -92,27 +97,43 @@ impl Ui {
     /// The magnified view of `node`, if it is a magnifier: painted from
     /// `paint_node`, after its background and border, before its children.
     pub(crate) fn paint_magnified(&self, node: NodeId, painter: &mut dyn Painter, opacity: f32) {
-        let Some(m) = self.magnifier(node) else { return };
+        let Some(m) = self.magnifier(node) else {
+            return;
+        };
         if self.magnifying() || !self.contains(m.source) || m.zoom.is_nan() || m.zoom <= 0.0 {
             return;
         }
         let window = self.magnifier_window(node);
-        let Some(area) = self.magnified_area(node) else { return };
+        let Some(area) = self.magnified_area(node) else {
+            return;
+        };
         if window.width <= 0.0 || window.height <= 0.0 {
             return;
         }
         let s = self.style(node);
         let border = s.border.top.max(s.border.left);
-        let radius = (s.border_radius.resolve(Some(self.rect(node).width.min(self.rect(node).height))).unwrap_or(0.0) - border)
+        let radius = (s
+            .border_radius
+            .resolve(Some(self.rect(node).width.min(self.rect(node).height)))
+            .unwrap_or(0.0)
+            - border)
             .clamp(0.0, window.width.min(window.height) / 2.0);
         let z = m.zoom;
-        let (cx, cy) = (window.x + window.width / 2.0, window.y + window.height / 2.0);
+        let (cx, cy) = (
+            window.x + window.width / 2.0,
+            window.y + window.height / 2.0,
+        );
         painter.push_clip_rounded(window, radius, radius);
         painter.push_transform([z, 0.0, 0.0, z, cx - z * m.focus.0, cy - z * m.focus.1]);
         self.env.magnifying.set(true);
         // (fading the magnifier fades what it shows)
         let own = opacity;
-        self.paint_node_in(m.source, painter, own * self.inherited_opacity(m.source), area);
+        self.paint_node_in(
+            m.source,
+            painter,
+            own * self.inherited_opacity(m.source),
+            area,
+        );
         // What is inside the source but painted last, under the magnifier:
         // a page selection's highlights, not the handles over it.
         let below = self.deferred_priority(node);

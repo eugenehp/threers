@@ -39,10 +39,21 @@ fn drops_scene(with_drops: bool) -> Scene {
     // Stripes, so refraction shows as stripes bent out of line.
     let side = 64u32;
     let stripes: Vec<u8> = (0..side * side)
-        .flat_map(|i| if (i % side / 4).is_multiple_of(2) { [20, 20, 20, 255] } else { [220, 220, 220, 255] })
+        .flat_map(|i| {
+            if (i % side / 4).is_multiple_of(2) {
+                [20, 20, 20, 255]
+            } else {
+                [220, 220, 220, 255]
+            }
+        })
         .collect();
     let mut m = BasicMaterial::new(Color::WHITE);
-    m.map = Some(Arc::new(Texture::new(side, side, TextureFormat::Rgba8Unorm, stripes)));
+    m.map = Some(Arc::new(Texture::new(
+        side,
+        side,
+        TextureFormat::Rgba8Unorm,
+        stripes,
+    )));
     let mut o = Object3D::mesh(Mesh::new(plate.clone(), Material::Basic(m)));
     o.rotate_x(-std::f32::consts::FRAC_PI_2);
     s.add(o);
@@ -70,7 +81,10 @@ fn drops_scene(with_drops: bool) -> Scene {
 
 /// How many pixels the drops changed by more than a tenth of full scale.
 fn changed(a: &[u8], b: &[u8]) -> usize {
-    a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| (p[1] as i32 - q[1] as i32).abs() > 25).count()
+    a.chunks(4)
+        .zip(b.chunks(4))
+        .filter(|(p, q)| (p[1] as i32 - q[1] as i32).abs() > 25)
+        .count()
 }
 
 #[test]
@@ -89,7 +103,10 @@ fn drops_refract_what_is_behind_them() {
     };
     let n = changed(&render(false), &render(true));
     eprintln!("path tracer: the drops change {n} of {} pixels", N * N);
-    assert!(n > (N * N / 10) as usize, "the drops refract nothing ({n} pixels)");
+    assert!(
+        n > (N * N / 10) as usize,
+        "the drops refract nothing ({n} pixels)"
+    );
 
     if let Ok(mut hr) = HeadlessRenderer::builder().size(N, N).build() {
         let bare = hr.render_to_rgba(&mut drops_scene(false), &top_camera());
@@ -107,10 +124,23 @@ fn drops_refract_what_is_behind_them() {
 }
 
 fn udim_scene() -> Scene {
-    let tile = |rgba: [u8; 4]| Arc::new(Texture::new(32, 32, TextureFormat::Rgba8Unorm, rgba.repeat(32 * 32)));
+    let tile = |rgba: [u8; 4]| {
+        Arc::new(Texture::new(
+            32,
+            32,
+            TextureFormat::Rgba8Unorm,
+            rgba.repeat(32 * 32),
+        ))
+    };
     let mut set = UdimSet::new();
-    set.insert(1001, tile([230, 20, 20, 255])).insert(1002, tile([20, 20, 230, 255]));
-    let atlas = set.pack(&UdimPackOptions { max_side: 256, gutter: 4 }).unwrap();
+    set.insert(1001, tile([230, 20, 20, 255]))
+        .insert(1002, tile([20, 20, 230, 255]));
+    let atlas = set
+        .pack(&UdimPackOptions {
+            max_side: 256,
+            gutter: 4,
+        })
+        .unwrap();
     let mut g = PlaneGeometry::with_segments(2.0, 1.0, 2, 1);
     let mut uv = g.get_attribute("uv").unwrap().array.clone();
     for i in (0..uv.len()).step_by(2) {
@@ -139,18 +169,29 @@ fn check_halves(px: &[u8], who: &str) {
     // Compared channel to channel: tone mapping lifts both a little.
     for x in [N / 2 - 12, N / 2 - 3] {
         let p = at(x);
-        assert!(p[0] as f32 > 2.0 * p[2] as f32 && p[0] > 120, "{who}: left of the seam at {x} is {p:?}, not red");
+        assert!(
+            p[0] as f32 > 2.0 * p[2] as f32 && p[0] > 120,
+            "{who}: left of the seam at {x} is {p:?}, not red"
+        );
     }
     for x in [N / 2 + 2, N / 2 + 12] {
         let p = at(x);
-        assert!(p[2] as f32 > 2.0 * p[0] as f32 && p[2] > 120, "{who}: right of the seam at {x} is {p:?}, not blue");
+        assert!(
+            p[2] as f32 > 2.0 * p[0] as f32 && p[2] > 120,
+            "{who}: right of the seam at {x} is {p:?}, not blue"
+        );
     }
 }
 
 #[test]
 fn a_udim_set_shows_each_tile_on_its_own_square() {
     let mut r = RaytraceRenderer::new(N, N);
-    r.set_settings(RaytraceSettings { samples_per_pixel: 4, background: BackgroundMode::Color, denoise: false, ..Default::default() });
+    r.set_settings(RaytraceSettings {
+        samples_per_pixel: 4,
+        background: BackgroundMode::Color,
+        denoise: false,
+        ..Default::default()
+    });
     let mut c = top_camera();
     c.position = Vector3::new(0.0, 2.4, 0.0001);
     check_halves(&r.render_to_rgba(&mut udim_scene(), &c), "path tracer");
@@ -170,8 +211,12 @@ fn drops_refract_on_metal() {
         Err(MetalError::NoDevice) => return,
         Err(e) => panic!("metal renderer: {e:?}"),
     };
-    let bare = r.render_to_rgba(&mut drops_scene(false), &top_camera()).unwrap();
-    let wet = r.render_to_rgba(&mut drops_scene(true), &top_camera()).unwrap();
+    let bare = r
+        .render_to_rgba(&mut drops_scene(false), &top_camera())
+        .unwrap();
+    let wet = r
+        .render_to_rgba(&mut drops_scene(true), &top_camera())
+        .unwrap();
     let n = changed(&bare, &wet);
     eprintln!("metal: the drops change {n} of {} pixels", N * N);
     assert!(n > 32, "metal: the drops refract nothing ({n} pixels)");

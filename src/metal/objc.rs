@@ -286,7 +286,11 @@ pub unsafe fn nsstring_to_string(s: Id) -> Option<String> {
     if utf8.is_null() {
         return None;
     }
-    Some(unsafe { CStr::from_ptr(utf8) }.to_string_lossy().into_owned())
+    Some(
+        unsafe { CStr::from_ptr(utf8) }
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 #[cfg(test)]

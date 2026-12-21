@@ -42,7 +42,12 @@ pub mod redraw;
 // Text inputs' copy and paste through the system clipboard.
 #[cfg(all(
     feature = "clipboard",
-    any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "freebsd")
+    any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "freebsd"
+    )
 ))]
 pub mod system_clipboard;
 // A UI recorded as a drawing: SVG, PDF and PNG with no GPU.
@@ -160,7 +165,11 @@ impl<'a> OverlayPainter<'a> {
     /// as dense.
     pub fn with_scale(overlay: &'a mut Overlay, scale: f32) -> Self {
         // SF Pro's sizes are points, as the rest of iOS draws it.
-        if cfg!(any(target_os = "ios", target_os = "tvos", target_os = "visionos")) {
+        if cfg!(any(
+            target_os = "ios",
+            target_os = "tvos",
+            target_os = "visionos"
+        )) {
             overlay.text_optical_scale(scale);
         }
         Self {
@@ -227,13 +236,22 @@ impl OverlayPainter<'_> {
             let (cx0, cy0, cx1, cy1) = clip.unwrap_or((0.0, 0.0, fw as f32, fh as f32));
             let (x0, y0) = (r.x.max(cx0).max(0.0), r.y.max(cy0).max(0.0));
             let (x1, y1) = ((r.x + r.width).min(cx1), (r.y + r.height).min(cy1));
-            let at = (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32);
+            let at = (
+                x0.floor() as i32,
+                y0.floor() as i32,
+                x1.ceil() as i32,
+                y1.ceil() as i32,
+            );
             if self.fill_on_gpu(&what, r.width * r.height, at, [x0, y0, x1, y1], false) {
                 return;
             }
         }
         // (a large one drawn as it was a moment ago, moved or not: scaled once)
-        let kept = if opacity >= 1.0 { scaled(r, image) } else { None };
+        let kept = if opacity >= 1.0 {
+            scaled(r, image)
+        } else {
+            None
+        };
         self.overlay.image_from(
             r.x,
             r.y,
@@ -292,16 +310,31 @@ fn scaled(r: Rect, image: &image::Image) -> Option<(std::rc::Rc<Scaled>, i32, i3
             Some(s) => Some(s),
             None if image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255) => {
                 let (x, y) = (fx as f32 / 64.0, fy as f32 / 64.0);
-                let (w, h) = ((x + r.width).ceil() as u32 + 1, (y + r.height).ceil() as u32 + 1);
+                let (w, h) = (
+                    (x + r.width).ceil() as u32 + 1,
+                    (y + r.height).ceil() as u32 + 1,
+                );
                 let mut o = Overlay::new(w, h);
-                o.image(x, y, r.width, r.height, &image.rgba, image.width, image.height, 1.0, None);
+                o.image(
+                    x,
+                    y,
+                    r.width,
+                    r.height,
+                    &image.rgba,
+                    image.width,
+                    image.height,
+                    1.0,
+                    None,
+                );
                 Some(std::rc::Rc::new(Scaled(o)))
             }
             // (one that's seen through: as it is each time)
             None => return None,
         };
         all.push((key, had.clone()));
-        let size = |e: &(ScaledKey, Option<std::rc::Rc<Scaled>>)| e.1.as_ref().map_or(0, |s| s.0.pixels().len() / 4);
+        let size = |e: &(ScaledKey, Option<std::rc::Rc<Scaled>>)| {
+            e.1.as_ref().map_or(0, |s| s.0.pixels().len() / 4)
+        };
         while all.iter().map(size).sum::<usize>() > SCALED_MOST && all.len() > 1 {
             all.remove(0);
         }
@@ -312,8 +345,12 @@ fn scaled(r: Rect, image: &image::Image) -> Option<(std::rc::Rc<Scaled>, i32, i3
 /// [`OverlayPainter::round_cover`], for these clips.
 fn round_cover(rounds: &[Option<(Rect, f32)>], x: f32, y: f32) -> f32 {
     rounds.iter().flatten().fold(1.0, |cover, &(r, radius)| {
-        let dx = (r.x + radius - x).max(x - (r.x + r.width - radius)).max(0.0);
-        let dy = (r.y + radius - y).max(y - (r.y + r.height - radius)).max(0.0);
+        let dx = (r.x + radius - x)
+            .max(x - (r.x + r.width - radius))
+            .max(0.0);
+        let dy = (r.y + radius - y)
+            .max(y - (r.y + r.height - radius))
+            .max(0.0);
         if dx > 0.0 && dy > 0.0 {
             cover * (radius - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)
         } else {
@@ -333,21 +370,37 @@ impl OverlayPainter<'_> {
 
 /// `r`, `by` larger each way.
 fn grown(r: Rect, by: f32) -> Rect {
-    Rect { x: r.x - by, y: r.y - by, width: r.width + 2.0 * by, height: r.height + 2.0 * by }
+    Rect {
+        x: r.x - by,
+        y: r.y - by,
+        width: r.width + 2.0 * by,
+        height: r.height + 2.0 * by,
+    }
 }
 
 /// The pixels of `o` above and below the clip `c` (device pixels) within
 /// `xs` across and `ys` down, where a line's glyphs could reach: each band as
 /// `(x, y, width, height, rgba)`, to put back once the line is drawn.
-fn keep_outside(o: &crate::overlay::Overlay, c: Rect, xs: (f32, f32), ys: (f32, f32)) -> Vec<(i32, i32, u32, u32, Vec<u8>)> {
+fn keep_outside(
+    o: &crate::overlay::Overlay,
+    c: Rect,
+    xs: (f32, f32),
+    ys: (f32, f32),
+) -> Vec<(i32, i32, u32, u32, Vec<u8>)> {
     let (fw, fh) = o.size();
     let x0 = xs.0.floor().clamp(0.0, fw as f32) as u32;
     let x1 = xs.1.ceil().clamp(0.0, fw as f32) as u32;
     if x1 <= x0 {
         return vec![];
     }
-    let (top, bottom) = (c.y.floor().clamp(0.0, fh as f32) as u32, (c.y + c.height).ceil().clamp(0.0, fh as f32) as u32);
-    let (y0, y1) = (ys.0.floor().clamp(0.0, fh as f32) as u32, ys.1.ceil().clamp(0.0, fh as f32) as u32);
+    let (top, bottom) = (
+        c.y.floor().clamp(0.0, fh as f32) as u32,
+        (c.y + c.height).ceil().clamp(0.0, fh as f32) as u32,
+    );
+    let (y0, y1) = (
+        ys.0.floor().clamp(0.0, fh as f32) as u32,
+        ys.1.ceil().clamp(0.0, fh as f32) as u32,
+    );
     let px = o.pixels();
     let row = fw as usize * 4;
     let band = |a: u32, b: u32| -> Option<(i32, i32, u32, u32, Vec<u8>)> {
@@ -360,26 +413,43 @@ fn keep_outside(o: &crate::overlay::Overlay, c: Rect, xs: (f32, f32), ys: (f32, 
             (x0 as i32, a as i32, x1 - x0, b - a, out)
         })
     };
-    [band(y0, y1.min(top)), band(y0.max(bottom), y1)].into_iter().flatten().collect()
+    [band(y0, y1.min(top)), band(y0.max(bottom), y1)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Where a line of text may draw: its glyphs reach past its box.
 fn text_reach(line: Rect, style: &TextStyle) -> Rect {
     let reach = grown(line, style.font_size);
     // (a run can be wider than its box says)
-    Rect { width: reach.width * 1.25, ..reach }
+    Rect {
+        width: reach.width * 1.25,
+        ..reach
+    }
 }
 
 #[cfg(all(metal_backend, feature = "ui"))]
 impl OverlayPainter<'_> {
     fn rounded_clips(&self) -> Vec<([f32; 4], f32)> {
-        self.rounds.iter().flatten().map(|&(r, radius)| ([r.x, r.y, r.width, r.height], radius)).collect()
+        self.rounds
+            .iter()
+            .flatten()
+            .map(|&(r, radius)| ([r.x, r.y, r.width, r.height], radius))
+            .collect()
     }
 
     /// `what` by the GPU, if there is one and `area` (all of it, in pixels,
     /// whatever part is drawn now: a part drawn again is as it was) is worth
     /// it: within the pixels `x0, y0, x1, y1`, as far as `clip` covers each.
-    fn fill_on_gpu(&mut self, what: &crate::metal::warp::Fill, area: f32, (x0, y0, x1, y1): (i32, i32, i32, i32), clip: [f32; 4], rounded: bool) -> bool {
+    fn fill_on_gpu(
+        &mut self,
+        what: &crate::metal::warp::Fill,
+        area: f32,
+        (x0, y0, x1, y1): (i32, i32, i32, i32),
+        clip: [f32; 4],
+        rounded: bool,
+    ) -> bool {
         use crate::metal::warp;
         if area < warp::WORTH {
             return false;
@@ -401,7 +471,11 @@ impl OverlayPainter<'_> {
         }
         let space = self.overlay.blend_space();
         let decode: [f32; 256] = std::array::from_fn(|i| byte_to_space(space, i as u8));
-        let rounds = if rounded { self.rounded_clips() } else { Vec::new() };
+        let rounds = if rounded {
+            self.rounded_clips()
+        } else {
+            Vec::new()
+        };
         let onto = warp::Onto {
             clip,
             rounds: &rounds,
@@ -413,12 +487,20 @@ impl OverlayPainter<'_> {
         if !warp::fill(what, &onto, &mut buf) {
             return false;
         }
-        self.overlay.put_image_data(x0, y0, bw as u32, bh as u32, &buf);
+        self.overlay
+            .put_image_data(x0, y0, bw as u32, bh as u32, &buf);
         true
     }
 
     /// A shadow by the GPU: its box and the hole in overlay pixels.
-    fn shadow_on_gpu(&mut self, r: Rect, radius: f32, sigma: f32, color: Rgba, hole: Option<([f32; 4], f32)>) -> bool {
+    fn shadow_on_gpu(
+        &mut self,
+        r: Rect,
+        radius: f32,
+        sigma: f32,
+        color: Rgba,
+        hole: Option<([f32; 4], f32)>,
+    ) -> bool {
         // (a sharp one is a box)
         if sigma < 0.5 || r.width <= 0.0 || r.height <= 0.0 || color[3] <= 0.0 {
             return false;
@@ -431,24 +513,40 @@ impl OverlayPainter<'_> {
             sigma,
             radius,
             hole,
-            color: [to_space(space, color[0]), to_space(space, color[1]), to_space(space, color[2]), color[3]],
+            color: [
+                to_space(space, color[0]),
+                to_space(space, color[1]),
+                to_space(space, color[2]),
+                color[3],
+            ],
         };
         let (mut x0, mut y0) = (all.x.floor() as i32, all.y.floor() as i32);
-        let (mut x1, mut y1) = ((all.x + all.width).ceil() as i32, (all.y + all.height).ceil() as i32);
+        let (mut x1, mut y1) = (
+            (all.x + all.width).ceil() as i32,
+            (all.y + all.height).ceil() as i32,
+        );
         // cut as `narrow_window` cuts it, to the nearest pixel
         if let Some(c) = self.clips.last() {
             (x0, y0) = (x0.max(c.x.round() as i32), y0.max(c.y.round() as i32));
-            (x1, y1) = (x1.min((c.x + c.width).round() as i32), y1.min((c.y + c.height).round() as i32));
+            (x1, y1) = (
+                x1.min((c.x + c.width).round() as i32),
+                y1.min((c.y + c.height).round() as i32),
+            );
         }
         let anywhere = [-1e9, -1e9, 1e9, 1e9];
-        self.fill_on_gpu(&what, all.width * all.height, (x0, y0, x1, y1), anywhere, false)
+        self.fill_on_gpu(
+            &what,
+            all.width * all.height,
+            (x0, y0, x1, y1),
+            anywhere,
+            false,
+        )
     }
 }
 
 /// The pixels rounded clips cut, as they were: where, how much of what is
 /// drawn there is to stay, and the pixel.
 type Corners = Vec<(i32, i32, f32, [u8; 4])>;
-
 
 /// A rounded clip set aside while something is drawn unclipped: its rect
 /// and radius, or none.
@@ -473,7 +571,10 @@ impl OverlayPainter<'_> {
                 for y in y0..y1 {
                     for x in x0..x1 {
                         // (one corner in another's: once)
-                        if seen.iter().any(|s| x >= s[0] && y >= s[1] && x < s[2] && y < s[3]) {
+                        if seen
+                            .iter()
+                            .any(|s| x >= s[0] && y >= s[1] && x < s[2] && y < s[3])
+                        {
                             continue;
                         }
                         let cover = self.round_cover(x as f32 + 0.5, y as f32 + 0.5);
@@ -519,12 +620,18 @@ impl OverlayPainter<'_> {
             if now == was {
                 continue;
             }
-            let (a0, a1) = (was[3] as f32 / 255.0 * (1.0 - cover), now[3] as f32 / 255.0 * cover);
+            let (a0, a1) = (
+                was[3] as f32 / 255.0 * (1.0 - cover),
+                now[3] as f32 / 255.0 * cover,
+            );
             let a = a0 + a1;
             let mut out = [0u8; 4];
             if a > 0.0 {
                 for n in 0..3 {
-                    out[n] = space_to_byte(space, (byte_to_space(space, was[n]) * a0 + byte_to_space(space, now[n]) * a1) / a);
+                    out[n] = space_to_byte(
+                        space,
+                        (byte_to_space(space, was[n]) * a0 + byte_to_space(space, now[n]) * a1) / a,
+                    );
                 }
                 out[3] = (a * 255.0).round() as u8;
             }
@@ -602,8 +709,18 @@ impl Painter for OverlayPainter<'_> {
         }
         #[cfg(all(metal_backend, feature = "ui"))]
         {
-            let what = crate::metal::warp::Fill::Gradient { rect: [r.x, r.y, r.width, r.height], shape, stops };
-            if self.fill_on_gpu(&what, r.width * r.height, (bx0, by0, bx1, by1), [x0, y0, x1, y1], true) {
+            let what = crate::metal::warp::Fill::Gradient {
+                rect: [r.x, r.y, r.width, r.height],
+                shape,
+                stops,
+            };
+            if self.fill_on_gpu(
+                &what,
+                r.width * r.height,
+                (bx0, by0, bx1, by1),
+                [x0, y0, x1, y1],
+                true,
+            ) {
                 return;
             }
         }
@@ -633,7 +750,8 @@ impl Painter for OverlayPainter<'_> {
                 let out_a = sa + da * (1.0 - sa);
                 for i in 0..3 {
                     let d = byte_to_space(space, px[i]);
-                    px[i] = space_to_byte(space, 
+                    px[i] = space_to_byte(
+                        space,
                         (to_space(space, c[i]) * sa + d * da * (1.0 - sa)) / out_a.max(1e-6),
                     );
                 }
@@ -704,7 +822,8 @@ impl Painter for OverlayPainter<'_> {
                 let out_a = sa + da * (1.0 - sa);
                 for i in 0..3 {
                     let d = byte_to_space(space, px[i]);
-                    px[i] = space_to_byte(space, (lin[i] * sa + d * da * (1.0 - sa)) / out_a.max(1e-6));
+                    px[i] =
+                        space_to_byte(space, (lin[i] * sa + d * da * (1.0 - sa)) / out_a.max(1e-6));
                 }
                 px[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
@@ -765,7 +884,11 @@ impl Painter for OverlayPainter<'_> {
         #[cfg(all(metal_backend, feature = "ui"))]
         {
             let shape = GradientShape::Linear(90.0);
-            let what = crate::metal::warp::Fill::Gradient { rect: [r.x, r.y, r.width, r.height], shape, stops };
+            let what = crate::metal::warp::Fill::Gradient {
+                rect: [r.x, r.y, r.width, r.height],
+                shape,
+                stops,
+            };
             // (a column is in or out, by its middle)
             let clip = [(x0 - 0.5).ceil(), y0, (x1 - 0.5).ceil(), y1];
             if self.fill_on_gpu(&what, r.width * r.height, (bx0, by0, bx1, by1), clip, true) {
@@ -798,7 +921,8 @@ impl Painter for OverlayPainter<'_> {
                 let out_a = sa + da * (1.0 - sa);
                 for i in 0..3 {
                     let d = byte_to_space(space, px[i]);
-                    px[i] = space_to_byte(space, (lin[i] * sa + d * da * (1.0 - sa)) / out_a.max(1e-6));
+                    px[i] =
+                        space_to_byte(space, (lin[i] * sa + d * da * (1.0 - sa)) / out_a.max(1e-6));
                 }
                 px[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
@@ -953,12 +1077,25 @@ impl Painter for OverlayPainter<'_> {
         // running off the screen (a bar dragged half off it) was wrapped
         // there, a letter at a time, under itself
         let (fw, fh) = o.size();
-        let frame = Rect { x: 0.0, y: 0.0, width: fw as f32, height: fh as f32 };
+        let frame = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: fw as f32,
+            height: fh as f32,
+        };
         let clip = Some(match clip {
             Some(c) => {
                 let (x0, y0) = (c.x.max(0.0), c.y.max(0.0));
-                let (x1, y1) = ((c.x + c.width).min(frame.width), (c.y + c.height).min(frame.height));
-                Rect { x: x0, y: y0, width: (x1 - x0).max(0.0), height: (y1 - y0).max(0.0) }
+                let (x1, y1) = (
+                    (c.x + c.width).min(frame.width),
+                    (c.y + c.height).min(frame.height),
+                );
+                Rect {
+                    x: x0,
+                    y: y0,
+                    width: (x1 - x0).max(0.0),
+                    height: (y1 - y0).max(0.0),
+                }
             }
             None => frame,
         });
@@ -995,7 +1132,8 @@ impl Painter for OverlayPainter<'_> {
             }
             // (it reads as it did whole)
             if rtl {
-                owned = bidi::marked(&owned, environment::LayoutDirection::RightToLeft).into_owned();
+                owned =
+                    bidi::marked(&owned, environment::LayoutDirection::RightToLeft).into_owned();
             }
             text = &owned;
         }
@@ -1011,7 +1149,17 @@ impl Painter for OverlayPainter<'_> {
         // edge (its line is drawn whole) was outside the box it scrolls in,
         // and stayed behind when the box's pixels were moved.
         let reach = (y - style.font_size * k, y + h + style.font_size * k);
-        let kept = cut.map(|c| keep_outside(o, c, (line.x - style.font_size * k, line.x + w * 1.25 + style.font_size * k), reach));
+        let kept = cut.map(|c| {
+            keep_outside(
+                o,
+                c,
+                (
+                    line.x - style.font_size * k,
+                    line.x + w * 1.25 + style.font_size * k,
+                ),
+                reach,
+            )
+        });
         o.text(line.x, y, text);
         if style.weight() >= 600 && !real_weight {
             o.text(line.x + 0.5 * k, y, text);
@@ -1073,7 +1221,10 @@ impl Painter for OverlayPainter<'_> {
         hole_radius: f32,
     ) {
         if let Some(t) = &mut self.turned {
-            return t.scene.recorder().shadow_around(rect, radius, blur, color, hole, hole_radius);
+            return t
+                .scene
+                .recorder()
+                .shadow_around(rect, radius, blur, color, hole, hole_radius);
         }
         if let Some(corners) = self.cut(self.px(grown(rect, 1.5 * blur + 2.0))) {
             self.shadow_around(rect, radius, blur, color, hole, hole_radius);
@@ -1082,7 +1233,13 @@ impl Painter for OverlayPainter<'_> {
         let (r, h) = (self.px(rect), self.px(hole));
         let k = self.scale;
         #[cfg(all(metal_backend, feature = "ui"))]
-        if self.shadow_on_gpu(r, radius * k, blur * k / 2.0, color, Some(([h.x, h.y, h.width, h.height], hole_radius * k))) {
+        if self.shadow_on_gpu(
+            r,
+            radius * k,
+            blur * k / 2.0,
+            color,
+            Some(([h.x, h.y, h.width, h.height], hole_radius * k)),
+        ) {
             return;
         }
         let clip = self.clips.last().copied();
@@ -1091,15 +1248,31 @@ impl Painter for OverlayPainter<'_> {
         o.no_stroke();
         o.fill_alpha(linear(color), color[3]);
         let hole = (h.x, h.y, h.width, h.height, hole_radius * k);
-        o.shadow_around(r.x, r.y, r.width, r.height, radius * k, blur * k / 2.0, Some(hole));
+        o.shadow_around(
+            r.x,
+            r.y,
+            r.width,
+            r.height,
+            radius * k,
+            blur * k / 2.0,
+            Some(hole),
+        );
         o.set_window(window);
     }
 
     fn underline(&mut self, x: f32, y: f32, width: f32, thickness: f32, color: Rgba, wavy: bool) {
         if let Some(t) = &mut self.turned {
-            return t.scene.recorder().underline(x, y, width, thickness, color, wavy);
+            return t
+                .scene
+                .recorder()
+                .underline(x, y, width, thickness, color, wavy);
         }
-        if let Some(corners) = self.cut(self.px(Rect { x, y: y - 3.0 * thickness, width, height: 6.0 * thickness })) {
+        if let Some(corners) = self.cut(self.px(Rect {
+            x,
+            y: y - 3.0 * thickness,
+            width,
+            height: 6.0 * thickness,
+        })) {
             self.underline(x, y, width, thickness, color, wavy);
             return self.uncut(corners);
         }
@@ -1134,9 +1307,17 @@ impl Painter for OverlayPainter<'_> {
         color: Rgba,
     ) {
         if let Some(t) = &mut self.turned {
-            return t.scene.recorder().path(rect, d, view_box, stroke, fill, color);
+            return t
+                .scene
+                .recorder()
+                .path(rect, d, view_box, stroke, fill, color);
         }
-        if let Some(corners) = self.cut(self.px(grown(rect, stroke.unwrap_or(0.0) * (rect.width / view_box[2].max(1e-6)).max(rect.height / view_box[3].max(1e-6)) + 2.0))) {
+        if let Some(corners) = self.cut(self.px(grown(
+            rect,
+            stroke.unwrap_or(0.0)
+                * (rect.width / view_box[2].max(1e-6)).max(rect.height / view_box[3].max(1e-6))
+                + 2.0,
+        ))) {
             self.path(rect, d, view_box, stroke, fill, color);
             return self.uncut(corners);
         }
@@ -1146,12 +1327,20 @@ impl Painter for OverlayPainter<'_> {
         }
         // a small one (an icon): drawn once, then its picture put there
         if rect.width.max(rect.height) <= ICON && color[3] > 0.0 {
-            let clip = self.clips.last().map(|c| (c.x, c.y, c.x + c.width, c.y + c.height));
+            let clip = self
+                .clips
+                .last()
+                .map(|c| (c.x, c.y, c.x + c.width, c.y + c.height));
             let (x0, y0) = (rect.x.floor(), rect.y.floor());
-            let at = Rect { x: rect.x - x0 + PAD, y: rect.y - y0 + PAD, ..rect };
+            let at = Rect {
+                x: rect.x - x0 + PAD,
+                y: rect.y - y0 + PAD,
+                ..rect
+            };
             let icon = icon(at, d, view_box, stroke, fill, color);
             let (w, h) = (icon.0 as f32, icon.1 as f32);
-            self.overlay.image(x0 - PAD, y0 - PAD, w, h, &icon.2, icon.0, icon.1, 1.0, clip);
+            self.overlay
+                .image(x0 - PAD, y0 - PAD, w, h, &icon.2, icon.0, icon.1, 1.0, clip);
             return;
         }
         // cut to the box it is clipped to (a trace in a page scrolled past
@@ -1189,7 +1378,13 @@ impl Painter for OverlayPainter<'_> {
                 t.inside += 1;
                 t.scene.recorder().push_projective(h, affine);
             }
-            None => self.turned = Some(Turned { scene: Default::default(), h, inside: 0 }),
+            None => {
+                self.turned = Some(Turned {
+                    scene: Default::default(),
+                    h,
+                    inside: 0,
+                })
+            }
         }
     }
 
@@ -1219,32 +1414,62 @@ impl OverlayPainter<'_> {
         let k = self.scale;
         let (fw, fh) = self.overlay.size();
         let far = 4.0 * (fw.max(fh) as f32 / k + 1000.0);
-        let all = Rect { x: -far, y: -far, width: 2.0 * far, height: 2.0 * far };
+        let all = Rect {
+            x: -far,
+            y: -far,
+            width: 2.0 * far,
+            height: 2.0 * far,
+        };
         let Some(b) = t.scene.bounds(all) else { return };
         let h = t.h;
         let w_at = |x: f32, y: f32| h[6] * x + h[7] * y + h[8];
-        let corners = [(b.x, b.y), (b.x + b.width, b.y), (b.x + b.width, b.y + b.height), (b.x, b.y + b.height)];
+        let corners = [
+            (b.x, b.y),
+            (b.x + b.width, b.y),
+            (b.x + b.width, b.y + b.height),
+            (b.x, b.y + b.height),
+        ];
         // where it is seen, in overlay pixels: anywhere, if it reaches
         // behind the eye
         let mut seen = (0.0f32, 0.0f32, fw as f32, fh as f32);
         let mut stretch = 1.0f32;
         if corners.iter().all(|&(x, y)| w_at(x, y) > 1e-4) {
-            let q = corners.map(|(x, y)| crate::ui::depth::apply_homography(h, x, y)).map(|(x, y)| (x * k, y * k));
+            let q = corners
+                .map(|(x, y)| crate::ui::depth::apply_homography(h, x, y))
+                .map(|(x, y)| (x * k, y * k));
             let lo = |f: fn(&(f32, f32)) -> f32| q.iter().map(f).fold(f32::MAX, f32::min);
             let hi = |f: fn(&(f32, f32)) -> f32| q.iter().map(f).fold(f32::MIN, f32::max);
             seen = (lo(|p| p.0), lo(|p| p.1), hi(|p| p.0), hi(|p| p.1));
             // how much larger than flat, along its longest-drawn side
-            let side = |i: usize, j: usize, flat: f32| ((q[i].0 - q[j].0).hypot(q[i].1 - q[j].1)) / (flat * k).max(1e-3);
-            stretch = side(0, 1, b.width).max(side(2, 3, b.width)).max(side(1, 2, b.height)).max(side(3, 0, b.height));
+            let side = |i: usize, j: usize, flat: f32| {
+                ((q[i].0 - q[j].0).hypot(q[i].1 - q[j].1)) / (flat * k).max(1e-3)
+            };
+            stretch = side(0, 1, b.width)
+                .max(side(2, 3, b.width))
+                .max(side(1, 2, b.height))
+                .max(side(3, 0, b.height));
         }
         let (wx0, wy0, wx1, wy1) = self.overlay.window_or_all();
         let mut to = (wx0 as f32, wy0 as f32, wx1 as f32, wy1 as f32);
-        to = (to.0.max(seen.0 - 1.0), to.1.max(seen.1 - 1.0), to.2.min(seen.2 + 1.0), to.3.min(seen.3 + 1.0));
+        to = (
+            to.0.max(seen.0 - 1.0),
+            to.1.max(seen.1 - 1.0),
+            to.2.min(seen.2 + 1.0),
+            to.3.min(seen.3 + 1.0),
+        );
         if let Some(c) = self.clips.last() {
-            to = (to.0.max(c.x), to.1.max(c.y), to.2.min(c.x + c.width), to.3.min(c.y + c.height));
+            to = (
+                to.0.max(c.x),
+                to.1.max(c.y),
+                to.2.min(c.x + c.width),
+                to.3.min(c.y + c.height),
+            );
         }
         let (x0, y0) = (to.0.floor().max(0.0) as i32, to.1.floor().max(0.0) as i32);
-        let (x1, y1) = (to.2.ceil().min(fw as f32) as i32, to.3.ceil().min(fh as f32) as i32);
+        let (x1, y1) = (
+            to.2.ceil().min(fw as f32) as i32,
+            to.3.ceil().min(fh as f32) as i32,
+        );
         if x1 <= x0 || y1 <= y0 {
             return;
         }
@@ -1271,9 +1496,15 @@ impl OverlayPainter<'_> {
 
         // From overlay pixels to the canvas's.
         let dev = [
-            h[0] * k, h[1] * k, h[2] * k * s, //
-            h[3] * k, h[4] * k, h[5] * k * s, //
-            h[6], h[7], h[8] * s,
+            h[0] * k,
+            h[1] * k,
+            h[2] * k * s, //
+            h[3] * k,
+            h[4] * k,
+            h[5] * k * s, //
+            h[6],
+            h[7],
+            h[8] * s,
         ];
         let Some(inv) = inverse3(dev) else { return };
         let table: [f32; 256] = std::array::from_fn(|i| byte_to_space(space, i as u8));
@@ -1283,16 +1514,28 @@ impl OverlayPainter<'_> {
         let (mx, my) = ((seen.0 + seen.2) / 2.0, (seen.1 + seen.3) / 2.0);
         let on_canvas = |x: f32, y: f32| {
             let w = inv[6] * x + inv[7] * y + inv[8];
-            ((inv[0] * x + inv[1] * y + inv[2]) / w, (inv[3] * x + inv[4] * y + inv[5]) / w)
+            (
+                (inv[0] * x + inv[1] * y + inv[2]) / w,
+                (inv[3] * x + inv[4] * y + inv[5]) / w,
+            )
         };
         let step = |dx: f32, dy: f32| {
-            let (a, b) = (on_canvas(mx - dx / 2.0, my - dy / 2.0), on_canvas(mx + dx / 2.0, my + dy / 2.0));
+            let (a, b) = (
+                on_canvas(mx - dx / 2.0, my - dy / 2.0),
+                on_canvas(mx + dx / 2.0, my + dy / 2.0),
+            );
             let d = (a.0 - b.0).hypot(a.1 - b.1);
-            if d.is_finite() { ((d - 0.2).ceil() as i32).clamp(1, 3) } else { 2 }
+            if d.is_finite() {
+                ((d - 0.2).ceil() as i32).clamp(1, 3)
+            } else {
+                2
+            }
         };
         let (nx, ny) = (step(1.0, 0.0), step(0.0, 1.0));
         let looks: Vec<(f32, f32)> = (0..ny)
-            .flat_map(|j| (0..nx).map(move |i| ((i as f32 + 0.5) / nx as f32, (j as f32 + 0.5) / ny as f32)))
+            .flat_map(|j| {
+                (0..nx).map(move |i| ((i as f32 + 0.5) / nx as f32, (j as f32 + 0.5) / ny as f32))
+            })
             .collect();
         let each = 1.0 / looks.len() as f32;
         let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
@@ -1330,7 +1573,8 @@ impl OverlayPainter<'_> {
                 &mut buf,
             );
             if drawn {
-                self.overlay.put_image_data(x0, y0, bw as u32, bh as u32, &buf);
+                self.overlay
+                    .put_image_data(x0, y0, bw as u32, bh as u32, &buf);
                 return;
             }
         }
@@ -1342,7 +1586,12 @@ impl OverlayPainter<'_> {
             .iter()
             .map(|p| {
                 let a = p[3] as f32 / 255.0;
-                [table[p[0] as usize] * a, table[p[1] as usize] * a, table[p[2] as usize] * a, a]
+                [
+                    table[p[0] as usize] * a,
+                    table[p[1] as usize] * a,
+                    table[p[2] as usize] * a,
+                    a,
+                ]
             })
             .collect();
         let (lw, lh) = (lw as i32, lh as i32);
@@ -1352,7 +1601,9 @@ impl OverlayPainter<'_> {
         let rounds = &self.rounds;
         let draw = |row: usize, out: &mut [u8]| {
             let y = (y0 + row as i32) as f32;
-            let cover_y = clip.map_or(1.0, |r| ((r.y + r.height).min(y + 1.0) - r.y.max(y)).clamp(0.0, 1.0));
+            let cover_y = clip.map_or(1.0, |r| {
+                ((r.y + r.height).min(y + 1.0) - r.y.max(y)).clamp(0.0, 1.0)
+            });
             if cover_y <= 0.0 {
                 return;
             }
@@ -1362,21 +1613,33 @@ impl OverlayPainter<'_> {
                 for &(dx, dy) in &looks {
                     let (sx, sy) = (x + dx, y + dy);
                     let w = 1.0 / (inv[6] * sx + inv[7] * sy + inv[8]);
-                    let (u, v) = ((inv[0] * sx + inv[1] * sy + inv[2]) * w, (inv[3] * sx + inv[4] * sy + inv[5]) * w);
+                    let (u, v) = (
+                        (inv[0] * sx + inv[1] * sy + inv[2]) * w,
+                        (inv[3] * sx + inv[4] * sy + inv[5]) * w,
+                    );
                     // canvas pixel `i` is `i` to `i + 1`, from its origin
                     let (cu, cv) = (u - origin.0 - 0.5, v - origin.1 - 0.5);
                     // (a point behind the eye comes back upside down, not at all)
-                    if !(cu >= 0.0 && cv >= 0.0 && cu < most_u && cv < most_v && eye[0] * u + eye[1] * v + eye[2] > 0.0) {
+                    if !(cu >= 0.0
+                        && cv >= 0.0
+                        && cu < most_u
+                        && cv < most_v
+                        && eye[0] * u + eye[1] * v + eye[2] > 0.0)
+                    {
                         continue;
                     }
                     let (i, j) = (cu as usize, cv as usize);
                     let (tx, ty) = (cu - i as f32, cv - j as f32);
                     let at = j * stride + i;
-                    let (Some(&[a, b]), Some(&[d, e])) = (src[at..].first_chunk::<2>(), src[at + stride..].first_chunk::<2>()) else {
+                    let (Some(&[a, b]), Some(&[d, e])) = (
+                        src[at..].first_chunk::<2>(),
+                        src[at + stride..].first_chunk::<2>(),
+                    ) else {
                         continue;
                     };
                     let (top, foot) = ((1.0 - ty) * each, ty * each);
-                    let (wa, wb, wd, we) = (top * (1.0 - tx), top * tx, foot * (1.0 - tx), foot * tx);
+                    let (wa, wb, wd, we) =
+                        (top * (1.0 - tx), top * tx, foot * (1.0 - tx), foot * tx);
                     for n in 0..4 {
                         c[n] += a[n] * wa + b[n] * wb + d[n] * wd + e[n] * we;
                     }
@@ -1416,7 +1679,9 @@ impl OverlayPainter<'_> {
         let threads = if cfg!(target_arch = "wasm32") || bw * bh < 60_000 {
             1
         } else {
-            std::thread::available_parallelism().map_or(1, |n| n.get()).min(6)
+            std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(6)
         };
         if threads <= 1 {
             for (row, out) in buf.chunks_exact_mut(bw * 4).enumerate() {
@@ -1435,7 +1700,8 @@ impl OverlayPainter<'_> {
                 }
             });
         }
-        self.overlay.put_image_data(x0, y0, bw as u32, bh as u32, &buf);
+        self.overlay
+            .put_image_data(x0, y0, bw as u32, bh as u32, &buf);
     }
 }
 
@@ -1451,9 +1717,15 @@ fn inverse3(m: [f32; 9]) -> Option<[f32; 9]> {
         return None;
     }
     let inv = [
-        c0, -co(1, 2, 7, 8), co(1, 2, 4, 5), //
-        c1, co(0, 2, 6, 8), -co(0, 2, 3, 5), //
-        c2, -co(0, 1, 6, 7), co(0, 1, 3, 4),
+        c0,
+        -co(1, 2, 7, 8),
+        co(1, 2, 4, 5), //
+        c1,
+        co(0, 2, 6, 8),
+        -co(0, 2, 3, 5), //
+        c2,
+        -co(0, 1, 6, 7),
+        co(0, 1, 3, 4),
     ];
     Some(inv.map(|v| (v / det) as f32))
 }
@@ -1494,14 +1766,33 @@ thread_local! {
 /// room round it), as it was before if it has been: an icon's strokes are
 /// distances worked out for each pixel, a hundred times what putting its
 /// picture costs.
-fn icon(rect: Rect, d: &[String], view_box: [f32; 4], stroke: Option<f32>, fill: bool, color: Rgba) -> Icon {
-    let mut n: Vec<u32> = [rect.x, rect.y, rect.width, rect.height, stroke.unwrap_or(-1.0), fill as u32 as f32].map(f32::to_bits).to_vec();
+fn icon(
+    rect: Rect,
+    d: &[String],
+    view_box: [f32; 4],
+    stroke: Option<f32>,
+    fill: bool,
+    color: Rgba,
+) -> Icon {
+    let mut n: Vec<u32> = [
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        stroke.unwrap_or(-1.0),
+        fill as u32 as f32,
+    ]
+    .map(f32::to_bits)
+    .to_vec();
     n.extend(view_box.iter().chain(&color).map(|v| v.to_bits()));
     let key = (d.to_vec(), n);
     if let Some(i) = ICONS.with_borrow(|m| m.get(&key).cloned()) {
         return i;
     }
-    let (w, h) = ((rect.x + rect.width + PAD).ceil() as u32 + 1, (rect.y + rect.height + PAD).ceil() as u32 + 1);
+    let (w, h) = (
+        (rect.x + rect.width + PAD).ceil() as u32 + 1,
+        (rect.y + rect.height + PAD).ceil() as u32 + 1,
+    );
     let mut o = Overlay::new(w, h);
     draw_path(&mut o, rect, d, view_box, stroke, fill, color);
     let i: Icon = std::rc::Rc::new((w, h, o.pixels().to_vec()));
@@ -1515,7 +1806,15 @@ fn icon(rect: Rect, d: &[String], view_box: [f32; 4], stroke: Option<f32>, fill:
     i
 }
 
-fn draw_path(o: &mut Overlay, rect: Rect, d: &[String], view_box: [f32; 4], stroke: Option<f32>, fill: bool, color: Rgba) {
+fn draw_path(
+    o: &mut Overlay,
+    rect: Rect,
+    d: &[String],
+    view_box: [f32; 4],
+    stroke: Option<f32>,
+    fill: bool,
+    color: Rgba,
+) {
     let [vx, vy, vw, vh] = view_box;
     let (sx, sy) = (rect.width / vw.max(1e-6), rect.height / vh.max(1e-6));
     for data in d {
@@ -1527,10 +1826,7 @@ fn draw_path(o: &mut Overlay, rect: Rect, d: &[String], view_box: [f32; 4], stro
             let points: Vec<_> = drawn_points(&sub, sx.max(sy), curve_divisions(rect))
                 .into_iter()
                 .map(|p| {
-                    crate::math::Vector2::new(
-                        rect.x + (p.x - vx) * sx,
-                        rect.y + (p.y - vy) * sy,
-                    )
+                    crate::math::Vector2::new(rect.x + (p.x - vx) * sx, rect.y + (p.y - vy) * sy)
                 })
                 .collect();
             if points.len() < 2 {
@@ -1566,11 +1862,18 @@ pub(crate) fn curve_divisions(rect: Rect) -> usize {
 /// The points a path is drawn through: a straight piece's ends, and a curve
 /// cut by its length as drawn (`scale` device pixels a unit), into a piece
 /// every two pixels, 8 to `most`.
-pub(crate) fn drawn_points(path: &crate::curves::Path, scale: f32, most: usize) -> Vec<crate::math::Vector2> {
+pub(crate) fn drawn_points(
+    path: &crate::curves::Path,
+    scale: f32,
+    most: usize,
+) -> Vec<crate::math::Vector2> {
     use crate::curves::PathSegment;
     let mut out = vec![];
     for c in &path.curve_path.curves {
-        let straight = matches!(c.svg_segments().as_deref(), Some([PathSegment::Line { .. }]));
+        let straight = matches!(
+            c.svg_segments().as_deref(),
+            Some([PathSegment::Line { .. }])
+        );
         let n = if straight {
             1
         } else {
@@ -1592,7 +1895,9 @@ mod tests {
     #[test]
     #[ignore = "a timing"]
     fn time_of_a_chart_line() {
-        let line: String = (0..240).map(|i| format!("{}{i} {} ", if i == 0 { "M" } else { "L" }, i * 37 % 60)).collect();
+        let line: String = (0..240)
+            .map(|i| format!("{}{i} {} ", if i == 0 { "M" } else { "L" }, i * 37 % 60))
+            .collect();
         let path = &crate::curves::parse_svg_subpaths(&line).unwrap()[0];
         let time = |f: &dyn Fn() -> usize| {
             (0..50)
@@ -1603,11 +1908,19 @@ mod tests {
                 })
                 .fold(f64::MAX, f64::min)
         };
-        let each = |n: usize| (0..=n).fold(0, |k, i| {
-            std::hint::black_box(crate::curves::Curve2::get_point(&path.curve_path, i as f32 / n as f32));
-            k + 1
-        });
-        println!("whole {:.1} us", time(&|| drawn_points(path, 2.0, 96).len()));
+        let each = |n: usize| {
+            (0..=n).fold(0, |k, i| {
+                std::hint::black_box(crate::curves::Curve2::get_point(
+                    &path.curve_path,
+                    i as f32 / n as f32,
+                ));
+                k + 1
+            })
+        };
+        println!(
+            "whole {:.1} us",
+            time(&|| drawn_points(path, 2.0, 96).len())
+        );
         println!("cut {:.1} us", time(&|| path.get_points(96).len()));
         println!("cut, each alone (a tenth) {:.1} us", time(&|| each(2300)));
     }
@@ -1619,11 +1932,24 @@ mod tests {
         let subs = crate::curves::parse_svg_subpaths("M0 0 L10 0 L10 10 Q10 40 40 40 Z").unwrap();
         let pts = drawn_points(&subs[0], 1.0, 96);
         for corner in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (40.0, 40.0)] {
-            assert!(pts.iter().any(|p| (p.x, p.y) == corner), "{corner:?} in {pts:?}");
+            assert!(
+                pts.iter().any(|p| (p.x, p.y) == corner),
+                "{corner:?} in {pts:?}"
+            );
         }
         assert!(pts.len() < 40, "{}", pts.len());
-        let many: String = (0..240).map(|i| format!("{}{i} {} ", if i == 0 { "M" } else { "L" }, i % 7)).collect();
-        assert_eq!(drawn_points(&crate::curves::parse_svg_subpaths(&many).unwrap()[0], 2.0, 96).len(), 240);
+        let many: String = (0..240)
+            .map(|i| format!("{}{i} {} ", if i == 0 { "M" } else { "L" }, i % 7))
+            .collect();
+        assert_eq!(
+            drawn_points(
+                &crate::curves::parse_svg_subpaths(&many).unwrap()[0],
+                2.0,
+                96
+            )
+            .len(),
+            240
+        );
         // Sampled finely, the curve stays within a tenth of a pixel.
         let curve = &crate::curves::parse_svg_subpaths("M0 0 C0 60 60 60 60 0").unwrap()[0];
         let cut = drawn_points(curve, 1.0, 96);
@@ -1640,10 +1966,29 @@ mod tests {
     /// anew (to a byte's rounding); and one seen through isn't kept.
     #[test]
     fn a_large_image_is_scaled_once() {
-        let px: Vec<u8> = (0..400 * 300u32).flat_map(|i| [(i % 251) as u8, (i / 400 % 253) as u8, (i % 7 * 30) as u8, 255]).collect();
+        let px: Vec<u8> = (0..400 * 300u32)
+            .flat_map(|i| {
+                [
+                    (i % 251) as u8,
+                    (i / 400 % 253) as u8,
+                    (i % 7 * 30) as u8,
+                    255,
+                ]
+            })
+            .collect();
         let image = image::Image::new(400, 300, px.clone()).unwrap();
-        let rect = |dx: f32| Rect { x: 20.25 + dx, y: 10.5, width: 350.0, height: 262.5 };
-        let clip = Rect { x: 40.0, y: 30.0, width: 300.0, height: 200.0 };
+        let rect = |dx: f32| Rect {
+            x: 20.25 + dx,
+            y: 10.5,
+            width: 350.0,
+            height: 262.5,
+        };
+        let clip = Rect {
+            x: 40.0,
+            y: 30.0,
+            width: 300.0,
+            height: 200.0,
+        };
         for dx in [0.0, 0.0, 0.0, 13.0, -47.0, 150.0, -300.0] {
             for cut in [false, true] {
                 let mut a = Overlay::new(420, 320);
@@ -1656,7 +2001,13 @@ mod tests {
                 let mut b = Overlay::new(420, 320);
                 let c = cut.then_some((40.0, 30.0, 340.0, 230.0));
                 b.image(r.x, r.y, r.width, r.height, &px, 400, 300, 1.0, c);
-                let far = a.pixels().iter().zip(b.pixels()).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
+                let far = a
+                    .pixels()
+                    .iter()
+                    .zip(b.pixels())
+                    .map(|(x, y)| x.abs_diff(*y))
+                    .max()
+                    .unwrap();
                 assert!(far <= 1, "{dx} {cut}: {far}");
             }
         }
@@ -1685,19 +2036,41 @@ mod tests {
         let vb = [0.0, 0.0, 24.0, 24.0];
         let color = [1.0, 0.5, 0.2, 1.0];
         for (x, y) in [(10.0, 12.0), (10.25, 11.5), (0.0, 0.0)] {
-            let rect = Rect { x, y, width: 36.0, height: 36.0 };
+            let rect = Rect {
+                x,
+                y,
+                width: 36.0,
+                height: 36.0,
+            };
             let mut a = Overlay::new(80, 80);
             draw_path(&mut a, rect, &d, vb, Some(2.0), false, color);
             let mut b = Overlay::new(80, 80);
             OverlayPainter::new(&mut b).path(rect, &d, vb, Some(2.0), false, color);
-            let far = a.pixels().chunks(4).zip(b.pixels().chunks(4)).filter(|(p, q)| p[3].abs_diff(q[3]) > 3).count();
+            let far = a
+                .pixels()
+                .chunks(4)
+                .zip(b.pixels().chunks(4))
+                .filter(|(p, q)| p[3].abs_diff(q[3]) > 3)
+                .count();
             assert_eq!(far, 0, "at {x},{y}");
             assert!(b.pixels().chunks(4).any(|p| p[3] > 200));
         }
         let mut o = Overlay::new(80, 80);
         let t = std::time::Instant::now();
         for _ in 0..200 {
-            OverlayPainter::new(&mut o).path(Rect { x: 10.0, y: 12.0, width: 36.0, height: 36.0 }, &d, vb, Some(2.0), false, color);
+            OverlayPainter::new(&mut o).path(
+                Rect {
+                    x: 10.0,
+                    y: 12.0,
+                    width: 36.0,
+                    height: 36.0,
+                },
+                &d,
+                vb,
+                Some(2.0),
+                false,
+                color,
+            );
         }
         eprintln!("an icon: {:.3} ms", t.elapsed().as_secs_f64() * 5.0);
     }
@@ -1752,7 +2125,10 @@ mod tests {
             green(crate::overlay::BlendSpace::Linear),
             green(crate::overlay::BlendSpace::Srgb),
         );
-        assert!((27..=29).contains(&css), "as CSS: 200 × 0.14 ≈ 28, got {css}");
+        assert!(
+            (27..=29).contains(&css),
+            "as CSS: 200 × 0.14 ≈ 28, got {css}"
+        );
         assert!(light > 60, "in light, much more: {light}");
     }
 
@@ -1780,7 +2156,10 @@ mod tests {
         let rgba = paint_to_rgba(&ui, 1.0, 120, 80);
         let at = |x: u32, y: u32| &rgba[((y * 120 + x) * 4) as usize..][..3];
         assert_eq!(at(11, 11), [0, 0, 0], "the corner, outside the arc");
-        assert!(at(60, 40)[0] > 100 && at(60, 40)[2] > 100, "the middle, mixed");
+        assert!(
+            at(60, 40)[0] > 100 && at(60, 40)[2] > 100,
+            "the middle, mixed"
+        );
         assert!(at(11, 40)[0] > 200, "the left edge, away from a corner");
     }
 
@@ -1790,7 +2169,10 @@ mod tests {
         let mut overlay = Overlay::new(400, 100);
         let mut p = OverlayPainter::new(&mut overlay);
         let plain = threers_ui::Style::default();
-        let spaced = threers_ui::Style { letter_spacing: 2.0, ..plain.clone() };
+        let spaced = threers_ui::Style {
+            letter_spacing: 2.0,
+            ..plain.clone()
+        };
         let (a, b) = (p.measure("TITLE", &plain).0, p.measure("TITLE", &spaced).0);
         assert!((b - a - 8.0).abs() < 1.0, "{a} → {b}: four gaps of 2px");
     }
@@ -1845,7 +2227,10 @@ mod tests {
                 root,
                 crate::style! { background: #ffffff; color: #000000; font-size: 16px; },
             );
-            let b = ui.add_box(root, crate::style! { margin-left: 10.1px; white-space: nowrap; });
+            let b = ui.add_box(
+                root,
+                crate::style! { margin-left: 10.1px; white-space: nowrap; },
+            );
             if clip {
                 ui.set_style(
                     b,
@@ -1902,17 +2287,28 @@ mod tests {
         let mut ui = Ui::new();
         let root = ui.root();
         let card = ui.add_box(root, style! { position: absolute; left: 50px; top: 40px; width: 200px; height: 120px; background: #ffffff; });
-        let t = Transform3d { rotate_y: 0.9, perspective: 300.0, ..Default::default() };
+        let t = Transform3d {
+            rotate_y: 0.9,
+            perspective: 300.0,
+            ..Default::default()
+        };
         ui.set_transform3d(card, t);
         ui.layout(300.0, 200.0, &mut FixedWidthText(7.0));
         for k in [1u32, 2] {
             let (w, h) = (300 * k, 200 * k);
             let px = paint_to_rgba(&ui, k as f32, w, h);
-            let alpha = |x: f32, y: f32| px[(((y * k as f32) as u32 * w + (x * k as f32) as u32) * 4 + 3) as usize];
+            let alpha = |x: f32, y: f32| {
+                px[(((y * k as f32) as u32 * w + (x * k as f32) as u32) * 4 + 3) as usize]
+            };
             let hm = t.homography(ui.rect(card));
             let r = ui.rect(card);
             let seen = |x, y| apply_homography(hm, x, y);
-            for (x, y, dx, dy) in [(r.x, r.y, 1.0, 1.0), (r.x + r.width, r.y, -1.0, 1.0), (r.x, r.y + r.height, 1.0, -1.0), (r.x + r.width, r.y + r.height, -1.0, -1.0)] {
+            for (x, y, dx, dy) in [
+                (r.x, r.y, 1.0, 1.0),
+                (r.x + r.width, r.y, -1.0, 1.0),
+                (r.x, r.y + r.height, 1.0, -1.0),
+                (r.x + r.width, r.y + r.height, -1.0, -1.0),
+            ] {
                 // just inside each corner, and just outside
                 let (ix, iy) = seen(x + dx * 6.0, y + dy * 6.0);
                 assert!(alpha(ix, iy) > 240, "{k}: in at {x},{y}");
@@ -1924,7 +2320,13 @@ mod tests {
             assert_eq!(alpha(r.x + r.width - 2.0, r.y + 2.0), 0, "not where it was");
         }
         // Edge on, nothing; and no panic.
-        ui.set_transform3d(card, Transform3d { rotate_y: std::f32::consts::FRAC_PI_2, ..t });
+        ui.set_transform3d(
+            card,
+            Transform3d {
+                rotate_y: std::f32::consts::FRAC_PI_2,
+                ..t
+            },
+        );
         paint_to_rgba(&ui, 2.0, 600, 400);
     }
 
@@ -1964,9 +2366,22 @@ mod tests {
             ui.set_style(root, style! { background: #ffffff; });
             let card = ui.add_box(root, style! { position: absolute; left: 10px; top: 10px; width: 60px; height: 40px; border-radius: 16px; overflow: hidden; });
             match kind {
-                0 => ui.add_box(card, style! { width: 60px; height: 40px; background: #ff0000; }),
-                1 => ui.add_box(card, style! { width: 60px; height: 40px; background: #ff0000; border-radius: 3px; }),
-                _ => ui.add_path(card, style! { width: 60px; height: 40px; color: #ff0000; }, vec!["M0 0 L60 0 L60 40 L0 40 Z".into()], [0.0, 0.0, 60.0, 40.0], None, true),
+                0 => ui.add_box(
+                    card,
+                    style! { width: 60px; height: 40px; background: #ff0000; },
+                ),
+                1 => ui.add_box(
+                    card,
+                    style! { width: 60px; height: 40px; background: #ff0000; border-radius: 3px; },
+                ),
+                _ => ui.add_path(
+                    card,
+                    style! { width: 60px; height: 40px; color: #ff0000; },
+                    vec!["M0 0 L60 0 L60 40 L0 40 Z".into()],
+                    [0.0, 0.0, 60.0, 40.0],
+                    None,
+                    true,
+                ),
             };
             ui.layout(100.0, 60.0, &mut FixedWidthText(7.0));
             let px = paint_to_rgba(&ui, 2.0, 200, 120);
@@ -2007,20 +2422,83 @@ mod tests {
         use crate::overlay::BlendSpace;
         use crate::ui::depth::Transform3d;
         let picture = |a: bool| {
-            let px = (0..60 * 40u32).flat_map(|i| [(i % 60 * 4) as u8, (i / 60 * 6) as u8, 120, if a { (i % 256) as u8 } else { 255 }]).collect();
+            let px = (0..60 * 40u32)
+                .flat_map(|i| {
+                    [
+                        (i % 60 * 4) as u8,
+                        (i / 60 * 6) as u8,
+                        120,
+                        if a { (i % 256) as u8 } else { 255 },
+                    ]
+                })
+                .collect();
             image::Image::new(60, 40, px).unwrap()
         };
-        let gradient = |css: &'static str| move |ui: &mut Ui, b: NodeId| ui.update_style(b, |s| css::apply(s, "background", css));
+        let gradient = |css: &'static str| {
+            move |ui: &mut Ui, b: NodeId| ui.update_style(b, |s| css::apply(s, "background", css))
+        };
         type Make<'a> = Box<dyn Fn(&mut Ui, NodeId) + 'a>;
         let kinds: Vec<(&str, Make)> = vec![
-            ("shadow", Box::new(|ui, b| { let st = style! { box-shadow: 3px 8px 24px rgba(20,0,90,0.6); }; ui.update_style(b, |s| { s.box_shadow = st.box_shadow.clone(); s.border_radius = Length::Px(20.0); }) })),
-            ("across", Box::new(gradient("linear-gradient(90deg, #ff0000, rgba(0,0,255,0.3))"))),
-            ("turned", Box::new(gradient("linear-gradient(30deg, #ff0000 10%, #00ff00 40%, #00ff00 60%, #0000ff)"))),
-            ("radial", Box::new(gradient("radial-gradient(#ffffff, #102040)"))),
-            ("conic", Box::new(gradient("conic-gradient(#ff0000, #0000ff 50%, #ff0000)"))),
-            ("see-through", Box::new(|ui, b| { let i = picture(true); ui.add_image(b, style! { width: 100%; height: 100%; }, i); })),
-            ("faded", Box::new(|ui, b| { let i = picture(false); ui.add_image(b, style! { width: 100%; height: 100%; opacity: 0.5; }, i); })),
-            ("warped", Box::new(|ui, b| { let i = picture(false); ui.add_image(b, style! { width: 100%; height: 100%; }, i); ui.set_transform3d(b, Transform3d { rotate_y: 0.6, rotate_x: 0.2, perspective: 500.0, ..Default::default() }); })),
+            (
+                "shadow",
+                Box::new(|ui, b| {
+                    let st = style! { box-shadow: 3px 8px 24px rgba(20,0,90,0.6); };
+                    ui.update_style(b, |s| {
+                        s.box_shadow = st.box_shadow.clone();
+                        s.border_radius = Length::Px(20.0);
+                    })
+                }),
+            ),
+            (
+                "across",
+                Box::new(gradient(
+                    "linear-gradient(90deg, #ff0000, rgba(0,0,255,0.3))",
+                )),
+            ),
+            (
+                "turned",
+                Box::new(gradient(
+                    "linear-gradient(30deg, #ff0000 10%, #00ff00 40%, #00ff00 60%, #0000ff)",
+                )),
+            ),
+            (
+                "radial",
+                Box::new(gradient("radial-gradient(#ffffff, #102040)")),
+            ),
+            (
+                "conic",
+                Box::new(gradient("conic-gradient(#ff0000, #0000ff 50%, #ff0000)")),
+            ),
+            (
+                "see-through",
+                Box::new(|ui, b| {
+                    let i = picture(true);
+                    ui.add_image(b, style! { width: 100%; height: 100%; }, i);
+                }),
+            ),
+            (
+                "faded",
+                Box::new(|ui, b| {
+                    let i = picture(false);
+                    ui.add_image(b, style! { width: 100%; height: 100%; opacity: 0.5; }, i);
+                }),
+            ),
+            (
+                "warped",
+                Box::new(|ui, b| {
+                    let i = picture(false);
+                    ui.add_image(b, style! { width: 100%; height: 100%; }, i);
+                    ui.set_transform3d(
+                        b,
+                        Transform3d {
+                            rotate_y: 0.6,
+                            rotate_x: 0.2,
+                            perspective: 500.0,
+                            ..Default::default()
+                        },
+                    );
+                }),
+            ),
         ];
         for (name, make) in &kinds {
             for clipped in [false, true] {
@@ -2029,7 +2507,9 @@ mod tests {
                 ui.set_style(root, style! { background: #ddd8cc; });
                 let frame = ui.add_box(root, style! { position: absolute; left: 10.3px; top: 12.6px; width: 170px; height: 130px; });
                 if clipped {
-                    ui.update_style(frame, |s| (s.clip, s.border_radius) = (true, Length::Px(40.0)));
+                    ui.update_style(frame, |s| {
+                        (s.clip, s.border_radius) = (true, Length::Px(40.0))
+                    });
                 }
                 let b = ui.add_box(frame, style! { position: absolute; left: 12px; top: 9px; width: 190px; height: 150px; });
                 make(&mut ui, b);
@@ -2048,11 +2528,23 @@ mod tests {
                         // no GPU here
                         return;
                     }
-                    let off: Vec<u8> = gpu.chunks(4).zip(cpu.chunks(4)).map(|(a, b)| (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap()).collect();
+                    let off: Vec<u8> = gpu
+                        .chunks(4)
+                        .zip(cpu.chunks(4))
+                        .map(|(a, b)| (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap())
+                        .collect();
                     let far = off.iter().filter(|d| **d > 3).count();
                     // (a picture's own edges are softened a little apart)
-                    let most = if name.starts_with("see") || name.starts_with("faded") { 2200 } else { 60 };
-                    assert!(far <= most, "{name} clipped {clipped} {space:?}: {far} pixels off, worst {}", off.iter().max().unwrap());
+                    let most = if name.starts_with("see") || name.starts_with("faded") {
+                        2200
+                    } else {
+                        60
+                    };
+                    assert!(
+                        far <= most,
+                        "{name} clipped {clipped} {space:?}: {far} pixels off, worst {}",
+                        off.iter().max().unwrap()
+                    );
                 }
             }
         }

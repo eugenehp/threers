@@ -23,12 +23,21 @@ fn main() {
     let piston = |p: [f64; 3], n: [f64; 3]| n[2] > 0.5 && p[0].abs() < 0.06 && p[1].abs() < 0.06;
     let velocity = 1e-3;
 
-    println!("{:>7}  {:>9}  {:>9}  {:>9}  {:>10}", "f (Hz)", "on-axis", "side", "behind", "power (W)");
+    println!(
+        "{:>7}  {:>9}  {:>9}  {:>9}  {:>10}",
+        "f (Hz)", "on-axis", "side", "behind", "power (W)"
+    );
     for f in [100.0, 300.0, 1000.0, 2000.0] {
         let t = std::time::Instant::now();
         let h = Helmholtz::acoustic(&surface, f, c).expect("problem");
         let s = h
-            .radiate_velocity(rho, c, |p, n| if piston(p, n) { Complex::from(velocity) } else { Complex::ZERO })
+            .radiate_velocity(rho, c, |p, n| {
+                if piston(p, n) {
+                    Complex::from(velocity)
+                } else {
+                    Complex::ZERO
+                }
+            })
             .expect("solve");
         // SPL at 1 m in front, to the side and behind.
         let at = |dir: [f64; 3]| spl(s.pressure_at(dir));
@@ -46,7 +55,13 @@ fn main() {
     // Directivity at 2 kHz in the horizontal plane, from the far field.
     let h = Helmholtz::acoustic(&surface, 2000.0, c).expect("problem");
     let s = h
-        .radiate_velocity(rho, c, |p, n| if piston(p, n) { Complex::from(velocity) } else { Complex::ZERO })
+        .radiate_velocity(rho, c, |p, n| {
+            if piston(p, n) {
+                Complex::from(velocity)
+            } else {
+                Complex::ZERO
+            }
+        })
         .expect("solve");
     let on_axis = s.far_field([0.0, 0.0, 1.0]).abs();
     println!("\ndirectivity at 2 kHz (dB re on-axis):");

@@ -35,7 +35,10 @@ impl PlainText {
     }
 
     fn x_of(&self, p: Pos) -> f32 {
-        self.paras[p.para][..p.off.min(self.paras[p.para].len())].chars().count() as f32 * self.char_width
+        self.paras[p.para][..p.off.min(self.paras[p.para].len())]
+            .chars()
+            .count() as f32
+            * self.char_width
     }
 }
 
@@ -62,7 +65,11 @@ impl Document for PlainText {
             }
             Pos::new(para, off)
         };
-        self.sel = Selection { anchor: clamp(s.anchor, &self.paras), head: clamp(s.head, &self.paras), upstream: s.upstream };
+        self.sel = Selection {
+            anchor: clamp(s.anchor, &self.paras),
+            head: clamp(s.head, &self.paras),
+            upstream: s.upstream,
+        };
     }
 
     fn replace(&mut self, a: Pos, b: Pos, text: &str, _typing: bool) -> Pos {
@@ -71,7 +78,14 @@ impl Document for PlainText {
         let suffix = self.paras[b.para][b.off..].to_string();
         let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
         let last = lines.len() - 1;
-        let end = Pos::new(a.para + last, if last == 0 { prefix.len() + lines[0].len() } else { lines[last].len() });
+        let end = Pos::new(
+            a.para + last,
+            if last == 0 {
+                prefix.len() + lines[0].len()
+            } else {
+                lines[last].len()
+            },
+        );
         lines[0] = prefix + &lines[0];
         lines[last].push_str(&suffix);
         self.paras.splice(a.para..=b.para, lines);
@@ -88,25 +102,46 @@ impl Document for PlainText {
     }
 
     fn caret_rect(&self, p: Pos, _upstream: bool) -> Rect {
-        rect(self.x_of(p), p.para as f32 * self.line_height, 1.0, self.line_height)
+        rect(
+            self.x_of(p),
+            p.para as f32 * self.line_height,
+            1.0,
+            self.line_height,
+        )
     }
 
     fn selection_rects(&self, a: Pos, b: Pos) -> Vec<Rect> {
         (a.para..=b.para)
             .map(|p| {
                 let x0 = if p == a.para { self.x_of(a) } else { 0.0 };
-                let x1 = if p == b.para { self.x_of(b) } else { self.x_of(Pos::new(p, self.paras[p].len())) + self.char_width };
-                rect(x0, p as f32 * self.line_height, (x1 - x0).max(0.0), self.line_height)
+                let x1 = if p == b.para {
+                    self.x_of(b)
+                } else {
+                    self.x_of(Pos::new(p, self.paras[p].len())) + self.char_width
+                };
+                rect(
+                    x0,
+                    p as f32 * self.line_height,
+                    (x1 - x0).max(0.0),
+                    self.line_height,
+                )
             })
             .collect()
     }
 
     fn line_ends(&self, p: Pos, _upstream: bool) -> (Pos, Pos) {
-        (Pos::new(p.para, 0), Pos::new(p.para, self.paras[p.para].len()))
+        (
+            Pos::new(p.para, 0),
+            Pos::new(p.para, self.paras[p.para].len()),
+        )
     }
 
     fn line_step(&self, p: Pos, _upstream: bool, down: bool, x: f32) -> Option<(Pos, bool)> {
-        let para = if down { p.para + 1 } else { p.para.checked_sub(1)? };
+        let para = if down {
+            p.para + 1
+        } else {
+            p.para.checked_sub(1)?
+        };
         if para >= self.paras.len() {
             return None;
         }
@@ -119,14 +154,16 @@ impl Document for PlainText {
 
     fn undo(&mut self) {
         if let Some((p, s)) = self.undo.pop() {
-            self.redo.push((std::mem::replace(&mut self.paras, p), self.sel));
+            self.redo
+                .push((std::mem::replace(&mut self.paras, p), self.sel));
             self.sel = s;
         }
     }
 
     fn redo(&mut self) {
         if let Some((p, s)) = self.redo.pop() {
-            self.undo.push((std::mem::replace(&mut self.paras, p), self.sel));
+            self.undo
+                .push((std::mem::replace(&mut self.paras, p), self.sel));
             self.sel = s;
         }
     }
@@ -139,7 +176,12 @@ mod tests {
     use crate::text_shortcuts::Platform;
 
     fn mods(cmd: bool, shift: bool, alt: bool) -> Mods {
-        Mods { meta: cmd, shift, alt, control: false }
+        Mods {
+            meta: cmd,
+            shift,
+            alt,
+            control: false,
+        }
     }
 
     fn area() -> RichTextArea {
@@ -229,12 +271,27 @@ mod tests {
         click(&mut a, &mut d, 60.0, 0.1);
         assert_eq!(a.selected_text(&d), "beta");
         // the second press held and dragged: by words
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Down, 60.0, 4.0, 2.0));
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Up, 60.0, 4.0, 2.0));
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Down, 60.0, 4.0, 2.1));
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Move, 100.0, 4.0, 2.2));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Down, 60.0, 4.0, 2.0),
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Up, 60.0, 4.0, 2.0),
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Down, 60.0, 4.0, 2.1),
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Move, 100.0, 4.0, 2.2),
+        );
         assert_eq!(a.selected_text(&d), "beta gamma");
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Up, 100.0, 4.0, 2.3));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Up, 100.0, 4.0, 2.3),
+        );
         click(&mut a, &mut d, 60.0, 5.0);
         click(&mut a, &mut d, 60.0, 5.1);
         click(&mut a, &mut d, 60.0, 5.2);
@@ -246,20 +303,44 @@ mod tests {
         let mut d = PlainText::new("alpha beta gamma");
         let mut a = area();
         for t in [0.0, 0.1] {
-            a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Down, 60.0, 4.0, t));
-            a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Up, 60.0, 4.0, t));
+            a.pointer(
+                &mut d,
+                Pointer::new(PointerKind::Mouse, Phase::Down, 60.0, 4.0, t),
+            );
+            a.pointer(
+                &mut d,
+                Pointer::new(PointerKind::Mouse, Phase::Up, 60.0, 4.0, t),
+            );
         }
         assert_eq!(a.selected_text(&d), "beta");
         // pressed in it and dragged to the end: moved there, still selected
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Down, 64.0, 4.0, 2.0));
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Move, 128.0, 4.0, 2.1));
-        assert!(a.overlay(&d, 2.1, 0..1).caret.is_some(), "where it would go shown");
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Up, 128.0, 4.0, 2.2));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Down, 64.0, 4.0, 2.0),
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Move, 128.0, 4.0, 2.1),
+        );
+        assert!(
+            a.overlay(&d, 2.1, 0..1).caret.is_some(),
+            "where it would go shown"
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Up, 128.0, 4.0, 2.2),
+        );
         assert_eq!(d.text(0), "alpha  gammabeta");
         assert_eq!(a.selected_text(&d), "beta");
         // pressed in it and let go: just the caret there
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Down, 108.0, 4.0, 5.0));
-        a.pointer(&mut d, Pointer::new(PointerKind::Mouse, Phase::Up, 108.0, 4.0, 5.0));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Down, 108.0, 4.0, 5.0),
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Mouse, Phase::Up, 108.0, 4.0, 5.0),
+        );
         assert!(d.selection().is_caret());
     }
 
@@ -269,7 +350,10 @@ mod tests {
         let mut a = area();
         let tap = |a: &mut RichTextArea, d: &mut PlainText, x: f32, t: f64| {
             a.pointer(d, Pointer::new(PointerKind::Touch, Phase::Down, x, 8.0, t));
-            a.pointer(d, Pointer::new(PointerKind::Touch, Phase::Up, x, 8.0, t + 0.05))
+            a.pointer(
+                d,
+                Pointer::new(PointerKind::Touch, Phase::Up, x, 8.0, t + 0.05),
+            )
         };
         tap(&mut a, &mut d, 60.0, 0.0);
         tap(&mut a, &mut d, 60.0, 0.2);
@@ -281,23 +365,51 @@ mod tests {
         assert_eq!(labels, ["Cut", "Copy", "Paste", "Look Up"]);
         // drag the end handle to the end
         let (kx, ky) = o.handles[1].1;
-        a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Down, kx, ky, 1.0));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Down, kx, ky, 1.0),
+        );
         assert!(a.touch_captured());
-        a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Move, 200.0, ky, 1.1));
-        a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Up, 200.0, ky, 1.2));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Move, 200.0, ky, 1.1),
+        );
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Up, 200.0, ky, 1.2),
+        );
         assert_eq!(a.selected_text(&d), "beta gamma");
         // Copy, from the menu
         let o = a.overlay(&d, 1.3, 0..1);
-        let copy = o.menu.unwrap().items.iter().find(|i| i.0 == "Copy").unwrap().1;
+        let copy = o
+            .menu
+            .unwrap()
+            .items
+            .iter()
+            .find(|i| i.0 == "Copy")
+            .unwrap()
+            .1;
         let (cx, cy) = (copy.x + copy.width / 2.0, copy.y + copy.height / 2.0);
-        a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Down, cx, cy, 2.0));
-        let fx = a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Up, cx, cy, 2.05));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Down, cx, cy, 2.0),
+        );
+        let fx = a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Up, cx, cy, 2.05),
+        );
         assert!(fx.contains(&Effect::Clipboard(super::super::Clip::Copy)));
         // a long press: the caret under a loupe
-        a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Down, 20.0, 8.0, 3.0));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Down, 20.0, 8.0, 3.0),
+        );
         a.tick(&mut d, 3.6);
         assert!(a.overlay(&d, 3.6, 0..1).loupe.is_some());
-        a.pointer(&mut d, Pointer::new(PointerKind::Touch, Phase::Up, 20.0, 8.0, 3.7));
+        a.pointer(
+            &mut d,
+            Pointer::new(PointerKind::Touch, Phase::Up, 20.0, 8.0, 3.7),
+        );
         assert!(d.selection().is_caret());
     }
 

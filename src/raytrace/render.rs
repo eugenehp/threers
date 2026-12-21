@@ -310,7 +310,8 @@ impl RaytraceRenderer {
         self.settings = settings;
         self.film.clear();
         self.film.set_extras(self.settings.extra_layout());
-        self.film.set_zero_variance_floor(self.settings.zero_variance_floor());
+        self.film
+            .set_zero_variance_floor(self.settings.zero_variance_floor());
         // Materials and lights are baked into the flattened scene using the
         // settings, so it has to go too.
         self.scene = None;
@@ -554,7 +555,8 @@ impl RaytraceRenderer {
         if (width, height) != self.size() {
             self.film = Film::new(width, height);
             self.film.set_extras(self.settings.extra_layout());
-            self.film.set_zero_variance_floor(self.settings.zero_variance_floor());
+            self.film
+                .set_zero_variance_floor(self.settings.zero_variance_floor());
             // Deliberately NOT `backend.invalidate()`. That means "the scene
             // changed" and makes the GPU backend drop its packed geometry and
             // BVH — the most expensive thing it builds — when all that moved is
@@ -706,7 +708,13 @@ impl RaytraceRenderer {
 
     fn rebuild_scene(&mut self, scene: &mut Scene, camera: &dyn Camera, layers: Layers) {
         self.camera_key = Some(camera_key(camera));
-        let flat = RaytraceScene::build_for_view(scene, &self.settings, layers, Some(camera), Some(self.film.height()));
+        let flat = RaytraceScene::build_for_view(
+            scene,
+            &self.settings,
+            layers,
+            Some(camera),
+            Some(self.film.height()),
+        );
         self.camera = Some(self.build_camera(camera, &flat));
         self.scene = Some(flat);
         self.film.clear();
@@ -992,7 +1000,8 @@ impl RaytraceRenderer {
             return false;
         }
         let threshold = self.settings.adaptive_threshold;
-        !(threshold > 0.0 && self
+        !(threshold > 0.0
+            && self
                 .film
                 .converged_fraction(threshold, self.settings.adaptive_min_samples)
                 >= 1.0)
@@ -1144,20 +1153,36 @@ impl RaytraceRenderer {
     /// surfaces at their depths, `samples` camera paths a pixel, traced on
     /// the CPU with these settings. Flattened, it is what `render_to_hdr`
     /// gives over a transparent background for the same samples.
-    pub fn render_deep(&mut self, scene: &mut Scene, camera: &dyn Camera, samples: u32) -> super::deep::DeepImage {
+    pub fn render_deep(
+        &mut self,
+        scene: &mut Scene,
+        camera: &dyn Camera,
+        samples: u32,
+    ) -> super::deep::DeepImage {
         self.prepare(scene, camera);
         let (w, h) = (self.film.width(), self.film.height());
         let (Some(flat), Some(cam)) = (self.scene.as_ref(), self.camera.as_ref()) else {
-            return super::deep::DeepImage { width: w, height: h, pixels: vec![Vec::new(); (w * h) as usize] };
+            return super::deep::DeepImage {
+                width: w,
+                height: h,
+                pixels: vec![Vec::new(); (w * h) as usize],
+            };
         };
         let settings = &self.settings;
         let integrator = super::integrator::Integrator::new(flat, settings);
-        let row = |y: u32, scratch: &mut super::integrator::Scratch| -> Vec<Vec<super::deep::DeepSample>> {
+        let row = |y: u32,
+                   scratch: &mut super::integrator::Scratch|
+         -> Vec<Vec<super::deep::DeepSample>> {
             (0..w)
                 .map(|x| {
                     let mut hits = Vec::with_capacity(samples as usize);
                     for i in 0..samples {
-                        let mut rng = super::sampler::Rng::for_sample(x, y, i + settings.sample_offset, settings.seed);
+                        let mut rng = super::sampler::Rng::for_sample(
+                            x,
+                            y,
+                            i + settings.sample_offset,
+                            settings.seed,
+                        );
                         rng.set_bounce(0);
                         let jitter = rng.next_2d();
                         let lens = rng.next_2d();
@@ -1173,14 +1198,21 @@ impl RaytraceRenderer {
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         let rows: Vec<Vec<Vec<super::deep::DeepSample>>> = {
             use rayon::prelude::*;
-            (0..h).into_par_iter().map_init(super::integrator::Scratch::default, |s, y| row(y, s)).collect()
+            (0..h)
+                .into_par_iter()
+                .map_init(super::integrator::Scratch::default, |s, y| row(y, s))
+                .collect()
         };
         #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
         let rows: Vec<Vec<Vec<super::deep::DeepSample>>> = {
             let mut s = super::integrator::Scratch::default();
             (0..h).map(|y| row(y, &mut s)).collect()
         };
-        super::deep::DeepImage { width: w, height: h, pixels: rows.into_iter().flatten().collect() }
+        super::deep::DeepImage {
+            width: w,
+            height: h,
+            pixels: rows.into_iter().flatten().collect(),
+        }
     }
 
     /// Render and encode the beauty pass as a ZIP-compressed linear EXR.
@@ -1211,11 +1243,19 @@ impl RaytraceRenderer {
         let denoise = self.settings.denoise;
         let mut named: Vec<(String, Vec<f32>)> = Vec::new();
         if extras.light_aovs {
-            for (a, hdr) in self.resolve_light_aovs_denoised(denoise).unwrap_or_default() {
+            for (a, hdr) in self
+                .resolve_light_aovs_denoised(denoise)
+                .unwrap_or_default()
+            {
                 named.push((a.label().to_string(), hdr));
             }
         }
-        for (k, hdr) in self.resolve_light_groups_denoised(denoise).unwrap_or_default().into_iter().enumerate() {
+        for (k, hdr) in self
+            .resolve_light_groups_denoised(denoise)
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+        {
             named.push((format!("LG_{}", self.settings.light_groups[k]), hdr));
         }
         for k in 0..extras.mattes {
@@ -1231,7 +1271,11 @@ impl RaytraceRenderer {
                 .iter()
                 .enumerate()
                 .map(|(i, c)| ExrChannel {
-                    name: if layer.is_empty() { c.to_string() } else { format!("{layer}.{c}") },
+                    name: if layer.is_empty() {
+                        c.to_string()
+                    } else {
+                        format!("{layer}.{c}")
+                    },
                     data,
                     stride: 4,
                     offset: i,
@@ -1245,10 +1289,26 @@ impl RaytraceRenderer {
         }
         let passes = if utility { self.utility_passes() } else { None };
         if let Some(u) = &passes {
-            channels.push(ExrChannel { name: "Z".into(), data: &u.z, stride: 1, offset: 0, float: true });
-            for (layer, data, float) in [("P", &u.position, true), ("N", &u.normal, true), ("albedo", &u.albedo, false)] {
+            channels.push(ExrChannel {
+                name: "Z".into(),
+                data: &u.z,
+                stride: 1,
+                offset: 0,
+                float: true,
+            });
+            for (layer, data, float) in [
+                ("P", &u.position, true),
+                ("N", &u.normal, true),
+                ("albedo", &u.albedo, false),
+            ] {
                 for (i, c) in ["R", "G", "B"].iter().enumerate() {
-                    channels.push(ExrChannel { name: format!("{layer}.{c}"), data, stride: 3, offset: i, float });
+                    channels.push(ExrChannel {
+                        name: format!("{layer}.{c}"),
+                        data,
+                        stride: 3,
+                        offset: i,
+                        float,
+                    });
                 }
             }
         }
@@ -1256,13 +1316,25 @@ impl RaytraceRenderer {
         let crypto = self.cryptomatte_layers();
         for (layer, data) in &crypto {
             for (i, c) in ["R", "G", "B", "A"].iter().enumerate() {
-                channels.push(ExrChannel { name: format!("{layer}.{c}"), data, stride: 4, offset: i, float: true });
+                channels.push(ExrChannel {
+                    name: format!("{layer}.{c}"),
+                    data,
+                    stride: 4,
+                    offset: i,
+                    float: true,
+                });
             }
         }
         if let Some(scene) = self.scene.as_ref().filter(|_| extras.cryptomatte) {
             for (kind, label) in ["CryptoObject", "CryptoAsset"].into_iter().enumerate() {
                 let key = super::cryptomatte::layer_key(label);
-                let names = scene.crypto_names.iter().map(|n| if kind == 0 { n.object.as_str() } else { n.asset.as_str() });
+                let names = scene.crypto_names.iter().map(|n| {
+                    if kind == 0 {
+                        n.object.as_str()
+                    } else {
+                        n.asset.as_str()
+                    }
+                });
                 for (field, value) in [
                     ("name", label.to_string()),
                     ("hash", "MurmurHash3_32".to_string()),
@@ -1283,7 +1355,9 @@ impl RaytraceRenderer {
     fn cryptomatte_layers(&self) -> Vec<(String, Vec<f32>)> {
         let mut out = Vec::new();
         for (kind, label) in ["CryptoObject", "CryptoAsset"].into_iter().enumerate() {
-            let Some(ranks) = self.film.resolve_cryptomatte(kind) else { continue };
+            let Some(ranks) = self.film.resolve_cryptomatte(kind) else {
+                continue;
+            };
             let n = super::cryptomatte::CRYPTO_SLOTS;
             let pixels = ranks.len() / n;
             for layer in 0..3 {
@@ -1342,17 +1416,29 @@ impl RaytraceRenderer {
         })
     }
 
-
     /// The data passes `passes` of the prepared scene through the prepared
     /// camera ([`super::DataPasses`]): AO, shadow, UV, motion vectors,
     /// indices, each lobe's colour and the rest, at the film's size. `None`
     /// before the scene is prepared. Motion vectors are against the camera
     /// before the last camera move.
-    pub fn data_passes(&self, passes: &[super::DataPass], options: &super::DataPassOptions) -> Option<super::DataPasses> {
+    pub fn data_passes(
+        &self,
+        passes: &[super::DataPass],
+        options: &super::DataPassOptions,
+    ) -> Option<super::DataPasses> {
         let scene = self.scene.as_ref()?;
         let camera = self.camera.as_ref()?;
         let (w, h) = self.size();
-        Some(super::DataPasses::render(scene, &self.settings, camera, self.prev_camera.as_ref(), w, h, passes, options))
+        Some(super::DataPasses::render(
+            scene,
+            &self.settings,
+            camera,
+            self.prev_camera.as_ref(),
+            w,
+            h,
+            passes,
+            options,
+        ))
     }
 
     /// Light group `k`'s light (the `k`th of
@@ -1379,7 +1465,9 @@ impl RaytraceRenderer {
         if n == 0 {
             return None;
         }
-        let mut raw: Vec<Vec<f32>> = (0..n).map(|k| self.film.resolve_light_group(k)).collect::<Option<_>>()?;
+        let mut raw: Vec<Vec<f32>> = (0..n)
+            .map(|k| self.film.resolve_light_group(k))
+            .collect::<Option<_>>()?;
         if !denoise || self.film.samples() == 0 {
             return Some(raw);
         }
@@ -1440,7 +1528,10 @@ impl RaytraceRenderer {
     /// is shared among them in proportion to what each holds, so the parts
     /// still sum to the frame exactly, denoised or not. The learned denoiser
     /// (if any) sets the beauty pass they are reconciled with.
-    pub fn resolve_light_aovs_denoised(&mut self, denoise: bool) -> Option<Vec<(LightAov, Vec<f32>)>> {
+    pub fn resolve_light_aovs_denoised(
+        &mut self,
+        denoise: bool,
+    ) -> Option<Vec<(LightAov, Vec<f32>)>> {
         let _ = self.sync_gpu_film();
         let raw: Vec<(LightAov, Vec<f32>)> = LightAov::ALL
             .iter()
@@ -1470,7 +1561,11 @@ impl RaytraceRenderer {
             .zip(hdr.chunks(4).zip(beauty.chunks(4)))
             .map(|(&v, (a, b))| {
                 let ratio = (lum(a) / lum(b).max(1e-6)).clamp(0.0, 1.0);
-                if v.is_finite() { v * ratio * ratio } else { v }
+                if v.is_finite() {
+                    v * ratio * ratio
+                } else {
+                    v
+                }
             })
             .collect();
         let albedo = self.film.resolve_albedo();
@@ -1521,7 +1616,8 @@ impl RaytraceRenderer {
     pub fn restore_film(&mut self, cp: &FilmCheckpoint) -> Result<(), String> {
         if self.size() != (cp.width(), cp.height()) {
             self.film = Film::new(cp.width(), cp.height());
-            self.film.set_zero_variance_floor(self.settings.zero_variance_floor());
+            self.film
+                .set_zero_variance_floor(self.settings.zero_variance_floor());
         }
         cp.apply_to(&mut self.film)?;
         // A checkpoint holds the beauty pass only: the extra passes start over.
@@ -1740,7 +1836,6 @@ fn reconcile(parts: &mut [Vec<f32>], raw: &[Vec<f32>], target: &[f32], fallback:
         }
     }
 }
-
 
 /// A frame too large for one render — print, 8K and up — rendered as
 /// `tile × tile` patches, each its own render through the camera's view

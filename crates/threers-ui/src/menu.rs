@@ -346,7 +346,9 @@ fn build<S: 'static>(
         });
     }
     // A tick's column, where any item can be ticked (a dropdown's choices).
-    let ticks = items.iter().any(|i| matches!(i, MenuItem::Action { checked: true, .. }));
+    let ticks = items
+        .iter()
+        .any(|i| matches!(i, MenuItem::Action { checked: true, .. }));
     ui.set_semantics(root, Semantics::new(Role::Menu).tab_index(-1));
     // In the theme's colours (as a popover is).
     ui.token_style(
@@ -377,22 +379,16 @@ fn build<S: 'static>(
     for item in &items {
         let row = match item {
             MenuItem::Separator => {
-                let s = ui.add_box(
-                    root,
-                    style! { height: 1px; margin: 4px 6px; },
-                );
-                ui.token_style(
-                    s,
-                    &[("background", crate::environment::Token::Separator)],
-                );
+                let s = ui.add_box(root, style! { height: 1px; margin: 4px 6px; });
+                ui.token_style(s, &[("background", crate::environment::Token::Separator)]);
                 s
             }
             MenuItem::Header(label) => {
-                let h = ui.add_box(root, style! { padding: 6px 10px 2px; font-size: 11px; font-weight: bold; });
-                ui.token_style(
-                    h,
-                    &[("color", crate::environment::Token::SecondaryText)],
+                let h = ui.add_box(
+                    root,
+                    style! { padding: 6px 10px 2px; font-size: 11px; font-weight: bold; },
                 );
+                ui.token_style(h, &[("color", crate::environment::Token::SecondaryText)]);
                 ui.add_text(h, label.clone());
                 h
             }
@@ -414,8 +410,12 @@ fn build<S: 'static>(
                 }
                 if ticks {
                     // the tick, or its room, before the label
-                    let lead = ui.add_box(r, style! { display: flex; align-items: center; gap: 8px; });
-                    let tick = ui.add_box(lead, style! { width: 16px; flex-shrink: 0; font-weight: bold; });
+                    let lead =
+                        ui.add_box(r, style! { display: flex; align-items: center; gap: 8px; });
+                    let tick = ui.add_box(
+                        lead,
+                        style! { width: 16px; flex-shrink: 0; font-weight: bold; },
+                    );
                     if *checked {
                         ui.add_text(tick, "✓");
                     }
@@ -428,8 +428,7 @@ fn build<S: 'static>(
                     let k = ui.add_box(r, style! {});
                     ui.add_text(k, s.clone());
                 }
-                let mut sem = Semantics::new(Role::MenuItem)
-                    .label(label.clone());
+                let mut sem = Semantics::new(Role::MenuItem).label(label.clone());
                 if ticks {
                     sem.checked = Some(*checked);
                 }
@@ -665,7 +664,11 @@ fn color_row(ui: &mut Ui, row: NodeId, item: &MenuItem, on: bool) {
         ui.token_style(row, &[("color", quiet)]);
     }
     if let Some(&end) = ui.children(row).get(1) {
-        let c = if on { Token::OnAccent } else { Token::SecondaryText };
+        let c = if on {
+            Token::OnAccent
+        } else {
+            Token::SecondaryText
+        };
         ui.token_style(end, &[("color", c)]);
     }
 }

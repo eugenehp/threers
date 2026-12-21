@@ -11,7 +11,14 @@ const XML: &str = r#"<mujoco><worldbody><body><joint name="j" axis="0 1 0"/>
   <actuator><general joint="j" dyntype="user" gaintype="user" biastype="user"/></actuator></mujoco>"#;
 
 fn model() -> Model {
-    let robot = parse_mjcf(XML, &FileAssets { base: ".".into(), packages: vec![] }).unwrap();
+    let robot = parse_mjcf(
+        XML,
+        &FileAssets {
+            base: ".".into(),
+            packages: vec![],
+        },
+    )
+    .unwrap();
     Model::compile(&robot).unwrap()
 }
 

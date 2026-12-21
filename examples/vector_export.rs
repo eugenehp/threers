@@ -42,8 +42,15 @@ fn panel(ui: &mut Ui) {
     ui.set_style(root, style! { display: flex; flex-direction: column; gap: 14px; padding: 24px; background: #f4f4f0; color: #1f2937; font-size: 15px; });
     let head = ui.add_box(root, style! { padding: 14px; border-radius: 12px; background: linear-gradient(90deg, #0f766e, #2563fb); color: #ffffff; font-size: 22px; font-weight: bold; });
     ui.add_text(head, "Render report — knot and sphere");
-    let row = ui.add_box(root, style! { display: flex; flex-direction: row; gap: 14px; });
-    for (label, value, accent) in [("Triangles", "13 440", "#0f766e"), ("Lights", "2", "#2563fb"), ("Draw calls", "2", "#b45309")] {
+    let row = ui.add_box(
+        root,
+        style! { display: flex; flex-direction: row; gap: 14px; },
+    );
+    for (label, value, accent) in [
+        ("Triangles", "13 440", "#0f766e"),
+        ("Lights", "2", "#2563fb"),
+        ("Draw calls", "2", "#b45309"),
+    ] {
         let card = ui.add_box(row, style! { flex-grow: 1; padding: 12px; background: #ffffff; border: 1px solid #d1d5db; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.12); });
         let l = ui.add_text(card, label);
         ui.update_style(l, |s| s.font_size = 12.0);
@@ -56,7 +63,10 @@ fn panel(ui: &mut Ui) {
         });
     }
     let note = ui.add_box(root, style! { padding: 12px; border-radius: 10px; background: #fff7ed; border: 1px solid #fdba74; });
-    let t = ui.add_text(note, "Drawn without a GPU: the same layout as SVG, PDF and PNG, its text selectable in the PDF.");
+    let t = ui.add_text(
+        note,
+        "Drawn without a GPU: the same layout as SVG, PDF and PNG, its text selectable in the PDF.",
+    );
     ui.update_style(t, |s| s.italic = true);
 }
 
@@ -69,19 +79,41 @@ fn main() -> std::io::Result<()> {
     let renderer = SvgRenderer::new(800, 600);
     let scene_doc = renderer.render_to_document(&mut scene, &camera);
     std::fs::write(dir.join("scene.svg"), write_svg(&scene_doc))?;
-    std::fs::write(dir.join("scene.pdf"), renderer.render_to_pdf(&mut scene, &camera))?;
-    std::fs::write(dir.join("scene.png"), renderer.render_to_png(&mut scene, &camera, 1.0))?;
+    std::fs::write(
+        dir.join("scene.pdf"),
+        renderer.render_to_pdf(&mut scene, &camera),
+    )?;
+    std::fs::write(
+        dir.join("scene.png"),
+        renderer.render_to_png(&mut scene, &camera, 1.0),
+    )?;
 
     let mut ui = Ui::new();
     panel(&mut ui);
     let ui_doc = ui_to_document(&mut ui, 800.0, 360.0, &fonts);
     std::fs::write(dir.join("ui.svg"), write_svg(&ui_doc))?;
-    std::fs::write(dir.join("ui.png"), ui_to_png(&mut ui, 800.0, 360.0, 2.0, &fonts))?;
+    std::fs::write(
+        dir.join("ui.png"),
+        ui_to_png(&mut ui, 800.0, 360.0, 2.0, &fonts),
+    )?;
 
     // Both on pages of one PDF.
-    let options = PdfOptions { text: PdfText::Embedded(fonts), ..PdfOptions::default() };
-    std::fs::write(dir.join("report.pdf"), write_pdf_pages_with(&[ui_doc, scene_doc], &options))?;
-    for f in ["scene.svg", "scene.pdf", "scene.png", "ui.svg", "ui.png", "report.pdf"] {
+    let options = PdfOptions {
+        text: PdfText::Embedded(fonts),
+        ..PdfOptions::default()
+    };
+    std::fs::write(
+        dir.join("report.pdf"),
+        write_pdf_pages_with(&[ui_doc, scene_doc], &options),
+    )?;
+    for f in [
+        "scene.svg",
+        "scene.pdf",
+        "scene.png",
+        "ui.svg",
+        "ui.png",
+        "report.pdf",
+    ] {
         println!("{}", dir.join(f).display());
     }
     Ok(())

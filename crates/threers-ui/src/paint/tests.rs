@@ -72,7 +72,12 @@ fn right_to_left_text_starts_at_the_right() {
         let mut rec = Record::default();
         ui.layout(100.0, 20.0, &mut rec);
         ui.paint(&mut rec);
-        let line = rec.0.iter().find(|l| l.starts_with("text ")).unwrap().clone();
+        let line = rec
+            .0
+            .iter()
+            .find(|l| l.starts_with("text "))
+            .unwrap()
+            .clone();
         line.split(' ').nth(1).unwrap().parse::<f32>().unwrap()
     };
     assert_eq!(x_of_text(false), 0.0);
@@ -97,7 +102,11 @@ fn corners_apart_are_drawn_as_their_outline() {
         border_color: [0.5, 0.5, 0.5, 1.0],
         ..Style::default()
     };
-    assert!(crate::css::try_apply(&mut style, "border-radius", "8px 0 0 8px"));
+    assert!(crate::css::try_apply(
+        &mut style,
+        "border-radius",
+        "8px 0 0 8px"
+    ));
     ui.add_box(root, style);
     let mut rec = Record::default();
     ui.layout(100.0, 20.0, &mut rec);

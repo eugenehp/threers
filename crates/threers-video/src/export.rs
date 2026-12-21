@@ -1032,7 +1032,9 @@ where
         && captions.is_none()
         && let Quality::Qp(qp) = quality
     {
-        return export_native_h264_inter(width, height, frames, options, qp, interval, frame, tracer);
+        return export_native_h264_inter(
+            width, height, frames, options, qp, interval, frame, tracer,
+        );
     }
 
     tracer.emit_event(VideoExportEvent::Start {
@@ -1135,7 +1137,11 @@ where
     let frames_u = frames as u32;
     let codec = options.codec;
     for phase in [VideoExportPhase::Capture, VideoExportPhase::Encode] {
-        tracer.emit_event(VideoExportEvent::Start { phase, frames: frames_u, codec });
+        tracer.emit_event(VideoExportEvent::Start {
+            phase,
+            frames: frames_u,
+            codec,
+        });
     }
 
     let mut encoder = InterEncoder::new(width, height, qp.clamp(0, 51)).keyframe_interval(interval);
@@ -1146,13 +1152,17 @@ where
         avcc: encoder.avcc(),
     };
     let file = std::fs::File::create(&options.output).map_err(VideoError::Io)?;
-    let mut writer =
-        Mp4StreamWriter::new(std::io::BufWriter::new(file), config, None).map_err(VideoError::Io)?;
+    let mut writer = Mp4StreamWriter::new(std::io::BufWriter::new(file), config, None)
+        .map_err(VideoError::Io)?;
     let mut failed = None;
     for i in 0..frames {
         let buf = frame(i);
         if buf.len() != expected {
-            failed = Some(VideoError::FrameSize { frame: i, expected, got: buf.len() });
+            failed = Some(VideoError::FrameSize {
+                frame: i,
+                expected,
+                got: buf.len(),
+            });
             break;
         }
         let picture = encoder.encode(&Yuv420Frame::from_rgba(width, height, &buf));
@@ -1189,7 +1199,6 @@ where
     ));
     Ok(())
 }
-
 
 fn export_native_animation<F>(
     width: u32,

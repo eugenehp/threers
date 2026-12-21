@@ -64,8 +64,12 @@ fn first_texel(gpu: &GpuContext, texture: &wgpu::Texture) -> [u8; 4] {
         },
     );
     gpu.queue.submit(Some(encoder.finish()));
-    buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
     let data = buffer.slice(..).get_mapped_range().expect("mapped");
     [data[0], data[1], data[2], data[3]]
 }
@@ -81,7 +85,10 @@ fn nothing_is_drawn_before_a_size_and_frames_carry_their_pixels() {
     let (mut producer, mut frames) = pair(&gpu, None);
     let camera = PerspectiveCamera::new(45.0, 1.0, 0.1, 100.0);
 
-    assert!(!producer.render(&mut scene(0xff0000), &camera), "no size yet");
+    assert!(
+        !producer.render(&mut scene(0xff0000), &camera),
+        "no size yet"
+    );
     assert!(frames.latest().is_none());
 
     frames.set_size(32, 16);
@@ -148,7 +155,12 @@ fn adaptive_scale_lowers_the_resolution_of_frames_over_budget() {
         producer.render(&mut scene(0x808080), &camera);
     }
     let f = frames.latest().expect("a frame");
-    assert_eq!((f.scale, f.size), (0.25, (16, 16)), "cost {} ms", producer.frame_ms());
+    assert_eq!(
+        (f.scale, f.size),
+        (0.25, (16, 16)),
+        "cost {} ms",
+        producer.frame_ms()
+    );
 }
 
 #[test]
@@ -164,7 +176,10 @@ fn the_consumer_never_holds_a_texture_the_producer_draws_into() {
             producer.render_with(|r, view, _| {
                 // `drawn` is what the producer is drawing into now.
                 let drawn = view.texture();
-                assert!(shown.as_ref() != Some(drawn), "drawing into the frame on screen");
+                assert!(
+                    shown.as_ref() != Some(drawn),
+                    "drawing into the frame on screen"
+                );
                 r.render(&mut scene(0x808080), &camera, view, false);
             });
         }

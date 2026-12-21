@@ -37,11 +37,26 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn look_at(position: V3, target: V3, up: V3, fov_y_deg: f64, width: u32, height: u32) -> Camera {
+    pub fn look_at(
+        position: V3,
+        target: V3,
+        up: V3,
+        fov_y_deg: f64,
+        width: u32,
+        height: u32,
+    ) -> Camera {
         let forward = (target - position).normalize();
         let right = forward.cross(up).normalize();
         let up = right.cross(forward);
-        Camera { position, forward, right, up, tan_half_fov: (fov_y_deg.to_radians() * 0.5).tan(), width, height }
+        Camera {
+            position,
+            forward,
+            right,
+            up,
+            tan_half_fov: (fov_y_deg.to_radians() * 0.5).tan(),
+            width,
+            height,
+        }
     }
 
     /// Direction through pixel `(x, y)` at sub-pixel offset `(u, v)` in [0,1).
@@ -81,7 +96,10 @@ impl LightState {
     /// An empty state, to hold a slot while the real one is taken out.
     pub fn placeholder() -> LightState {
         LightState {
-            light: PointLight { position: V3::ZERO, intensity: [0.0; 3] },
+            light: PointLight {
+                position: V3::ZERO,
+                intensity: [0.0; 3],
+            },
             e_geo: Vec::new(),
             len: Vec::new(),
             dir: Vec::new(),
@@ -122,7 +140,9 @@ impl RayTerms {
     pub fn physics(&self, s: f64) -> [f64; 3] {
         let mut c = [0.0; 3];
         for k in 0..3 {
-            c[k] = self.specular[k] + s * self.lambert[k] + (1.0 - s) * (self.single[k] + self.diffusion[k]);
+            c[k] = self.specular[k]
+                + s * self.lambert[k]
+                + (1.0 - s) * (self.single[k] + self.diffusion[k]);
         }
         c
     }
@@ -159,9 +179,15 @@ impl Jade {
             let n = self.smooth_normal(w);
             let dn = d.dot(n);
             let off = (self.walls[w as usize].surface - (x + d * tc)).dot(n);
-            if dn.abs() > 0.2 { tc + off / dn } else { tc }
+            if dn.abs() > 0.2 {
+                tc + off / dn
+            } else {
+                tc
+            }
         };
-        let fres = |w: u32| 1.0 - optics::fresnel_dielectric(self.smooth_normal(w).dot(d).abs(), self.medium.eta);
+        let fres = |w: u32| {
+            1.0 - optics::fresnel_dielectric(self.smooth_normal(w).dot(d).abs(), self.medium.eta)
+        };
         for _ in 0..100_000 {
             let step = self.foam.exit(c, x, d, t);
             let (te, nc) = match step {
@@ -299,7 +325,9 @@ impl Jade {
         sys.cells
             .iter()
             .enumerate()
-            .map(|(r, &c)| sys.source_scale[r] * ls.e_geo[c as usize][ch] * self.cell_attenuation(ls, c, st).0)
+            .map(|(r, &c)| {
+                sys.source_scale[r] * ls.e_geo[c as usize][ch] * self.cell_attenuation(ls, c, st).0
+            })
             .collect()
     }
 
@@ -426,7 +454,15 @@ impl Jade {
                 }
                 let point = o + d * te;
                 let weights = self.mvc(w, point);
-                return Some((Hit { wall: w, t: te, point, weights }, nc));
+                return Some((
+                    Hit {
+                        wall: w,
+                        t: te,
+                        point,
+                        weights,
+                    },
+                    nc,
+                ));
             }
             t = te;
             c = nc;
@@ -439,7 +475,10 @@ impl Jade {
     pub fn mvc(&self, w: u32, x: V3) -> Vec<f64> {
         let corners = self.corners_of(w);
         let n = corners.len();
-        let p: Vec<V3> = corners.iter().map(|&c| self.surface.position[c as usize] - x).collect();
+        let p: Vec<V3> = corners
+            .iter()
+            .map(|&c| self.surface.position[c as usize] - x)
+            .collect();
         let r: Vec<f64> = p.iter().map(|v| v.length()).collect();
         if let Some(k) = r.iter().position(|&v| v < 1e-14) {
             let mut wts = vec![0.0; n];
@@ -452,7 +491,11 @@ impl Jade {
             let cr = a.cross(b);
             let s = cr.dot(nrm);
             let den = ra * rb + a.dot(b);
-            if den.abs() < 1e-300 { 1e300 } else { s / den }
+            if den.abs() < 1e-300 {
+                1e300
+            } else {
+                s / den
+            }
         };
         let mut t = vec![0.0; n];
         for k in 0..n {
@@ -476,7 +519,14 @@ impl Jade {
     /// their blending weights, the light's direction and distance, the
     /// shadow path, and every medium segment behind the hit. `cell` must
     /// contain `o`.
-    pub fn record(&self, ls: &LightState, cell: u32, o: V3, d: V3, t_max: f64) -> Option<HitRecord> {
+    pub fn record(
+        &self,
+        ls: &LightState,
+        cell: u32,
+        o: V3,
+        d: V3,
+        t_max: f64,
+    ) -> Option<HitRecord> {
         let (hit, inner) = self.first_hit(cell, o, d, t_max)?;
         let eta = self.medium.eta;
         let corners = self.corners_of(hit.wall).to_vec();
@@ -495,8 +545,13 @@ impl Jade {
         // crosses; divide that Fresnel factor back out.
         let (slen, strans) = self.path_to(inner, hit.point + d * 1e-9, ls.light.position);
         let slen = slen.max(0.0);
-        let leave = 1.0 - optics::fresnel_dielectric(self.smooth_normal(hit.wall).dot(l).abs(), eta);
-        let strans = if wall.normal.dot(l) > 0.0 && leave > 0.0 { (strans / leave).min(1.0) } else { strans };
+        let leave =
+            1.0 - optics::fresnel_dielectric(self.smooth_normal(hit.wall).dot(l).abs(), eta);
+        let strans = if wall.normal.dot(l) > 0.0 && leave > 0.0 {
+            (strans / leave).min(1.0)
+        } else {
+            strans
+        };
         let ft_cam = 1.0 - optics::fresnel_dielectric(n_smooth.dot(v).abs(), eta);
 
         // Medium segments. Walk on through outside runs: short ones are the
@@ -508,13 +563,21 @@ impl Jade {
         let mut depth = 0.0;
         let mut outside_run = 0.0;
         let mut ft = ft_cam;
-        let st_min = self.medium.sigma_t.iter().cloned().fold(f64::INFINITY, f64::min).max(1e-3);
+        let st_min = self
+            .medium
+            .sigma_t
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min)
+            .max(1e-3);
         let mut prev_inside = true;
         for _ in 0..100_000 {
             if t >= t_max || st_min * depth > 14.0 {
                 break;
             }
-            let Some((te, nc)) = self.foam.exit(c, o, d, t) else { break };
+            let Some((te, nc)) = self.foam.exit(c, o, d, t) else {
+                break;
+            };
             let te = te.min(t_max);
             let delta = te - t;
             let ci = c as usize;
@@ -564,7 +627,10 @@ impl Jade {
 
     /// The radiance terms of a recorded ray under the current parameters.
     pub fn evaluate(&self, ls: &LightState, r: &HitRecord) -> RayTerms {
-        let mut out = RayTerms { hit: true, ..Default::default() };
+        let mut out = RayTerms {
+            hit: true,
+            ..Default::default()
+        };
         let eta = self.medium.eta;
         let mut n = V3::ZERO;
         let mut base = [0.0; 3];
@@ -644,7 +710,14 @@ impl Jade {
             let (mut c, mut cover) = ([0.0f64; 3], 0.0f64);
             for sy in 0..k {
                 for sx in 0..k {
-                    let (jx, jy) = if k == 1 { (0.5, 0.5) } else { ((sx as f64 + rnd()) / k as f64, (sy as f64 + rnd()) / k as f64) };
+                    let (jx, jy) = if k == 1 {
+                        (0.5, 0.5)
+                    } else {
+                        (
+                            (sx as f64 + rnd()) / k as f64,
+                            (sy as f64 + rnd()) / k as f64,
+                        )
+                    };
                     let d = cam.ray(px + jx, py + jy);
                     let r = self.trace(ls, start, cam.position, d, 1e30);
                     if r.hit {
@@ -666,7 +739,10 @@ impl Jade {
         };
         #[cfg(not(feature = "parallel"))]
         let px: Vec<_> = (0..w * h).map(shade).collect();
-        (px.iter().map(|p| p.0).collect(), px.iter().map(|p| p.1).collect())
+        (
+            px.iter().map(|p| p.0).collect(),
+            px.iter().map(|p| p.1).collect(),
+        )
     }
 }
 
@@ -714,7 +790,11 @@ pub struct Segment {
 /// segment, per unit albedo, phase and irradiance.
 pub fn segment_weight(st: f64, base: f64, rate: f64, delta: f64) -> f64 {
     let x = st * rate * delta;
-    let frac = if x < 1e-6 { st * delta * (1.0 - 0.5 * x) } else { (1.0 - (-x).exp()) / rate };
+    let frac = if x < 1e-6 {
+        st * delta * (1.0 - 0.5 * x)
+    } else {
+        (1.0 - (-x).exp()) / rate
+    };
     (-st * base).exp() * frac
 }
 
@@ -738,7 +818,15 @@ mod tests {
     fn sphere() -> Jade {
         let sdf = |p: V3| p.length() - 1.0;
         let sites = sample_sites(sdf, V3::splat(-1.3), V3::splat(1.3), 6000, 6000, 0.06, 9);
-        from_sdf(sdf, &sites, Medium { sigma_t: [6.0, 10.0, 20.0], g: 0.0, eta: 1.4 })
+        from_sdf(
+            sdf,
+            &sites,
+            Medium {
+                sigma_t: [6.0, 10.0, 20.0],
+                g: 0.0,
+                eta: 1.4,
+            },
+        )
     }
 
     #[test]
@@ -748,9 +836,15 @@ mod tests {
         let sphere_area = 4.0 * std::f64::consts::PI;
         // Voronoi walls are a crinkled sphere, about 1.6 times its area; their
         // area projected on the smooth normal is the sphere's.
-        assert!(area > sphere_area && area < sphere_area * 1.8, "wall area {area}");
+        assert!(
+            area > sphere_area && area < sphere_area * 1.8,
+            "wall area {area}"
+        );
         let proj: f64 = (0..j.walls.len() as u32).map(|w| j.projected_area(w)).sum();
-        assert!((proj / sphere_area - 1.0).abs() < 0.03, "projected area {proj} vs {sphere_area}");
+        assert!(
+            (proj / sphere_area - 1.0).abs() < 0.03,
+            "projected area {proj} vs {sphere_area}"
+        );
         // Closed: every corner edge is shared by exactly two walls.
         let mut edges = std::collections::HashMap::new();
         for w in 0..j.walls.len() as u32 {
@@ -760,7 +854,10 @@ mod tests {
                 *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
             }
         }
-        assert!(edges.values().all(|&v| v == 2), "open or non-manifold wall edge");
+        assert!(
+            edges.values().all(|&v| v == 2),
+            "open or non-manifold wall edge"
+        );
     }
 
     #[test]
@@ -774,7 +871,10 @@ mod tests {
             for (k, &c) in j.corners_of(w).iter().enumerate() {
                 rec += j.surface.position[c as usize] * wts[k];
             }
-            assert!((rec - x).length() < 1e-9 * (1.0 + x.length()), "MVC does not reproduce position");
+            assert!(
+                (rec - x).length() < 1e-9 * (1.0 + x.length()),
+                "MVC does not reproduce position"
+            );
         }
     }
 
@@ -783,14 +883,29 @@ mod tests {
         // A light behind the sphere: the less extinction, the brighter the
         // side facing the camera.
         let mut j = sphere();
-        let cam = Camera::look_at(V3::new(0.0, 0.0, 4.0), V3::ZERO, V3::new(0.0, 1.0, 0.0), 30.0, 24, 24);
-        let light = PointLight { position: V3::new(0.0, 0.0, -4.0), intensity: [10.0; 3] };
+        let cam = Camera::look_at(
+            V3::new(0.0, 0.0, 4.0),
+            V3::ZERO,
+            V3::new(0.0, 1.0, 0.0),
+            30.0,
+            24,
+            24,
+        );
+        let light = PointLight {
+            position: V3::new(0.0, 0.0, -4.0),
+            intensity: [10.0; 3],
+        };
         let mut means = Vec::new();
         for scale in [0.5, 1.0, 2.0] {
             j.medium.sigma_t = [6.0 * scale; 3];
             let ls = j.light(light);
             let (img, mask) = j.render(&ls, &cam);
-            let m: f64 = img.iter().zip(&mask).filter(|(_, m)| **m > 0.5).map(|(c, _)| c[0] as f64).sum::<f64>();
+            let m: f64 = img
+                .iter()
+                .zip(&mask)
+                .filter(|(_, m)| **m > 0.5)
+                .map(|(c, _)| c[0] as f64)
+                .sum::<f64>();
             means.push(m);
         }
         assert!(means[0] > means[1] && means[1] > means[2], "{means:?}");

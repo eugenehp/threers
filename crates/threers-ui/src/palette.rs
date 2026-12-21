@@ -285,19 +285,17 @@ pub fn open_palette_in<S: 'static>(
         ],
     );
     place_in_window(ui, panel, 440.0, 0.12);
-    ui.set_semantics(panel, Semantics::new(Role::Dialog).label(words.title.clone()));
+    ui.set_semantics(
+        panel,
+        Semantics::new(Role::Dialog).label(words.title.clone()),
+    );
     ui.defer(panel, 960);
     ui.appear(panel, crate::transitions::Transition::Fade, 0.12);
     let field = ui.add_box(
         panel,
         style! { padding: 6px 8px; margin-bottom: 4px; border-radius: 8px; border: 2px solid transparent; },
     );
-    ui.token_style(
-        field,
-        &[
-            ("color", Token::SecondaryText),
-        ],
-    );
+    ui.token_style(field, &[("color", Token::SecondaryText)]);
     // (a border, not a shadow, which would show through the field)
     ui.focus_visible_style(field, "border-color: var(--focus)");
     let query_text = ui.add_text(field, "");
@@ -308,7 +306,10 @@ pub fn open_palette_in<S: 'static>(
     ui.set_semantics(field, sem);
     // Scrolls when the window is too short for every row.
     let list = ui.add_box(panel, style! { display: flex; flex-direction: column; min-height: 0; flex-shrink: 1; overflow: auto; });
-    ui.set_semantics(list, Semantics::new(Role::ListBox).label(words.title.clone()));
+    ui.set_semantics(
+        list,
+        Semantics::new(Role::ListBox).label(words.title.clone()),
+    );
     let rows: Vec<(NodeId, NodeId, NodeId)> = (0..ROWS)
         .map(|_| {
             let r = ui.add_box(list, style! { display: flex; justify-content: space-between; gap: 16px; padding: 7px 10px; border-radius: 6px; cursor: pointer; });
@@ -324,7 +325,12 @@ pub fn open_palette_in<S: 'static>(
     let none = ui.add_box(panel, style! { display: none; padding: 7px 10px; });
     ui.token_style(none, &[("color", Token::SecondaryText)]);
     ui.add_text(none, words.none.clone());
-    ui.set_semantics(none, Semantics::new(Role::Status).label(words.none.clone()).live());
+    ui.set_semantics(
+        none,
+        Semantics::new(Role::Status)
+            .label(words.none.clone())
+            .live(),
+    );
     let mut p = Palette {
         commands,
         top: 0,
@@ -425,10 +431,14 @@ mod tests {
         let mut input: Input<Vec<String>> = Input::new();
         let mut ran = vec![];
         let commands: Vec<Command> = (0..20)
-            .map(|i| Command::new(format!("c{i}"), format!("Item {i}")).keywords(format!("word{i}x")))
+            .map(|i| {
+                Command::new(format!("c{i}"), format!("Item {i}")).keywords(format!("word{i}x"))
+            })
             .collect();
         let open = |ui: &mut Ui, input: &mut Input<Vec<String>>, ran: &mut Vec<String>| {
-            open_palette(ui, input, ran, commands.clone(), |ran, _, id| ran.push(id.to_owned()));
+            open_palette(ui, input, ran, commands.clone(), |ran, _, id| {
+                ran.push(id.to_owned())
+            });
             ui.layout(600.0, 400.0, &mut crate::FixedWidthText(7.0));
         };
         open(&mut ui, &mut input, &mut ran);
@@ -442,9 +452,16 @@ mod tests {
         assert_eq!(ran, ["c15", "c7"]);
         // Nothing matches: said so, and nothing run.
         open(&mut ui, &mut input, &mut ran);
-        input.simulate_keystrokes(&mut ui, &mut ran, "z z q").unwrap();
-        assert!(ui.accessibility_tree().iter().any(|n| n.name == "No matching commands"));
-        input.simulate_keystrokes(&mut ui, &mut ran, "enter").unwrap();
+        input
+            .simulate_keystrokes(&mut ui, &mut ran, "z z q")
+            .unwrap();
+        assert!(ui
+            .accessibility_tree()
+            .iter()
+            .any(|n| n.name == "No matching commands"));
+        input
+            .simulate_keystrokes(&mut ui, &mut ran, "enter")
+            .unwrap();
         assert_eq!(ran.len(), 2);
     }
 

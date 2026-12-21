@@ -90,7 +90,9 @@ impl Glare {
 /// `factor` and stretched back bilinearly.
 fn blur_reduced(src: &[f32], width: u32, height: u32, sigma: f32, factor: u32) -> Vec<f32> {
     if factor <= 1 {
-        return Plate::from_rgba(width, height, src.to_vec()).blur(sigma).rgba;
+        return Plate::from_rgba(width, height, src.to_vec())
+            .blur(sigma)
+            .rgba;
     }
     let (w, h) = (width.div_ceil(factor), height.div_ceil(factor));
     let mut small = vec![0.0f32; (w * h * 4) as usize];
@@ -111,7 +113,9 @@ fn blur_reduced(src: &[f32], width: u32, height: u32, sigma: f32, factor: u32) -
             *v /= n.max(1.0);
         }
     }
-    let small = Plate::from_rgba(w, h, small).blur(sigma / factor as f32).rgba;
+    let small = Plate::from_rgba(w, h, small)
+        .blur(sigma / factor as f32)
+        .rgba;
     let mut out = vec![0.0f32; src.len()];
     for y in 0..height {
         for x in 0..width {

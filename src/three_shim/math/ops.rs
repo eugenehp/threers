@@ -130,28 +130,64 @@ trait JsMath {
 
 #[cfg(target_arch = "wasm32")]
 impl JsMath for f64 {
-    fn js_sin(self) -> f64 { js_sys::Math::sin(self) }
-    fn js_cos(self) -> f64 { js_sys::Math::cos(self) }
-    fn js_tan(self) -> f64 { js_sys::Math::tan(self) }
-    fn js_asin(self) -> f64 { js_sys::Math::asin(self) }
-    fn js_acos(self) -> f64 { js_sys::Math::acos(self) }
-    fn js_atan2(self, x: f64) -> f64 { js_sys::Math::atan2(self, x) }
-    fn js_exp(self) -> f64 { js_sys::Math::exp(self) }
-    fn js_ln(self) -> f64 { js_sys::Math::log(self) }
-    fn js_powf(self, e: f64) -> f64 { js_sys::Math::pow(self, e) }
+    fn js_sin(self) -> f64 {
+        js_sys::Math::sin(self)
+    }
+    fn js_cos(self) -> f64 {
+        js_sys::Math::cos(self)
+    }
+    fn js_tan(self) -> f64 {
+        js_sys::Math::tan(self)
+    }
+    fn js_asin(self) -> f64 {
+        js_sys::Math::asin(self)
+    }
+    fn js_acos(self) -> f64 {
+        js_sys::Math::acos(self)
+    }
+    fn js_atan2(self, x: f64) -> f64 {
+        js_sys::Math::atan2(self, x)
+    }
+    fn js_exp(self) -> f64 {
+        js_sys::Math::exp(self)
+    }
+    fn js_ln(self) -> f64 {
+        js_sys::Math::log(self)
+    }
+    fn js_powf(self, e: f64) -> f64 {
+        js_sys::Math::pow(self, e)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl JsMath for f64 {
-    fn js_sin(self) -> f64 { self.sin() }
-    fn js_cos(self) -> f64 { self.cos() }
-    fn js_tan(self) -> f64 { self.tan() }
-    fn js_asin(self) -> f64 { self.asin() }
-    fn js_acos(self) -> f64 { self.acos() }
-    fn js_atan2(self, x: f64) -> f64 { self.atan2(x) }
-    fn js_exp(self) -> f64 { self.exp() }
-    fn js_ln(self) -> f64 { self.ln() }
-    fn js_powf(self, e: f64) -> f64 { self.powf(e) }
+    fn js_sin(self) -> f64 {
+        self.sin()
+    }
+    fn js_cos(self) -> f64 {
+        self.cos()
+    }
+    fn js_tan(self) -> f64 {
+        self.tan()
+    }
+    fn js_asin(self) -> f64 {
+        self.asin()
+    }
+    fn js_acos(self) -> f64 {
+        self.acos()
+    }
+    fn js_atan2(self, x: f64) -> f64 {
+        self.atan2(x)
+    }
+    fn js_exp(self) -> f64 {
+        self.exp()
+    }
+    fn js_ln(self) -> f64 {
+        self.ln()
+    }
+    fn js_powf(self, e: f64) -> f64 {
+        self.powf(e)
+    }
 }
 
 #[inline(always)]
@@ -231,7 +267,10 @@ pub fn vec_clamp_scalar<const N: usize>(a: [f64; N], lo: f64, hi: f64) -> [f64; 
 #[inline(always)]
 pub fn vec_clamp_length<const N: usize>(a: [f64; N], lo: f64, hi: f64) -> [f64; N] {
     let length = vec_length(a);
-    vec_mul_scalar(vec_div_scalar(a, or_one(length)), js_max(lo, js_min(hi, length)))
+    vec_mul_scalar(
+        vec_div_scalar(a, or_one(length)),
+        js_max(lo, js_min(hi, length)),
+    )
 }
 #[inline(always)]
 pub fn vec_floor<const N: usize>(a: [f64; N]) -> [f64; N] {
@@ -337,7 +376,11 @@ pub fn v2_rotate_around(v: Vec2, center: Vec2, angle: f64) -> Vec2 {
 #[inline(always)]
 pub fn v3_apply_m3(v: Vec3, e: &Mat3) -> Vec3 {
     let [x, y, z] = v;
-    [e[0] * x + e[3] * y + e[6] * z, e[1] * x + e[4] * y + e[7] * z, e[2] * x + e[5] * y + e[8] * z]
+    [
+        e[0] * x + e[3] * y + e[6] * z,
+        e[1] * x + e[4] * y + e[7] * z,
+        e[2] * x + e[5] * y + e[8] * z,
+    ]
 }
 pub fn v3_apply_normal_matrix(v: Vec3, m: &Mat3) -> Vec3 {
     vec_normalize(v3_apply_m3(v, m))
@@ -360,7 +403,11 @@ pub fn v3_apply_quat(v: Vec3, q: Quat) -> Vec3 {
     let tx = 2.0 * (qy * vz - qz * vy);
     let ty = 2.0 * (qz * vx - qx * vz);
     let tz = 2.0 * (qx * vy - qy * vx);
-    [vx + qw * tx + qy * tz - qz * ty, vy + qw * ty + qz * tx - qx * tz, vz + qw * tz + qx * ty - qy * tx]
+    [
+        vx + qw * tx + qy * tz - qz * ty,
+        vy + qw * ty + qz * tx - qx * tz,
+        vz + qw * tz + qx * ty - qy * tx,
+    ]
 }
 pub fn v3_apply_euler(v: Vec3, e: Vec3, order: EulerOrder) -> Vec3 {
     v3_apply_quat(v, super::quat_from_euler(e, order))
@@ -398,14 +445,22 @@ pub fn v3_reflect(a: Vec3, normal: Vec3) -> Vec3 {
 }
 pub fn v3_from_spherical_coords(radius: f64, phi: f64, theta: f64) -> Vec3 {
     let sin_phi_radius = phi.js_sin() * radius;
-    [sin_phi_radius * theta.js_sin(), phi.js_cos() * radius, sin_phi_radius * theta.js_cos()]
+    [
+        sin_phi_radius * theta.js_sin(),
+        phi.js_cos() * radius,
+        sin_phi_radius * theta.js_cos(),
+    ]
 }
 pub fn v3_from_cylindrical_coords(radius: f64, theta: f64, y: f64) -> Vec3 {
     [radius * theta.js_sin(), y, radius * theta.js_cos()]
 }
 #[inline(always)]
 pub fn v3_from_matrix_scale(e: &Mat4) -> Vec3 {
-    [vec_length([e[0], e[1], e[2]]), vec_length([e[4], e[5], e[6]]), vec_length([e[8], e[9], e[10]])]
+    [
+        vec_length([e[0], e[1], e[2]]),
+        vec_length([e[4], e[5], e[6]]),
+        vec_length([e[8], e[9], e[10]]),
+    ]
 }
 /// `randomDirection`, given its two `Math.random()` draws.
 pub fn v3_random_direction(u1: f64, u2: f64) -> Vec3 {
@@ -483,19 +538,33 @@ pub fn v4_axis_angle_from_m4(te: &Mat4) -> Vec4 {
         }
         return [x, y, z, PI];
     }
-    let mut s = ((m32 - m23) * (m32 - m23) + (m13 - m31) * (m13 - m31) + (m21 - m12) * (m21 - m12)).sqrt();
+    let mut s =
+        ((m32 - m23) * (m32 - m23) + (m13 - m31) * (m13 - m31) + (m21 - m12) * (m21 - m12)).sqrt();
     if s.abs() < 0.001 {
         s = 1.0;
     }
-    [(m32 - m23) / s, (m13 - m31) / s, (m21 - m12) / s, ((m11 + m22 + m33 - 1.0) / 2.0).js_acos()]
+    [
+        (m32 - m23) / s,
+        (m13 - m31) / s,
+        (m21 - m12) / s,
+        ((m11 + m22 + m33 - 1.0) / 2.0).js_acos(),
+    ]
 }
 
 // ---- Quaternion ----
 
 #[inline(always)]
 pub(super) fn quat_from_euler_impl(e: Vec3, order: EulerOrder) -> Quat {
-    let (c1, c2, c3) = ((e[0] / 2.0).js_cos(), (e[1] / 2.0).js_cos(), (e[2] / 2.0).js_cos());
-    let (s1, s2, s3) = ((e[0] / 2.0).js_sin(), (e[1] / 2.0).js_sin(), (e[2] / 2.0).js_sin());
+    let (c1, c2, c3) = (
+        (e[0] / 2.0).js_cos(),
+        (e[1] / 2.0).js_cos(),
+        (e[2] / 2.0).js_cos(),
+    );
+    let (s1, s2, s3) = (
+        (e[0] / 2.0).js_sin(),
+        (e[1] / 2.0).js_sin(),
+        (e[2] / 2.0).js_sin(),
+    );
     let (a, b, c, d) = (s1 * c2 * c3, c1 * s2 * s3, c1 * s2 * c3, s1 * c2 * s3);
     let (f, g, h, k) = (c1 * c2 * s3, s1 * s2 * c3, c1 * c2 * c3, s1 * s2 * s3);
     match order {
@@ -608,13 +677,23 @@ pub fn quat_slerp(a: Quat, b: Quat, t: f64) -> Quat {
     let sqr_sin_half_theta = 1.0 - cos_half_theta * cos_half_theta;
     if sqr_sin_half_theta <= f64::EPSILON {
         let s = 1.0 - t;
-        return quat_normalize([s * x + t * q[0], s * y + t * q[1], s * z + t * q[2], s * w + t * q[3]]);
+        return quat_normalize([
+            s * x + t * q[0],
+            s * y + t * q[1],
+            s * z + t * q[2],
+            s * w + t * q[3],
+        ]);
     }
     let sin_half_theta = sqr_sin_half_theta.sqrt();
     let half_theta = sin_half_theta.js_atan2(cos_half_theta);
     let ratio_a = ((1.0 - t) * half_theta).js_sin() / sin_half_theta;
     let ratio_b = (t * half_theta).js_sin() / sin_half_theta;
-    [x * ratio_a + q[0] * ratio_b, y * ratio_a + q[1] * ratio_b, z * ratio_a + q[2] * ratio_b, w * ratio_a + q[3] * ratio_b]
+    [
+        x * ratio_a + q[0] * ratio_b,
+        y * ratio_a + q[1] * ratio_b,
+        z * ratio_a + q[2] * ratio_b,
+        w * ratio_a + q[3] * ratio_b,
+    ]
 }
 /// `Quaternion.slerpFlat`.
 #[inline(always)]
@@ -659,7 +738,12 @@ pub fn quat_random(u1: f64, u2: f64, u3: f64) -> Quat {
     let theta2 = 2.0 * PI * u2;
     let r1 = (1.0 - u3).sqrt();
     let r2 = u3.sqrt();
-    [r1 * theta1.js_sin(), r1 * theta1.js_cos(), r2 * theta2.js_sin(), r2 * theta2.js_cos()]
+    [
+        r1 * theta1.js_sin(),
+        r1 * theta1.js_cos(),
+        r2 * theta2.js_sin(),
+        r2 * theta2.js_cos(),
+    ]
 }
 
 // ---- Euler ----
@@ -674,27 +758,51 @@ pub(super) fn euler_from_m4_impl(m: &Mat4, order: EulerOrder) -> Vec3 {
     match order {
         EulerOrder::Xyz => {
             let y = cl(m13).js_asin();
-            if m13.abs() < LIMIT { [(-m23).js_atan2(m33), y, (-m12).js_atan2(m11)] } else { [m32.js_atan2(m22), y, 0.0] }
+            if m13.abs() < LIMIT {
+                [(-m23).js_atan2(m33), y, (-m12).js_atan2(m11)]
+            } else {
+                [m32.js_atan2(m22), y, 0.0]
+            }
         }
         EulerOrder::Yxz => {
             let x = (-cl(m23)).js_asin();
-            if m23.abs() < LIMIT { [x, m13.js_atan2(m33), m21.js_atan2(m22)] } else { [x, (-m31).js_atan2(m11), 0.0] }
+            if m23.abs() < LIMIT {
+                [x, m13.js_atan2(m33), m21.js_atan2(m22)]
+            } else {
+                [x, (-m31).js_atan2(m11), 0.0]
+            }
         }
         EulerOrder::Zxy => {
             let x = cl(m32).js_asin();
-            if m32.abs() < LIMIT { [x, (-m31).js_atan2(m33), (-m12).js_atan2(m22)] } else { [x, 0.0, m21.js_atan2(m11)] }
+            if m32.abs() < LIMIT {
+                [x, (-m31).js_atan2(m33), (-m12).js_atan2(m22)]
+            } else {
+                [x, 0.0, m21.js_atan2(m11)]
+            }
         }
         EulerOrder::Zyx => {
             let y = (-cl(m31)).js_asin();
-            if m31.abs() < LIMIT { [m32.js_atan2(m33), y, m21.js_atan2(m11)] } else { [0.0, y, (-m12).js_atan2(m22)] }
+            if m31.abs() < LIMIT {
+                [m32.js_atan2(m33), y, m21.js_atan2(m11)]
+            } else {
+                [0.0, y, (-m12).js_atan2(m22)]
+            }
         }
         EulerOrder::Yzx => {
             let z = cl(m21).js_asin();
-            if m21.abs() < LIMIT { [(-m23).js_atan2(m22), (-m31).js_atan2(m11), z] } else { [0.0, m13.js_atan2(m33), z] }
+            if m21.abs() < LIMIT {
+                [(-m23).js_atan2(m22), (-m31).js_atan2(m11), z]
+            } else {
+                [0.0, m13.js_atan2(m33), z]
+            }
         }
         EulerOrder::Xzy => {
             let z = (-cl(m12)).js_asin();
-            if m12.abs() < LIMIT { [m32.js_atan2(m22), m13.js_atan2(m11), z] } else { [(-m23).js_atan2(m33), 0.0, z] }
+            if m12.abs() < LIMIT {
+                [m32.js_atan2(m22), m13.js_atan2(m11), z]
+            } else {
+                [(-m23).js_atan2(m33), 0.0, z]
+            }
         }
     }
 }
@@ -734,7 +842,17 @@ pub fn m3_multiply(a: &Mat3, b: &Mat3) -> Mat3 {
 #[inline(always)]
 pub fn m3_multiply_scalar(m: &Mat3, s: f64) -> Mat3 {
     let [a, b, c, d, e, f, g, h, i] = *m;
-    [a * s, b * s, c * s, d * s, e * s, f * s, g * s, h * s, i * s]
+    [
+        a * s,
+        b * s,
+        c * s,
+        d * s,
+        e * s,
+        f * s,
+        g * s,
+        h * s,
+        i * s,
+    ]
 }
 #[inline(always)]
 pub fn m3_determinant(te: &Mat3) -> f64 {
@@ -780,7 +898,15 @@ pub fn m3_transpose(m: &Mat3) -> Mat3 {
 pub fn m3_from_m4(m: &Mat4) -> Mat3 {
     [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
 }
-pub fn m3_uv_transform(tx: f64, ty: f64, sx: f64, sy: f64, rotation: f64, cx: f64, cy: f64) -> Mat3 {
+pub fn m3_uv_transform(
+    tx: f64,
+    ty: f64,
+    sx: f64,
+    sy: f64,
+    rotation: f64,
+    cx: f64,
+    cy: f64,
+) -> Mat3 {
     let c = rotation.js_cos();
     let s = rotation.js_sin();
     [
@@ -823,7 +949,9 @@ pub fn m3_translate(m: &Mat3, tx: f64, ty: f64) -> Mat3 {
 #[inline(always)]
 fn m4_rows(r: [[f64; 4]; 4]) -> Mat4 {
     let [[a0, a1, a2, a3], [b0, b1, b2, b3], [c0, c1, c2, c3], [d0, d1, d2, d3]] = r;
-    [a0, b0, c0, d0, a1, b1, c1, d1, a2, b2, c2, d2, a3, b3, c3, d3]
+    [
+        a0, b0, c0, d0, a1, b1, c1, d1, a2, b2, c2, d2, a3, b3, c3, d3,
+    ]
 }
 
 #[inline(always)]
@@ -888,25 +1016,61 @@ pub(super) fn m4_multiply_impl(a: &Mat4, b: &Mat4) -> Mat4 {
 #[inline(always)]
 pub fn m4_multiply_scalar(m: &Mat4, s: f64) -> Mat4 {
     let [a, b, c, d, e, f, g, h, i, j, k, l, n, o, p, q] = *m;
-    [a * s, b * s, c * s, d * s, e * s, f * s, g * s, h * s, i * s, j * s, k * s, l * s, n * s, o * s, p * s, q * s]
+    [
+        a * s,
+        b * s,
+        c * s,
+        d * s,
+        e * s,
+        f * s,
+        g * s,
+        h * s,
+        i * s,
+        j * s,
+        k * s,
+        l * s,
+        n * s,
+        o * s,
+        p * s,
+        q * s,
+    ]
 }
 
 #[inline(always)]
 pub fn m4_determinant(e: &Mat4) -> f64 {
     let [n11, n21, n31, n41, n12, n22, n32, n42, n13, n23, n33, n43, n14, n24, n34, n44] = *e;
-    n41 * (n14 * n23 * n32 - n13 * n24 * n32 - n14 * n22 * n33 + n12 * n24 * n33 + n13 * n22 * n34 - n12 * n23 * n34)
-        + n42 * (n11 * n23 * n34 - n11 * n24 * n33 + n14 * n21 * n33 - n13 * n21 * n34 + n13 * n24 * n31 - n14 * n23 * n31)
-        + n43 * (n11 * n24 * n32 - n11 * n22 * n34 - n14 * n21 * n32 + n12 * n21 * n34 + n14 * n22 * n31 - n12 * n24 * n31)
-        + n44 * (-n13 * n22 * n31 - n11 * n23 * n32 + n11 * n22 * n33 + n13 * n21 * n32 - n12 * n21 * n33 + n12 * n23 * n31)
+    n41 * (n14 * n23 * n32 - n13 * n24 * n32 - n14 * n22 * n33 + n12 * n24 * n33 + n13 * n22 * n34
+        - n12 * n23 * n34)
+        + n42
+            * (n11 * n23 * n34 - n11 * n24 * n33 + n14 * n21 * n33 - n13 * n21 * n34
+                + n13 * n24 * n31
+                - n14 * n23 * n31)
+        + n43
+            * (n11 * n24 * n32 - n11 * n22 * n34 - n14 * n21 * n32
+                + n12 * n21 * n34
+                + n14 * n22 * n31
+                - n12 * n24 * n31)
+        + n44
+            * (-n13 * n22 * n31 - n11 * n23 * n32 + n11 * n22 * n33 + n13 * n21 * n32
+                - n12 * n21 * n33
+                + n12 * n23 * n31)
 }
 
 #[inline(always)]
 pub(super) fn m4_invert_impl(m: &Mat4) -> Mat4 {
     let [n11, n21, n31, n41, n12, n22, n32, n42, n13, n23, n33, n43, n14, n24, n34, n44] = *m;
-    let t11 = n23 * n34 * n42 - n24 * n33 * n42 + n24 * n32 * n43 - n22 * n34 * n43 - n23 * n32 * n44 + n22 * n33 * n44;
-    let t12 = n14 * n33 * n42 - n13 * n34 * n42 - n14 * n32 * n43 + n12 * n34 * n43 + n13 * n32 * n44 - n12 * n33 * n44;
-    let t13 = n13 * n24 * n42 - n14 * n23 * n42 + n14 * n22 * n43 - n12 * n24 * n43 - n13 * n22 * n44 + n12 * n23 * n44;
-    let t14 = n14 * n23 * n32 - n13 * n24 * n32 - n14 * n22 * n33 + n12 * n24 * n33 + n13 * n22 * n34 - n12 * n23 * n34;
+    let t11 =
+        n23 * n34 * n42 - n24 * n33 * n42 + n24 * n32 * n43 - n22 * n34 * n43 - n23 * n32 * n44
+            + n22 * n33 * n44;
+    let t12 =
+        n14 * n33 * n42 - n13 * n34 * n42 - n14 * n32 * n43 + n12 * n34 * n43 + n13 * n32 * n44
+            - n12 * n33 * n44;
+    let t13 =
+        n13 * n24 * n42 - n14 * n23 * n42 + n14 * n22 * n43 - n12 * n24 * n43 - n13 * n22 * n44
+            + n12 * n23 * n44;
+    let t14 =
+        n14 * n23 * n32 - n13 * n24 * n32 - n14 * n22 * n33 + n12 * n24 * n33 + n13 * n22 * n34
+            - n12 * n23 * n34;
     let det = n11 * t11 + n21 * t12 + n31 * t13 + n41 * t14;
     if det == 0.0 {
         return [0.0; 16];
@@ -914,21 +1078,45 @@ pub(super) fn m4_invert_impl(m: &Mat4) -> Mat4 {
     let d = 1.0 / det;
     [
         t11 * d,
-        (n24 * n33 * n41 - n23 * n34 * n41 - n24 * n31 * n43 + n21 * n34 * n43 + n23 * n31 * n44 - n21 * n33 * n44) * d,
-        (n22 * n34 * n41 - n24 * n32 * n41 + n24 * n31 * n42 - n21 * n34 * n42 - n22 * n31 * n44 + n21 * n32 * n44) * d,
-        (n23 * n32 * n41 - n22 * n33 * n41 - n23 * n31 * n42 + n21 * n33 * n42 + n22 * n31 * n43 - n21 * n32 * n43) * d,
+        (n24 * n33 * n41 - n23 * n34 * n41 - n24 * n31 * n43 + n21 * n34 * n43 + n23 * n31 * n44
+            - n21 * n33 * n44)
+            * d,
+        (n22 * n34 * n41 - n24 * n32 * n41 + n24 * n31 * n42 - n21 * n34 * n42 - n22 * n31 * n44
+            + n21 * n32 * n44)
+            * d,
+        (n23 * n32 * n41 - n22 * n33 * n41 - n23 * n31 * n42 + n21 * n33 * n42 + n22 * n31 * n43
+            - n21 * n32 * n43)
+            * d,
         t12 * d,
-        (n13 * n34 * n41 - n14 * n33 * n41 + n14 * n31 * n43 - n11 * n34 * n43 - n13 * n31 * n44 + n11 * n33 * n44) * d,
-        (n14 * n32 * n41 - n12 * n34 * n41 - n14 * n31 * n42 + n11 * n34 * n42 + n12 * n31 * n44 - n11 * n32 * n44) * d,
-        (n12 * n33 * n41 - n13 * n32 * n41 + n13 * n31 * n42 - n11 * n33 * n42 - n12 * n31 * n43 + n11 * n32 * n43) * d,
+        (n13 * n34 * n41 - n14 * n33 * n41 + n14 * n31 * n43 - n11 * n34 * n43 - n13 * n31 * n44
+            + n11 * n33 * n44)
+            * d,
+        (n14 * n32 * n41 - n12 * n34 * n41 - n14 * n31 * n42 + n11 * n34 * n42 + n12 * n31 * n44
+            - n11 * n32 * n44)
+            * d,
+        (n12 * n33 * n41 - n13 * n32 * n41 + n13 * n31 * n42 - n11 * n33 * n42 - n12 * n31 * n43
+            + n11 * n32 * n43)
+            * d,
         t13 * d,
-        (n14 * n23 * n41 - n13 * n24 * n41 - n14 * n21 * n43 + n11 * n24 * n43 + n13 * n21 * n44 - n11 * n23 * n44) * d,
-        (n12 * n24 * n41 - n14 * n22 * n41 + n14 * n21 * n42 - n11 * n24 * n42 - n12 * n21 * n44 + n11 * n22 * n44) * d,
-        (n13 * n22 * n41 - n12 * n23 * n41 - n13 * n21 * n42 + n11 * n23 * n42 + n12 * n21 * n43 - n11 * n22 * n43) * d,
+        (n14 * n23 * n41 - n13 * n24 * n41 - n14 * n21 * n43 + n11 * n24 * n43 + n13 * n21 * n44
+            - n11 * n23 * n44)
+            * d,
+        (n12 * n24 * n41 - n14 * n22 * n41 + n14 * n21 * n42 - n11 * n24 * n42 - n12 * n21 * n44
+            + n11 * n22 * n44)
+            * d,
+        (n13 * n22 * n41 - n12 * n23 * n41 - n13 * n21 * n42 + n11 * n23 * n42 + n12 * n21 * n43
+            - n11 * n22 * n43)
+            * d,
         t14 * d,
-        (n13 * n24 * n31 - n14 * n23 * n31 + n14 * n21 * n33 - n11 * n24 * n33 - n13 * n21 * n34 + n11 * n23 * n34) * d,
-        (n14 * n22 * n31 - n12 * n24 * n31 - n14 * n21 * n32 + n11 * n24 * n32 + n12 * n21 * n34 - n11 * n22 * n34) * d,
-        (n12 * n23 * n31 - n13 * n22 * n31 + n13 * n21 * n32 - n11 * n23 * n32 - n12 * n21 * n33 + n11 * n22 * n33) * d,
+        (n13 * n24 * n31 - n14 * n23 * n31 + n14 * n21 * n33 - n11 * n24 * n33 - n13 * n21 * n34
+            + n11 * n23 * n34)
+            * d,
+        (n14 * n22 * n31 - n12 * n24 * n31 - n14 * n21 * n32 + n11 * n24 * n32 + n12 * n21 * n34
+            - n11 * n22 * n34)
+            * d,
+        (n12 * n23 * n31 - n13 * n22 * n31 + n13 * n21 * n32 - n11 * n23 * n32 - n12 * n21 * n33
+            + n11 * n22 * n33)
+            * d,
     ]
 }
 
@@ -1006,7 +1194,9 @@ pub(super) fn m4_look_at_impl(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
     }
     x = vec_normalize(x);
     let y = v3_cross(z, x);
-    [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0, 0.0, 0.0, 0.0, 1.0]
+    [
+        x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]
 }
 
 #[inline(always)]
@@ -1047,15 +1237,30 @@ pub fn m4_max_scale_on_axis(te: &Mat4) -> f64 {
 
 pub fn m4_make_rotation_x(theta: f64) -> Mat4 {
     let (c, s) = (theta.js_cos(), theta.js_sin());
-    m4_rows([[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, 0.0], [0.0, 0.0, 0.0, 1.0]])
+    m4_rows([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, c, -s, 0.0],
+        [0.0, s, c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
 }
 pub fn m4_make_rotation_y(theta: f64) -> Mat4 {
     let (c, s) = (theta.js_cos(), theta.js_sin());
-    m4_rows([[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]])
+    m4_rows([
+        [c, 0.0, s, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-s, 0.0, c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
 }
 pub fn m4_make_rotation_z(theta: f64) -> Mat4 {
     let (c, s) = (theta.js_cos(), theta.js_sin());
-    m4_rows([[c, -s, 0.0, 0.0], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
+    m4_rows([
+        [c, -s, 0.0, 0.0],
+        [s, c, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
 }
 pub fn m4_make_rotation_axis(axis: Vec3, angle: f64) -> Mat4 {
     let c = angle.js_cos();
@@ -1071,14 +1276,26 @@ pub fn m4_make_rotation_axis(axis: Vec3, angle: f64) -> Mat4 {
     ])
 }
 /// `makePerspective(left, right, top, bottom, near, far)`, WebGL clip space.
-pub fn m4_make_perspective(left: f64, right: f64, top: f64, bottom: f64, near: f64, far: f64) -> Mat4 {
+pub fn m4_make_perspective(
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+    near: f64,
+    far: f64,
+) -> Mat4 {
     let x = 2.0 * near / (right - left);
     let y = 2.0 * near / (top - bottom);
     let a = (right + left) / (right - left);
     let b = (top + bottom) / (top - bottom);
     let c = -(far + near) / (far - near);
     let d = (-2.0 * far * near) / (far - near);
-    m4_rows([[x, 0.0, a, 0.0], [0.0, y, b, 0.0], [0.0, 0.0, c, d], [0.0, 0.0, -1.0, 0.0]])
+    m4_rows([
+        [x, 0.0, a, 0.0],
+        [0.0, y, b, 0.0],
+        [0.0, 0.0, c, d],
+        [0.0, 0.0, -1.0, 0.0],
+    ])
 }
 /// The shim's own `makePerspective(fovDegrees, aspect, near, far)` form.
 pub fn m4_make_perspective_fov(fov: f64, aspect: f64, near: f64, far: f64) -> Mat4 {
@@ -1086,19 +1303,36 @@ pub fn m4_make_perspective_fov(fov: f64, aspect: f64, near: f64, far: f64) -> Ma
     m4_rows([
         [f / aspect, 0.0, 0.0, 0.0],
         [0.0, f, 0.0, 0.0],
-        [0.0, 0.0, (far + near) / (near - far), (2.0 * far * near) / (near - far)],
+        [
+            0.0,
+            0.0,
+            (far + near) / (near - far),
+            (2.0 * far * near) / (near - far),
+        ],
         [0.0, 0.0, -1.0, 0.0],
     ])
 }
 /// `makeOrthographic`, WebGL clip space.
-pub fn m4_make_orthographic(left: f64, right: f64, top: f64, bottom: f64, near: f64, far: f64) -> Mat4 {
+pub fn m4_make_orthographic(
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+    near: f64,
+    far: f64,
+) -> Mat4 {
     let w = 1.0 / (right - left);
     let h = 1.0 / (top - bottom);
     let p = 1.0 / (far - near);
     let x = (right + left) * w;
     let y = (top + bottom) * h;
     let z = (far + near) * p;
-    m4_rows([[2.0 * w, 0.0, 0.0, -x], [0.0, 2.0 * h, 0.0, -y], [0.0, 0.0, -2.0 * p, -z], [0.0, 0.0, 0.0, 1.0]])
+    m4_rows([
+        [2.0 * w, 0.0, 0.0, -x],
+        [0.0, 2.0 * h, 0.0, -y],
+        [0.0, 0.0, -2.0 * p, -z],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
 }
 
 // ---- MathUtils ----
@@ -1199,7 +1433,15 @@ pub fn mathutils_quat_from_proper_euler(a: f64, b: f64, c: f64, order: u32) -> O
 /// Full-scale values of `MathUtils.normalize` / `denormalize`'s array types,
 /// numbered as the shim passes them: Float32, Uint32, Uint16, Uint8, Int32,
 /// Int16, Int8.
-const ARRAY_MAX: [f64; 7] = [1.0, 4294967295.0, 65535.0, 255.0, 2147483647.0, 32767.0, 127.0];
+const ARRAY_MAX: [f64; 7] = [
+    1.0,
+    4294967295.0,
+    65535.0,
+    255.0,
+    2147483647.0,
+    32767.0,
+    127.0,
+];
 
 /// `normalize(value, array)` for array kind `kind`; NaN for an unknown kind.
 pub fn mathutils_normalize(value: f64, kind: u32) -> f64 {

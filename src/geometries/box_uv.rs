@@ -86,7 +86,13 @@ pub fn box_project_uvs(geometry: &mut BufferGeometry, scale: f32) -> usize {
         }
     }
     let total = vertices + extra.len();
-    let source = |v: usize| if v < vertices { v as u32 } else { extra[v - vertices] };
+    let source = |v: usize| {
+        if v < vertices {
+            v as u32
+        } else {
+            extra[v - vertices]
+        }
+    };
     let mut uv = Vec::with_capacity(total * 2);
     for (v, &c) in vertex_chart.iter().enumerate().take(total) {
         let [x, y, z] = p(source(v));
@@ -114,7 +120,11 @@ mod tests {
     fn a_box_projects_face_by_face() {
         let mut g = BoxGeometry::new(2.0, 2.0, 2.0);
         let before = g.get_attribute("position").unwrap().count();
-        assert_eq!(box_project_uvs(&mut g, 0.5), 0, "a box's faces share no vertices");
+        assert_eq!(
+            box_project_uvs(&mut g, 0.5),
+            0,
+            "a box's faces share no vertices"
+        );
         assert_eq!(g.get_attribute("position").unwrap().count(), before);
         let pos = &g.get_attribute("position").unwrap().array;
         let uv = &g.get_attribute("uv").unwrap().array;
@@ -139,16 +149,28 @@ mod tests {
         let pos = &g.get_attribute("position").unwrap().array;
         let uv = &g.get_attribute("uv").unwrap().array;
         let idx = g.index.as_ref().unwrap();
-        let p = |v: u32| [pos[v as usize * 3], pos[v as usize * 3 + 1], pos[v as usize * 3 + 2]];
+        let p = |v: u32| {
+            [
+                pos[v as usize * 3],
+                pos[v as usize * 3 + 1],
+                pos[v as usize * 3 + 2],
+            ]
+        };
         for t in idx.chunks(3) {
             let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
             let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
             let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
             if n.iter().all(|x| x.abs() < 1e-12) {
                 continue; // the poles' degenerate triangles
             }
-            let axis = (0..3).max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs())).unwrap();
+            let axis = (0..3)
+                .max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs()))
+                .unwrap();
             let flip = if n[axis] < 0.0 { -1.0 } else { 1.0 };
             for &v in t {
                 let [x, y, z] = p(v);
@@ -158,7 +180,10 @@ mod tests {
                     _ => (x * flip, y),
                 };
                 let got = (uv[v as usize * 2] / 2.0, uv[v as usize * 2 + 1] / 2.0);
-                assert!((got.0 - want.0).abs() < 1e-5 && (got.1 - want.1).abs() < 1e-5, "{got:?} vs {want:?}");
+                assert!(
+                    (got.0 - want.0).abs() < 1e-5 && (got.1 - want.1).abs() < 1e-5,
+                    "{got:?} vs {want:?}"
+                );
             }
         }
     }

@@ -60,13 +60,17 @@ pub fn is_pdf(bytes: &[u8]) -> bool {
 
 impl Pdf {
     pub fn open(bytes: Vec<u8>) -> Result<Pdf, Error> {
-        Ok(Pdf { doc: document::Document::open(bytes, b"")? })
+        Ok(Pdf {
+            doc: document::Document::open(bytes, b"")?,
+        })
     }
 
     /// An encrypted file, opened with its user's or its owner's password
     /// ([`Error::Password`] where it isn't).
     pub fn open_with_password(bytes: Vec<u8>, password: &str) -> Result<Pdf, Error> {
-        Ok(Pdf { doc: document::Document::open(bytes, password.as_bytes())? })
+        Ok(Pdf {
+            doc: document::Document::open(bytes, password.as_bytes())?,
+        })
     }
 
     /// The file's bytes, as they were opened (encrypted, where it is).
@@ -93,7 +97,12 @@ impl Pdf {
         let (w, h) = self.page_size(i)?;
         let k = (2e8 / (w * h * scale * scale)).sqrt().min(1.0);
         let p = render::render(&self.doc, i, scale * k)?;
-        Ok::<_, ()>(Page { width: p.width, height: p.height, rgba: p.data }).ok()
+        Ok::<_, ()>(Page {
+            width: p.width,
+            height: p.height,
+            rgba: p.data,
+        })
+        .ok()
     }
 
     /// Pixels `x..x + width`, `y..y + height` of page `i` at `scale` pixels a
@@ -101,14 +110,32 @@ impl Pdf {
     /// whole: so a page as large as you like, zoomed as far, is drawn a
     /// tile at a time, those shown. Images are read once, at the size
     /// they're shown, for every page and tile (and thread).
-    pub fn render_area(&self, i: usize, scale: f64, x: u32, y: u32, width: u32, height: u32) -> Option<Page> {
+    pub fn render_area(
+        &self,
+        i: usize,
+        scale: f64,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Option<Page> {
         let scale = scale.clamp(0.0001, 1024.0);
         if width as u64 * height as u64 > 2e8 as u64 {
             return None;
         }
-        let area = raster::Bounds { x0: x as i32, y0: y as i32, x1: (x as u64 + width as u64).min(i32::MAX as u64) as i32, y1: (y as u64 + height as u64).min(i32::MAX as u64) as i32 };
+        let area = raster::Bounds {
+            x0: x as i32,
+            y0: y as i32,
+            x1: (x as u64 + width as u64).min(i32::MAX as u64) as i32,
+            y1: (y as u64 + height as u64).min(i32::MAX as u64) as i32,
+        };
         let p = render::render_area(&self.doc, i, scale, area)?;
-        Ok::<_, ()>(Page { width: p.width, height: p.height, rgba: p.data }).ok()
+        Ok::<_, ()>(Page {
+            width: p.width,
+            height: p.height,
+            rgba: p.data,
+        })
+        .ok()
     }
 
     /// Page `i`'s text: its characters, where each is (points, as the
@@ -124,7 +151,14 @@ impl Pdf {
         let t = self.doc.get(&info, "Title");
         let b = t.as_str()?;
         let s = if b.starts_with(&[0xFE, 0xFF]) {
-            String::from_utf16_lossy(&b[2..].as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>())
+            String::from_utf16_lossy(
+                &b[2..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .collect::<Vec<_>>(),
+            )
         } else {
             b.iter().map(|&c| c as char).collect()
         };

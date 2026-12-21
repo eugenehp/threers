@@ -34,7 +34,11 @@ impl HairGuide {
         for w in self.points.windows(2) {
             let l = (w[1] - w[0]).length();
             if want <= l || l <= 0.0 {
-                return if l > 0.0 { w[0].lerp(w[1], want / l) } else { w[0] };
+                return if l > 0.0 {
+                    w[0].lerp(w[1], want / l)
+                } else {
+                    w[0]
+                };
             }
             want -= l;
         }
@@ -49,7 +53,10 @@ impl HairStrands {
     /// from the strand's root. `amount` 1 takes the guides' shape outright,
     /// 0 leaves the strand as grown.
     pub fn follow_guides(&mut self, guides: &[HairGuide], neighbours: usize, amount: f32) {
-        let guides: Vec<&HairGuide> = guides.iter().filter(|g| g.points.len() >= 2 && g.length() > 0.0).collect();
+        let guides: Vec<&HairGuide> = guides
+            .iter()
+            .filter(|g| g.points.len() >= 2 && g.length() > 0.0)
+            .collect();
         if guides.is_empty() || amount <= 0.0 {
             return;
         }
@@ -59,8 +66,10 @@ impl HairStrands {
             let strand = &self.points[s * n..(s + 1) * n];
             let root = strand[0];
             let length: f32 = strand.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-            let mut near: Vec<(f32, &HairGuide)> =
-                guides.iter().map(|g| ((g.points[0] - root).length_sq(), *g)).collect();
+            let mut near: Vec<(f32, &HairGuide)> = guides
+                .iter()
+                .map(|g| ((g.points[0] - root).length_sq(), *g))
+                .collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             near.truncate(k);
             let weights: Vec<f32> = near.iter().map(|(d2, _)| 1.0 / (d2 + 1e-8)).collect();
@@ -89,7 +98,11 @@ impl HairStrands {
     pub fn comb(&mut self, direction: impl Fn(Vector3) -> Vector3, amount: f32) {
         let n = self.segments + 1;
         for s in 0..self.points.len() / n {
-            let normal = self.normals.get(s).copied().unwrap_or(Vector3::new(0.0, 1.0, 0.0));
+            let normal = self
+                .normals
+                .get(s)
+                .copied()
+                .unwrap_or(Vector3::new(0.0, 1.0, 0.0));
             let strand = &mut self.points[s * n..(s + 1) * n];
             let root = strand[0];
             let d = direction(root);
@@ -169,21 +182,47 @@ mod tests {
     fn strands_take_their_nearest_guides_shape() {
         let mut h = row();
         // Left guide bends to -Z, right to +X.
-        let left = HairGuide::new(vec![Vector3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0), Vector3::new(0.0, 1.0, -1.0)]);
-        let right = HairGuide::new(vec![Vector3::new(9.0, 0.0, 0.0), Vector3::new(9.0, 2.0, 0.0), Vector3::new(11.0, 2.0, 0.0)]);
+        let left = HairGuide::new(vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, -1.0),
+        ]);
+        let right = HairGuide::new(vec![
+            Vector3::new(9.0, 0.0, 0.0),
+            Vector3::new(9.0, 2.0, 0.0),
+            Vector3::new(11.0, 2.0, 0.0),
+        ]);
         h.follow_guides(&[left, right], 2, 1.0);
         for s in 0..10 {
             let strand = h.strand(s);
-            assert!((strand[0] - Vector3::new(s as f32, 0.0, 0.0)).length() < 1e-6, "the root moved");
-            assert!((length(strand) - 1.0).abs() < 1e-4, "strand {s} is {} long", length(strand));
+            assert!(
+                (strand[0] - Vector3::new(s as f32, 0.0, 0.0)).length() < 1e-6,
+                "the root moved"
+            );
+            assert!(
+                (length(strand) - 1.0).abs() < 1e-4,
+                "strand {s} is {} long",
+                length(strand)
+            );
         }
         let (a, b) = (h.strand(0), h.strand(9));
         // Each end strand is its guide's shape, scaled to its length.
-        assert!(a.last().unwrap().z < -0.45, "the left strand does not bend back: {:?}", a.last());
-        assert!(b.last().unwrap().x > 9.45, "the right strand does not bend right: {:?}", b.last());
+        assert!(
+            a.last().unwrap().z < -0.45,
+            "the left strand does not bend back: {:?}",
+            a.last()
+        );
+        assert!(
+            b.last().unwrap().x > 9.45,
+            "the right strand does not bend right: {:?}",
+            b.last()
+        );
         // Between, a blend: the middle strand goes back and right a little.
         let m = h.strand(5).last().unwrap();
-        assert!(m.z < 0.0 && m.x > 5.0, "the middle strand {m:?} is no blend");
+        assert!(
+            m.z < 0.0 && m.x > 5.0,
+            "the middle strand {m:?} is no blend"
+        );
     }
 
     #[test]
@@ -195,12 +234,18 @@ mod tests {
             assert!((length(strand) - 1.0).abs() < 1e-4);
             let tip = strand[strand.len() - 1] - strand[strand.len() - 2];
             assert!(tip.normalize().z > 0.95, "strand {s}'s tip points {tip:?}");
-            assert!(strand.iter().all(|p| p.y >= -1e-6), "a strand combed into its surface");
+            assert!(
+                strand.iter().all(|p| p.y >= -1e-6),
+                "a strand combed into its surface"
+            );
         }
         // Half a comb leaves the tips between.
         let mut half = row();
         half.comb(|_| Vector3::new(0.0, 0.0, 1.0), 0.5);
         let tip = half.strand(0)[6] - half.strand(0)[5];
-        assert!(tip.normalize().z > 0.3 && tip.normalize().y > 0.3, "half a comb: {tip:?}");
+        assert!(
+            tip.normalize().z > 0.3 && tip.normalize().y > 0.3,
+            "half a comb: {tip:?}"
+        );
     }
 }

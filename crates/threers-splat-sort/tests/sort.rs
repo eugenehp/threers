@@ -24,11 +24,17 @@ fn cloud(n: usize, seed: u32) -> Vec<[f32; 3]> {
 /// The order a stable sort by depth gives, with the keys quantised as the
 /// radix sort quantises them (so ties fall the same way).
 fn reference(centres: &[[f32; 3]], axis: [f32; 3]) -> Vec<u32> {
-    let finite: Vec<_> = centres.iter().filter(|p| p.iter().all(|v| v.is_finite())).collect();
+    let finite: Vec<_> = centres
+        .iter()
+        .filter(|p| p.iter().all(|v| v.is_finite()))
+        .collect();
     let (mut lo, mut hi) = (0.0f32, 0.0f32);
     for k in 0..3 {
         let min = finite.iter().map(|p| p[k]).fold(f32::INFINITY, f32::min);
-        let max = finite.iter().map(|p| p[k]).fold(f32::NEG_INFINITY, f32::max);
+        let max = finite
+            .iter()
+            .map(|p| p[k])
+            .fold(f32::NEG_INFINITY, f32::max);
         let (a, b) = (axis[k] * min, axis[k] * max);
         lo += a.min(b);
         hi += a.max(b);
@@ -96,7 +102,13 @@ fn ties_keep_their_order_and_nothing_breaks_it() {
 
 /// The sorter this replaced: centres as `[f32; 3]`, a sweep for the range,
 /// histograms made with the keys, and a second pass gathering keys by index.
-fn previous(centres: &[[f32; 3]], axis: [f32; 3], keys: &mut Vec<u32>, scratch: &mut Vec<u32>, order: &mut Vec<u32>) {
+fn previous(
+    centres: &[[f32; 3]],
+    axis: [f32; 3],
+    keys: &mut Vec<u32>,
+    scratch: &mut Vec<u32>,
+    order: &mut Vec<u32>,
+) {
     let n = centres.len();
     let depth = |p: &[f32; 3]| axis[0] * p[0] + axis[1] * p[1] + axis[2] * p[2];
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -143,7 +155,10 @@ fn previous(centres: &[[f32; 3]], axis: [f32; 3], keys: &mut Vec<u32>, scratch: 
 }
 
 fn thread_cpu_ms() -> f64 {
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
     t.tv_sec as f64 * 1e3 + t.tv_nsec as f64 * 1e-6
 }

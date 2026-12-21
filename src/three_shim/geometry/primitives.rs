@@ -27,7 +27,11 @@ fn parametric_grid(slices: f64, stacks: f64) -> Vec<(f64, f64)> {
 /// The step from `x` three.js takes for a difference: back when it stays in
 /// range, else forward (and whether it went back).
 fn parametric_step(x: f64) -> (f64, bool) {
-    if x - PARAMETRIC_EPS >= 0.0 { (x - PARAMETRIC_EPS, true) } else { (x + PARAMETRIC_EPS, false) }
+    if x - PARAMETRIC_EPS >= 0.0 {
+        (x - PARAMETRIC_EPS, true)
+    } else {
+        (x + PARAMETRIC_EPS, false)
+    }
 }
 
 /// The `func(u, v, target)` calls `ParametricGeometry` makes, in its order:
@@ -62,13 +66,20 @@ pub struct Parametric {
 /// [`parametric_samples`] (xyz each, in that order): positions, normals by
 /// the cross product of the differences, uvs and the two triangles a quad.
 pub fn parametric(points: &[f64], slices: f64, stacks: f64) -> Parametric {
-    let point = |k: usize| -> Vec3 { std::array::from_fn(|c| points.get(k * 3 + c).copied().unwrap_or(0.0)) };
+    let point = |k: usize| -> Vec3 {
+        std::array::from_fn(|c| points.get(k * 3 + c).copied().unwrap_or(0.0))
+    };
     let diff = |back: bool, p0: Vec3, p1: Vec3| -> Vec3 {
         let (a, b) = if back { (p0, p1) } else { (p1, p0) };
         [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
     };
     let grid = parametric_grid(slices, stacks);
-    let mut out = Parametric { positions: vec![], normals: vec![], uvs: vec![], index: vec![] };
+    let mut out = Parametric {
+        positions: vec![],
+        normals: vec![],
+        uvs: vec![],
+        index: vec![],
+    };
     for (n, &(u, v)) in grid.iter().enumerate() {
         let p0 = point(n * 3);
         let pu = diff(parametric_step(u).1, p0, point(n * 3 + 1));
@@ -115,12 +126,24 @@ pub fn extrude_uv_plan(face_kinds: &[u8]) -> Vec<u32> {
         let (args, order, count): ([u32; 4], &[u32], u32) = if kind == 3 {
             ([vertex, vertex + 1, vertex + 2, 0], &[0, 1, 2], 3)
         } else {
-            ([vertex, vertex + 3, vertex + 4, vertex + 5], &[0, 1, 3, 1, 2, 3], 6)
+            (
+                [vertex, vertex + 3, vertex + 4, vertex + 5],
+                &[0, 1, 3, 1, 2, 3],
+                6,
+            )
         };
         vertex += count;
         let start = picks.len() as u32;
         picks.extend_from_slice(order);
-        let row = [vertex * 3, args[0], args[1], args[2], args[3], start, picks.len() as u32];
+        let row = [
+            vertex * 3,
+            args[0],
+            args[1],
+            args[2],
+            args[3],
+            start,
+            picks.len() as u32,
+        ];
         for (p, value) in row.into_iter().enumerate() {
             planes[p * n + f] = value;
         }
@@ -154,11 +177,24 @@ mod tests {
         assert_eq!(&us[..6], &[0.0, 0.00001, 0.0, 0.5, 0.49999, 0.5]);
         assert_eq!(&vs[..3], &[0.0, 0.0, 0.00001]);
         assert_eq!(&vs[9..12], &[1.0, 1.0, 0.99999]);
-        let points: Vec<f64> = us.iter().zip(vs).flat_map(|(&u, &v)| [u, v, u * v]).collect();
+        let points: Vec<f64> = us
+            .iter()
+            .zip(vs)
+            .flat_map(|(&u, &v)| [u, v, u * v])
+            .collect();
         let g = parametric(&points, 2.0, 1.0);
         assert_eq!(g.index, vec![0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]);
-        assert_eq!(g.uvs, vec![0.0, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 1.0, 0.5, 1.0, 1.0, 1.0]);
-        assert_eq!(g.positions, vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 1.0, 0.5, 1.0, 1.0, 1.0]);
+        assert_eq!(
+            g.uvs,
+            vec![0.0, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 1.0, 0.5, 1.0, 1.0, 1.0]
+        );
+        assert_eq!(
+            g.positions,
+            vec![
+                0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 1.0, 0.5, 1.0,
+                1.0, 1.0
+            ]
+        );
         #[rustfmt::skip]
         let normals: [f32; 18] = [
             0.0, 0.0, 1.0, 0.0, -0.4472135901451111, 0.8944271802902222,
@@ -191,7 +227,13 @@ mod tests {
             parametric(&points, 2.0, 1.0)
         };
         let g = run(false);
-        assert_eq!(g.positions, vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.5, 1.0, 0.0, 2.0, 1.0, 0.0]);
+        assert_eq!(
+            g.positions,
+            vec![
+                0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.5, 1.0, 0.0, 2.0,
+                1.0, 0.0
+            ]
+        );
         #[rustfmt::skip]
         let normals: [f32; 18] = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
         let bits = |n: &[f32]| n.iter().map(|x| x.to_bits()).collect::<Vec<_>>();

@@ -110,7 +110,9 @@ impl Obj {
 
     /// Numbers in an array (others skipped).
     pub fn numbers(&self) -> Vec<f64> {
-        self.as_array().map(|a| a.iter().filter_map(Obj::as_f64).collect()).unwrap_or_default()
+        self.as_array()
+            .map(|a| a.iter().filter_map(Obj::as_f64).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -135,7 +137,10 @@ pub fn is_white(b: u8) -> bool {
 }
 
 pub fn is_delim(b: u8) -> bool {
-    matches!(b, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
+    matches!(
+        b,
+        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
 }
 
 fn hex(b: u8) -> Option<u8> {
@@ -176,7 +181,9 @@ impl<'a> Lexer<'a> {
     pub fn next(&mut self) -> Tok<'a> {
         self.skip_white();
         let b = self.b;
-        let Some(&c) = b.get(self.pos) else { return Tok::End };
+        let Some(&c) = b.get(self.pos) else {
+            return Tok::End;
+        };
         match c {
             b'[' => {
                 self.pos += 1;
@@ -232,7 +239,10 @@ impl<'a> Lexer<'a> {
                     }
                     self.pos += 1;
                     if c == b'#'
-                        && let (Some(h), Some(l)) = (b.get(self.pos).copied().and_then(hex), b.get(self.pos + 1).copied().and_then(hex))
+                        && let (Some(h), Some(l)) = (
+                            b.get(self.pos).copied().and_then(hex),
+                            b.get(self.pos + 1).copied().and_then(hex),
+                        )
                     {
                         name.push(h << 4 | l);
                         self.pos += 2;
@@ -240,7 +250,10 @@ impl<'a> Lexer<'a> {
                     }
                     name.push(c);
                 }
-                Tok::Name(String::from_utf8(name).unwrap_or_else(|e| e.into_bytes().iter().map(|&c| c as char).collect()))
+                Tok::Name(
+                    String::from_utf8(name)
+                        .unwrap_or_else(|e| e.into_bytes().iter().map(|&c| c as char).collect()),
+                )
             }
             b')' | b'>' => {
                 self.pos += 1;
@@ -333,9 +346,18 @@ fn number(w: &[u8]) -> Option<Tok<'static>> {
     let t = s.trim_start_matches(['+', '-']);
     let neg = s.len() - t.len() > 0 && s.starts_with('-');
     let mut seen_dot = false;
-    let clean: String = t.chars().take_while(|&c| c.is_ascii_digit() || (c == '.' && !std::mem::replace(&mut seen_dot, true))).collect();
+    let clean: String = t
+        .chars()
+        .take_while(|&c| {
+            c.is_ascii_digit() || (c == '.' && !std::mem::replace(&mut seen_dot, true))
+        })
+        .collect();
     if clean.is_empty() || clean == "." {
-        return if s.chars().all(|c| matches!(c, '+' | '-' | '.' | '0'..='9')) { Some(Tok::Real(0.0)) } else { None };
+        return if s.chars().all(|c| matches!(c, '+' | '-' | '.' | '0'..='9')) {
+            Some(Tok::Real(0.0))
+        } else {
+            None
+        };
     }
     let v: f64 = clean.parse().ok()?;
     Some(Tok::Real(if neg { -v } else { v }))
@@ -350,7 +372,10 @@ pub struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     pub fn new(b: &'a [u8], pos: usize, refs: bool) -> Parser<'a> {
-        Parser { lex: Lexer::new(b, pos), refs }
+        Parser {
+            lex: Lexer::new(b, pos),
+            refs,
+        }
     }
 
     /// The next object; `None` at the end (or a stray close).
@@ -368,7 +393,8 @@ impl<'a> Parser<'a> {
                 if self.refs && i >= 0 {
                     let save = self.lex.pos;
                     if let Tok::Int(g) = self.lex.next()
-                        && g >= 0 && self.lex.next() == Tok::Word(b"R")
+                        && g >= 0
+                        && self.lex.next() == Tok::Word(b"R")
                     {
                         return Some(Obj::Ref(Ref(i as u32, g as u16)));
                     }
@@ -468,7 +494,9 @@ pub fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     let mut i = 0;
     while i + needle.len() <= hay.len() {
         {
-            let k = hay[i..hay.len() - needle.len() + 1].iter().position(|&c| c == first)?;
+            let k = hay[i..hay.len() - needle.len() + 1]
+                .iter()
+                .position(|&c| c == first)?;
             i += k;
             if &hay[i..i + needle.len()] == needle {
                 return Some(i);
@@ -483,7 +511,9 @@ pub fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if hay.len() < needle.len() {
         return None;
     }
-    (0..=hay.len() - needle.len()).rev().find(|&i| &hay[i..i + needle.len()] == needle)
+    (0..=hay.len() - needle.len())
+        .rev()
+        .find(|&i| &hay[i..i + needle.len()] == needle)
 }
 
 #[cfg(test)]
@@ -493,9 +523,14 @@ mod tests {
     #[test]
     fn objects_are_read_as_written() {
         let mut p = Parser::new(b"<< /Type /Page /Kids [1 0 R 2 0 R] /N -3.5 /S (a\\(b\\)\\101) /H <414> /E#20x true >>", 0, true);
-        let Some(Obj::Dict(d)) = p.object() else { panic!() };
+        let Some(Obj::Dict(d)) = p.object() else {
+            panic!()
+        };
         assert_eq!(d.name("Type"), Some("Page"));
-        assert_eq!(d.get("Kids"), Some(&Obj::Array(vec![Obj::Ref(Ref(1, 0)), Obj::Ref(Ref(2, 0))])));
+        assert_eq!(
+            d.get("Kids"),
+            Some(&Obj::Array(vec![Obj::Ref(Ref(1, 0)), Obj::Ref(Ref(2, 0))]))
+        );
         assert_eq!(d.get("N"), Some(&Obj::Real(-3.5)));
         assert_eq!(d.get("S"), Some(&Obj::Str(b"a(b)A".to_vec())));
         assert_eq!(d.get("H"), Some(&Obj::Str(vec![0x41, 0x40])));

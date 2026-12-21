@@ -7,8 +7,9 @@ use super::math::*;
 use std::sync::Arc;
 use threers::loaders::robot::{
     ActuatorBias, ActuatorDynamics, ActuatorGain, ActuatorKind, ActuatorTarget, EqualityKind,
-    Exact, FrictionMix, GeomExact, GeomSet, GeomShape, Inertial, InertialExact, Integrator, JacobianKind, RobotJointKind, RobotModel,
-    SensorKind, SensorObject, SiteZone, SoftnessMix, Softness, SolverKind, TendonPath, TendonStep,
+    Exact, FrictionMix, GeomExact, GeomSet, GeomShape, Inertial, InertialExact, Integrator,
+    JacobianKind, RobotJointKind, RobotModel, SensorKind, SensorObject, SiteZone, Softness,
+    SoftnessMix, SolverKind, TendonPath, TendonStep,
 };
 use threers::math::{Quaternion, Vector3};
 
@@ -1018,7 +1019,9 @@ fn check_path(
             return err("geom wrapping not supported by tendon armature".into());
         }
         if spool && prev {
-            return err(format!("geom at pos {i} has turns, it cannot follow another geom"));
+            return err(format!(
+                "geom at pos {i} has turns, it cannot follow another geom"
+            ));
         }
         // In a chain only cylinders wrap, on the side of a site.
         if (prev || plain(i + 1)) && geoms[geom].ty != GeomType::Cylinder {
@@ -1027,7 +1030,9 @@ fn check_path(
             ));
         }
         if (prev || plain(i + 1)) && matches!(wraps[i], Wrap::Geom { side: None, .. }) {
-            return err(format!("geom at pos {i} is in a wrapping chain and needs a sidesite"));
+            return err(format!(
+                "geom at pos {i} is in a wrapping chain and needs a sidesite"
+            ));
         }
         if spool {
             let b = geoms[geom].body;
@@ -1150,7 +1155,8 @@ impl Model {
             // inertial frame, as the compiler leaves it.
             let (ipos, iquat, mass, inertia) = match rb.inertial {
                 Some(i) => match rb.inertial_exact.as_deref() {
-                    Some(e) if e.of == i => inertial(e, rb.compile.boundinertia).map_err(|w| format!("body {:?}: {w}", rb.name))?,
+                    Some(e) if e.of == i => inertial(e, rb.compile.boundinertia)
+                        .map_err(|w| format!("body {:?}: {w}", rb.name))?,
                     _ => principal(&i, rb.inertial_frame),
                 },
                 None => (pos, quat, 0.0, [0.0; 3]),
@@ -1231,7 +1237,9 @@ impl Model {
                     limit: sol(j.limit_softness),
                     actgravcomp: j.actuator_gravcomp,
                     actfrclimited: j.actuator_force_range.is_some(),
-                    actfrcrange: j.actuator_force_range.map_or([0.0; 2], |(a, b)| [f(a), f(b)]),
+                    actfrcrange: j
+                        .actuator_force_range
+                        .map_or([0.0; 2], |(a, b)| [f(a), f(b)]),
                     springyield: j.spring_yield,
                     plasticadr: (j.spring_yield > 0.0).then(|| {
                         nplastic += ty.nq();
@@ -1334,8 +1342,10 @@ impl Model {
         // ---- geoms, in body order
         let mut geoms = Vec::new();
         // Each mesh compiled once, however many geoms use it.
-        let mut meshes: std::collections::HashMap<usize, Result<Arc<super::mesh::MeshData>, String>> =
-            std::collections::HashMap::new();
+        let mut meshes: std::collections::HashMap<
+            usize,
+            Result<Arc<super::mesh::MeshData>, String>,
+        > = std::collections::HashMap::new();
         // Each geom's mass inputs, for bodies whose mass is their geoms'.
         let mut mass_inputs: Vec<(usize, Option<f64>, f64, bool, bool)> = Vec::new();
         let mut order: Vec<usize> = (0..model.bodies.len()).collect();
@@ -1404,14 +1414,20 @@ impl Model {
                         };
                         let ty = if g.sdf { GeomType::Sdf } else { GeomType::Mesh };
                         // Its box's farther sides.
-                        let size = mesh.as_ref().map_or([0.0; 3], |m: &Arc<super::mesh::MeshData>| {
-                            [0, 1, 2].map(|k| m.aamm[k].abs().max(m.aamm[k + 3].abs()))
-                        });
+                        let size =
+                            mesh.as_ref()
+                                .map_or([0.0; 3], |m: &Arc<super::mesh::MeshData>| {
+                                    [0, 1, 2].map(|k| m.aamm[k].abs().max(m.aamm[k + 3].abs()))
+                                });
                         (ty, size, mesh)
                     }
                     GeomShape::HeightField { field } => {
                         let s = field.sizes();
-                        (GeomType::HField, [s[0], s[1], 0.25 * s[2] + 0.5 * s[3]], None)
+                        (
+                            GeomType::HField,
+                            [s[0], s[1], 0.25 * s[2] + 0.5 * s[3]],
+                            None,
+                        )
                     }
                 };
                 // The mesh's frame joins the geom's (`mjuu_frameaccum`), a
@@ -1424,7 +1440,9 @@ impl Model {
                         let key = Arc::as_ptr(source) as usize;
                         let mesh = meshes
                             .entry(key)
-                            .or_insert_with(|| super::mesh::process(source, needsdf.contains(&key)).map(Arc::new))
+                            .or_insert_with(|| {
+                                super::mesh::process(source, needsdf.contains(&key)).map(Arc::new)
+                            })
                             .clone()
                             .map_err(|why| format!("geom {:?}: {why}", g.name))?;
                         let centre = fit_geom(ty, &mesh, fit.aabb, &mut size);
@@ -1511,7 +1529,10 @@ impl Model {
                     conaffinity: c.conaffinity,
                     condim: c.condim.clamp(1, 6) as usize,
                     priority: c.priority,
-                    sol: Sol { solref: c.solref.map(f), solimp: c.solimp.map(f) },
+                    sol: Sol {
+                        solref: c.solref.map(f),
+                        solimp: c.solimp.map(f),
+                    },
                     friction: c.friction.map(f),
                     margin: f(c.margin),
                     gap: f(c.gap),
@@ -1683,7 +1704,10 @@ impl Model {
                     .map(|i| body_of[i])
                     .ok_or_else(|| format!("skin {:?}: unknown body {:?}", s.name, b.body))?;
                 if b.vertid.len() != b.vertweight.len() || b.vertid.is_empty() {
-                    return Err(format!("skin {:?}: vertid and vertweight must have same non-zero size", s.name));
+                    return Err(format!(
+                        "skin {:?}: vertid and vertweight must have same non-zero size",
+                        s.name
+                    ));
                 }
                 for (&v, &w) in b.vertid.iter().zip(&b.vertweight) {
                     let v = v as usize;
@@ -1709,7 +1733,10 @@ impl Model {
                 });
             }
             if let Some(i) = vw.iter().position(|w| (*w as f64) <= MINVAL) {
-                return Err(format!("skin {:?}: vertex {i} must have positive total weight", s.name));
+                return Err(format!(
+                    "skin {:?}: vertex {i} must have positive total weight",
+                    s.name
+                ));
             }
             for b in &mut bones {
                 for (v, w) in b.vertid.iter().zip(b.vertweight.iter_mut()) {
@@ -1739,7 +1766,13 @@ impl Model {
                     [f(p.x), f(p.y), f(p.z), f(d.x), f(d.y), f(d.z)]
                 });
                 let body = body_of[l.body];
-                let named = |n: &String| model.bodies.iter().position(|b| &b.name == n).map(|i| body_of[i]);
+                let named = |n: &String| {
+                    model
+                        .bodies
+                        .iter()
+                        .position(|b| &b.name == n)
+                        .map(|i| body_of[i])
+                };
                 let (mode, target) = match &l.mode {
                     M::Fixed => (0, None),
                     M::Track => (1, None),
@@ -1760,7 +1793,11 @@ impl Model {
                     dir: {
                         let d = [e[3], e[4], e[5]];
                         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                        if (n - 1.0).abs() > 1e-14 { d.map(|x| x / n) } else { d }
+                        if (n - 1.0).abs() > 1e-14 {
+                            d.map(|x| x / n)
+                        } else {
+                            d
+                        }
                     },
                     pos0: [0.0; 3],
                     poscom0: [0.0; 3],
@@ -1872,13 +1909,26 @@ impl Model {
                     (true, w)
                 }
             };
-            check_path(&t.name, &wraps, &t.capstan, f(t.armature), &bodies, &joints, &geoms, &sites)?;
+            check_path(
+                &t.name,
+                &wraps,
+                &t.capstan,
+                f(t.armature),
+                &bodies,
+                &joints,
+                &geoms,
+                &sites,
+            )?;
             let capnum = t.capstan.iter().filter(|c| **c > 0.0).count();
             ncap += capnum;
             tendons.push(Tendon {
                 name: t.name.clone(),
                 spatial,
-                capstan: if t.capstan.is_empty() { vec![0.0; wraps.len()] } else { t.capstan.clone() },
+                capstan: if t.capstan.is_empty() {
+                    vec![0.0; wraps.len()]
+                } else {
+                    t.capstan.clone()
+                },
                 capnum,
                 capadr: ncap - capnum,
                 tensionref: match t.tension_ref {
@@ -1924,13 +1974,15 @@ impl Model {
                     // A ball's or free joint's wrench gear is whole.
                     gear = a.gear_full.map(f);
                     Trn::Joint(
-                        joint_id(n).ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
+                        joint_id(n)
+                            .ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
                     )
                 }
                 ActuatorTarget::JointInParent(n) => {
                     gear = a.gear_full.map(f);
                     Trn::JointInParent(
-                        joint_id(n).ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
+                        joint_id(n)
+                            .ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
                     )
                 }
                 ActuatorTarget::SliderCrank { crank, slider, rod } => Trn::SliderCrank {
@@ -2341,7 +2393,9 @@ impl Model {
             if f.edge_equality == 3 && f.order > 0 && !f.rigid && !f.exact.explicit_eq {
                 let [cx, cy, cz] = f.cellnum;
                 let elems: Vec<[f64; 3]> = if f.shell {
-                    (0..2 * (cy * cz + cx * cz + cx * cy)).map(|fe| [fe as f64, -1.0, -1.0]).collect()
+                    (0..2 * (cy * cz + cx * cz + cx * cy))
+                        .map(|fe| [fe as f64, -1.0, -1.0])
+                        .collect()
                 } else {
                     let mut v = Vec::new();
                     for ci in 0..cx {
@@ -2431,9 +2485,8 @@ impl Model {
             })
             .collect();
         for (a, b) in &model.excluded_names {
-            let id = |n: &String| {
-                body_id(n).ok_or_else(|| format!("<exclude>: body '{n}' not found"))
-            };
+            let id =
+                |n: &String| body_id(n).ok_or_else(|| format!("<exclude>: body '{n}' not found"));
             let (a, b) = (id(a)?, id(b)?);
             excludes.push((a.min(b), a.max(b)));
         }
@@ -2457,7 +2510,12 @@ impl Model {
                     GeomSet::Geom(n) => Some(vec![DistObj::Geom(geom_id(n)?)]),
                     GeomSet::Body(n) => {
                         let b = body_id(n)?;
-                        Some((0..geoms.len()).filter(|&i| geoms[i].body == b).map(DistObj::Geom).collect())
+                        Some(
+                            (0..geoms.len())
+                                .filter(|&i| geoms[i].body == b)
+                                .map(DistObj::Geom)
+                                .collect(),
+                        )
                     }
                     GeomSet::Site(n) => Some(vec![DistObj::Site(site_id(n)?)]),
                 }
@@ -2500,9 +2558,16 @@ impl Model {
                     K::Touch(n) => (T::Touch(site_id(n)?), Acc),
                     K::Magnetometer(n) => (T::Magnetometer(site_id(n)?), Pos),
                     K::Rays { object, fields } => (T::Rays(obj(object)?, *fields), Pos),
-                    K::TouchGrid { site, size, fov, gamma, channels } => {
-                        (T::TouchGrid(site_id(site)?, *size, *fov, *gamma, *channels), Acc)
-                    }
+                    K::TouchGrid {
+                        site,
+                        size,
+                        fov,
+                        gamma,
+                        channels,
+                    } => (
+                        T::TouchGrid(site_id(site)?, *size, *fov, *gamma, *channels),
+                        Acc,
+                    ),
                     K::Rangefinder(n) => (T::Rangefinder(site_id(n)?), Pos),
                     K::JointLimitPos(n) => (T::JointLimitPos(joint_id(n)?), Pos),
                     K::JointLimitVel(n) => (T::JointLimitVel(joint_id(n)?), Vel),
@@ -2521,9 +2586,11 @@ impl Model {
                     K::CamProjection { site, camera } => {
                         (T::CamProjection(site_id(site)?, camera_id(camera)?), Pos)
                     }
-                    K::InsideSite { object, site, enclosed } => {
-                        (T::InsideSite(obj(object)?, site_id(site)?, *enclosed), Pos)
-                    }
+                    K::InsideSite {
+                        object,
+                        site,
+                        enclosed,
+                    } => (T::InsideSite(obj(object)?, site_id(site)?, *enclosed), Pos),
                     // Read in the position stage, as MuJoCo reads it (a step late
                     // with `energy` on).
                     K::EnergyKinetic => (T::EnergyKinetic, Pos),
@@ -2584,7 +2651,8 @@ impl Model {
                     }
                     K::Tactile { geom, source, .. } => {
                         let md = super::mesh::process(source.as_ref()?, false).ok()?;
-                        let frames = (md.normal.len() == 3 * md.vert.len()).then(|| Arc::new(md.normal));
+                        let frames =
+                            (md.normal.len() == 3 * md.vert.len()).then(|| Arc::new(md.normal));
                         (
                             T::Tactile {
                                 geom: geom_id(geom)?,
@@ -2619,7 +2687,12 @@ impl Model {
                 let compact = |g: usize| {
                     matches!(
                         geoms[g].ty,
-                        GeomType::Sphere | GeomType::Capsule | GeomType::Ellipsoid | GeomType::Cylinder | GeomType::Box | GeomType::Mesh
+                        GeomType::Sphere
+                            | GeomType::Capsule
+                            | GeomType::Ellipsoid
+                            | GeomType::Cylinder
+                            | GeomType::Box
+                            | GeomType::Mesh
                     )
                 };
                 let in_subtree = |mut b: usize, root: usize| loop {
@@ -2632,13 +2705,22 @@ impl Model {
                     b = bodies[b].parent;
                 };
                 let bad = match *o {
-                    Obj::Camera(_) => Some("camera is not supported in enclosed insidesite sensor".to_string()),
-                    Obj::Geom(g) if !compact(g) => {
-                        Some(format!("geom {:?} in enclosed insidesite sensor must be a compact convex shape", geoms[g].name))
+                    Obj::Camera(_) => {
+                        Some("camera is not supported in enclosed insidesite sensor".to_string())
                     }
+                    Obj::Geom(g) if !compact(g) => Some(format!(
+                        "geom {:?} in enclosed insidesite sensor must be a compact convex shape",
+                        geoms[g].name
+                    )),
                     Obj::Body(b) | Obj::XBody(b) => {
                         let mine: Vec<usize> = (0..geoms.len())
-                            .filter(|&g| if matches!(o, Obj::Body(_)) { geoms[g].body == b } else { in_subtree(geoms[g].body, b) })
+                            .filter(|&g| {
+                                if matches!(o, Obj::Body(_)) {
+                                    geoms[g].body == b
+                                } else {
+                                    in_subtree(geoms[g].body, b)
+                                }
+                            })
                             .collect();
                         if let Some(&g) = mine.iter().find(|&&g| !compact(g)) {
                             Some(format!("geom {:?} in enclosed insidesite sensor must be a compact convex shape", geoms[g].name))
@@ -2685,7 +2767,10 @@ impl Model {
                     });
                 }
                 None => {
-                    return Err(format!("sensor {:?} ({:?}): what it reads is not in the model", s.name, s.kind));
+                    return Err(format!(
+                        "sensor {:?} ({:?}): what it reads is not in the model",
+                        s.name, s.kind
+                    ));
                 }
             }
             adr += dim;
@@ -2762,8 +2847,10 @@ impl Model {
         super::ipc::check(&m)?;
         // Flex elasticity under implicit and implicitfast needs the
         // discrete integrator's metric (`mj_checkDiscrete`'s engine error).
-        if matches!(m.opt.integrator, Integrator::Implicit | Integrator::ImplicitFast)
-            && m.flexes.iter().any(|f| f.stiff_possible())
+        if matches!(
+            m.opt.integrator,
+            Integrator::Implicit | Integrator::ImplicitFast
+        ) && m.flexes.iter().any(|f| f.stiff_possible())
         {
             return Err("flex elasticity is no longer integrated implicitly under integrator='implicit' \
                         and 'implicitfast': set integrator='discrete', or 'Euler' with a small timestep"
@@ -3280,7 +3367,9 @@ fn clashes(model: &RobotModel) -> Result<(), String> {
         .chain([(&model.name, &model.options.exact)]);
     for (name, exact) in all {
         if let Some((a, b)) = exact.clash() {
-            return Err(format!("{name:?}: {a} and {b} in one element are the same in single precision"));
+            return Err(format!(
+                "{name:?}: {a} and {b} in one element are the same in single precision"
+            ));
         }
     }
     Ok(())
@@ -3345,7 +3434,9 @@ fn discard_visual(model: &RobotModel, geoms: &mut Vec<Geom>, bodies: &mut [Body]
             named.insert(g);
         }
     }
-    geoms.retain(|g| g.contype != 0 || g.conaffinity != 0 || g.fluid.is_some() || named.contains(g.name.as_str()));
+    geoms.retain(|g| {
+        g.contype != 0 || g.conaffinity != 0 || g.fluid.is_some() || named.contains(g.name.as_str())
+    });
     for b in bodies.iter_mut() {
         (b.contype, b.conaffinity) = (0, 0);
     }

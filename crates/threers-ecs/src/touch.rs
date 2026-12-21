@@ -274,8 +274,13 @@ pub fn touch_step(w: &mut World) {
             // presses nothing; and a tap quicker than a frame still presses
             // it, for a frame.
             let button_at = &controls.buttons[index];
-            let held = touches.iter().any(|touch| controls.over(button_at, touch.start))
-                || input.touches_begun.iter().any(|&at| controls.over(button_at, at));
+            let held = touches
+                .iter()
+                .any(|touch| controls.over(button_at, touch.start))
+                || input
+                    .touches_begun
+                    .iter()
+                    .any(|&at| controls.over(button_at, at));
             let button = Button::Touch(index as u8);
             if held {
                 if !input.is_down(button) {
@@ -361,7 +366,10 @@ pub fn touch_step(w: &mut World) {
         if controls.pointer.is_none()
             && let Some(touch) = touches.iter().find(|touch| {
                 !held.contains(&touch.id)
-                    && !controls.buttons.iter().any(|b| controls.over(b, touch.start))
+                    && !controls
+                        .buttons
+                        .iter()
+                        .any(|b| controls.over(b, touch.start))
             })
         {
             controls.pointer = Some(touch.id);
@@ -398,7 +406,13 @@ fn draw(w: &mut World, controls: &TouchControls, moved: &[(f32, f32)]) {
             hud.circle(at.x, at.y, r);
             hud.fill_alpha(Color::WHITE, 0.85);
             // A label as big as the button allows, in its middle.
-            hud.text_size(r * if button.label.chars().count() > 1 { 0.6 } else { 0.8 });
+            hud.text_size(
+                r * if button.label.chars().count() > 1 {
+                    0.6
+                } else {
+                    0.8
+                },
+            );
             let (_, h) = hud.measure_text(&button.label);
             hud.text_centered(at.x, at.y - h / 2.0, &button.label);
             if !button.caption.is_empty() {

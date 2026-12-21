@@ -74,7 +74,11 @@ pub fn data3d_defaults(float_voxels: bool) -> TextureDefaults {
         wrap_t: CLAMP_TO_EDGE_WRAPPING,
         wrap_r: Some(CLAMP_TO_EDGE_WRAPPING),
         format: RED_FORMAT,
-        type_: if float_voxels { FLOAT_TYPE } else { UNSIGNED_BYTE_TYPE },
+        type_: if float_voxels {
+            FLOAT_TYPE
+        } else {
+            UNSIGNED_BYTE_TYPE
+        },
         generate_mipmaps: false,
         flip_y: false,
         unpack_alignment: 1,
@@ -103,7 +107,11 @@ pub fn rgba8_from_hex(hex: u32, alpha: u8) -> [u8; 4] {
 /// that is not hex is 0 (`NaN` as a byte).
 pub fn rgba8_from_css(css: &str, alpha: u8) -> [u8; 4] {
     let h = css.strip_prefix('#').unwrap_or(css);
-    let h: String = if h.chars().count() == 3 { h.chars().flat_map(|c| [c, c]).collect() } else { h.to_owned() };
+    let h: String = if h.chars().count() == 3 {
+        h.chars().flat_map(|c| [c, c]).collect()
+    } else {
+        h.to_owned()
+    };
     let chars: Vec<char> = h.chars().collect();
     let rgb: String = chars.iter().take(6).collect();
     let n = parse_int_hex(&rgb).unwrap_or(0) as u32;
@@ -119,7 +127,11 @@ pub fn rgba8_from_css(css: &str, alpha: u8) -> [u8; 4] {
 /// JavaScript's `parseInt(s, 16)` on at most a few digits: the leading hex
 /// digits after any whitespace, `None` (`NaN`) when there are none.
 fn parse_int_hex(s: &str) -> Option<u64> {
-    let digits: String = s.trim_start().chars().take_while(char::is_ascii_hexdigit).collect();
+    let digits: String = s
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_hexdigit)
+        .collect();
     u64::from_str_radix(&digits, 16).ok()
 }
 
@@ -147,8 +159,21 @@ pub fn video_has_frame(ready_state: f64) -> bool {
 /// `VideoTexture._gpuVideo`'s decision: `streamed` is whether this build
 /// has GPU-streamed textures, `gpu_texture` whether the texture it holds
 /// is one, `last` the size it was made at.
-pub fn video_gpu_plan(streamed: bool, width: f64, height: f64, ready_state: f64, gpu_texture: bool, last: [f64; 2]) -> VideoPlan {
-    if !streamed || width == 0.0 || height == 0.0 || width.is_nan() || height.is_nan() || !video_has_frame(ready_state) {
+pub fn video_gpu_plan(
+    streamed: bool,
+    width: f64,
+    height: f64,
+    ready_state: f64,
+    gpu_texture: bool,
+    last: [f64; 2],
+) -> VideoPlan {
+    if !streamed
+        || width == 0.0
+        || height == 0.0
+        || width.is_nan()
+        || height.is_nan()
+        || !video_has_frame(ready_state)
+    {
         VideoPlan::Fallback
     } else if !gpu_texture || last != [width, height] {
         VideoPlan::Recreate
@@ -179,7 +204,13 @@ pub fn cube_faces_ready(present: &[u8]) -> bool {
 /// (an `<img>` not yet laid out), else 1 (`width || naturalWidth || 1`).
 pub fn cube_face_size(width: f64, natural_width: f64) -> f64 {
     let some = |v: f64| v != 0.0 && !v.is_nan();
-    if some(width) { width } else if some(natural_width) { natural_width } else { 1.0 }
+    if some(width) {
+        width
+    } else if some(natural_width) {
+        natural_width
+    } else {
+        1.0
+    }
 }
 
 /// Whether face `i` is taken as it is: raw RGBA `data` already at the
@@ -190,12 +221,18 @@ fn cube_face_raw(has_data: &[u8], widths: &[f64], size: f64, i: usize) -> bool {
 
 /// The faces taken raw (see [`cube_face_raw`]).
 pub fn cube_face_raw_slots(has_data: &[u8], widths: &[f64], size: f64) -> Vec<u32> {
-    (0..has_data.len()).filter(|&i| cube_face_raw(has_data, widths, size, i)).map(|i| i as u32).collect()
+    (0..has_data.len())
+        .filter(|&i| cube_face_raw(has_data, widths, size, i))
+        .map(|i| i as u32)
+        .collect()
 }
 
 /// The faces drawn through a canvas at the cube's size.
 pub fn cube_face_drawn_slots(has_data: &[u8], widths: &[f64], size: f64) -> Vec<u32> {
-    (0..has_data.len()).filter(|&i| !cube_face_raw(has_data, widths, size, i)).map(|i| i as u32).collect()
+    (0..has_data.len())
+        .filter(|&i| !cube_face_raw(has_data, widths, size, i))
+        .map(|i| i as u32)
+        .collect()
 }
 
 #[cfg(test)]
@@ -225,11 +262,20 @@ mod tests {
     #[test]
     fn defaults_are_three_js() {
         let t = texture_defaults();
-        assert_eq!((t.mag_filter, t.min_filter, t.format, t.type_), (1006, 1008, 1023, 1009));
+        assert_eq!(
+            (t.mag_filter, t.min_filter, t.format, t.type_),
+            (1006, 1008, 1023, 1009)
+        );
         assert_eq!((t.wrap_s, t.wrap_t, t.wrap_r), (1001, 1001, None));
         let v = data3d_defaults(true);
-        assert_eq!((v.mag_filter, v.min_filter, v.format, v.type_), (1003, 1003, 1028, 1015));
-        assert_eq!((v.wrap_r, v.generate_mipmaps, v.flip_y, v.unpack_alignment), (Some(1001), false, false, 1));
+        assert_eq!(
+            (v.mag_filter, v.min_filter, v.format, v.type_),
+            (1003, 1003, 1028, 1015)
+        );
+        assert_eq!(
+            (v.wrap_r, v.generate_mipmaps, v.flip_y, v.unpack_alignment),
+            (Some(1001), false, false, 1)
+        );
         assert_eq!(data3d_defaults(false).type_, 1009);
         assert!(is_refraction(302.0) && !is_refraction(301.0));
     }
@@ -237,12 +283,30 @@ mod tests {
     #[test]
     fn video_frame_decisions() {
         use VideoPlan::*;
-        assert_eq!(video_gpu_plan(false, 640.0, 480.0, 4.0, true, [640.0, 480.0]), Fallback);
-        assert_eq!(video_gpu_plan(true, 0.0, 480.0, 4.0, true, [640.0, 480.0]), Fallback);
-        assert_eq!(video_gpu_plan(true, 640.0, 480.0, 1.0, true, [640.0, 480.0]), Fallback);
-        assert_eq!(video_gpu_plan(true, 640.0, 480.0, 2.0, false, [640.0, 480.0]), Recreate);
-        assert_eq!(video_gpu_plan(true, 640.0, 480.0, 2.0, true, [320.0, 240.0]), Recreate);
-        assert_eq!(video_gpu_plan(true, 640.0, 480.0, 2.0, true, [640.0, 480.0]), Reuse);
+        assert_eq!(
+            video_gpu_plan(false, 640.0, 480.0, 4.0, true, [640.0, 480.0]),
+            Fallback
+        );
+        assert_eq!(
+            video_gpu_plan(true, 0.0, 480.0, 4.0, true, [640.0, 480.0]),
+            Fallback
+        );
+        assert_eq!(
+            video_gpu_plan(true, 640.0, 480.0, 1.0, true, [640.0, 480.0]),
+            Fallback
+        );
+        assert_eq!(
+            video_gpu_plan(true, 640.0, 480.0, 2.0, false, [640.0, 480.0]),
+            Recreate
+        );
+        assert_eq!(
+            video_gpu_plan(true, 640.0, 480.0, 2.0, true, [320.0, 240.0]),
+            Recreate
+        );
+        assert_eq!(
+            video_gpu_plan(true, 640.0, 480.0, 2.0, true, [640.0, 480.0]),
+            Reuse
+        );
         assert!(video_should_copy(false, false));
         assert!(!video_should_copy(true, false));
         assert!(video_should_copy(true, true));

@@ -694,7 +694,12 @@ impl Painter for CanvasPainter {
         // Everything but the hole: round it the other way about.
         let c = self.ctx();
         c.save();
-        let at = (hole.x as f64, hole.y as f64, hole.width as f64, hole.height as f64);
+        let at = (
+            hole.x as f64,
+            hole.y as f64,
+            hole.width as f64,
+            hole.height as f64,
+        );
         rounded_path(c, at, (hole_radius as f64, hole_radius as f64));
         c.move_to(-1e5, -1e5);
         c.line_to(-1e5, 1e5);

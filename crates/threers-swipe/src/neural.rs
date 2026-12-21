@@ -109,7 +109,12 @@ fn specs(c: &NeuralConfig, vocab: usize) -> [(&'static str, Vec<usize>); 5] {
 
 /// The forward pass on `context [batch, K]` (word ids as f32) to logits
 /// `[batch, V]`.
-fn forward(graph: &mut Graph, c: &NeuralConfig, vocab: usize, batch: usize) -> (rlx::NodeId, rlx::NodeId) {
+fn forward(
+    graph: &mut Graph,
+    c: &NeuralConfig,
+    vocab: usize,
+    batch: usize,
+) -> (rlx::NodeId, rlx::NodeId) {
     let p: Vec<rlx::NodeId> = specs(c, vocab)
         .iter()
         .map(|(n, s)| graph.param(*n, Shape::new(s, DType::F32)))
@@ -156,7 +161,12 @@ impl std::fmt::Debug for NeuralLm {
 }
 
 impl NeuralLm {
-    fn new(config: NeuralConfig, words: Vec<String>, params: Vec<Vec<f32>>, device: Device) -> Self {
+    fn new(
+        config: NeuralConfig,
+        words: Vec<String>,
+        params: Vec<Vec<f32>>,
+        device: Device,
+    ) -> Self {
         let ids = words
             .iter()
             .enumerate()
@@ -174,7 +184,11 @@ impl NeuralLm {
     }
 
     /// Trains on `text`'s sentences, calling `progress(step, loss)`.
-    pub fn train(text: &str, config: &NeuralTrainConfig, progress: impl FnMut(usize, f32)) -> Result<Self, String> {
+    pub fn train(
+        text: &str,
+        config: &NeuralTrainConfig,
+        progress: impl FnMut(usize, f32),
+    ) -> Result<Self, String> {
         Self::train_sentences(&sentences(text), config, progress)
     }
 
@@ -205,7 +219,10 @@ impl NeuralLm {
         let mut examples: Vec<(Vec<u32>, u32)> = vec![];
         for s in sentences {
             let mut seq = vec![BOS_ID; c.context];
-            seq.extend(s.iter().map(|w| ids.get(w.as_str()).copied().unwrap_or(UNK_ID)));
+            seq.extend(
+                s.iter()
+                    .map(|w| ids.get(w.as_str()).copied().unwrap_or(UNK_ID)),
+            );
             seq.push(EOS_ID);
             for t in c.context..seq.len() {
                 examples.push((seq[t - c.context..t].to_vec(), seq[t]));
@@ -265,7 +282,11 @@ impl NeuralLm {
                 step_graph.set_param(name, p);
             }
             let out = step_graph.run(&[("context", &ctx), ("labels", &lab), ("d_output", &[1.0])]);
-            let loss = out.first().and_then(|o| o.first()).copied().unwrap_or(f32::NAN);
+            let loss = out
+                .first()
+                .and_then(|o| o.first())
+                .copied()
+                .unwrap_or(f32::NAN);
             if !loss.is_finite() {
                 return Err(format!("step {step}: loss {loss}"));
             }
@@ -346,7 +367,10 @@ impl NeuralLm {
         let (_, logits) = forward(&mut g, &self.config, self.words.len(), 1);
         g.set_outputs(vec![logits]);
         let mut compiled = Session::new(self.device).compile(g);
-        for ((name, _), p) in specs(&self.config, self.words.len()).iter().zip(&self.params) {
+        for ((name, _), p) in specs(&self.config, self.words.len())
+            .iter()
+            .zip(&self.params)
+        {
             compiled.set_param(name, p);
         }
         compiled
@@ -361,7 +385,11 @@ impl NeuralLm {
             .iter()
             .map(|w| self.ids.get(*w).copied().unwrap_or(UNK_ID))
             .collect();
-        let pad = if ids.first() == Some(&BOS_ID) { BOS_ID } else { UNK_ID };
+        let pad = if ids.first() == Some(&BOS_ID) {
+            BOS_ID
+        } else {
+            UNK_ID
+        };
         ids.splice(0..0, std::iter::repeat_n(pad, k - ids.len()));
         ids
     }
@@ -396,7 +424,9 @@ impl NeuralLm {
 
     fn serialize(&self, dtype: Dtype) -> Result<Vec<u8>, String> {
         if self.params.is_empty() {
-            return Err("inference only: the weights are in the compiled pass, not kept to save".into());
+            return Err(
+                "inference only: the weights are in the compiled pass, not kept to save".into(),
+            );
         }
         let specs = specs(&self.config, self.words.len());
         let bytes: Vec<Vec<u8>> = self
@@ -560,7 +590,11 @@ mod tests {
             last = l;
         })
         .unwrap();
-        assert!(last < 0.5 * first.unwrap(), "loss {} → {last}", first.unwrap());
+        assert!(
+            last < 0.5 * first.unwrap(),
+            "loss {} → {last}",
+            first.unwrap()
+        );
         lm
     }
 
@@ -586,12 +620,19 @@ mod tests {
         let lm = trained();
         let back = NeuralLm::from_safetensors(&lm.to_safetensors().unwrap()).unwrap();
         let ctx = ["am", "going"];
-        assert_eq!(lm.log_probs(&ctx, &["to", "the"]), back.log_probs(&ctx, &["to", "the"]));
+        assert_eq!(
+            lm.log_probs(&ctx, &["to", "the"]),
+            back.log_probs(&ctx, &["to", "the"])
+        );
         assert!(NeuralLm::from_safetensors(b"nonsense").is_err());
         let small = lm.to_safetensors_f16().unwrap();
         assert!(small.len() < lm.to_safetensors().unwrap().len() * 6 / 10);
         let half = NeuralLm::from_safetensors(&small).unwrap();
-        for (a, b) in lm.log_probs(&ctx, &["to", "the"]).iter().zip(half.log_probs(&ctx, &["to", "the"])) {
+        for (a, b) in lm
+            .log_probs(&ctx, &["to", "the"])
+            .iter()
+            .zip(half.log_probs(&ctx, &["to", "the"]))
+        {
             assert!((a.unwrap() - b.unwrap()).abs() < 1e-2, "{a:?} {b:?}");
         }
     }

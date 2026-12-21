@@ -75,11 +75,24 @@ impl Sculpt {
         let chunk = 16;
         let chunks = dims.map(|d| (d - 1).div_ceil(chunk));
         let n = chunks[0] * chunks[1] * chunks[2];
-        Self { origin, cell, dims, density: vec![0.0; dims[0] * dims[1] * dims[2]], chunk, chunks, dirty: vec![true; n] }
+        Self {
+            origin,
+            cell,
+            dims,
+            density: vec![0.0; dims[0] * dims[1] * dims[2]],
+            chunk,
+            chunks,
+            dirty: vec![true; n],
+        }
     }
 
     /// With the density `f` gives at each grid point (clamped to 0–1).
-    pub fn from_fn(origin: Vector3, cell: f32, dims: [usize; 3], f: impl Fn(Vector3) -> f32) -> Self {
+    pub fn from_fn(
+        origin: Vector3,
+        cell: f32,
+        dims: [usize; 3],
+        f: impl Fn(Vector3) -> f32,
+    ) -> Self {
         let mut s = Self::new(origin, cell, dims);
         for k in 0..s.dims[2] {
             for j in 0..s.dims[1] {
@@ -156,7 +169,11 @@ impl Sculpt {
             self.sample(p + Vector3::new(0.0, 0.0, h)) - self.sample(p - Vector3::new(0.0, 0.0, h)),
         );
         let l = g.length();
-        if l < 1e-9 { Vector3::new(0.0, 0.0, 0.0) } else { g * (-1.0 / l) }
+        if l < 1e-9 {
+            Vector3::new(0.0, 0.0, 0.0)
+        } else {
+            g * (-1.0 / l)
+        }
     }
 
     /// Where a point moving from `a` to `b` first enters the solid: the
@@ -198,15 +215,29 @@ impl Sculpt {
     /// Sets each grid point near a tool from the tool's distance `dist(p)`
     /// (negative inside it), within `reach` of `center`: `carve` lowers the
     /// density to what the tool leaves, else raises it. The volume changed.
-    fn apply(&mut self, center: Vector3, reach: f32, carve: bool, dist: impl Fn(Vector3) -> f32) -> f32 {
+    fn apply(
+        &mut self,
+        center: Vector3,
+        reach: f32,
+        carve: bool,
+        dist: impl Fn(Vector3) -> f32,
+    ) -> f32 {
         let lo = (center - Vector3::new(reach, reach, reach) - self.origin) * (1.0 / self.cell);
         let hi = (center + Vector3::new(reach, reach, reach) - self.origin) * (1.0 / self.cell);
         let range = |l: f32, h: f32, n: usize| -> Option<(usize, usize)> {
             let a = l.floor().max(0.0) as usize;
             let b = (h.ceil().max(0.0) as usize).min(n - 1);
-            if l > (n - 1) as f32 || h < 0.0 || a > b { None } else { Some((a, b)) }
+            if l > (n - 1) as f32 || h < 0.0 || a > b {
+                None
+            } else {
+                Some((a, b))
+            }
         };
-        let (Some((i0, i1)), Some((j0, j1)), Some((k0, k1))) = (range(lo.x, hi.x, self.dims[0]), range(lo.y, hi.y, self.dims[1]), range(lo.z, hi.z, self.dims[2])) else {
+        let (Some((i0, i1)), Some((j0, j1)), Some((k0, k1))) = (
+            range(lo.x, hi.x, self.dims[0]),
+            range(lo.y, hi.y, self.dims[1]),
+            range(lo.z, hi.z, self.dims[2]),
+        ) else {
             return 0.0;
         };
         let mut changed = 0.0;
@@ -220,7 +251,11 @@ impl Sculpt {
                     }
                     let at = self.index(i, j, k);
                     let old = self.density[at];
-                    let new = if carve { old.min(1.0 - tool) } else { old.max(tool) };
+                    let new = if carve {
+                        old.min(1.0 - tool)
+                    } else {
+                        old.max(tool)
+                    };
                     if new != old {
                         self.density[at] = new;
                         changed += (old - new).abs();
@@ -236,8 +271,17 @@ impl Sculpt {
     /// it moves the vertices of the cells either side of it, and those are
     /// used by the quads of edges starting a point below it to a point above.
     fn touch(&mut self, i: usize, j: usize, k: usize) {
-        let span = |p: usize, n: usize| (p.saturating_sub(1) / self.chunk, ((p + 1) / self.chunk).min(n - 1));
-        let (ci, cj, ck) = (span(i, self.chunks[0]), span(j, self.chunks[1]), span(k, self.chunks[2]));
+        let span = |p: usize, n: usize| {
+            (
+                p.saturating_sub(1) / self.chunk,
+                ((p + 1) / self.chunk).min(n - 1),
+            )
+        };
+        let (ci, cj, ck) = (
+            span(i, self.chunks[0]),
+            span(j, self.chunks[1]),
+            span(k, self.chunks[2]),
+        );
         for c in ck.0..=ck.1 {
             for b in cj.0..=cj.1 {
                 for a in ci.0..=ci.1 {
@@ -288,7 +332,15 @@ impl Sculpt {
         let c = chunk / (self.chunks[0] * self.chunks[1]);
         let lo = [a * self.chunk, b * self.chunk, c * self.chunk];
         let hi = [0, 1, 2].map(|x| ((([a, b, c][x]) + 1) * self.chunk).min(self.dims[x] - 1));
-        nets(&self.density, self.dims, self.origin, self.cell, 0.5, lo, hi)
+        nets(
+            &self.density,
+            self.dims,
+            self.origin,
+            self.cell,
+            0.5,
+            lo,
+            hi,
+        )
     }
 
     /// The whole surface at once.
@@ -301,34 +353,79 @@ impl Sculpt {
 pub fn capsule_distance(p: Vector3, a: Vector3, b: Vector3) -> f32 {
     let ab = b - a;
     let l2 = ab.dot(ab);
-    let t = if l2 < 1e-12 { 0.0 } else { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) };
+    let t = if l2 < 1e-12 {
+        0.0
+    } else {
+        ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
+    };
     p.distance_to(a + ab * t)
 }
 
 /// The surface where a field of values at grid points crosses `iso` (inside
 /// above it), by surface nets. `dims` grid points, x fastest.
-pub fn surface_nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32) -> NetMesh {
-    nets(field, dims, origin, cell, iso, [0; 3], [0, 1, 2].map(|a| dims[a] - 1))
+pub fn surface_nets(
+    field: &[f32],
+    dims: [usize; 3],
+    origin: Vector3,
+    cell: f32,
+    iso: f32,
+) -> NetMesh {
+    nets(
+        field,
+        dims,
+        origin,
+        cell,
+        iso,
+        [0; 3],
+        [0, 1, 2].map(|a| dims[a] - 1),
+    )
 }
 
 /// Surface nets with the quads of the grid edges whose lower end is a point
 /// in `lo..hi` (half open, so chunks side by side share none); their cells
 /// (cell `i` spans points `i..=i+1`) are `lo − 1 .. hi`.
-fn nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32, lo: [usize; 3], hi: [usize; 3]) -> NetMesh {
+fn nets(
+    field: &[f32],
+    dims: [usize; 3],
+    origin: Vector3,
+    cell: f32,
+    iso: f32,
+    lo: [usize; 3],
+    hi: [usize; 3],
+) -> NetMesh {
     let idx = |i: usize, j: usize, k: usize| (k * dims[1] + j) * dims[0] + i;
     let cells = [0, 1, 2].map(|a| dims[a].saturating_sub(1));
     let value = |i: usize, j: usize, k: usize| field[idx(i, j, k)];
     let grad = |p: [f32; 3]| -> [f32; 3] {
         // the field's slope at a point inside the grid, from its cell's corners
-        let g = [0, 1, 2].map(|a| ((p[a] - [origin.x, origin.y, origin.z][a]) / cell).clamp(0.0, (dims[a] - 1) as f32 - 1e-3));
-        let (i, j, k) = (g[0].floor() as usize, g[1].floor() as usize, g[2].floor() as usize);
+        let g = [0, 1, 2].map(|a| {
+            ((p[a] - [origin.x, origin.y, origin.z][a]) / cell)
+                .clamp(0.0, (dims[a] - 1) as f32 - 1e-3)
+        });
+        let (i, j, k) = (
+            g[0].floor() as usize,
+            g[1].floor() as usize,
+            g[2].floor() as usize,
+        );
         let (i, j, k) = (i.min(dims[0] - 2), j.min(dims[1] - 2), k.min(dims[2] - 2));
         let f = [g[0] - i as f32, g[1] - j as f32, g[2] - k as f32];
         let v = |a: usize, b: usize, c: usize| value(i + a, j + b, k + c);
         let lerp = |x: f32, y: f32, t: f32| x + (y - x) * t;
-        let dx = lerp(lerp(v(1, 0, 0) - v(0, 0, 0), v(1, 1, 0) - v(0, 1, 0), f[1]), lerp(v(1, 0, 1) - v(0, 0, 1), v(1, 1, 1) - v(0, 1, 1), f[1]), f[2]);
-        let dy = lerp(lerp(v(0, 1, 0) - v(0, 0, 0), v(1, 1, 0) - v(1, 0, 0), f[0]), lerp(v(0, 1, 1) - v(0, 0, 1), v(1, 1, 1) - v(1, 0, 1), f[0]), f[2]);
-        let dz = lerp(lerp(v(0, 0, 1) - v(0, 0, 0), v(1, 0, 1) - v(1, 0, 0), f[0]), lerp(v(0, 1, 1) - v(0, 1, 0), v(1, 1, 1) - v(1, 1, 0), f[0]), f[1]);
+        let dx = lerp(
+            lerp(v(1, 0, 0) - v(0, 0, 0), v(1, 1, 0) - v(0, 1, 0), f[1]),
+            lerp(v(1, 0, 1) - v(0, 0, 1), v(1, 1, 1) - v(0, 1, 1), f[1]),
+            f[2],
+        );
+        let dy = lerp(
+            lerp(v(0, 1, 0) - v(0, 0, 0), v(1, 1, 0) - v(1, 0, 0), f[0]),
+            lerp(v(0, 1, 1) - v(0, 0, 1), v(1, 1, 1) - v(1, 0, 1), f[0]),
+            f[2],
+        );
+        let dz = lerp(
+            lerp(v(0, 0, 1) - v(0, 0, 0), v(1, 0, 1) - v(1, 0, 0), f[0]),
+            lerp(v(0, 1, 1) - v(0, 1, 0), v(1, 1, 1) - v(1, 1, 0), f[0]),
+            f[1],
+        );
         [dx, dy, dz]
     };
     let mut out = NetMesh::default();
@@ -337,7 +434,8 @@ fn nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32, l
     let vdims = [0, 1, 2].map(|a| hi[a].min(cells[a]) - vlo[a] + 1);
     let mut vert = vec![u32::MAX; vdims[0] * vdims[1] * vdims[2]];
     let mut cell_vertex = |i: usize, j: usize, k: usize, out: &mut NetMesh| -> Option<u32> {
-        if i >= cells[0] || j >= cells[1] || k >= cells[2] || i < vlo[0] || j < vlo[1] || k < vlo[2] {
+        if i >= cells[0] || j >= cells[1] || k >= cells[2] || i < vlo[0] || j < vlo[1] || k < vlo[2]
+        {
             return None;
         }
         let slot = ((k - vlo[2]) * vdims[1] + (j - vlo[1])) * vdims[0] + (i - vlo[0]);
@@ -347,12 +445,28 @@ fn nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32, l
         let corner = |n: usize| (i + (n & 1), j + ((n >> 1) & 1), k + ((n >> 2) & 1));
         let mut sum = [0.0f32; 3];
         let mut count = 0;
-        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+        for (a, b) in [
+            (0, 1),
+            (2, 3),
+            (4, 5),
+            (6, 7),
+            (0, 2),
+            (1, 3),
+            (4, 6),
+            (5, 7),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ] {
             let (pa, pb) = (corner(a), corner(b));
             let (va, vb) = (value(pa.0, pa.1, pa.2), value(pb.0, pb.1, pb.2));
             if (va >= iso) != (vb >= iso) {
                 let t = (iso - va) / (vb - va);
-                for (x, (ca, cb)) in [(pa.0, pb.0), (pa.1, pb.1), (pa.2, pb.2)].into_iter().enumerate() {
+                for (x, (ca, cb)) in [(pa.0, pb.0), (pa.1, pb.1), (pa.2, pb.2)]
+                    .into_iter()
+                    .enumerate()
+                {
                     sum[x] += ca as f32 + (cb as f32 - ca as f32) * t;
                 }
                 count += 1;
@@ -361,7 +475,11 @@ fn nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32, l
         if count == 0 {
             return None;
         }
-        let p = [origin.x + sum[0] / count as f32 * cell, origin.y + sum[1] / count as f32 * cell, origin.z + sum[2] / count as f32 * cell];
+        let p = [
+            origin.x + sum[0] / count as f32 * cell,
+            origin.y + sum[1] / count as f32 * cell,
+            origin.z + sum[2] / count as f32 * cell,
+        ];
         let g = grad(p);
         let l = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt().max(1e-12);
         out.positions.push(p);
@@ -395,28 +513,43 @@ fn nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32, l
                         c
                     };
                     let quad = [at(0, 0), at(1, 0), at(1, 1), at(0, 1)];
-                    let ids: Vec<u32> = quad.iter().filter_map(|c| cell_vertex(c[0], c[1], c[2], &mut out)).collect();
+                    let ids: Vec<u32> = quad
+                        .iter()
+                        .filter_map(|c| cell_vertex(c[0], c[1], c[2], &mut out))
+                        .collect();
                     if ids.len() != 4 {
                         continue;
                     }
                     // wound outward (toward the empty side), split along the
                     // diagonal whose two triangles best agree with the surface's
                     // normals (a twisted quad split the other way folds inward)
-                    let q = if inside { [ids[0], ids[1], ids[2], ids[3]] } else { [ids[0], ids[3], ids[2], ids[1]] };
+                    let q = if inside {
+                        [ids[0], ids[1], ids[2], ids[3]]
+                    } else {
+                        [ids[0], ids[3], ids[2], ids[1]]
+                    };
                     let pos = |i: u32| out.positions[i as usize];
                     let nrm = |i: u32| out.normals[i as usize];
                     let agree = |a: u32, b: u32, c: u32| {
                         let (pa, pb, pc) = (pos(a), pos(b), pos(c));
                         let e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
                         let e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-                        let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+                        let n = [
+                            e1[1] * e2[2] - e1[2] * e2[1],
+                            e1[2] * e2[0] - e1[0] * e2[2],
+                            e1[0] * e2[1] - e1[1] * e2[0],
+                        ];
                         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
                         let m = [0, 1, 2].map(|k| nrm(a)[k] + nrm(b)[k] + nrm(c)[k]);
                         (n[0] * m[0] + n[1] * m[1] + n[2] * m[2]) / l
                     };
                     let first = agree(q[0], q[1], q[2]).min(agree(q[0], q[2], q[3]));
                     let second = agree(q[1], q[2], q[3]).min(agree(q[1], q[3], q[0]));
-                    let tris = if first >= second { [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] } else { [[q[1], q[2], q[3]], [q[1], q[3], q[0]]] };
+                    let tris = if first >= second {
+                        [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+                    } else {
+                        [[q[1], q[2], q[3]], [q[1], q[3], q[0]]]
+                    };
                     // none of no area (where the surface passes through grid
                     // points, neighbouring cells' vertices coincide)
                     let tiny = (cell * cell * 1e-6).powi(2);
@@ -424,7 +557,11 @@ fn nets(field: &[f32], dims: [usize; 3], origin: Vector3, cell: f32, iso: f32, l
                         let (pa, pb, pc) = (pos(t[0]), pos(t[1]), pos(t[2]));
                         let e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
                         let e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-                        let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+                        let n = [
+                            e1[1] * e2[2] - e1[2] * e2[1],
+                            e1[2] * e2[0] - e1[0] * e2[2],
+                            e1[0] * e2[1] - e1[1] * e2[0],
+                        ];
                         if n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > tiny {
                             out.indices.extend_from_slice(&t);
                         }
@@ -445,14 +582,27 @@ mod tests {
     }
 
     fn ball(r: f32) -> Sculpt {
-        Sculpt::from_fn(v(-20.0, -20.0, -20.0), 1.0, [41, 41, 41], |p| 0.5 + (r - p.length()))
+        Sculpt::from_fn(v(-20.0, -20.0, -20.0), 1.0, [41, 41, 41], |p| {
+            0.5 + (r - p.length())
+        })
     }
 
     fn area(m: &NetMesh) -> f32 {
-        m.indices.as_chunks::<3>().0.iter().map(|t| {
-            let p = |i: u32| v(m.positions[i as usize][0], m.positions[i as usize][1], m.positions[i as usize][2]);
-            0.5 * (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).length()
-        }).sum()
+        m.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| {
+                let p = |i: u32| {
+                    v(
+                        m.positions[i as usize][0],
+                        m.positions[i as usize][1],
+                        m.positions[i as usize][2],
+                    )
+                };
+                0.5 * (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).length()
+            })
+            .sum()
     }
 
     #[test]
@@ -464,7 +614,10 @@ mod tests {
             assert!((v(p[0], p[1], p[2]).length() - 12.3).abs() < 0.35);
         }
         let a = area(&m);
-        assert!((a - 4.0 * std::f32::consts::PI * 12.3 * 12.3).abs() < 0.05 * a, "area {a}");
+        assert!(
+            (a - 4.0 * std::f32::consts::PI * 12.3 * 12.3).abs() < 0.05 * a,
+            "area {a}"
+        );
         // closed: every edge in two triangles (none dropped here: the radius
         // falls between grid points)
         let mut edges = std::collections::HashMap::new();
@@ -475,12 +628,33 @@ mod tests {
         }
         assert!(edges.values().all(|&n| n == 2));
         // wound outward
-        let p = |i: u32| v(m.positions[i as usize][0], m.positions[i as usize][1], m.positions[i as usize][2]);
-        let bad: Vec<_> = m.indices.as_chunks::<3>().0.iter().filter(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[0])) <= 0.0).collect();
+        let p = |i: u32| {
+            v(
+                m.positions[i as usize][0],
+                m.positions[i as usize][1],
+                m.positions[i as usize][2],
+            )
+        };
+        let bad: Vec<_> = m
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[0])) <= 0.0)
+            .collect();
         let inward = bad.len();
-        assert_eq!(inward, 0, "{inward} of {} triangles face in", m.triangle_count());
+        assert_eq!(
+            inward,
+            0,
+            "{inward} of {} triangles face in",
+            m.triangle_count()
+        );
         // and the vertex normals point out
-        assert!(m.normals.iter().zip(&m.positions).all(|(n, q)| v(n[0], n[1], n[2]).dot(v(q[0], q[1], q[2])) > 0.0));
+        assert!(m
+            .normals
+            .iter()
+            .zip(&m.positions)
+            .all(|(n, q)| v(n[0], n[1], n[2]).dot(v(q[0], q[1], q[2])) > 0.0));
     }
 
     #[test]
@@ -508,7 +682,11 @@ mod tests {
         let before = s.volume();
         let removed = s.carve_capsule(v(-5.0, 0.0, 14.0), v(5.0, 0.0, 14.0), 2.0);
         assert!(removed > 20.0, "{removed}");
-        assert!((before - s.volume() - removed).abs() < 1e-3 * before, "{} vs {removed}", before - s.volume());
+        assert!(
+            (before - s.volume() - removed).abs() < 1e-3 * before,
+            "{} vs {removed}",
+            before - s.volume()
+        );
         assert!(!s.solid(v(0.0, 0.0, 13.5)));
         assert!(s.solid(v(0.0, 0.0, 10.0)));
         let dirty = s.dirty_chunks();
@@ -525,6 +703,8 @@ mod tests {
         assert!(t > 0.0 && t < 1.0);
         assert!((p.z - 10.0).abs() < 0.1, "{p:?}");
         assert!(n.z > 0.95, "{n:?}");
-        assert!(s.segment_hit(v(0.0, 0.0, 18.0), v(0.0, 18.0, 18.0)).is_none());
+        assert!(s
+            .segment_hit(v(0.0, 0.0, 18.0), v(0.0, 18.0, 18.0))
+            .is_none());
     }
 }

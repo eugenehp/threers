@@ -20,7 +20,10 @@ impl SurfaceUi {
     /// A UI shown with [`MetalUi::draw`], its images drawn by the GPU. Any
     /// other is shown by its pixels alone, so they are all in them.
     pub fn on_gpu() -> Self {
-        SurfaceUi { gpu_images: true, ..Self::default() }
+        SurfaceUi {
+            gpu_images: true,
+            ..Self::default()
+        }
     }
 
     /// The app's UI for `surface`, painted: whether there is one, and
@@ -58,7 +61,13 @@ impl SurfaceUi {
                 let (l, p, n, a) = s.get();
                 let next = (l + laid, p + painted, n + 1, a + u32::from(all));
                 if next.2 >= 120 {
-                    eprintln!("threers perf ui: layout {:.1} ms, paint {:.1} ms, painted whole {} of {}", next.0 / next.2 as f32, next.1 / next.2 as f32, next.3, next.2);
+                    eprintln!(
+                        "threers perf ui: layout {:.1} ms, paint {:.1} ms, painted whole {} of {}",
+                        next.0 / next.2 as f32,
+                        next.1 / next.2 as f32,
+                        next.3,
+                        next.2
+                    );
                     s.set((0.0, 0.0, 0, 0));
                 } else {
                     s.set(next);

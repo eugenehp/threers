@@ -45,13 +45,20 @@ use std::f32::consts::PI;
 
 use threers::core::{ObjectKind, PathTraceOptions, Wear};
 use threers::extras::studio::{self, panel_radiance, Cyclorama, Rig};
-use threers::geometries::{condensation_haze, drops_to_mesh, particle_splash, simulate_condensation_runs, water_material, DropPhysics, ParticleSplash, Run};
+use threers::geometries::{
+    condensation_haze, drops_to_mesh, particle_splash, simulate_condensation_runs, water_material,
+    DropPhysics, ParticleSplash, Run,
+};
 use threers::math::{AgxLook, Matrix4, Quaternion, Vector2};
 use threers::raytrace::{BackgroundMode, Glare, LensEffects, RaytraceRenderer, RaytraceSettings};
-use threers::textures::procedural::{gobo, paper, relief_normal_map, softbox_gradient, travertine, Gobo, Imperfections, Relief, SoftboxFalloff};
+use threers::textures::procedural::{
+    gobo, paper, relief_normal_map, softbox_gradient, travertine, Gobo, Imperfections, Relief,
+    SoftboxFalloff,
+};
 use threers::{
-    encode_png, Color, CylinderGeometry, LatheGeometry, Material, Mesh, Object3D, PerspectiveCamera,
-    PhysicalMaterial, RectAreaLight, Scene, SphereGeometry, SpotLight, StandardMaterial, Vector3,
+    encode_png, Color, CylinderGeometry, LatheGeometry, Material, Mesh, Object3D,
+    PerspectiveCamera, PhysicalMaterial, RectAreaLight, Scene, SphereGeometry, SpotLight,
+    StandardMaterial, Vector3,
 };
 
 const W: u32 = 800;
@@ -61,7 +68,10 @@ const H: u32 = 1000;
 const PLINTH: f32 = 0.06;
 
 fn main() {
-    let spp = std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(256);
+    let spp = std::env::var("SPP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(256);
 
     // An 85 mm lens on a full-frame sensor: about 17° across the short side.
     // Level, at the bottle's shoulder, a little to the right so the bottle
@@ -77,10 +87,22 @@ fn main() {
     // frame, to judge it.
     if let Ok(what) = std::env::var("CLOSEUP") {
         let (eye, at) = match what.as_str() {
-            "bottle" => (Vector3::new(0.02, PLINTH + 0.09, 0.42), Vector3::new(0.0, PLINTH + 0.09, 0.0)),
-            "drops" => (Vector3::new(0.0, PLINTH + 0.146, 0.16), Vector3::new(0.0, PLINTH + 0.146, 0.05)),
-            "rosemary" => (Vector3::new(-0.08, PLINTH + 0.07, 0.36), Vector3::new(-0.1, PLINTH + 0.01, 0.11)),
-            _ => (Vector3::new(0.09, PLINTH + 0.06, 0.42), Vector3::new(0.09, PLINTH + 0.03, 0.085)),
+            "bottle" => (
+                Vector3::new(0.02, PLINTH + 0.09, 0.42),
+                Vector3::new(0.0, PLINTH + 0.09, 0.0),
+            ),
+            "drops" => (
+                Vector3::new(0.0, PLINTH + 0.146, 0.16),
+                Vector3::new(0.0, PLINTH + 0.146, 0.05),
+            ),
+            "rosemary" => (
+                Vector3::new(-0.08, PLINTH + 0.07, 0.36),
+                Vector3::new(-0.1, PLINTH + 0.01, 0.11),
+            ),
+            _ => (
+                Vector3::new(0.09, PLINTH + 0.06, 0.42),
+                Vector3::new(0.09, PLINTH + 0.03, 0.085),
+            ),
         };
         camera.position = eye;
         camera.target = at;
@@ -112,7 +134,10 @@ fn main() {
     // regularised caustics: with small, bright kicker lights they put
     // fireflies across every diffuse surface for an effect this shot does
     // not show.
-    .with_lens(LensEffects { grain: 0.0, ..LensEffects::subtle() });
+    .with_lens(LensEffects {
+        grain: 0.0,
+        ..LensEffects::subtle()
+    });
     settings.denoise = true;
 
     let mut renderer = RaytraceRenderer::new(W, H);
@@ -123,7 +148,11 @@ fn main() {
     std::fs::create_dir_all("out").ok();
     // A close-up goes to its own file: the product shot stays the product.
     let closeup = std::env::var("CLOSEUP").is_ok();
-    let name = if closeup { "out/product_shot_closeup.png" } else { "out/product_shot.png" };
+    let name = if closeup {
+        "out/product_shot_closeup.png"
+    } else {
+        "out/product_shot.png"
+    };
     std::fs::write(name, encode_png(W, H, &rgba)).expect("write the render");
     eprintln!("wrote {name} ({spp} samples)");
     if closeup {
@@ -145,7 +174,8 @@ fn main() {
         ..settings
     });
     let rgba = renderer.render_to_rgba(&mut scene, &camera);
-    std::fs::write("out/product_shot_catcher.png", encode_png(W, H, &rgba)).expect("write out/product_shot_catcher.png");
+    std::fs::write("out/product_shot_catcher.png", encode_png(W, H, &rgba))
+        .expect("write out/product_shot_catcher.png");
     eprintln!("wrote out/product_shot_catcher.png");
 }
 
@@ -161,11 +191,19 @@ fn aim(scene: &mut Scene, camera: &PerspectiveCamera) {
         threers::math::Vector2::new(c.x, c.y)
     };
     for (name, spot, distance) in [
-        ("front_strip", Vector3::new(-0.051, PLINTH + 0.1, 0.029), 0.9),
+        (
+            "front_strip",
+            Vector3::new(-0.051, PLINTH + 0.1, 0.029),
+            0.9,
+        ),
         // Just in from the right silhouette: the rim that lifts the bottle's
         // edge off the backdrop.
         ("rim_strip", Vector3::new(0.057, PLINTH + 0.1, 0.012), 1.0),
-        ("cap_kicker", Vector3::new(0.018, PLINTH + 0.272, 0.016), 0.8),
+        (
+            "cap_kicker",
+            Vector3::new(0.018, PLINTH + 0.272, 0.016),
+            0.8,
+        ),
     ] {
         let mut id = None;
         scene.arena.traverse(scene.root, &mut |i, o| {
@@ -222,7 +260,13 @@ fn build(catcher: bool) -> Scene {
     // handling.
     let acrylic = StandardMaterial::new(Color::new(0.012, 0.012, 0.013))
         .with_roughness(1.0)
-        .with_roughness_map(Imperfections { size: 512, ..Imperfections::handled(21) }.roughness_map(0.06, 0.3));
+        .with_roughness_map(
+            Imperfections {
+                size: 512,
+                ..Imperfections::handled(21)
+            }
+            .roughness_map(0.06, 0.3),
+        );
     let mut plinth = Object3D::mesh(Mesh::new(
         LatheGeometry::new(&plinth_profile(0.17, PLINTH, 0.004), 128, 0.0, 2.0 * PI),
         Material::Standard(acrylic),
@@ -246,7 +290,10 @@ fn build(catcher: bool) -> Scene {
     drum.position = Vector3::new(-0.16, 0.0, -0.62);
     drum.name = "drum".into();
     scene.add(drum);
-    let mut ball = Object3D::mesh(Mesh::new(SphereGeometry::new(0.038, 64, 32), Material::Standard(stone)));
+    let mut ball = Object3D::mesh(Mesh::new(
+        SphereGeometry::new(0.038, 64, 32),
+        Material::Standard(stone),
+    ));
     ball.position = Vector3::new(-0.16, 0.035 + 0.038, -0.62);
     ball.name = "ball".into();
     scene.add(ball);
@@ -273,14 +320,25 @@ fn build(catcher: bool) -> Scene {
         // stay warm and clear.
         fill_line: Some((PLINTH + 0.135, PLINTH + 0.17)),
         // None on the paper label's front, which soaks it up.
-        exclude: vec![(Vector3::new(-0.07, PLINTH + 0.038, 0.02), Vector3::new(0.07, PLINTH + 0.132, 0.08))],
+        exclude: vec![(
+            Vector3::new(-0.07, PLINTH + 0.038, 0.02),
+            Vector3::new(0.07, PLINTH + 0.132, 0.08),
+        )],
         seed: 7,
         ..Default::default()
     };
-    let (water, runs) = simulate_condensation_runs(&bottle_geometry, Matrix4::translation(Vector3::new(0.0, PLINTH, 0.0)), &physics);
+    let (water, runs) = simulate_condensation_runs(
+        &bottle_geometry,
+        Matrix4::translation(Vector3::new(0.0, PLINTH, 0.0)),
+        &physics,
+    );
     // Drops under a third of a millimetre are the frosting, not geometry;
     // small beads stand tall, big ones spread flatter and less round.
-    let visible: Vec<_> = water.iter().copied().filter(|d| d.radius >= 0.00035).collect();
+    let visible: Vec<_> = water
+        .iter()
+        .copied()
+        .filter(|d| d.radius >= 0.00035)
+        .collect();
     eprintln!(
         "condensation: {} drops ({} visible, {} runs) in {:.2?}",
         water.len(),
@@ -291,8 +349,17 @@ fn build(catcher: bool) -> Scene {
     let (beads, grown): (Vec<_>, Vec<_>) = visible.into_iter().partition(|d| d.radius < 0.0008);
     // Contact angles of water on clean glass, 50–65°: small beads rounder,
     // big drops flatter; rims only a little uneven.
-    for (drops, angle, irregularity, segments, name) in [(beads, 1.12, 0.08, 16, "beads"), (grown, 0.92, 0.14, 32, "drops")] {
-        let mut o = Object3D::instanced_mesh(drops_to_mesh(&drops, water_material(), angle, irregularity, segments));
+    for (drops, angle, irregularity, segments, name) in [
+        (beads, 1.12, 0.08, 16, "beads"),
+        (grown, 0.92, 0.14, 32, "drops"),
+    ] {
+        let mut o = Object3D::instanced_mesh(drops_to_mesh(
+            &drops,
+            water_material(),
+            angle,
+            irregularity,
+            segments,
+        ));
         o.name = name.into();
         // Seated into the glass: where they overlap it is water (see
         // `drops_to_mesh`).
@@ -311,7 +378,10 @@ fn build(catcher: bool) -> Scene {
         .with_roughness_map(haze);
     // Amber bottle glass has little fire; dispersion is for crystal.
     glass.dispersion = 0.0;
-    let mut bottle = Object3D::mesh(Mesh::new(bottle_geometry.clone(), Material::Physical(glass)));
+    let mut bottle = Object3D::mesh(Mesh::new(
+        bottle_geometry.clone(),
+        Material::Physical(glass),
+    ));
     bottle.position = Vector3::new(0.0, PLINTH, 0.0);
     bottle.name = "bottle".into();
     let bottle_id = scene.add(bottle);
@@ -329,7 +399,12 @@ fn build(catcher: bool) -> Scene {
     // gather the softboxes into a gold sheen instead of mirroring the dark.
     foil.roughness = 0.42;
     foil.metalness = 1.0;
-    let decals = &mut scene.arena.get_mut(bottle_id).unwrap().path_trace_mut().decals;
+    let decals = &mut scene
+        .arena
+        .get_mut(bottle_id)
+        .unwrap()
+        .path_trace_mut()
+        .decals;
     decals.push(label);
     decals.push(foil);
 
@@ -356,7 +431,11 @@ fn build(catcher: bool) -> Scene {
         seed: 3,
         ..ParticleSplash::default()
     });
-    eprintln!("splash: {} triangles in {:.2?}", crown.index.as_ref().map_or(0, |i| i.len() / 3), started.elapsed());
+    eprintln!(
+        "splash: {} triangles in {:.2?}",
+        crown.index.as_ref().map_or(0, |i| i.len() / 3),
+        started.elapsed()
+    );
     let mut splash = Object3D::mesh(Mesh::new(crown, Material::Physical(drink)));
     splash.position = Vector3::new(0.09, PLINTH, 0.085);
     splash.name = "splash".into();
@@ -368,9 +447,18 @@ fn build(catcher: bool) -> Scene {
     let metal = StandardMaterial::new(Color::new(0.9, 0.88, 0.85))
         .with_metalness(1.0)
         .with_roughness(1.0)
-        .with_roughness_map(Imperfections { size: 512, ..Imperfections::worn_metal(5) }.roughness_map(0.18, 0.4))
+        .with_roughness_map(
+            Imperfections {
+                size: 512,
+                ..Imperfections::worn_metal(5)
+            }
+            .roughness_map(0.18, 0.4),
+        )
         .with_normal_map(relief_normal_map(512, Relief::Brushed { seed: 4 }, 3.0));
-    let mut cap = Object3D::mesh(Mesh::new(LatheGeometry::new(&cap_profile(), 96, 0.0, 2.0 * PI), Material::Standard(metal)));
+    let mut cap = Object3D::mesh(Mesh::new(
+        LatheGeometry::new(&cap_profile(), 96, 0.0, 2.0 * PI),
+        Material::Standard(metal),
+    ));
     cap.position = Vector3::new(0.0, PLINTH, 0.0);
     cap.name = "cap".into();
     cap.path_trace_mut().bevel = 0.0012;
@@ -406,8 +494,9 @@ fn build(catcher: bool) -> Scene {
         noise_scale: 0.003,
         ..Default::default()
     });
-    case.quaternion = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.7)
-        .multiply(Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), PI / 2.0));
+    case.quaternion = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.7).multiply(
+        Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), PI / 2.0),
+    );
     case.position = Vector3::new(0.27, 0.04, 0.2);
     case.name = "case".into();
     scene.add(case);
@@ -421,19 +510,60 @@ fn build(catcher: bool) -> Scene {
     // A tall strip and a small kicker, placed by where their reflections
     // should land (`aim`, after the camera is known): a long highlight down
     // the bottle's front left, a glint on the cap's shoulder.
-    scene.add(hidden(studio::place(studio::strip_light(0.6, 0.1, 80.0), "front_strip", Vector3::new(-1.0, 0.5, 1.0), centre)));
-    scene.add(hidden(studio::place(RectAreaLight::ellipse(Color::WHITE, 40.0, 0.05, 0.05), "cap_kicker", Vector3::new(1.0, 0.8, 1.0), centre)));
-    scene.add(hidden(studio::place(studio::strip_light(0.6, 0.08, 60.0), "rim_strip", Vector3::new(1.0, 0.5, -1.0), centre)));
+    scene.add(hidden(studio::place(
+        studio::strip_light(0.6, 0.1, 80.0),
+        "front_strip",
+        Vector3::new(-1.0, 0.5, 1.0),
+        centre,
+    )));
+    scene.add(hidden(studio::place(
+        RectAreaLight::ellipse(Color::WHITE, 40.0, 0.05, 0.05),
+        "cap_kicker",
+        Vector3::new(1.0, 0.8, 1.0),
+        centre,
+    )));
+    scene.add(hidden(studio::place(
+        studio::strip_light(0.6, 0.08, 60.0),
+        "rim_strip",
+        Vector3::new(1.0, 0.5, -1.0),
+        centre,
+    )));
     // Fill: big, soft and dim, from the front right and low, so the case and
     // the plinth's face are not black holes.
-    let fill = RectAreaLight::new(Color::new(1.0, 0.97, 0.93), panel_radiance(0.18, 1.2, 0.8, 1.4), 1.2, 0.8)
-        .with_map(softbox_gradient(64, SoftboxFalloff::default()));
-    scene.add(hidden(studio::place(fill, "fill", Vector3::new(0.9, 0.25, 1.1), centre)));
+    let fill = RectAreaLight::new(
+        Color::new(1.0, 0.97, 0.93),
+        panel_radiance(0.18, 1.2, 0.8, 1.4),
+        1.2,
+        0.8,
+    )
+    .with_map(softbox_gradient(64, SoftboxFalloff::default()));
+    scene.add(hidden(studio::place(
+        fill,
+        "fill",
+        Vector3::new(0.9, 0.25, 1.1),
+        centre,
+    )));
     // The background light: on the floor behind the bottle, aimed at the
     // wall, so the wall glows behind the subject and falls off around it.
-    let glow = RectAreaLight::ellipse(Color::new(1.0, 0.9, 0.78), panel_radiance(0.5, 0.5, 0.5, 1.0), 0.5, 0.5)
-        .with_map(softbox_gradient(64, SoftboxFalloff::Radial { edge: 0.1, exponent: 1.5 }));
-    scene.add(hidden(studio::place(glow, "background", Vector3::new(0.05, 0.05, -0.45), Vector3::new(0.05, 0.55, -1.9))));
+    let glow = RectAreaLight::ellipse(
+        Color::new(1.0, 0.9, 0.78),
+        panel_radiance(0.5, 0.5, 0.5, 1.0),
+        0.5,
+        0.5,
+    )
+    .with_map(softbox_gradient(
+        64,
+        SoftboxFalloff::Radial {
+            edge: 0.1,
+            exponent: 1.5,
+        },
+    ));
+    scene.add(hidden(studio::place(
+        glow,
+        "background",
+        Vector3::new(0.05, 0.05, -0.45),
+        Vector3::new(0.05, 0.55, -1.9),
+    )));
     // Sun raking across the wall from the upper left: through blinds, or —
     // with the plants to hand (`PLANTS`) — through a monstera's leaves.
     // A patch of it behind the bottle, not the whole wall: narrow, soft at
@@ -443,7 +573,15 @@ fn build(catcher: bool) -> Scene {
     sun.angle = 0.13;
     sun.penumbra = 0.6;
     if plants.is_none() {
-        sun.map = Some(gobo(512, Gobo::Blinds { slats: 11, open: 0.5, softness: 0.45, angle: 0.5 }));
+        sun.map = Some(gobo(
+            512,
+            Gobo::Blinds {
+                slats: 11,
+                open: 0.5,
+                softness: 0.45,
+                angle: 0.5,
+            },
+        ));
     } else {
         // The leaves are the gobo: a little wider, so their shapes have room.
         sun.angle = 0.16;
@@ -462,7 +600,13 @@ fn build(catcher: bool) -> Scene {
     // Dust drifting through the sun's beam above the plinth.
     // Dust in the sun's beam only — a few motes near the wall where the beam
     // falls, not a haze over the frame.
-    scene.add(studio::dust_motes(Vector3::new(-0.35, 0.35, -1.1), Vector3::new(0.25, 0.8, -0.7), 120, (0.0003, 0.0008), 5));
+    scene.add(studio::dust_motes(
+        Vector3::new(-0.35, 0.35, -1.1),
+        Vector3::new(0.25, 0.8, -0.7),
+        120,
+        (0.0003, 0.0008),
+        5,
+    ));
     scene
 }
 
@@ -474,7 +618,10 @@ fn plants_dir() -> Option<std::path::PathBuf> {
     let dir = std::path::PathBuf::from(std::env::var("PLANTS").ok()?);
     let ok = [MONSTERA, ROSEMARY].iter().all(|f| dir.join(f).exists());
     if !ok {
-        eprintln!("PLANTS: {} lacks {MONSTERA} or {ROSEMARY}; rendering without plants", dir.display());
+        eprintln!(
+            "PLANTS: {} lacks {MONSTERA} or {ROSEMARY}; rendering without plants",
+            dir.display()
+        );
     }
     ok.then_some(dir)
 }
@@ -487,19 +634,30 @@ const ROSEMARY: &str = "rosemary-plant.glb";
 /// 2048 are halved as they decode. (These two files' translucency colours
 /// are their leaves' own greens, so `translucency_from_base_color` stays
 /// off: it is for exports that carry a viewer's default instead.)
-fn load_meshes(path: &std::path::Path, keep: impl Fn(&str) -> bool) -> (Vec<(Mesh, Matrix4)>, Vector3, Vector3) {
+fn load_meshes(
+    path: &std::path::Path,
+    keep: impl Fn(&str) -> bool,
+) -> (Vec<(Mesh, Matrix4)>, Vector3, Vector3) {
     use threers::loaders::{gltf_add_to_scene, GltfLoader, GltfOptions};
     let bytes = std::fs::read(path).expect("read the plant");
-    let options = GltfOptions { max_texture_size: Some(2048), ..Default::default() };
+    let options = GltfOptions {
+        max_texture_size: Some(2048),
+        ..Default::default()
+    };
     let loaded = GltfLoader::parse_glb_with_options(&bytes, options).expect("parse the plant");
     let mut file = Scene::new();
     let roots = gltf_add_to_scene(&mut file, loaded);
     file.update_world();
-    let (mut lo, mut hi) = (Vector3::new(f32::MAX, f32::MAX, f32::MAX), Vector3::new(f32::MIN, f32::MIN, f32::MIN));
+    let (mut lo, mut hi) = (
+        Vector3::new(f32::MAX, f32::MAX, f32::MAX),
+        Vector3::new(f32::MIN, f32::MIN, f32::MIN),
+    );
     let mut out = Vec::new();
     let mut stack = roots;
     while let Some(id) = stack.pop() {
-        let Some(o) = file.arena.get(id) else { continue };
+        let Some(o) = file.arena.get(id) else {
+            continue;
+        };
         stack.extend(o.children.iter().copied());
         if let ObjectKind::Mesh(m) = &o.kind
             && keep(&o.name)
@@ -516,7 +674,11 @@ fn load_meshes(path: &std::path::Path, keep: impl Fn(&str) -> bool) -> (Vec<(Mes
 }
 
 /// `meshes` under one group, so the group's transform places them all.
-fn grouped(scene: &mut Scene, meshes: Vec<(Mesh, Matrix4)>, group: Object3D) -> threers::core::ObjectId {
+fn grouped(
+    scene: &mut Scene,
+    meshes: Vec<(Mesh, Matrix4)>,
+    group: Object3D,
+) -> threers::core::ObjectId {
     let g = scene.add(group);
     for (m, world) in meshes {
         let mut o = Object3D::mesh(m);
@@ -542,7 +704,13 @@ fn add_plants(scene: &mut Scene, dir: &std::path::Path) {
     plant.position = Vector3::new(-0.55, -lo.y, -0.95);
     plant.quaternion = threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.7);
     plant.path_trace = Some(Box::new(PathTraceOptions {
-        visibility: threers::core::RayVisibility { camera: false, glossy: false, transmission: false, diffuse: false, ..threers::core::RayVisibility::ALL },
+        visibility: threers::core::RayVisibility {
+            camera: false,
+            glossy: false,
+            transmission: false,
+            diffuse: false,
+            ..threers::core::RayVisibility::ALL
+        },
         ..Default::default()
     }));
     grouped(scene, meshes, plant);
@@ -566,7 +734,8 @@ fn add_plants(scene: &mut Scene, dir: &std::path::Path) {
     pot.name = "rosemary".into();
     pot.scale = Vector3::new(k, k, k);
     pot.quaternion = threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.6);
-    let offset = Vector3::new(-centre.x * k, -lo.y * k, -centre.z * k).apply_quaternion(pot.quaternion);
+    let offset =
+        Vector3::new(-centre.x * k, -lo.y * k, -centre.z * k).apply_quaternion(pot.quaternion);
     pot.position = Vector3::new(-0.23, 0.0, -0.32) + offset;
     grouped(scene, meshes, pot);
     eprintln!("plants: in {:.2?}", started.elapsed());
@@ -575,8 +744,19 @@ fn add_plants(scene: &mut Scene, dir: &std::path::Path) {
 /// A drum's outline: `radius` wide, `height` tall, its top edge rounded by
 /// `bevel` so it catches a line of light.
 fn plinth_profile(radius: f32, height: f32, bevel: f32) -> Vec<Vector2> {
-    let mut p = vec![Vector2::new(0.0, 0.0), Vector2::new(radius, 0.0), Vector2::new(radius, height - bevel)];
-    arc(&mut p, Vector2::new(radius - bevel, height - bevel), bevel, 0.0, PI / 2.0, 8);
+    let mut p = vec![
+        Vector2::new(0.0, 0.0),
+        Vector2::new(radius, 0.0),
+        Vector2::new(radius, height - bevel),
+    ];
+    arc(
+        &mut p,
+        Vector2::new(radius - bevel, height - bevel),
+        bevel,
+        0.0,
+        PI / 2.0,
+        8,
+    );
     p.push(Vector2::new(0.0, height));
     p
 }
@@ -595,7 +775,14 @@ fn bottle_profile() -> Vec<Vector2> {
     }
     // Out to the resting ring and round the heel (radius 8 mm).
     p.push(Vector2::new(0.050, 0.0));
-    arc(&mut p, Vector2::new(0.050, 0.008), 0.008, -PI / 2.0, 0.0, 10);
+    arc(
+        &mut p,
+        Vector2::new(0.050, 0.008),
+        0.008,
+        -PI / 2.0,
+        0.0,
+        10,
+    );
     // The walls, very slightly fuller at the top.
     for i in 1..=6 {
         let t = i as f32 / 6.0;
@@ -614,11 +801,25 @@ fn bottle_profile() -> Vec<Vector2> {
     );
     // The neck, narrowing a little, then a rounded bead.
     p.push(Vector2::new(0.0198, 0.2205));
-    arc(&mut p, Vector2::new(0.0198, 0.2245), 0.004, -PI / 2.0, PI / 2.0, 10);
+    arc(
+        &mut p,
+        Vector2::new(0.0198, 0.2245),
+        0.004,
+        -PI / 2.0,
+        PI / 2.0,
+        10,
+    );
     // The finish the cap screws onto, and a rounded lip.
     p.push(Vector2::new(0.0185, 0.2290));
     p.push(Vector2::new(0.0185, 0.2480));
-    arc(&mut p, Vector2::new(0.0165, 0.2480), 0.002, 0.0, PI / 2.0, 6);
+    arc(
+        &mut p,
+        Vector2::new(0.0165, 0.2480),
+        0.002,
+        0.0,
+        PI / 2.0,
+        6,
+    );
     p.push(Vector2::new(0.0, 0.2500));
     p
 }
@@ -626,9 +827,23 @@ fn bottle_profile() -> Vec<Vector2> {
 /// The cap's outline: a short tube over the finish, its top edge rounded.
 fn cap_profile() -> Vec<Vector2> {
     let mut p = vec![Vector2::new(0.0, 0.2310), Vector2::new(0.0240, 0.2310)];
-    arc(&mut p, Vector2::new(0.0240, 0.2325), 0.0015, -PI / 2.0, 0.0, 4);
+    arc(
+        &mut p,
+        Vector2::new(0.0240, 0.2325),
+        0.0015,
+        -PI / 2.0,
+        0.0,
+        4,
+    );
     p.push(Vector2::new(0.0255, 0.2770));
-    arc(&mut p, Vector2::new(0.0215, 0.2770), 0.004, 0.0, PI / 2.0, 10);
+    arc(
+        &mut p,
+        Vector2::new(0.0215, 0.2770),
+        0.004,
+        0.0,
+        PI / 2.0,
+        10,
+    );
     p.push(Vector2::new(0.0, 0.2810));
     p
 }
@@ -660,7 +875,10 @@ fn bezier(p: &mut Vec<Vector2>, c: [Vector2; 4], steps: usize) {
 /// texture, as an alpha mask — the gold rules, border, ring and engraved
 /// medallion that are foil-stamped over the print. Drawn texel by texel, as
 /// a stand-in for a designer's files.
-fn label_textures() -> (std::sync::Arc<threers::textures::Texture>, std::sync::Arc<threers::textures::Texture>) {
+fn label_textures() -> (
+    std::sync::Arc<threers::textures::Texture>,
+    std::sync::Arc<threers::textures::Texture>,
+) {
     let (w, h) = (1024u32, 512u32);
     let mut art = Vec::with_capacity((w * h * 4) as usize);
     let mut foil = Vec::with_capacity((w * h * 4) as usize);
@@ -710,7 +928,12 @@ fn label_textures() -> (std::sync::Arc<threers::textures::Texture>, std::sync::A
         }
     }
     let make = |data: Vec<u8>| {
-        let mut t = threers::textures::Texture::new(w, h, threers::textures::TextureFormat::Rgba8UnormSrgb, data);
+        let mut t = threers::textures::Texture::new(
+            w,
+            h,
+            threers::textures::TextureFormat::Rgba8UnormSrgb,
+            data,
+        );
         t.flip_y = false;
         std::sync::Arc::new(t)
     };
@@ -723,7 +946,13 @@ fn label_textures() -> (std::sync::Arc<threers::textures::Texture>, std::sync::A
 /// much mist covers it there (`condensation_haze`) — clear glass at 0.02,
 /// frosted up to 0.16, mottled. Misted glass still mirrors the softboxes as
 /// soft bars; frost it much further and the bottle loses its highlights.
-fn haze_map(profile: &[Vector2], physics: &DropPhysics, runs: &[Run], w: u32, h: u32) -> std::sync::Arc<threers::textures::Texture> {
+fn haze_map(
+    profile: &[Vector2],
+    physics: &DropPhysics,
+    runs: &[Run],
+    w: u32,
+    h: u32,
+) -> std::sync::Arc<threers::textures::Texture> {
     let mut data = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         let v = (y as f32 + 0.5) / h as f32 * (profile.len() - 1) as f32;
@@ -737,18 +966,26 @@ fn haze_map(profile: &[Vector2], physics: &DropPhysics, runs: &[Run], w: u32, h:
             let phi = (x as f32 + 0.5) / w as f32 * 2.0 * PI;
             let world = Vector3::new(p.x * phi.sin(), p.y + PLINTH, p.x * phi.cos());
             let k = condensation_haze(world, physics, runs);
-            let mottle = 0.65 + 0.35 * ((world.y * 410.0 + 3.0 * phi).sin() * (world.y * 170.0 - 7.0 * phi).sin()).abs();
+            let mottle = 0.65
+                + 0.35
+                    * ((world.y * 410.0 + 3.0 * phi).sin() * (world.y * 170.0 - 7.0 * phi).sin())
+                        .abs();
             let b = ((0.02 + 0.14 * k * mottle) * 255.0 + 0.5) as u8;
             data.extend_from_slice(&[b, b, b, 255]);
         }
     }
-    let mut t = threers::textures::Texture::new(w, h, threers::textures::TextureFormat::Rgba8Unorm, data);
+    let mut t =
+        threers::textures::Texture::new(w, h, threers::textures::TextureFormat::Rgba8Unorm, data);
     t.flip_y = false;
     std::sync::Arc::new(t)
 }
 
 /// `t` repeated `rx × ry` times across its surface.
-fn tiled(t: std::sync::Arc<threers::textures::Texture>, rx: f32, ry: f32) -> std::sync::Arc<threers::textures::Texture> {
+fn tiled(
+    t: std::sync::Arc<threers::textures::Texture>,
+    rx: f32,
+    ry: f32,
+) -> std::sync::Arc<threers::textures::Texture> {
     let mut t = std::sync::Arc::unwrap_or_clone(t);
     t.repeat = Vector2::new(rx, ry);
     std::sync::Arc::new(t)

@@ -52,11 +52,23 @@ impl Axis {
 
 /// Every point position a deformer moves, with the weight field evaluated
 /// in each component's own context: `f(p, w)` gives the new position.
-pub fn deform(geometry: &Geometry, factor: &Field, f: &dyn Fn(Vector3, f32) -> Vector3) -> Geometry {
+pub fn deform(
+    geometry: &Geometry,
+    factor: &Field,
+    f: &dyn Fn(Vector3, f32) -> Vector3,
+) -> Geometry {
     let mut g = geometry.clone();
-    let weights = |field: &Field, ctx: &dyn FieldContext| -> Vec<f32> { field.evaluate(ctx).iter().map(|v| v.as_float()).collect() };
+    let weights = |field: &Field, ctx: &dyn FieldContext| -> Vec<f32> {
+        field.evaluate(ctx).iter().map(|v| v.as_float()).collect()
+    };
     if let Some(m) = &mut g.mesh {
-        let w = weights(factor, &MeshContext { mesh: m, domain: Domain::Point });
+        let w = weights(
+            factor,
+            &MeshContext {
+                mesh: m,
+                domain: Domain::Point,
+            },
+        );
         for (p, w) in m.positions.iter_mut().zip(w) {
             *p = f(*p, w);
         }
@@ -68,7 +80,13 @@ pub fn deform(geometry: &Geometry, factor: &Field, f: &dyn Fn(Vector3, f32) -> V
         }
     }
     if let Some(c) = &mut g.curves {
-        let w = weights(factor, &CurveContext { curves: c, domain: Domain::Point });
+        let w = weights(
+            factor,
+            &CurveContext {
+                curves: c,
+                domain: Domain::Point,
+            },
+        );
         for name in ["handle_left", "handle_right"] {
             if let Some(Column::Vector(h)) = c.point_attributes.get_mut(name) {
                 for (q, w) in h.iter_mut().zip(&w) {
@@ -83,7 +101,10 @@ pub fn deform(geometry: &Geometry, factor: &Field, f: &dyn Fn(Vector3, f32) -> V
     if let Some(inst) = &mut g.instances {
         let w = weights(factor, &InstanceContext(inst));
         for (m, w) in inst.transforms.iter_mut().zip(w) {
-            let p = f(Vector3::new(m.elements[12], m.elements[13], m.elements[14]), w);
+            let p = f(
+                Vector3::new(m.elements[12], m.elements[13], m.elements[14]),
+                w,
+            );
             m.elements[12] = p.x;
             m.elements[13] = p.y;
             m.elements[14] = p.z;
@@ -98,7 +119,11 @@ fn extent(geometry: &Geometry, axis: Vector3) -> (f32, f32, Vector3) {
     let pts = super::sample::all_positions(geometry);
     let mut inst_pts = Vec::new();
     if let Some(i) = &geometry.instances {
-        inst_pts.extend(i.transforms.iter().map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14])));
+        inst_pts.extend(
+            i.transforms
+                .iter()
+                .map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14])),
+        );
     }
     let all: Vec<Vector3> = pts.into_iter().chain(inst_pts).collect();
     if all.is_empty() {
@@ -158,10 +183,17 @@ pub fn taper(geometry: &Geometry, axis: Axis, amount: f32, factor: &Field) -> Ge
 /// Bulge: the cross-section swollen by `amount` at the middle of `axis`,
 /// unchanged at the ends.
 pub fn bulge(geometry: &Geometry, axis: Axis, amount: f32, factor: &Field) -> Geometry {
-    scale_across(geometry, axis, factor, &|t| 1.0 + amount * 4.0 * t * (1.0 - t))
+    scale_across(geometry, axis, factor, &|t| {
+        1.0 + amount * 4.0 * t * (1.0 - t)
+    })
 }
 
-fn scale_across(geometry: &Geometry, axis: Axis, factor: &Field, k: &dyn Fn(f32) -> f32) -> Geometry {
+fn scale_across(
+    geometry: &Geometry,
+    axis: Axis,
+    factor: &Field,
+    k: &dyn Fn(f32) -> f32,
+) -> Geometry {
     let a = axis.vector();
     let (lo, hi, c) = extent(geometry, a);
     deform(geometry, factor, &|p, w| {
@@ -178,18 +210,37 @@ fn scale_across(geometry: &Geometry, axis: Axis, factor: &Field, k: &dyn Fn(f32)
 pub fn shear(geometry: &Geometry, axis: Axis, amount: f32, factor: &Field) -> Geometry {
     let (a, b) = (axis.vector(), axis.toward());
     let (lo, hi, _) = extent(geometry, a);
-    deform(geometry, factor, &|p, w| p + b * (amount * (p.dot(a) - lo) / (hi - lo) * w))
+    deform(geometry, factor, &|p, w| {
+        p + b * (amount * (p.dot(a) - lo) / (hi - lo) * w)
+    })
 }
 
 /// Wave: points moved along `direction` by a sine wave of `amplitude` and
 /// `wavelength` — running out in rings from `origin` (radial) or along X
 /// (linear), its crests `phase` radians on.
-pub fn wave(geometry: &Geometry, direction: Vector3, amplitude: f32, wavelength: f32, phase: f32, radial: bool, origin: Vector3, factor: &Field) -> Geometry {
-    let d = if direction.length() > 0.0 { direction.normalize() } else { Vector3::UP };
+pub fn wave(
+    geometry: &Geometry,
+    direction: Vector3,
+    amplitude: f32,
+    wavelength: f32,
+    phase: f32,
+    radial: bool,
+    origin: Vector3,
+    factor: &Field,
+) -> Geometry {
+    let d = if direction.length() > 0.0 {
+        direction.normalize()
+    } else {
+        Vector3::UP
+    };
     let k = std::f32::consts::TAU / wavelength.max(1e-6);
     deform(geometry, factor, &|p, w| {
         let rel = p - origin;
-        let s = if radial { (rel - d * rel.dot(d)).length() } else { rel.x };
+        let s = if radial {
+            (rel - d * rel.dot(d)).length()
+        } else {
+            rel.x
+        };
         p + d * (amplitude * (s * k - phase).sin() * w)
     })
 }
@@ -229,18 +280,37 @@ pub fn lattice(geometry: &Geometry, res: [u32; 3], offset: &Field, factor: &Fiel
     for k in 0..n[2] {
         for j in 0..n[1] {
             for i in 0..n[0] {
-                let f = Vector3::new(i as f32 / (n[0] - 1) as f32, j as f32 / (n[1] - 1) as f32, k as f32 / (n[2] - 1) as f32);
+                let f = Vector3::new(
+                    i as f32 / (n[0] - 1) as f32,
+                    j as f32 / (n[1] - 1) as f32,
+                    k as f32 / (n[2] - 1) as f32,
+                );
                 lattice_pts.push(lo + Vector3::new(f.x * size.x, f.y * size.y, f.z * size.z));
             }
         }
     }
-    let cloud = PointCloud { positions: lattice_pts.into(), ..Default::default() };
-    let offsets: Vec<Vector3> = offset.evaluate(&PointContext(&cloud)).iter().map(|v| v.as_vector()).collect();
-    let binom = |n: usize, k: usize| -> f32 { (1..=k).fold(1.0f32, |acc, i| acc * (n - k + i) as f32 / i as f32) };
-    let bern = |n: usize, i: usize, t: f32| binom(n - 1, i) * t.powi(i as i32) * (1.0 - t).powi((n - 1 - i) as i32);
+    let cloud = PointCloud {
+        positions: lattice_pts.into(),
+        ..Default::default()
+    };
+    let offsets: Vec<Vector3> = offset
+        .evaluate(&PointContext(&cloud))
+        .iter()
+        .map(|v| v.as_vector())
+        .collect();
+    let binom = |n: usize, k: usize| -> f32 {
+        (1..=k).fold(1.0f32, |acc, i| acc * (n - k + i) as f32 / i as f32)
+    };
+    let bern = |n: usize, i: usize, t: f32| {
+        binom(n - 1, i) * t.powi(i as i32) * (1.0 - t).powi((n - 1 - i) as i32)
+    };
     deform(geometry, factor, &|p, w| {
         let t = p - lo;
-        let t = Vector3::new((t.x / size.x).clamp(0.0, 1.0), (t.y / size.y).clamp(0.0, 1.0), (t.z / size.z).clamp(0.0, 1.0));
+        let t = Vector3::new(
+            (t.x / size.x).clamp(0.0, 1.0),
+            (t.y / size.y).clamp(0.0, 1.0),
+            (t.z / size.z).clamp(0.0, 1.0),
+        );
         let mut d = Vector3::ZERO;
         for k in 0..n[2] {
             let bk = bern(n[2], k, t.z);
@@ -262,7 +332,14 @@ pub fn smooth(geometry: &Geometry, iterations: u32, strength: f32, factor: &Fiel
     let mut g = geometry.clone();
     let iterations = iterations.min(1000);
     if let Some(m) = &mut g.mesh {
-        let w: Vec<f32> = factor.evaluate(&MeshContext { mesh: m, domain: Domain::Point }).iter().map(|v| v.as_float()).collect();
+        let w: Vec<f32> = factor
+            .evaluate(&MeshContext {
+                mesh: m,
+                domain: Domain::Point,
+            })
+            .iter()
+            .map(|v| v.as_float())
+            .collect();
         let mut nbrs: Vec<Vec<usize>> = vec![Vec::new(); m.positions.len()];
         for e in m.edges() {
             nbrs[e[0] as usize].push(e[1] as usize);
@@ -273,14 +350,22 @@ pub fn smooth(geometry: &Geometry, iterations: u32, strength: f32, factor: &Fiel
             let pos = m.positions.make_mut();
             for (i, ns) in nbrs.iter().enumerate() {
                 if !ns.is_empty() {
-                    let mean = ns.iter().fold(Vector3::ZERO, |a, &j| a + old[j]) * (1.0 / ns.len() as f32);
+                    let mean =
+                        ns.iter().fold(Vector3::ZERO, |a, &j| a + old[j]) * (1.0 / ns.len() as f32);
                     pos[i] = old[i] + (mean - old[i]) * (strength * w[i]);
                 }
             }
         }
     }
     if let Some(c) = &mut g.curves {
-        let w: Vec<f32> = factor.evaluate(&CurveContext { curves: c, domain: Domain::Point }).iter().map(|v| v.as_float()).collect();
+        let w: Vec<f32> = factor
+            .evaluate(&CurveContext {
+                curves: c,
+                domain: Domain::Point,
+            })
+            .iter()
+            .map(|v| v.as_float())
+            .collect();
         for _ in 0..iterations {
             let old = c.positions.clone();
             for k in 0..c.curves_len() {
@@ -303,7 +388,12 @@ pub fn smooth(geometry: &Geometry, iterations: u32, strength: f32, factor: &Fiel
 
 /// Displace: points moved along `direction` (each point's normal when
 /// `None`) by `height` — a field, a texture — times `strength`.
-pub fn displace(geometry: &Geometry, height: &Field, strength: f32, direction: Option<Vector3>) -> Geometry {
+pub fn displace(
+    geometry: &Geometry,
+    height: &Field,
+    strength: f32,
+    direction: Option<Vector3>,
+) -> Geometry {
     let mut g = geometry.clone();
     let along = |ctx: &dyn FieldContext, pos: &mut Vec<Vector3>| {
         let h: Vec<f32> = height.evaluate(ctx).iter().map(|v| v.as_float()).collect();
@@ -317,7 +407,13 @@ pub fn displace(geometry: &Geometry, height: &Field, strength: f32, direction: O
     };
     if let Some(m) = &mut g.mesh {
         let snapshot = m.clone();
-        along(&MeshContext { mesh: &snapshot, domain: Domain::Point }, &mut m.positions);
+        along(
+            &MeshContext {
+                mesh: &snapshot,
+                domain: Domain::Point,
+            },
+            &mut m.positions,
+        );
     }
     if let Some(p) = &mut g.points {
         let snapshot = p.clone();
@@ -329,13 +425,22 @@ pub fn displace(geometry: &Geometry, height: &Field, strength: f32, direction: O
 /// Explode: the mesh's faces torn apart — each pushed out along its normal
 /// by `distance` × `factor` (a field on faces) and turned about its centre
 /// by up to `rotation` radians at random.
-pub fn explode(geometry: &Geometry, distance: f32, rotation: f32, seed: u32, factor: &Field) -> Geometry {
+pub fn explode(
+    geometry: &Geometry,
+    distance: f32,
+    rotation: f32,
+    seed: u32,
+    factor: &Field,
+) -> Geometry {
     let split = super::nodes::split_edges(geometry, &Field::from(true));
     let mut g = split.clone();
     let Some(m) = &mut g.mesh else {
         return g;
     };
-    let ctx = MeshContext { mesh: split.mesh.as_ref().unwrap(), domain: Domain::Face };
+    let ctx = MeshContext {
+        mesh: split.mesh.as_ref().unwrap(),
+        domain: Domain::Face,
+    };
     let w: Vec<f32> = factor.evaluate(&ctx).iter().map(|v| v.as_float()).collect();
     let normals = m.face_normals();
     let centres = m.face_centers();
@@ -343,11 +448,16 @@ pub fn explode(geometry: &Geometry, distance: f32, rotation: f32, seed: u32, fac
     for f in 0..m.faces_len() {
         let r = |c: u32| super::field::hash01(f as u32, seed, c) * 2.0 - 1.0;
         let axis = Vector3::new(r(0), r(1), r(2));
-        let axis = if axis.length() > 1e-6 { axis.normalize() } else { Vector3::UP };
+        let axis = if axis.length() > 1e-6 {
+            axis.normalize()
+        } else {
+            Vector3::UP
+        };
         let q = crate::math::Quaternion::from_axis_angle(axis, rotation * r(3) * w[f]);
         for &v in m.face(f) {
             let rel = m.positions[v as usize] - centres[f];
-            moved[v as usize] = centres[f] + rel.apply_quaternion(q) + normals[f] * (distance * w[f]);
+            moved[v as usize] =
+                centres[f] + rel.apply_quaternion(q) + normals[f] * (distance * w[f]);
         }
     }
     m.positions = moved;
@@ -369,18 +479,42 @@ pub enum FalloffShape {
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = if e1 > e0 { ((x - e0) / (e1 - e0)).clamp(0.0, 1.0) } else if x < e0 { 0.0 } else { 1.0 };
+    let t = if e1 > e0 {
+        ((x - e0) / (e1 - e0)).clamp(0.0, 1.0)
+    } else if x < e0 {
+        0.0
+    } else {
+        1.0
+    };
     t * t * (3.0 - 2.0 * t)
 }
 
-pub(super) fn falloff(shape: FalloffShape, a: Vector3, b: Vector3, radius: f32, softness: f32, invert: bool, p: Vector3) -> f32 {
+pub(super) fn falloff(
+    shape: FalloffShape,
+    a: Vector3,
+    b: Vector3,
+    radius: f32,
+    softness: f32,
+    invert: bool,
+    p: Vector3,
+) -> f32 {
     let soft = softness.clamp(0.0, 1.0);
     let w = match shape {
-        FalloffShape::Spherical => 1.0 - smoothstep(radius * (1.0 - soft), radius, p.distance_to(a)),
+        FalloffShape::Spherical => {
+            1.0 - smoothstep(radius * (1.0 - soft), radius, p.distance_to(a))
+        }
         FalloffShape::Radial => {
-            let axis = if b.length() > 0.0 { b.normalize() } else { Vector3::UP };
+            let axis = if b.length() > 0.0 {
+                b.normalize()
+            } else {
+                Vector3::UP
+            };
             let rel = p - a;
-            1.0 - smoothstep(radius * (1.0 - soft), radius, (rel - axis * rel.dot(axis)).length())
+            1.0 - smoothstep(
+                radius * (1.0 - soft),
+                radius,
+                (rel - axis * rel.dot(axis)).length(),
+            )
         }
         FalloffShape::Linear => {
             let len2 = b.length_sq().max(1e-12);
@@ -391,20 +525,53 @@ pub(super) fn falloff(shape: FalloffShape, a: Vector3, b: Vector3, radius: f32, 
             let s = soft * half.x.min(half.y).min(half.z);
             let inner = half - Vector3::ONE * s;
             let q = p - a;
-            let out = Vector3::new((q.x.abs() - inner.x).max(0.0), (q.y.abs() - inner.y).max(0.0), (q.z.abs() - inner.z).max(0.0));
+            let out = Vector3::new(
+                (q.x.abs() - inner.x).max(0.0),
+                (q.y.abs() - inner.y).max(0.0),
+                (q.z.abs() - inner.z).max(0.0),
+            );
             1.0 - smoothstep(0.0, s.max(1e-6), out.length())
         }
     };
-    if invert { 1.0 - w } else { w }
+    if invert {
+        1.0 - w
+    } else {
+        w
+    }
 }
 
 /// Building falloff fields.
 impl Field {
-    pub fn falloff(shape: FalloffShape, a: Vector3, b: Vector3, radius: f32, softness: f32, invert: bool) -> Field {
-        Field::Falloff { shape, a, b, radius, softness, invert }
+    pub fn falloff(
+        shape: FalloffShape,
+        a: Vector3,
+        b: Vector3,
+        radius: f32,
+        softness: f32,
+        invert: bool,
+    ) -> Field {
+        Field::Falloff {
+            shape,
+            a,
+            b,
+            radius,
+            softness,
+            invert,
+        }
     }
 }
 
-pub(super) fn evaluate_falloff(shape: FalloffShape, a: Vector3, b: Vector3, radius: f32, softness: f32, invert: bool, ctx: &dyn FieldContext) -> Vec<Value> {
-    ctx.position().into_iter().map(|p| Value::Float(falloff(shape, a, b, radius, softness, invert, p))).collect()
+pub(super) fn evaluate_falloff(
+    shape: FalloffShape,
+    a: Vector3,
+    b: Vector3,
+    radius: f32,
+    softness: f32,
+    invert: bool,
+    ctx: &dyn FieldContext,
+) -> Vec<Value> {
+    ctx.position()
+        .into_iter()
+        .map(|p| Value::Float(falloff(shape, a, b, radius, softness, invert, p)))
+        .collect()
 }

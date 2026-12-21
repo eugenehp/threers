@@ -180,7 +180,11 @@ pub fn write_gcode(paths: &[GcodePath], options: &GcodeOptions) -> String {
                 while reached > start[2] {
                     if reached < 0.0 {
                         out.push_str("G0");
-                        axes(&mut out, [0.0, 0.0, reached + PECK_CLEARANCE], [false, false, true]);
+                        axes(
+                            &mut out,
+                            [0.0, 0.0, reached + PECK_CLEARANCE],
+                            [false, false, true],
+                        );
                         out.push('\n');
                     }
                     reached = (reached - step).max(start[2]);
@@ -299,7 +303,11 @@ mod tests {
 
     #[test]
     fn holes_are_pecked() {
-        let opts = GcodeOptions { peck: Some(1.0), plunge_rate: Some(200.0), ..Default::default() };
+        let opts = GcodeOptions {
+            peck: Some(1.0),
+            plunge_rate: Some(200.0),
+            ..Default::default()
+        };
         let hole = GcodePath::new(vec![[3.0, 4.0, -2.5]]);
         assert_eq!(
             write_gcode(std::slice::from_ref(&hole), &opts),
@@ -308,9 +316,16 @@ mod tests {
              G0 Z5\nM2\n"
         );
         // Read back, the cut reaches the hole's depth and no deeper.
-        let opts = GcodeOptions { start: vec!["M3".into()], ..opts };
+        let opts = GcodeOptions {
+            start: vec!["M3".into()],
+            ..opts
+        };
         let read = GcodeLoader::default().parse(&write_gcode(&[hole], &opts));
-        let deepest = read.extruded().chunks(3).map(|v| v[2]).fold(f32::MAX, f32::min);
+        let deepest = read
+            .extruded()
+            .chunks(3)
+            .map(|v| v[2])
+            .fold(f32::MAX, f32::min);
         assert_eq!(deepest, -2.5);
         // A path of more than one point is cut as before, pecking or not.
         let line = GcodePath::new(vec![[0.0, 0.0, -2.0], [5.0, 0.0, -2.0]]);

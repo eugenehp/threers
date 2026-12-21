@@ -39,7 +39,15 @@ pub struct Mirror {
 
 impl Mirror {
     pub fn new(root: u64, scene: bool) -> Self {
-        Mirror { root, scene, links: HashMap::new(), polled: BTreeSet::new(), detached: Vec::new(), lods: Vec::new(), removed: Vec::new() }
+        Mirror {
+            root,
+            scene,
+            links: HashMap::new(),
+            polled: BTreeSet::new(),
+            detached: Vec::new(),
+            lods: Vec::new(),
+            removed: Vec::new(),
+        }
     }
 
     /// Forget a node: dropped, moved to another graph, or collected.
@@ -63,7 +71,10 @@ impl Mirror {
                 fresh.push(id);
             }
         }
-        let old = std::mem::replace(&mut self.links.entry(parent).or_default().children, ids.to_vec());
+        let old = std::mem::replace(
+            &mut self.links.entry(parent).or_default().children,
+            ids.to_vec(),
+        );
         let now: HashSet<u64> = ids.iter().copied().collect();
         for id in old.into_iter().filter(|id| !now.contains(id)) {
             if let Some(l) = self.links.get_mut(&id).filter(|l| l.parent == Some(parent)) {
@@ -132,7 +143,8 @@ impl Mirror {
     /// The polled nodes in the graph's tree, to compare now; the rest stop
     /// being polled until they are linked again.
     pub fn poll_list(&mut self) -> Vec<u64> {
-        let (keep, out): (Vec<u64>, Vec<u64>) = self.polled.iter().partition(|&&id| self.in_tree(id));
+        let (keep, out): (Vec<u64>, Vec<u64>) =
+            self.polled.iter().partition(|&&id| self.in_tree(id));
         for id in out {
             self.polled.remove(&id);
         }
@@ -143,7 +155,10 @@ impl Mirror {
     /// is already linked under the graph's root; else the detached roots with
     /// it, for the page to say which are still parentless (`keep_detached`).
     pub fn add_detached(&mut self, id: u64) -> Vec<u64> {
-        let linked = self.links.get(&id).is_some_and(|l| l.parent == Some(self.root));
+        let linked = self
+            .links
+            .get(&id)
+            .is_some_and(|l| l.parent == Some(self.root));
         if linked && self.detached.contains(&id) {
             return Vec::new();
         }
@@ -157,10 +172,18 @@ impl Mirror {
     /// Keep the detached roots whose `alive` entry is set (one per id
     /// `add_detached` returned); returns the root's children.
     pub fn keep_detached(&mut self, alive: &[bool]) -> Vec<u64> {
-        let (keep, gone): KeptAndGone =
-            self.detached.iter().enumerate().map(|(i, &id)| (id, alive.get(i) == Some(&true))).partition(|p| p.1);
+        let (keep, gone): KeptAndGone = self
+            .detached
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id, alive.get(i) == Some(&true)))
+            .partition(|p| p.1);
         for (id, _) in gone {
-            if let Some(l) = self.links.get_mut(&id).filter(|l| l.parent == Some(self.root)) {
+            if let Some(l) = self
+                .links
+                .get_mut(&id)
+                .filter(|l| l.parent == Some(self.root))
+            {
                 l.parent = None;
             }
         }
@@ -202,8 +225,12 @@ impl Mirror {
     /// removed list is cleared.
     pub fn drop_removed(&mut self, still_out: &[bool]) -> Vec<u64> {
         let removed = std::mem::take(&mut self.removed);
-        let back: HashSet<u64> =
-            removed.iter().enumerate().filter(|&(i, _)| still_out.get(i) != Some(&true)).map(|(_, &id)| id).collect();
+        let back: HashSet<u64> = removed
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| still_out.get(i) != Some(&true))
+            .map(|(_, &id)| id)
+            .collect();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for (i, &r) in removed.iter().enumerate() {
@@ -250,8 +277,12 @@ pub fn queue_plan(me: u32, graphs: &[u32]) -> Vec<i32> {
 /// ones to sync here, each in queue order. Taking an object off first changes
 /// nothing for the syncs: its root is in no graph.
 pub fn queue_split(me: u32, graphs: &[u32]) -> (Vec<u32>, Vec<u32>) {
-    let (drop, sync): (Vec<i32>, Vec<i32>) = queue_plan(me, graphs).into_iter().partition(|&k| k < 0);
-    (drop.into_iter().map(|k| !k as u32).collect(), sync.into_iter().map(|k| k as u32).collect())
+    let (drop, sync): (Vec<i32>, Vec<i32>) =
+        queue_plan(me, graphs).into_iter().partition(|&k| k < 0);
+    (
+        drop.into_iter().map(|k| !k as u32).collect(),
+        sync.into_iter().map(|k| k as u32).collect(),
+    )
 }
 
 /// The indices of the non-zero `flags`, in order: the objects a pass acts on
@@ -259,7 +290,12 @@ pub fn queue_split(me: u32, graphs: &[u32]) -> (Vec<u32>, Vec<u32>) {
 /// a pass takes (the keys `Material.copy` copies, the Colors
 /// `_initMaterialBase` tracks).
 pub fn flagged(flags: &[u32]) -> Vec<u32> {
-    flags.iter().enumerate().filter(|&(_, &f)| f != 0).map(|(i, _)| i as u32).collect()
+    flags
+        .iter()
+        .enumerate()
+        .filter(|&(_, &f)| f != 0)
+        .map(|(i, _)| i as u32)
+        .collect()
 }
 
 /// `keep_detached`'s split of the detached roots: (id, alive) kept, then gone.

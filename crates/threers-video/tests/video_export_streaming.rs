@@ -143,10 +143,20 @@ fn native_h264_uses_p_frames_and_honours_keyframe_interval() {
     let inter = tmp("inter.mp4");
     let intra = tmp("intra.mp4");
     let every = tmp("every16.mp4");
-    let base = |out: &str| VideoOptions::new(out.to_string()).fps(24).codec(VideoCodec::H264);
+    let base = |out: &str| {
+        VideoOptions::new(out.to_string())
+            .fps(24)
+            .codec(VideoCodec::H264)
+    };
     export_video(w, h, n, &base(&inter), |i| scene(w, h, i)).expect("inter export");
-    export_video(w, h, n, &base(&intra).keyframe_interval(1), |i| scene(w, h, i)).expect("intra export");
-    export_video(w, h, n, &base(&every).keyframe_interval(16), |i| scene(w, h, i)).expect("gop export");
+    export_video(w, h, n, &base(&intra).keyframe_interval(1), |i| {
+        scene(w, h, i)
+    })
+    .expect("intra export");
+    export_video(w, h, n, &base(&every).keyframe_interval(16), |i| {
+        scene(w, h, i)
+    })
+    .expect("gop export");
 
     let (si, sa, se) = (sync_flags(&inter), sync_flags(&intra), sync_flags(&every));
     assert_eq!((si.len(), sa.len(), se.len()), (n, n, n));
@@ -154,7 +164,12 @@ fn native_h264_uses_p_frames_and_honours_keyframe_interval() {
     assert_eq!(si.iter().filter(|s| **s).count(), 1, "{si:?}");
     assert!(si[0]);
     assert!(sa.iter().all(|s| *s), "keyframe_interval(1) is all-intra");
-    let keys: Vec<usize> = se.iter().enumerate().filter(|(_, s)| **s).map(|(i, _)| i).collect();
+    let keys: Vec<usize> = se
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s)
+        .map(|(i, _)| i)
+        .collect();
     assert_eq!(keys, vec![0, 16, 32]);
 
     let size = |p: &str| std::fs::metadata(p).unwrap().len();
@@ -167,7 +182,8 @@ fn native_h264_uses_p_frames_and_honours_keyframe_interval() {
     let mut dec = threers_codec::decode::NativeDecoder::new(&track).expect("decoder");
     for (i, s) in track.samples.iter().enumerate() {
         let bytes = &data[s.offset as usize..s.offset as usize + s.size as usize];
-        dec.push(bytes, s.pts, s.dts, s.duration as i64).expect("decode");
+        dec.push(bytes, s.pts, s.dts, s.duration as i64)
+            .expect("decode");
         let bgra = dec.take(s.pts).expect("a picture per sample");
         let src = scene(w, h, i);
         let err: u64 = bgra
@@ -175,7 +191,10 @@ fn native_h264_uses_p_frames_and_honours_keyframe_interval() {
             .0
             .iter()
             .zip(src.as_chunks::<4>().0)
-            .map(|(d, r)| (d[2] as i32 - r[0] as i32).unsigned_abs() as u64 + (d[0] as i32 - r[2] as i32).unsigned_abs() as u64)
+            .map(|(d, r)| {
+                (d[2] as i32 - r[0] as i32).unsigned_abs() as u64
+                    + (d[0] as i32 - r[2] as i32).unsigned_abs() as u64
+            })
             .sum();
         let mean = err as f64 / (2 * w * h) as f64;
         assert!(mean < 4.0, "frame {i}: mean error {mean:.2}");

@@ -27,13 +27,25 @@ fn scene() -> (Scene, ObjectId) {
     scene.background = Color::BLACK;
     let checks: Vec<u8> = (0..128 * 128)
         .flat_map(|i| {
-            let v = if (i % 128 / 2 + i / 128 / 2) % 2 == 0 { 230 } else { 30 };
+            let v = if (i % 128 / 2 + i / 128 / 2) % 2 == 0 {
+                230
+            } else {
+                30
+            };
             [v, v, v, 255]
         })
         .collect();
     let mut floor = BasicMaterial::new(Color::WHITE);
-    floor.map = Some(Arc::new(Texture::new(128, 128, TextureFormat::Rgba8UnormSrgb, checks)));
-    let mut plane = Object3D::mesh(Mesh::new(PlaneGeometry::new(3.0, 3.0), Material::Basic(floor)));
+    floor.map = Some(Arc::new(Texture::new(
+        128,
+        128,
+        TextureFormat::Rgba8UnormSrgb,
+        checks,
+    )));
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(3.0, 3.0),
+        Material::Basic(floor),
+    ));
     plane.rotate_x(-0.9);
     plane.position = Vector3::new(0.0, -0.5, 0.0);
     scene.add(plane);
@@ -68,7 +80,11 @@ fn place(scene: &mut Scene, id: ObjectId, f: usize, moving: bool) {
 }
 
 fn error(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y) as f64)
+        .sum::<f64>()
+        / a.len() as f64
 }
 
 /// Bilinear 2× stretch of a `w × h` RGBA frame, pixel centres aligned.
@@ -97,8 +113,20 @@ fn stretch(px: &[u8], w: usize, h: usize) -> Vec<u8> {
 fn score(moving: bool, mut draw: impl FnMut(&mut Scene) -> Vec<u8>) -> f64 {
     let (mut s, id) = scene();
     let (mut rs, rid) = scene();
-    let mut truth = HeadlessRenderer::builder().size(N, N).antialias(Antialias::Custom { supersample: 3, msaa: 4, samples: 1 }).build().unwrap();
-    let range = if moving { FRAMES - 8..FRAMES } else { FRAMES - 1..FRAMES };
+    let mut truth = HeadlessRenderer::builder()
+        .size(N, N)
+        .antialias(Antialias::Custom {
+            supersample: 3,
+            msaa: 4,
+            samples: 1,
+        })
+        .build()
+        .unwrap();
+    let range = if moving {
+        FRAMES - 8..FRAMES
+    } else {
+        FRAMES - 1..FRAMES
+    };
     let mut sum = 0.0;
     for f in 0..FRAMES {
         place(&mut s, id, f, moving);
@@ -123,8 +151,17 @@ fn main() {
                     score(moving, |s| hr.render_antialiased(s, &camera()))
                 }
                 "bilinear" => {
-                    let mut hr = HeadlessRenderer::builder().size(N / 2, N / 2).build().unwrap();
-                    score(moving, |s| stretch(&hr.render_antialiased(s, &camera()), (N / 2) as usize, (N / 2) as usize))
+                    let mut hr = HeadlessRenderer::builder()
+                        .size(N / 2, N / 2)
+                        .build()
+                        .unwrap();
+                    score(moving, |s| {
+                        stretch(
+                            &hr.render_antialiased(s, &camera()),
+                            (N / 2) as usize,
+                            (N / 2) as usize,
+                        )
+                    })
                 }
                 _ => {
                     let mut hr = HeadlessRenderer::builder().size(N, N).build().unwrap();

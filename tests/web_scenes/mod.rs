@@ -1897,7 +1897,13 @@ async fn a_spot_light_cookie_tints_its_light() {
 
     let n = 16u32;
     let data: Vec<u8> = (0..n * n)
-        .flat_map(|i| if i % n < n / 2 { [255, 0, 0, 255] } else { [0, 255, 0, 255] })
+        .flat_map(|i| {
+            if i % n < n / 2 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 0, 255]
+            }
+        })
         .collect();
     let cookie = threers::wasm::WebDataTexture::new(n, n, data);
 
@@ -1963,11 +1969,40 @@ async fn a_probe_volume_lights_a_plane() {
     ));
     let pi = std::f32::consts::PI;
     // Half of each channel's light from the front (+z), as `b`.
-    let probe = [pi / 4.0, 0.0, 0.0, pi / 4.0, pi / 8.0, 0.0, 0.0, pi / 8.0, 0.0, 0.0, 0.0, 0.0];
+    let probe = [
+        pi / 4.0,
+        0.0,
+        0.0,
+        pi / 4.0,
+        pi / 8.0,
+        0.0,
+        0.0,
+        pi / 8.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ];
     let dims = [4u32, 3, 3];
-    let coefficients: Vec<f32> = (0..dims.iter().product::<u32>()).flat_map(|_| probe).collect();
-    assert!(scene.set_probe_volume(-3.0, -3.0, -1.0, 3.0, 3.0, 1.0, dims[0], dims[1], dims[2], &coefficients));
-    assert!(!scene.set_probe_volume(-3.0, -3.0, -1.0, 3.0, 3.0, 1.0, 9, 9, 9, &coefficients), "took 729 probes");
+    let coefficients: Vec<f32> = (0..dims.iter().product::<u32>())
+        .flat_map(|_| probe)
+        .collect();
+    assert!(scene.set_probe_volume(
+        -3.0,
+        -3.0,
+        -1.0,
+        3.0,
+        3.0,
+        1.0,
+        dims[0],
+        dims[1],
+        dims[2],
+        &coefficients
+    ));
+    assert!(
+        !scene.set_probe_volume(-3.0, -3.0, -1.0, 3.0, 3.0, 1.0, 9, 9, 9, &coefficients),
+        "took 729 probes"
+    );
 
     let mut camera = threers::wasm::WebCamera::perspective(40.0, 1.0, 0.1, 100.0);
     camera.set_position(0.0, 0.0, 4.0);
@@ -1981,7 +2016,13 @@ async fn a_probe_volume_lights_a_plane() {
     let p = &lit[((16 * 32 + 16) * 4) as usize..][..3];
     let linear = (p[0] as i32 - 128).abs() <= 3 && (p[1] as i32 - 64).abs() <= 3;
     let srgb = (p[0] as i32 - 188).abs() <= 3 && (p[1] as i32 - 137).abs() <= 3;
-    assert!((linear || srgb) && p[2] <= 2, "probe-lit plane reads {p:?}, not (128, 64, 0) linear or (188, 137, 0) sRGB");
+    assert!(
+        (linear || srgb) && p[2] <= 2,
+        "probe-lit plane reads {p:?}, not (128, 64, 0) linear or (188, 137, 0) sRGB"
+    );
     let q = &dark[((16 * 32 + 16) * 4) as usize..][..3];
-    assert!(q.iter().all(|&c| c <= 2), "light left after clearing the volume: {q:?}");
+    assert!(
+        q.iter().all(|&c| c <= 2),
+        "light left after clearing the volume: {q:?}"
+    );
 }

@@ -64,7 +64,9 @@ impl TemporalFilter {
             && *ph == height
         {
             let (w, h) = (width as i64, height as i64);
-            let at = |img: &[f32], x: i64, y: i64, c: usize| img[((y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) * 4) as usize + c];
+            let at = |img: &[f32], x: i64, y: i64, c: usize| {
+                img[((y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) * 4) as usize + c]
+            };
             for y in 0..h {
                 for x in 0..w {
                     let i = (y * w + x) as usize;
@@ -72,8 +74,16 @@ impl TemporalFilter {
                     // pixel's own direction off the far plane if it has none.
                     let Some(p) = positions[i] else { continue };
                     let c = p.apply_matrix4(prev_vp);
-                    let (sx, sy) = ((c.x * 0.5 + 0.5) * width as f32 - 0.5, (0.5 - c.y * 0.5) * height as f32 - 0.5);
-                    if !(sx >= -0.5 && sy >= -0.5 && sx <= width as f32 - 0.5 && sy <= height as f32 - 0.5) || !c.z.is_finite() {
+                    let (sx, sy) = (
+                        (c.x * 0.5 + 0.5) * width as f32 - 0.5,
+                        (0.5 - c.y * 0.5) * height as f32 - 0.5,
+                    );
+                    if !(sx >= -0.5
+                        && sy >= -0.5
+                        && sx <= width as f32 - 0.5
+                        && sy <= height as f32 - 0.5)
+                        || !c.z.is_finite()
+                    {
                         continue;
                     }
                     // The neighbourhood's box: what history may be.
@@ -92,7 +102,8 @@ impl TemporalFilter {
                     let (tx, ty) = (sx - x0 as f32, sy - y0 as f32);
                     for k in 0..3 {
                         let top = at(prev, x0, y0, k) * (1.0 - tx) + at(prev, x0 + 1, y0, k) * tx;
-                        let bottom = at(prev, x0, y0 + 1, k) * (1.0 - tx) + at(prev, x0 + 1, y0 + 1, k) * tx;
+                        let bottom =
+                            at(prev, x0, y0 + 1, k) * (1.0 - tx) + at(prev, x0 + 1, y0 + 1, k) * tx;
                         let history = (top * (1.0 - ty) + bottom * ty).clamp(lo[k], hi[k]);
                         out[i * 4 + k] = history + (hdr[i * 4 + k] - history) * self.blend;
                     }
@@ -137,7 +148,11 @@ mod tests {
             .map(|i| {
                 let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
                 let t = (40f32.to_radians() * 0.5).tan() * 5.0;
-                Some(Vector3::new((x / w as f32 * 2.0 - 1.0) * t, (1.0 - y / h as f32 * 2.0) * t, 0.0))
+                Some(Vector3::new(
+                    (x / w as f32 * 2.0 - 1.0) * t,
+                    (1.0 - y / h as f32 * 2.0) * t,
+                    0.0,
+                ))
             })
             .collect();
         let mut f = TemporalFilter::new(0.1);
@@ -154,7 +169,11 @@ mod tests {
             last = f.filter(&frame, &positions, &c, w, h);
         }
         // Interior pixels (the edges clamp to fewer neighbours).
-        let err: f32 = (2..14).flat_map(|y| (2..14).map(move |x| (x, y))).map(|(x, y)| (last[((y * w + x) * 4) as usize] - 0.5).abs()).sum::<f32>() / 144.0;
+        let err: f32 = (2..14)
+            .flat_map(|y| (2..14).map(move |x| (x, y)))
+            .map(|(x, y)| (last[((y * w + x) * 4) as usize] - 0.5).abs())
+            .sum::<f32>()
+            / 144.0;
         assert!(err < 0.05, "mean error {err}, against 0.1 for one frame");
     }
 

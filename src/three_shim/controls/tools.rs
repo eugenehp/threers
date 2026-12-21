@@ -49,7 +49,11 @@ pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
 }
 
 fn lerp3(a: V3, b: V3, t: f64) -> V3 {
-    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+    [
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+    ]
 }
 
 fn sub3(a: V3, b: V3) -> V3 {
@@ -368,7 +372,11 @@ impl CamPose {
 /// ignored) and the progress through `duration`, 1 when it is zero.
 pub fn animator_step(elapsed: f64, duration: f64, dt: f64) -> (f64, f64) {
     let elapsed = elapsed + non_neg(dt);
-    let u = if duration <= 0.0 { 1.0 } else { js_min(1.0, elapsed / duration) };
+    let u = if duration <= 0.0 {
+        1.0
+    } else {
+        js_min(1.0, elapsed / duration)
+    };
     (elapsed, u)
 }
 
@@ -398,13 +406,19 @@ pub fn vertigo(eye: V3, target: V3, fov0: f64, fov1: f64) -> V3 {
     let half1 = (fov1 * std::f64::consts::PI) / 360.0;
     let dist1 = dist0 * half0.tan() / js_max(1e-6, half1.tan());
     let dir = normalize3(sub3(eye, target));
-    [target[0] + dir[0] * dist1, target[1] + dir[1] * dist1, target[2] + dir[2] * dist1]
+    [
+        target[0] + dir[0] * dist1,
+        target[1] + dir[1] * dist1,
+        target[2] + dir[2] * dist1,
+    ]
 }
 
 /// `ShotTimeline.duration`: the shots' durations summed, a missing (NaN) or
 /// negative one counting 0.
 pub fn shots_duration(durations: &[f64]) -> f64 {
-    durations.iter().fold(0.0, |s, &d| s + non_neg(if d.is_nan() { 0.0 } else { d }))
+    durations
+        .iter()
+        .fold(0.0, |s, &d| s + non_neg(if d.is_nan() { 0.0 } else { d }))
 }
 
 /// `ShotTimeline.seek`: `time` clamped to the timeline, or wrapped when
@@ -465,13 +479,29 @@ pub struct TweenStep {
 
 /// `Tween.update(dt)`'s clock: `repeat` extra cycles (infinite allowed),
 /// after `delay`.
-pub fn tween_step(elapsed: f64, delay: f64, duration: f64, repeat: f64, yoyo: bool, dt: f64) -> TweenStep {
+pub fn tween_step(
+    elapsed: f64,
+    delay: f64,
+    duration: f64,
+    repeat: f64,
+    yoyo: bool,
+    dt: f64,
+) -> TweenStep {
     let elapsed = elapsed + non_neg(dt);
     let active = elapsed - delay;
     if active < 0.0 {
-        return TweenStep { elapsed, active: false, u: 0.0, finished: false };
+        return TweenStep {
+            elapsed,
+            active: false,
+            u: 0.0,
+            finished: false,
+        };
     }
-    let dur = if duration == 0.0 || duration.is_nan() { 1e-8 } else { duration };
+    let dur = if duration == 0.0 || duration.is_nan() {
+        1e-8
+    } else {
+        duration
+    };
     let mut cycle = (active / dur).floor();
     let mut u = (active % dur) / dur;
     let max_cycles = repeat + 1.0;
@@ -484,7 +514,12 @@ pub fn tween_step(elapsed: f64, delay: f64, duration: f64, repeat: f64, yoyo: bo
     if yoyo && cycle % 2.0 == 1.0 {
         u = 1.0 - u;
     }
-    TweenStep { elapsed, active: true, u, finished }
+    TweenStep {
+        elapsed,
+        active: true,
+        u,
+        finished,
+    }
 }
 
 /// Whether a spring is at rest: within `rest` of its target and slower than
@@ -507,7 +542,15 @@ pub fn spring_settled(value: &[f64], velocity: &[f64], target: &[f64], rest: f64
 /// (angular frequency `w`, damping ratio `z`) towards `target`, snapping to
 /// it at rest. Value and velocity are updated in place; a non-finite or
 /// non-positive `dt` changes nothing.
-pub fn spring_step(value: &mut [f64], velocity: &mut [f64], target: &[f64], w: f64, z: f64, rest: f64, dt: f64) {
+pub fn spring_step(
+    value: &mut [f64],
+    velocity: &mut [f64],
+    target: &[f64],
+    w: f64,
+    z: f64,
+    rest: f64,
+    dt: f64,
+) {
     if !dt.is_finite() || dt <= 0.0 {
         return;
     }
@@ -562,7 +605,11 @@ pub fn timeline_remap(times: &[f64], values: &[f64], t: f64) -> f64 {
     for i in 0..n - 1 {
         if t >= times[i] && t <= times[i + 1] {
             let span = times[i + 1] - times[i];
-            let span = if span == 0.0 || span.is_nan() { 1.0 } else { span };
+            let span = if span == 0.0 || span.is_nan() {
+                1.0
+            } else {
+                span
+            };
             let u = (t - times[i]) / span;
             return values[i] + (values[i + 1] - values[i]) * u;
         }
@@ -612,13 +659,20 @@ pub fn marker_at(times: &[f64], time: f64) -> Option<usize> {
 /// `cubicInOut`-eased weight.
 pub fn pose_blend_step(elapsed: f64, duration: f64, dt: f64) -> (f64, f64, f64) {
     let elapsed = elapsed + dt;
-    let u = if duration <= 0.0 { 1.0 } else { js_min(1.0, elapsed / duration) };
+    let u = if duration <= 0.0 {
+        1.0
+    } else {
+        js_min(1.0, elapsed / duration)
+    };
     (elapsed, u, ease(Some("cubicInOut"), u))
 }
 
 /// `QuadView`'s layout size: the renderer's when it has a positive one, else
 /// the element's CSS size (a missing or zero side counting 1).
-pub fn quad_view_size(renderer: Option<(f64, f64)>, client: (Option<f64>, Option<f64>)) -> [f64; 2] {
+pub fn quad_view_size(
+    renderer: Option<(f64, f64)>,
+    client: (Option<f64>, Option<f64>),
+) -> [f64; 2] {
     if let Some((w, h)) = renderer {
         if w > 0.0 && h > 0.0 {
             return [w, h];
@@ -643,11 +697,31 @@ mod tests {
 
     #[test]
     fn easing_curves_hit_their_endpoints() {
-        for name in ["linear", "quadIn", "quadOut", "quadInOut", "cubicIn", "cubicOut", "cubicInOut", "smooth", "smoother", "backOut"] {
+        for name in [
+            "linear",
+            "quadIn",
+            "quadOut",
+            "quadInOut",
+            "cubicIn",
+            "cubicOut",
+            "cubicInOut",
+            "smooth",
+            "smoother",
+            "backOut",
+        ] {
             assert!(close(easing(name, 0.0).unwrap(), 0.0), "{name}(0)");
             assert!(close(easing(name, 1.0).unwrap(), 1.0), "{name}(1)");
         }
-        for name in ["linear", "quadIn", "quadOut", "cubicIn", "cubicOut", "cubicInOut", "smooth", "smootherstep"] {
+        for name in [
+            "linear",
+            "quadIn",
+            "quadOut",
+            "cubicIn",
+            "cubicOut",
+            "cubicInOut",
+            "smooth",
+            "smootherstep",
+        ] {
             assert!(close(cam_easing(name, 0.0).unwrap(), 0.0), "cam {name}(0)");
             assert!(close(cam_easing(name, 1.0).unwrap(), 1.0), "cam {name}(1)");
         }
@@ -685,7 +759,10 @@ mod tests {
         assert_eq!(speed_ramp(Some("ramp"), 0.0, None, None), 0.0);
         assert!(close(speed_ramp(Some("ramp"), 1.0, None, None), 1.0));
         assert_eq!(speed_ramp(Some("inOut"), 0.0, Some(0.0), Some(0.0)), 0.0);
-        assert!(close(speed_ramp(Some("inOut"), 0.5, Some(0.0), Some(0.0)), 0.5));
+        assert!(close(
+            speed_ramp(Some("inOut"), 0.5, Some(0.0), Some(0.0)),
+            0.5
+        ));
         // Monotone.
         let mut prev = 0.0;
         for i in 0..=100 {
@@ -697,7 +774,12 @@ mod tests {
 
     #[test]
     fn curves_pass_through_their_points() {
-        let pts = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [3.0, 2.0, 1.0], [4.0, 0.0, 0.0]];
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [3.0, 2.0, 1.0],
+            [4.0, 0.0, 0.0],
+        ];
         for kind in [CurveKind::Linear, CurveKind::Catmull] {
             assert_eq!(sample_curve(&pts, kind, 0.0), pts[0]);
             assert_eq!(sample_curve(&pts, kind, 1.0 / 3.0), pts[1]);
@@ -706,8 +788,14 @@ mod tests {
         // A cubic Bézier passes through its ends, not its controls.
         assert_eq!(sample_curve(&pts, CurveKind::Bezier, 0.0), pts[0]);
         assert_eq!(sample_curve(&pts, CurveKind::Bezier, 1.0), pts[3]);
-        assert_eq!(sample_curve(&pts, CurveKind::Bezier, 0.5), [2.0, 1.5, 0.375]);
-        assert_eq!(sample_curve(&pts[..2], CurveKind::Linear, 0.5), [0.5, 1.0, 0.0]);
+        assert_eq!(
+            sample_curve(&pts, CurveKind::Bezier, 0.5),
+            [2.0, 1.5, 0.375]
+        );
+        assert_eq!(
+            sample_curve(&pts[..2], CurveKind::Linear, 0.5),
+            [0.5, 1.0, 0.0]
+        );
         assert_eq!(sample_curve(&[], CurveKind::Linear, 0.5), [0.0; 3]);
         assert_eq!(sample_curve(&pts[1..2], CurveKind::Catmull, 0.5), pts[1]);
         assert_eq!(CurveKind::from_name(Some("bezier")), CurveKind::Bezier);
@@ -731,18 +819,45 @@ mod tests {
     #[test]
     fn path_targets() {
         let pts = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
-        let none = PathInterest { points: &[], kind: CurveKind::Catmull, fixed_target: None, look_ahead: 2.0 };
-        assert_eq!(sample_target(&pts, CurveKind::Linear, none, 10.0, 0.5), [7.0, 0.0, 0.0]);
-        let fixed = PathInterest { fixed_target: Some([1.0, 2.0, 3.0]), ..none };
-        assert_eq!(sample_target(&pts, CurveKind::Linear, fixed, 10.0, 0.5), [1.0, 2.0, 3.0]);
-        let tangent = PathInterest { look_ahead: 0.0, ..none };
+        let none = PathInterest {
+            points: &[],
+            kind: CurveKind::Catmull,
+            fixed_target: None,
+            look_ahead: 2.0,
+        };
+        assert_eq!(
+            sample_target(&pts, CurveKind::Linear, none, 10.0, 0.5),
+            [7.0, 0.0, 0.0]
+        );
+        let fixed = PathInterest {
+            fixed_target: Some([1.0, 2.0, 3.0]),
+            ..none
+        };
+        assert_eq!(
+            sample_target(&pts, CurveKind::Linear, fixed, 10.0, 0.5),
+            [1.0, 2.0, 3.0]
+        );
+        let tangent = PathInterest {
+            look_ahead: 0.0,
+            ..none
+        };
         let t = sample_target(&pts, CurveKind::Linear, tangent, 10.0, 0.5);
         assert!(close(t[0], 6.0) && t[1] == 0.0);
         // At the end the direction vanishes: look down -z.
-        assert_eq!(sample_target(&pts, CurveKind::Linear, tangent, 10.0, 1.0), [10.0, 0.0, -1.0]);
+        assert_eq!(
+            sample_target(&pts, CurveKind::Linear, tangent, 10.0, 1.0),
+            [10.0, 0.0, -1.0]
+        );
         let curve = [[0.0, 5.0, 0.0], [0.0, 7.0, 0.0]];
-        let along = PathInterest { points: &curve, kind: CurveKind::Linear, ..none };
-        assert_eq!(sample_target(&pts, CurveKind::Linear, along, 10.0, 0.5), [0.0, 6.0, 0.0]);
+        let along = PathInterest {
+            points: &curve,
+            kind: CurveKind::Linear,
+            ..none
+        };
+        assert_eq!(
+            sample_target(&pts, CurveKind::Linear, along, 10.0, 0.5),
+            [0.0, 6.0, 0.0]
+        );
     }
 
     #[test]
@@ -750,11 +865,17 @@ mod tests {
         let tgt = [1.0, 2.0, 3.0];
         let eye = [1.0, 2.0, 8.0];
         let p = orbit_by(eye, tgt, std::f64::consts::FRAC_PI_2, 0.0, 1.0);
-        assert!(close(p[0], 7.0) && close(p[1], 2.0) && close(p[2], 3.0), "{p:?}");
+        assert!(
+            close(p[0], 7.0) && close(p[1], 2.0) && close(p[2], 3.0),
+            "{p:?}"
+        );
         // Framing: distance * tan(fov / 2) is kept.
         let v = vertigo(eye, tgt, 60.0, 30.0);
         let d = length3(sub3(v, tgt));
-        assert!(close(d * (15f64).to_radians().tan(), 5.0 * (30f64).to_radians().tan()));
+        assert!(close(
+            d * (15f64).to_radians().tan(),
+            5.0 * (30f64).to_radians().tan()
+        ));
         assert!(close(v[0], 1.0) && close(v[1], 2.0) && v[2] > 8.0);
     }
 
@@ -764,9 +885,24 @@ mod tests {
         assert_eq!(animator_step(1.5, 2.0, 1.0), (2.5, 1.0));
         assert_eq!(animator_step(0.0, 2.0, -1.0), (0.0, 0.0));
         assert_eq!(animator_step(0.0, 0.0, 0.1).1, 1.0);
-        let a = CamPose { position: [0.0; 3], target: [1.0; 3], fov: 40.0 };
-        let b = CamPose { position: [2.0; 3], target: [3.0; 3], fov: 60.0 };
-        assert_eq!(a.lerp(&b, 0.5), CamPose { position: [1.0; 3], target: [2.0; 3], fov: 50.0 });
+        let a = CamPose {
+            position: [0.0; 3],
+            target: [1.0; 3],
+            fov: 40.0,
+        };
+        let b = CamPose {
+            position: [2.0; 3],
+            target: [3.0; 3],
+            fov: 60.0,
+        };
+        assert_eq!(
+            a.lerp(&b, 0.5),
+            CamPose {
+                position: [1.0; 3],
+                target: [2.0; 3],
+                fov: 50.0
+            }
+        );
     }
 
     #[test]
@@ -841,7 +977,12 @@ mod tests {
         spring_step(&mut x, &mut v, &[1.0], 8.0, 1.0, 1e-3, f64::NAN);
         spring_step(&mut x, &mut v, &[1.0], 8.0, 1.0, 1e-3, 0.0);
         assert_eq!(x, [0.0]);
-        assert!(spring_settled(&[1.0, 0.0, 0.0], &[0.0; 3], &[1.0, 0.0005, 0.0], 1e-3));
+        assert!(spring_settled(
+            &[1.0, 0.0, 0.0],
+            &[0.0; 3],
+            &[1.0, 0.0005, 0.0],
+            1e-3
+        ));
         assert!(!spring_settled(&[1.0], &[0.01], &[1.0], 1e-3));
     }
 
@@ -882,9 +1023,18 @@ mod tests {
 
     #[test]
     fn quad_view_layout_size() {
-        assert_eq!(quad_view_size(Some((800.0, 600.0)), (Some(200.0), Some(100.0))), [800.0, 600.0]);
-        assert_eq!(quad_view_size(Some((0.0, 600.0)), (Some(200.0), Some(100.0))), [200.0, 100.0]);
+        assert_eq!(
+            quad_view_size(Some((800.0, 600.0)), (Some(200.0), Some(100.0))),
+            [800.0, 600.0]
+        );
+        assert_eq!(
+            quad_view_size(Some((0.0, 600.0)), (Some(200.0), Some(100.0))),
+            [200.0, 100.0]
+        );
         assert_eq!(quad_view_size(None, (Some(0.0), None)), [1.0, 1.0]);
-        assert_eq!(quad_view_size(None, (Some(0.5), Some(f64::NAN))), [1.0, 1.0]);
+        assert_eq!(
+            quad_view_size(None, (Some(0.5), Some(f64::NAN))),
+            [1.0, 1.0]
+        );
     }
 }

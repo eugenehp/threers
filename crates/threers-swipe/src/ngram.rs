@@ -92,7 +92,14 @@ impl Mapping {
         }
         // SAFETY: a fresh read-only private mapping of a file we opened.
         let ptr = unsafe {
-            libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0)
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
         };
         if ptr == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error().to_string());
@@ -100,7 +107,10 @@ impl Mapping {
         // Lookups jump about (bisection): read what is touched, not ahead.
         // SAFETY: the range just mapped.
         unsafe { libc::madvise(ptr, len, libc::MADV_RANDOM) };
-        Ok(Self { ptr: ptr as *const u8, len })
+        Ok(Self {
+            ptr: ptr as *const u8,
+            len,
+        })
     }
 
     fn bytes(&self) -> &[u8] {
@@ -124,7 +134,11 @@ impl Drop for Mapping {
 #[derive(Clone)]
 enum Ints {
     Held(Vec<u32>),
-    Mapped { map: std::sync::Arc<Mapping>, at: usize, len: usize },
+    Mapped {
+        map: std::sync::Arc<Mapping>,
+        at: usize,
+        len: usize,
+    },
 }
 
 impl Default for Ints {
@@ -181,7 +195,11 @@ impl Ints {
 #[derive(Clone)]
 enum Words {
     Held(Vec<String>),
-    Mapped { map: std::sync::Arc<Mapping>, text: usize, ends: Ints },
+    Mapped {
+        map: std::sync::Arc<Mapping>,
+        text: usize,
+        ends: Ints,
+    },
 }
 
 impl std::fmt::Debug for Words {
@@ -261,9 +279,21 @@ impl Trie {
             lo: u32,
             hi: u32,
         }
-        fn grow(words: &Words, sorted: &[u32], lo: usize, hi: usize, depth: usize, nodes: &mut Vec<Node>) -> u32 {
+        fn grow(
+            words: &Words,
+            sorted: &[u32],
+            lo: usize,
+            hi: usize,
+            depth: usize,
+            nodes: &mut Vec<Node>,
+        ) -> u32 {
             let me = nodes.len();
-            nodes.push(Node { edges: vec![], word: u32::MAX, lo: lo as u32, hi: hi as u32 });
+            nodes.push(Node {
+                edges: vec![],
+                word: u32::MAX,
+                lo: lo as u32,
+                hi: hi as u32,
+            });
             let mut i = lo;
             // The word ending here (a repeat of it, in a damaged list, skipped).
             while i < hi && words.get(sorted[i] as usize).len() == depth {
@@ -297,7 +327,14 @@ impl Trie {
             t.4.push(n.lo);
             t.5.push(n.hi);
         }
-        Trie { starts: t.0.into(), labels: t.1.into(), child: t.2.into(), word: t.3.into(), lo: t.4.into(), hi: t.5.into() }
+        Trie {
+            starts: t.0.into(),
+            labels: t.1.into(),
+            child: t.2.into(),
+            word: t.3.into(),
+            lo: t.4.into(),
+            hi: t.5.into(),
+        }
     }
 
     /// Every edge and range in bounds, edges sorted: a damaged file cannot
@@ -428,7 +465,10 @@ impl NgramModel {
         for s in sentences {
             padded.clear();
             padded.resize(order - 1, BOS_ID);
-            padded.extend(s.iter().map(|w| ids.get(w.as_str()).copied().unwrap_or(UNK_ID)));
+            padded.extend(
+                s.iter()
+                    .map(|w| ids.get(w.as_str()).copied().unwrap_or(UNK_ID)),
+            );
             padded.push(EOS_ID);
             for g in padded.windows(order) {
                 *counts.entry(g.into()).or_default() += 1;
@@ -443,7 +483,12 @@ impl NgramModel {
 
     /// From the highest-order counts: the lower orders' adjusted counts,
     /// then every level laid out.
-    fn build(order: usize, discount: f32, words: Vec<String>, grams: Vec<(Box<[u32]>, u32)>) -> Self {
+    fn build(
+        order: usize,
+        discount: f32,
+        words: Vec<String>,
+        grams: Vec<(Box<[u32]>, u32)>,
+    ) -> Self {
         let mut by_length: Vec<Vec<(Box<[u32]>, u32)>> = vec![vec![]; order + 1];
         by_length[order] = grams;
         for n in (1..order).rev() {
@@ -513,10 +558,8 @@ impl NgramModel {
         let mut by_spelling: Vec<u32> = (EOS_ID + 1..words.len() as u32).collect();
         by_spelling.sort_unstable_by(|&a, &b| words.get(a as usize).cmp(words.get(b as usize)));
         self.by_spelling = by_spelling.into();
-        let mut by_count: Vec<(u32, u32)> = self
-            .followers(0, 0)
-            .filter(|&(w, _)| w > EOS_ID)
-            .collect();
+        let mut by_count: Vec<(u32, u32)> =
+            self.followers(0, 0).filter(|&(w, _)| w > EOS_ID).collect();
         by_count.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         self.by_count = by_count.into_iter().map(|e| e.0).collect::<Vec<_>>().into();
     }
@@ -551,13 +594,20 @@ impl NgramModel {
         let mut grams: HashMap<Box<[u32]>, u32> = HashMap::new();
         for (g, c) in counts {
             if g.len() != order {
-                return Err(format!("an n-gram of {} words in an order-{order} model", g.len()));
+                return Err(format!(
+                    "an n-gram of {} words in an order-{order} model",
+                    g.len()
+                ));
             }
             let g: Box<[u32]> = g
                 .iter()
                 .map(|w| {
                     let w = w.as_ref();
-                    let w = if [UNK, BOS, EOS].contains(&w) { w.to_owned() } else { normalize(w) };
+                    let w = if [UNK, BOS, EOS].contains(&w) {
+                        w.to_owned()
+                    } else {
+                        normalize(w)
+                    };
                     let id = *ids.entry(w.clone()).or_insert_with(|| {
                         words.push(w);
                         freq.push(0);
@@ -571,7 +621,11 @@ impl NgramModel {
         }
         // Commonest first, as from a text.
         let mut order_ids: Vec<u32> = (3..words.len() as u32).collect();
-        order_ids.sort_by(|&a, &b| freq[b as usize].cmp(&freq[a as usize]).then(words[a as usize].cmp(&words[b as usize])));
+        order_ids.sort_by(|&a, &b| {
+            freq[b as usize]
+                .cmp(&freq[a as usize])
+                .then(words[a as usize].cmp(&words[b as usize]))
+        });
         let mut remap: Vec<u32> = (0..words.len() as u32).collect();
         let mut sorted: Vec<String> = words[..3].to_vec();
         for (new, &old) in order_ids.iter().enumerate() {
@@ -597,7 +651,9 @@ impl NgramModel {
         for f in fields.split_whitespace() {
             match f.split_once('=') {
                 Some(("order", v)) => order = v.parse::<usize>().ok(),
-                Some(("discount", v)) => discount = v.parse().map_err(|_| format!("discount `{v}`"))?,
+                Some(("discount", v)) => {
+                    discount = v.parse().map_err(|_| format!("discount `{v}`"))?
+                }
                 _ => {}
             }
         }
@@ -621,7 +677,10 @@ impl NgramModel {
 
     /// The text form ([module docs](self)): the highest order's counts.
     pub fn to_text(&self) -> String {
-        let mut out = format!("#threers-ngram order={} discount={}\n", self.order, self.discount);
+        let mut out = format!(
+            "#threers-ngram order={} discount={}\n",
+            self.order, self.discount
+        );
         let k = self.order - 1;
         let top = &self.levels[k];
         for c in 0..top.len() {
@@ -676,10 +735,13 @@ impl NgramModel {
     /// A saved model's bytes, either form.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.starts_with(MAPPED_MAGIC) {
-            return Self::read_mapped(bytes, None).ok_or_else(|| "a damaged mapped n-gram file".to_owned());
+            return Self::read_mapped(bytes, None)
+                .ok_or_else(|| "a damaged mapped n-gram file".to_owned());
         }
         match bytes.strip_prefix(MAGIC) {
-            Some(rest) => Self::read_binary(rest).ok_or_else(|| "a damaged binary n-gram file".to_owned()),
+            Some(rest) => {
+                Self::read_binary(rest).ok_or_else(|| "a damaged binary n-gram file".to_owned())
+            }
             None => Self::parse(std::str::from_utf8(bytes).map_err(|e| e.to_string())?),
         }
     }
@@ -709,7 +771,11 @@ impl NgramModel {
                 return None;
             }
             let level = &mut m.levels[k];
-            let (contexts, starts, totals) = (level.contexts.held(), level.starts.held(), level.totals.held());
+            let (contexts, starts, totals) = (
+                level.contexts.held(),
+                level.starts.held(),
+                level.totals.held(),
+            );
             let (next, counts) = (m.next.held(), m.counts.held());
             contexts.reserve(n * k);
             starts.reserve(n + 1);
@@ -793,8 +859,19 @@ impl NgramModel {
         for v in [&self.next, &self.counts, &self.by_spelling, &self.by_count] {
             ints(&mut out, v);
         }
-        let trie = if self.trie.is_empty() { Trie::build(&self.words, &self.by_spelling) } else { self.trie.clone() };
-        for v in [&trie.starts, &trie.labels, &trie.child, &trie.word, &trie.lo, &trie.hi] {
+        let trie = if self.trie.is_empty() {
+            Trie::build(&self.words, &self.by_spelling)
+        } else {
+            self.trie.clone()
+        };
+        for v in [
+            &trie.starts,
+            &trie.labels,
+            &trie.child,
+            &trie.word,
+            &trie.lo,
+            &trie.hi,
+        ] {
             ints(&mut out, v);
         }
         out
@@ -817,7 +894,9 @@ impl NgramModel {
                 .is_ok()
                 && &head == MAPPED_MAGIC;
             if is_mapped {
-                let map = std::sync::Arc::new(Mapping::open(p).map_err(|e| format!("{}: {e}", p.display()))?);
+                let map = std::sync::Arc::new(
+                    Mapping::open(p).map_err(|e| format!("{}: {e}", p.display()))?,
+                );
                 return Self::read_mapped(map.bytes(), Some(&map))
                     .ok_or_else(|| format!("{}: a damaged mapped n-gram file", p.display()));
             }
@@ -840,8 +919,19 @@ impl NgramModel {
     /// bytes `b` is) when given, else copied out.
     fn read_mapped(b: &[u8], map: Option<&std::sync::Arc<Mapping>>) -> Option<Self> {
         let ints = |at: usize, len: usize| match map {
-            Some(map) => Ints::Mapped { map: map.clone(), at, len },
-            None => Ints::Held(b[at..at + len * 4].as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c)).collect()),
+            Some(map) => Ints::Mapped {
+                map: map.clone(),
+                at,
+                len,
+            },
+            None => Ints::Held(
+                b[at..at + len * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&c| u32::from_le_bytes(c))
+                    .collect(),
+            ),
         };
         let mut at = MAPPED_MAGIC.len();
         let word = |at: &mut usize| -> Option<u32> {
@@ -878,13 +968,19 @@ impl NgramModel {
         for (i, &e) in ends.iter().enumerate() {
             let e = e as usize;
             let next = if i + 1 == n_words { len } else { e + 1 };
-            let fits = e >= from && next <= len && text.is_char_boundary(e)
+            let fits = e >= from
+                && next <= len
+                && text.is_char_boundary(e)
                 && (i + 1 == n_words || text.as_bytes()[e] == b'\n');
             fits.then_some(())?;
             from = next;
         }
         let words = match map {
-            Some(map) => Words::Mapped { map: map.clone(), text: text_at, ends },
+            Some(map) => Words::Mapped {
+                map: map.clone(),
+                text: text_at,
+                ends,
+            },
             None => Words::Held(
                 (0..n_words)
                     .map(|i| {
@@ -902,7 +998,11 @@ impl NgramModel {
             let totals = array(&mut at)?;
             let n = starts.len().checked_sub(1)?;
             (contexts.len() == n * k && totals.len() == n).then_some(())?;
-            *level = Level { contexts, starts, totals };
+            *level = Level {
+                contexts,
+                starts,
+                totals,
+            };
         }
         m.next = array(&mut at)?;
         m.counts = array(&mut at)?;
@@ -911,10 +1011,18 @@ impl NgramModel {
         // The trie, in files that have one.
         if at < b.len() {
             let mut t = Trie::default();
-            for a in [&mut t.starts, &mut t.labels, &mut t.child, &mut t.word, &mut t.lo, &mut t.hi] {
+            for a in [
+                &mut t.starts,
+                &mut t.labels,
+                &mut t.child,
+                &mut t.word,
+                &mut t.lo,
+                &mut t.hi,
+            ] {
                 *a = array(&mut at)?;
             }
-            t.checks(n_words as u32, m.by_spelling.len()).then_some(())?;
+            t.checks(n_words as u32, m.by_spelling.len())
+                .then_some(())?;
             m.trie = t;
         }
         (at == b.len() && m.next.len() == m.counts.len()).then_some(())?;
@@ -926,7 +1034,9 @@ impl NgramModel {
         for level in &m.levels {
             ok_ids(&level.contexts).then_some(())?;
             let s: &[u32] = &level.starts;
-            (s.windows(2).all(|w| w[0] <= w[1]) && s.last().is_none_or(|&e| e as usize <= m.next.len())).then_some(())?;
+            (s.windows(2).all(|w| w[0] <= w[1])
+                && s.last().is_none_or(|&e| e as usize <= m.next.len()))
+            .then_some(())?;
         }
         // A held model finds words by hashing; a mapped one bisects.
         if map.is_none() {
@@ -981,7 +1091,9 @@ impl NgramModel {
         }
         let s = &self.by_spelling;
         let i = s.partition_point(|&w| self.words.get(w as usize) < word);
-        s.get(i).copied().filter(|&w| self.words.get(w as usize) == word)
+        s.get(i)
+            .copied()
+            .filter(|&w| self.words.get(w as usize) == word)
     }
 
     /// The last `order − 1` words of `context` as ids, a sentence's start
@@ -1044,7 +1156,8 @@ impl NgramModel {
             .by_spelling
             .partition_point(|&w| self.words.get(w as usize) < prefix);
         let hi = lo
-            + self.by_spelling[lo..].partition_point(|&w| self.words.get(w as usize).starts_with(prefix));
+            + self.by_spelling[lo..]
+                .partition_point(|&w| self.words.get(w as usize).starts_with(prefix));
         &self.by_spelling[lo..hi]
     }
 }
@@ -1108,7 +1221,8 @@ impl WordModel for NgramModel {
         let mut cands: Vec<u32> = vec![];
         let keep = PER_CONTEXT.max(4 * n);
         for &(k, c) in found.iter().filter(|f| f.0 > 0) {
-            let mut seen: Vec<(u32, u32)> = self.followers(k, c).filter(|&(w, _)| fits(w)).collect();
+            let mut seen: Vec<(u32, u32)> =
+                self.followers(k, c).filter(|&(w, _)| fits(w)).collect();
             if seen.len() > keep {
                 seen.select_nth_unstable_by(keep, |a, b| b.1.cmp(&a.1));
                 seen.truncate(keep);
@@ -1160,7 +1274,13 @@ mod tests {
     fn sums_to_one() {
         let lm = lm();
         let all: Vec<&str> = lm.words.iter().skip(3).collect();
-        for ctx in [&[][..], &["going"], &["am", "going"], &["<s>"], &["never", "seen"]] {
+        for ctx in [
+            &[][..],
+            &["going"],
+            &["am", "going"],
+            &["<s>"],
+            &["never", "seen"],
+        ] {
             let p: f64 = lm
                 .log_probs(ctx, &all)
                 .iter()
@@ -1180,7 +1300,11 @@ mod tests {
         let p = lm.log_probs(&["me"], &["to", "too"]);
         assert!(p[1].unwrap() > p[0].unwrap());
         assert_eq!(lm.log_probs(&[], &["zebra", "<s>"]), [None, None]);
-        let next: Vec<String> = lm.predict(&["going", "to"], "", 2).into_iter().map(|e| e.0).collect();
+        let next: Vec<String> = lm
+            .predict(&["going", "to"], "", 2)
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
         assert_eq!(next[0], "the");
         let next = lm.predict(&["<s>"], "", 1);
         assert_eq!(next[0].0, "i", "sentences start with I here");
@@ -1195,7 +1319,10 @@ mod tests {
         let back = NgramModel::parse(&lm.to_text()).unwrap();
         assert_eq!(back.vocab_len(), lm.vocab_len());
         for ctx in [&["am", "going"][..], &["<s>"], &[]] {
-            assert_eq!(lm.log_probs(ctx, &["to", "the", "late"]), back.log_probs(ctx, &["to", "the", "late"]));
+            assert_eq!(
+                lm.log_probs(ctx, &["to", "the", "late"]),
+                back.log_probs(ctx, &["to", "the", "late"])
+            );
         }
         assert!(NgramModel::parse("the 3\n").is_err());
         assert!(NgramModel::parse("#threers-ngram order=2\na b c\t1\n").is_err());
@@ -1204,42 +1331,71 @@ mod tests {
     #[test]
     fn the_binary_form_is_the_same_model() {
         for order in [1, 2, 3, 4] {
-            let lm = NgramModel::train(TEXT, &NgramConfig { order, ..Default::default() });
+            let lm = NgramModel::train(
+                TEXT,
+                &NgramConfig {
+                    order,
+                    ..Default::default()
+                },
+            );
             let bytes = lm.to_bytes();
             let back = NgramModel::from_bytes(&bytes).unwrap();
             assert_eq!(back.to_text(), lm.to_text(), "order {order}");
             for ctx in [&["am", "going"][..], &["<s>"], &[], &["zzz", "to"]] {
-                assert_eq!(back.log_probs(ctx, &["to", "the", "late"]), lm.log_probs(ctx, &["to", "the", "late"]));
+                assert_eq!(
+                    back.log_probs(ctx, &["to", "the", "late"]),
+                    lm.log_probs(ctx, &["to", "the", "late"])
+                );
                 assert_eq!(back.predict(ctx, "", 3), lm.predict(ctx, "", 3));
             }
-            assert!(bytes.len() < lm.to_text().len(), "{} vs {}", bytes.len(), lm.to_text().len());
+            assert!(
+                bytes.len() < lm.to_text().len(),
+                "{} vs {}",
+                bytes.len(),
+                lm.to_text().len()
+            );
         }
     }
 
     #[test]
     fn the_mapped_form_is_the_same_model_mapped_or_read() {
         let m = lm();
-        let path = std::env::temp_dir().join(format!("threers-ngram-test-{}.tngm", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("threers-ngram-test-{}.tngm", std::process::id()));
         m.save_mapped(&path).unwrap();
         let mapped = NgramModel::open(&path).unwrap();
         let read = NgramModel::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(mapped.is_mapped(), cfg!(all(unix, target_endian = "little")));
+        assert_eq!(
+            mapped.is_mapped(),
+            cfg!(all(unix, target_endian = "little"))
+        );
         if mapped.is_mapped() {
-            assert!(mapped.ids.is_empty(), "words found in the file, not a table held");
+            assert!(
+                mapped.ids.is_empty(),
+                "words found in the file, not a table held"
+            );
             assert!(matches!(mapped.words, Words::Mapped { .. }));
             assert!(mapped.has_trie());
         }
         assert!(!read.is_mapped());
         for other in [&mapped, &read] {
             assert_eq!(other.to_bytes(), m.to_bytes());
-            for (ctx, prefix) in [(vec!["going"], ""), (vec!["<s>"], "t"), (vec!["am", "going"], "")] {
+            for (ctx, prefix) in [
+                (vec!["going"], ""),
+                (vec!["<s>"], "t"),
+                (vec!["am", "going"], ""),
+            ] {
                 assert_eq!(other.predict(&ctx, prefix, 3), m.predict(&ctx, prefix, 3));
             }
-            assert_eq!(other.log_probs(&["am", "going"], &["to", "bed"]), m.log_probs(&["am", "going"], &["to", "bed"]));
+            assert_eq!(
+                other.log_probs(&["am", "going"], &["to", "bed"]),
+                m.log_probs(&["am", "going"], &["to", "bed"])
+            );
         }
         // A file opened that is not the mapped form is read as before.
-        let binary = std::env::temp_dir().join(format!("threers-ngram-test-{}.ngram", std::process::id()));
+        let binary =
+            std::env::temp_dir().join(format!("threers-ngram-test-{}.ngram", std::process::id()));
         m.save(&binary).unwrap();
         let opened = NgramModel::open(&binary).unwrap();
         std::fs::remove_file(&binary).unwrap();
@@ -1253,10 +1409,17 @@ mod tests {
         let full = m.to_mapped_bytes();
         // The same file without its trie (as written before there was one).
         let trie = Trie::build(&m.words, &m.by_spelling);
-        let trie_len: usize = [&trie.starts, &trie.labels, &trie.child, &trie.word, &trie.lo, &trie.hi]
-            .iter()
-            .map(|a| 4 + 4 * a.len())
-            .sum();
+        let trie_len: usize = [
+            &trie.starts,
+            &trie.labels,
+            &trie.child,
+            &trie.word,
+            &trie.lo,
+            &trie.hi,
+        ]
+        .iter()
+        .map(|a| 4 + 4 * a.len())
+        .sum();
         let bare = &full[..full.len() - trie_len];
         let dir = std::env::temp_dir();
         let (a, b) = (
@@ -1287,10 +1450,17 @@ mod tests {
         // Cut where the trie starts, it is a whole file without one.
         let trie = Trie::build(&m.words, &m.by_spelling);
         let bare = bytes.len()
-            - [&trie.starts, &trie.labels, &trie.child, &trie.word, &trie.lo, &trie.hi]
-                .iter()
-                .map(|a| 4 + 4 * a.len())
-                .sum::<usize>();
+            - [
+                &trie.starts,
+                &trie.labels,
+                &trie.child,
+                &trie.word,
+                &trie.lo,
+                &trie.hi,
+            ]
+            .iter()
+            .map(|a| 4 + 4 * a.len())
+            .sum::<usize>();
         for cut in 0..bytes.len() {
             let read = NgramModel::from_bytes(&bytes[..cut]);
             assert_eq!(read.is_ok(), cut == bare, "cut at {cut}");
@@ -1320,7 +1490,10 @@ mod tests {
     fn damaged_files_are_refused_not_panicked_on() {
         let bytes = lm().to_bytes();
         for cut in 0..bytes.len() {
-            assert!(NgramModel::from_bytes(&bytes[..cut]).is_err(), "cut at {cut}");
+            assert!(
+                NgramModel::from_bytes(&bytes[..cut]).is_err(),
+                "cut at {cut}"
+            );
         }
         let mut rng = crate::synth::Rng::new(3);
         for _ in 0..2000 {
@@ -1340,7 +1513,14 @@ mod tests {
 
     #[test]
     fn unigram_and_vocab_limit() {
-        let lm = NgramModel::train(TEXT, &NgramConfig { order: 1, vocab: 3, ..Default::default() });
+        let lm = NgramModel::train(
+            TEXT,
+            &NgramConfig {
+                order: 1,
+                vocab: 3,
+                ..Default::default()
+            },
+        );
         assert_eq!(lm.vocab_len(), 3);
         assert_eq!(lm.predict(&["anything"], "", 1)[0].0, "to");
     }

@@ -69,7 +69,11 @@ impl Scalar {
         macro_rules! get {
             ($t:ty, $n:expr) => {{
                 let a: [u8; $n] = b[..$n].try_into().unwrap();
-                (if big { <$t>::from_be_bytes(a) } else { <$t>::from_le_bytes(a) }) as f64
+                (if big {
+                    <$t>::from_be_bytes(a)
+                } else {
+                    <$t>::from_le_bytes(a)
+                }) as f64
             }};
         }
         match self {
@@ -163,13 +167,17 @@ impl GaussianSplats {
             "ply\nformat binary_little_endian 1.0\nelement vertex {}\n",
             self.len()
         );
-        let mut names: Vec<String> = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"]
-            .map(String::from)
-            .into();
+        let mut names: Vec<String> = [
+            "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2",
+        ]
+        .map(String::from)
+        .into();
         names.extend((0..n_rest * 3).map(|k| format!("f_rest_{k}")));
         names.extend(
-            ["opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
-                .map(String::from),
+            [
+                "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
+            ]
+            .map(String::from),
         );
         for name in &names {
             header.push_str(&format!("property float {name}\n"));
@@ -228,7 +236,8 @@ impl GaussianSplats {
         for b in bytes.as_chunks::<32>().0 {
             s.positions.push([f(b, 0), f(b, 1), f(b, 2)]);
             s.scales.push([f(b, 3), f(b, 4), f(b, 5)]);
-            s.colors.push([b[24], b[25], b[26]].map(|c| c as f32 / 255.0));
+            s.colors
+                .push([b[24], b[25], b[26]].map(|c| c as f32 / 255.0));
             s.opacities.push(b[27] as f32 / 255.0);
             let q = |c: u8| (c as f32 - 128.0) / 128.0;
             s.rotations
@@ -419,7 +428,13 @@ fn read_rows<'a, T>(
     for _ in 0..e.count {
         for p in &e.props {
             if let Property::Scalar(_, ty) = p {
-                values.push(convert(next_value(*ty, format, body, at, text.as_deref_mut())?));
+                values.push(convert(next_value(
+                    *ty,
+                    format,
+                    body,
+                    at,
+                    text.as_deref_mut(),
+                )?));
             }
         }
     }
@@ -430,12 +445,19 @@ fn splats_from_vertices(e: &Element, rows: &Rows) -> Result<GaussianSplats, Spla
     let column = |name: &str| e.column(name);
     let need = |name: &str| {
         column(name).ok_or_else(|| {
-            SplatError::new(format!("the vertex element has no `{name}`: not a splat PLY"))
+            SplatError::new(format!(
+                "the vertex element has no `{name}`: not a splat PLY"
+            ))
         })
     };
     let pos = [need("x")?, need("y")?, need("z")?];
     let scale = [need("scale_0")?, need("scale_1")?, need("scale_2")?];
-    let rot = [column("rot_0"), column("rot_1"), column("rot_2"), column("rot_3")];
+    let rot = [
+        column("rot_0"),
+        column("rot_1"),
+        column("rot_2"),
+        column("rot_3"),
+    ];
     let opacity = column("opacity");
     let dc = [column("f_dc_0"), column("f_dc_1"), column("f_dc_2")];
     let rgb = [column("red"), column("green"), column("blue")];
@@ -471,7 +493,9 @@ fn splats_from_vertices(e: &Element, rows: &Rows) -> Result<GaussianSplats, Spla
         s.positions.push(pos.map(|c| row[c]));
         s.scales.push(scale.map(|c| row[c].exp()));
         s.rotations.push(match rot {
-            [Some(w), Some(x), Some(y), Some(z)] => normalize_quat([row[x], row[y], row[z], row[w]]),
+            [Some(w), Some(x), Some(y), Some(z)] => {
+                normalize_quat([row[x], row[y], row[z], row[w]])
+            }
             _ => [0.0, 0.0, 0.0, 1.0],
         });
         s.opacities
@@ -523,7 +547,9 @@ fn from_compressed_ply<'a>(
         }
     }
     let (Some((ce, chunks)), Some((ve, vertices))) = (chunks, vertices) else {
-        return Err(SplatError::new("a compressed PLY needs a chunk and a vertex element"));
+        return Err(SplatError::new(
+            "a compressed PLY needs a chunk and a vertex element",
+        ));
     };
     let need = |e: &Element, name: &str| {
         e.column(name).ok_or_else(|| {
@@ -540,10 +566,21 @@ fn from_compressed_ply<'a>(
     let bound = |name: &str| need(ce, name);
     let min_pos = [bound("min_x")?, bound("min_y")?, bound("min_z")?];
     let max_pos = [bound("max_x")?, bound("max_y")?, bound("max_z")?];
-    let min_scale = [bound("min_scale_x")?, bound("min_scale_y")?, bound("min_scale_z")?];
-    let max_scale = [bound("max_scale_x")?, bound("max_scale_y")?, bound("max_scale_z")?];
+    let min_scale = [
+        bound("min_scale_x")?,
+        bound("min_scale_y")?,
+        bound("min_scale_z")?,
+    ];
+    let max_scale = [
+        bound("max_scale_x")?,
+        bound("max_scale_y")?,
+        bound("max_scale_z")?,
+    ];
     let color_range = match [ce.column("min_r"), ce.column("min_g"), ce.column("min_b")] {
-        [Some(r), Some(g), Some(b)] => Some(([r, g, b], [bound("max_r")?, bound("max_g")?, bound("max_b")?])),
+        [Some(r), Some(g), Some(b)] => Some((
+            [r, g, b],
+            [bound("max_r")?, bound("max_g")?, bound("max_b")?],
+        )),
         _ => None,
     };
     let packed = [
@@ -570,7 +607,9 @@ fn from_compressed_ply<'a>(
                 }
             };
             if e.count != n {
-                return Err(SplatError::new("the compressed PLY's sh and vertex counts differ"));
+                return Err(SplatError::new(
+                    "the compressed PLY's sh and vertex counts differ",
+                ));
             }
             (degree, rest)
         }
@@ -591,11 +630,17 @@ fn from_compressed_ply<'a>(
     s.opacities.reserve(n);
     s.colors.reserve(n);
     s.sh.reserve(n * n_rest * 3);
-    for (i, v) in vertices.values.chunks_exact(vertices.scalars).take(n).enumerate() {
+    for (i, v) in vertices
+        .values
+        .chunks_exact(vertices.scalars)
+        .take(n)
+        .enumerate()
+    {
         let c = &chunks.values[(i / CHUNK) * chunks.scalars..][..chunks.scalars];
         let [position, rotation, scale, color] = packed.map(|k| v[k]);
         let p = unpack_11_10_11(position);
-        s.positions.push([0, 1, 2].map(|k| lerp(c[min_pos[k]], c[max_pos[k]], p[k])));
+        s.positions
+            .push([0, 1, 2].map(|k| lerp(c[min_pos[k]], c[max_pos[k]], p[k])));
         let t = unpack_11_10_11(scale);
         s.scales
             .push([0, 1, 2].map(|k| lerp(c[min_scale[k]], c[max_scale[k]], t[k]).exp()));

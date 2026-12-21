@@ -51,10 +51,12 @@ pub(crate) fn distinct(maps: &[Arc<Texture>]) -> (Vec<Arc<Texture>>, Vec<usize>)
     let which = maps
         .iter()
         .map(|map| {
-            out.iter().position(|d| Arc::ptr_eq(d, map)).unwrap_or_else(|| {
-                out.push(map.clone());
-                out.len() - 1
-            })
+            out.iter()
+                .position(|d| Arc::ptr_eq(d, map))
+                .unwrap_or_else(|| {
+                    out.push(map.clone());
+                    out.len() - 1
+                })
         })
         .collect();
     (out, which)
@@ -149,7 +151,10 @@ pub(crate) fn mips(level0: &[u16], size: u32) -> Vec<Vec<u16>> {
     let f16 = super::gpu_texture::f32_to_f16_bits;
     let mut out = Vec::new();
     let mut side = size as usize;
-    let mut cur: Vec<f32> = level0.iter().map(|&h| crate::math::float::f16_to_f32(h)).collect();
+    let mut cur: Vec<f32> = level0
+        .iter()
+        .map(|&h| crate::math::float::f16_to_f32(h))
+        .collect();
     while side > 1 {
         let half = side / 2;
         let mut next = vec![0.0f32; half * half * 4];
@@ -158,7 +163,10 @@ pub(crate) fn mips(level0: &[u16], size: u32) -> Vec<Vec<u16>> {
                 for c in 0..4 {
                     let at = |xx: usize, yy: usize| cur[(yy * side + xx) * 4 + c];
                     next[(y * half + x) * 4 + c] = 0.25
-                        * (at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1));
+                        * (at(2 * x, 2 * y)
+                            + at(2 * x + 1, 2 * y)
+                            + at(2 * x, 2 * y + 1)
+                            + at(2 * x + 1, 2 * y + 1));
                 }
             }
         }
@@ -210,7 +218,11 @@ mod tests {
         let s = 256u32;
         let data: Vec<u8> = (0..s * s)
             .flat_map(|i| {
-                let v = if (i % s + i / s).is_multiple_of(2) { 255 } else { 0 };
+                let v = if (i % s + i / s).is_multiple_of(2) {
+                    255
+                } else {
+                    0
+                };
                 [v, v, v, 255]
             })
             .collect();
@@ -218,14 +230,29 @@ mod tests {
         let half = resample(&CpuTexture::from_texture(&t).unwrap(), 64);
         for px in half.chunks(4) {
             let r = crate::math::float::f16_to_f32(px[0]);
-            assert!((r - 0.5).abs() < 0.01, "texel {r} is not the checker's mean");
+            assert!(
+                (r - 0.5).abs() < 0.01,
+                "texel {r} is not the checker's mean"
+            );
         }
     }
 
     #[test]
     fn layers_skip_textures_without_pixels_and_never_make_a_cube() {
-        let px = |n: u32| Arc::new(Texture::new(n, n, TextureFormat::Rgba8Unorm, vec![9; (n * n * 4) as usize]));
-        let rt = Arc::new(Texture::from_render_target(3, 8, 8, TextureFormat::Rgba8Unorm));
+        let px = |n: u32| {
+            Arc::new(Texture::new(
+                n,
+                n,
+                TextureFormat::Rgba8Unorm,
+                vec![9; (n * n * 4) as usize],
+            ))
+        };
+        let rt = Arc::new(Texture::from_render_target(
+            3,
+            8,
+            8,
+            TextureFormat::Rgba8Unorm,
+        ));
         let d = Decoded::new(&[px(100), rt, px(4), px(4), px(4)]);
         assert_eq!(d.layers, vec![Some(2), None, Some(3), Some(4), Some(5)]);
         // 100 rounds up to the next power of two.

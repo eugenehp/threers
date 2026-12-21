@@ -162,14 +162,16 @@ mod pass;
 mod composer;
 #[cfg(metal_backend)]
 mod headless;
+#[cfg(all(metal_backend, feature = "metalfx"))]
+mod metalfx;
 #[cfg(metal_backend)]
 mod overlay;
 #[cfg(metal_backend)]
 mod pool;
 #[cfg(metal_backend)]
 mod postfx;
-#[cfg(all(metal_backend, feature = "metalfx"))]
-mod metalfx;
+#[cfg(all(metal_backend, feature = "ui"))]
+mod quads;
 #[cfg(metal_backend)]
 mod renderer;
 #[cfg(metal_backend)]
@@ -177,15 +179,13 @@ mod surface;
 #[cfg(metal_backend)]
 mod target;
 #[cfg(all(metal_backend, feature = "ui"))]
-mod quads;
-#[cfg(all(metal_backend, feature = "ui"))]
-pub(crate) mod warp;
-#[cfg(all(metal_backend, feature = "ui"))]
 mod ui;
 #[cfg(all(metal_backend, feature = "ui"))]
 mod ui_images;
 #[cfg(metal_backend)]
 mod video;
+#[cfg(all(metal_backend, feature = "ui"))]
+pub(crate) mod warp;
 #[cfg(metal_backend)]
 mod wgpu_bridge;
 #[cfg(metal_backend)]
@@ -195,24 +195,26 @@ pub mod viewport;
 
 #[cfg(metal_backend)]
 pub use composer::{MetalPostBackend, MetalPostFx};
-pub use device::{MetalDevice, MetalError};
 #[cfg(metal_backend)]
 pub(crate) use device::compile_library;
+pub use device::{MetalDevice, MetalError};
 #[cfg(metal_backend)]
 pub use headless::{MetalHeadlessBuilder, MetalHeadlessConfig, MetalHeadlessRenderer};
 #[cfg(metal_backend)]
-pub use postfx::MetalUpscale;
-#[cfg(metal_backend)]
 pub use pool::{
     MetalJob, MetalJobError, MetalRenderPool, MetalRenderPoolConfig, MetalWorker, MetalWorkerQos,
+};
+#[cfg(metal_backend)]
+pub use postfx::MetalUpscale;
+#[cfg(metal_backend)]
+pub use postfx::{
+    MetalBloom, MetalDownsampler, MetalSsao, MetalUpscaler, PostFxChain, SsaoSettings,
 };
 #[cfg(metal_backend)]
 pub use renderer::{
     MetalRenderStats, MetalRenderer, PassAttachments, RenderView, DEFAULT_CACHE_RETENTION,
     MAX_VIEWS,
 };
-#[cfg(metal_backend)]
-pub use postfx::{MetalBloom, MetalDownsampler, MetalSsao, MetalUpscaler, PostFxChain, SsaoSettings};
 #[cfg(metal_backend)]
 pub use surface::{MetalSurface, SurfaceFrame};
 #[cfg(metal_backend)]
@@ -278,9 +280,13 @@ pub const SHADER_SOURCE: &str = concat!(
 #[cfg(metal_backend)]
 pub fn shader_source() -> &'static str {
     static SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let bloom = crate::renderer::bloom::BLOOM.msl("BloomParams", "bloom_").expect("bloom translates");
+        let bloom = crate::renderer::bloom::BLOOM
+            .msl("BloomParams", "bloom_")
+            .expect("bloom translates");
         use crate::renderer::shader::{SHARED_FUNCTIONS, SHARED_FUNCTIONS_MARKER};
-        let shared = SHARED_FUNCTIONS.msl().expect("the shared functions translate");
+        let shared = SHARED_FUNCTIONS
+            .msl()
+            .expect("the shared functions translate");
         let source = SHADER_SOURCE.replacen(SHARED_FUNCTIONS_MARKER, &shared, 1);
         format!("{source}\n{bloom}")
     });

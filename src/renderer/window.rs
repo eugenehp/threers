@@ -361,9 +361,15 @@ impl WindowRenderer {
             #[cfg(winit_window)]
             Backend::Wgpu(w) => {
                 let want: &[wgpu::CompositeAlphaMode] = if on {
-                    &[wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
+                    &[
+                        wgpu::CompositeAlphaMode::PreMultiplied,
+                        wgpu::CompositeAlphaMode::PostMultiplied,
+                    ]
                 } else {
-                    &[wgpu::CompositeAlphaMode::Opaque, wgpu::CompositeAlphaMode::Auto]
+                    &[
+                        wgpu::CompositeAlphaMode::Opaque,
+                        wgpu::CompositeAlphaMode::Auto,
+                    ]
                 };
                 let Some(mode) = want.iter().copied().find(|m| w.alpha_modes.contains(m)) else {
                     return false;
@@ -457,8 +463,13 @@ impl WindowRenderer {
             // wgpu on the window's own Metal device and queue
             #[cfg(metal_backend)]
             Backend::Metal(m) => {
-                let (device, queue) = crate::metal::wgpu_on(&m.device).map_err(|e| e.to_string())?;
-                Ok(super::SharedGpu { device, queue, gate: m.gate.clone() })
+                let (device, queue) =
+                    crate::metal::wgpu_on(&m.device).map_err(|e| e.to_string())?;
+                Ok(super::SharedGpu {
+                    device,
+                    queue,
+                    gate: m.gate.clone(),
+                })
             }
         }
     }
@@ -656,7 +667,13 @@ impl WindowRenderer {
     /// is wgpu's only.
     pub fn present_with(
         &mut self,
-        draw: impl FnOnce(&wgpu::Device, &wgpu::Queue, &wgpu::TextureView, (u32, u32), wgpu::TextureFormat),
+        draw: impl FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &wgpu::TextureView,
+            (u32, u32),
+            wgpu::TextureFormat,
+        ),
     ) -> bool {
         match &mut self.backend {
             #[cfg(winit_window)]
@@ -967,7 +984,13 @@ impl WgpuWindow {
 
     fn present_with(
         &mut self,
-        draw: impl FnOnce(&wgpu::Device, &wgpu::Queue, &wgpu::TextureView, (u32, u32), wgpu::TextureFormat),
+        draw: impl FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &wgpu::TextureView,
+            (u32, u32),
+            wgpu::TextureFormat,
+        ),
     ) -> bool {
         let Some(frame) = self.acquire() else {
             return false;
@@ -1082,7 +1105,13 @@ impl MetalWindow {
     fn present_with(
         &mut self,
         size: (u32, u32),
-        draw: impl FnOnce(&wgpu::Device, &wgpu::Queue, &wgpu::TextureView, (u32, u32), wgpu::TextureFormat),
+        draw: impl FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &wgpu::TextureView,
+            (u32, u32),
+            wgpu::TextureFormat,
+        ),
     ) -> bool {
         let (device, queue) = match crate::metal::wgpu_on(&self.device) {
             Ok(pair) => pair,
@@ -1098,7 +1127,13 @@ impl MetalWindow {
         // SAFETY: the frame's drawable (or its resolve target), alive until
         // it is presented, on the device wgpu was made from; the layer's
         // drawables are render targets only.
-        let Some(texture) = (unsafe { crate::metal::wgpu_texture(&device, pass.shown(), wgpu::TextureUsages::RENDER_ATTACHMENT) }) else {
+        let Some(texture) = (unsafe {
+            crate::metal::wgpu_texture(
+                &device,
+                pass.shown(),
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            )
+        }) else {
             log::error!("the window's drawable has a format wgpu cannot name");
             return false;
         };

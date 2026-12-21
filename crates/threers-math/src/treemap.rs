@@ -18,7 +18,13 @@
 pub fn squarify(values: &[f32], rect: [f32; 4]) -> Vec<[f32; 4]> {
     let mut order: Vec<usize> = (0..values.len()).collect();
     // (NaN, infinite and negative values take no room)
-    let v = |i: usize| if values[i].is_finite() { values[i].max(0.0) } else { 0.0 };
+    let v = |i: usize| {
+        if values[i].is_finite() {
+            values[i].max(0.0)
+        } else {
+            0.0
+        }
+    };
     order.sort_by(|&a, &b| v(b).total_cmp(&v(a)));
     let mut out = vec![[rect[0], rect[1], 0.0, 0.0]; values.len()];
     let (mut x0, mut y0) = (rect[0], rect[1]);
@@ -116,7 +122,10 @@ mod tests {
     #[test]
     fn order_zeros_and_nothing() {
         let t = squarify(&[1.0, 0.0, 3.0, f32::NAN], [0.0, 0.0, 4.0, 1.0]);
-        assert!((t[2][2] * t[2][3] - 3.0).abs() < 1e-4, "in the values' order");
+        assert!(
+            (t[2][2] * t[2][3] - 3.0).abs() < 1e-4,
+            "in the values' order"
+        );
         assert_eq!(t[1][2] * t[1][3], 0.0);
         assert_eq!(t[3][2] * t[3][3], 0.0);
         assert!(squarify(&[], [0.0, 0.0, 1.0, 1.0]).is_empty());

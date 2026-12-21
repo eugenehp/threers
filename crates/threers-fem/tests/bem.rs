@@ -70,7 +70,12 @@ fn interior_mixed_problem_on_a_box_converges() {
     // matters is that refining shrinks it.
     let coarse = mixed_box(4);
     let fine = mixed_box(8);
-    assert!(fine.0 < 0.65 * coarse.0, "mean flux error {} -> {}", coarse.0, fine.0);
+    assert!(
+        fine.0 < 0.65 * coarse.0,
+        "mean flux error {} -> {}",
+        coarse.0,
+        fine.0
+    );
     assert!(fine.0 < 0.07, "mean flux error {}", fine.0);
     assert!(fine.2 < 0.03, "potential error {}", fine.2);
     assert!((fine.3 - 1.6).abs() < 0.01, "interior u {}", fine.3);
@@ -120,7 +125,10 @@ fn pulsating_sphere_radiates_a_monopole() {
     for p in [[3.0, 0.0, 0.0], [0.0, 2.0, 2.0], [-1.5, -1.5, 1.0]] {
         let got = sol.pressure_at(p);
         let want = monopole(a, k, Complex::ONE, len(p));
-        assert!((got - want).abs() < 0.03 * want.abs(), "{p:?}: {got:?} vs {want:?}");
+        assert!(
+            (got - want).abs() < 0.03 * want.abs(),
+            "{p:?}: {got:?} vs {want:?}"
+        );
     }
     // Far field: F = A, the r → ∞ limit of r e^{-ikr} p.
     let want = monopole(a, k, Complex::ONE, 1.0) * Complex::cis(-k);
@@ -141,13 +149,19 @@ fn chief_removes_the_irregular_frequency() {
         .radiate(|_, _| Complex::ONE)
         .unwrap()
         .pressure_at(probe);
-    let fixed_sol = Helmholtz::new(&s, k).unwrap().radiate(|_, _| Complex::ONE).unwrap();
+    let fixed_sol = Helmholtz::new(&s, k)
+        .unwrap()
+        .radiate(|_, _| Complex::ONE)
+        .unwrap();
     assert!(!fixed_sol.chief_points.is_empty());
     let fixed = fixed_sol.pressure_at(probe);
     let e_plain = (plain - want).abs() / want.abs();
     let e_fixed = (fixed - want).abs() / want.abs();
     assert!(e_fixed < 0.04, "with CHIEF {e_fixed}");
-    assert!(e_plain > 3.0 * e_fixed, "without CHIEF {e_plain} should be much worse than {e_fixed}");
+    assert!(
+        e_plain > 3.0 * e_fixed,
+        "without CHIEF {e_plain} should be much worse than {e_fixed}"
+    );
 }
 
 /// Spherical Hankel h_n^(1) and spherical Bessel j_n for n = 0..=nmax.
@@ -193,7 +207,13 @@ fn rigid_sphere_scattering_matches_the_series() {
     let (ja, ya) = spherical(nmax + 1, k * a);
     // Derivative f_n' = f_{n-1} − (n+1)/x f_n, with f_{-1} from f_1:
     // j0' = −j1, y0' = −y1.
-    let d = |f: &[f64], n: usize, x: f64| if n == 0 { -f[1] } else { f[n - 1] - (n + 1) as f64 / x * f[n] };
+    let d = |f: &[f64], n: usize, x: f64| {
+        if n == 0 {
+            -f[1]
+        } else {
+            f[n - 1] - (n + 1) as f64 / x * f[n]
+        }
+    };
     for p in [[0.0, 0.0, -2.5], [0.0, 2.0, 0.0], [1.5, 0.0, 1.5]] {
         let r = len(p);
         let cos = p[2] / r;
@@ -208,7 +228,10 @@ fn rigid_sphere_scattering_matches_the_series() {
             want -= i_n * ((2 * n + 1) as f64 * pl[n]) * (Complex::from(jp) / hp) * hr;
         }
         let got = sol.pressure_at(p);
-        assert!((got - want).abs() < 0.04 * want.abs().max(0.05), "{p:?}: {got:?} vs {want:?}");
+        assert!(
+            (got - want).abs() < 0.04 * want.abs().max(0.05),
+            "{p:?}: {got:?} vs {want:?}"
+        );
     }
 }
 
@@ -218,7 +241,10 @@ fn radiated_power_matches_the_far_field_flux() {
     // power through the surface equals ∫|F|² dΩ / 2ρc at infinity.
     let k = 1.0;
     let s = icosphere(1.0, 7);
-    let sol = Helmholtz::new(&s, k).unwrap().radiate(|_, n| Complex::from(n[2])).unwrap();
+    let sol = Helmholtz::new(&s, k)
+        .unwrap()
+        .radiate(|_, n| Complex::from(n[2]))
+        .unwrap();
     let w_surface = sol.sound_power(1.0, 1.0);
     let m = 400;
     let golden = PI * (3.0 - 5f64.sqrt());
@@ -232,5 +258,8 @@ fn radiated_power_matches_the_far_field_flux() {
     }
     w_far /= 2.0;
     assert!(w_surface > 0.0);
-    assert!((w_surface / w_far - 1.0).abs() < 0.03, "{w_surface} vs {w_far}");
+    assert!(
+        (w_surface / w_far - 1.0).abs() < 0.03,
+        "{w_surface} vs {w_far}"
+    );
 }

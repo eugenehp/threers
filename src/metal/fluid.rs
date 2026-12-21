@@ -46,12 +46,12 @@
 //! `the_two_read_outs_agree` renders the same pinned history through both
 //! and compares the pictures — which came back identical to the byte.
 
-
 use super::device::{MetalDevice, MetalError};
 use super::enums::*;
 use super::objc::{msg0, msg1, msg2, msg3, sel, AutoreleasePool, Id, Owned};
 use super::pass::{
-    encode_fullscreen, fullscreen_pipeline_blend, fullscreen_pipeline_with, new_texture_2d, render_pass_descriptor,
+    encode_fullscreen, fullscreen_pipeline_blend, fullscreen_pipeline_with, new_texture_2d,
+    render_pass_descriptor,
 };
 #[cfg(metal_backend)]
 use super::target::{blit_texture_to_buffer_on_cmd, finish_texture_readback_into};
@@ -96,7 +96,11 @@ struct Formats {
 impl From<MetalFieldFormats> for Formats {
     fn from(f: MetalFieldFormats) -> Self {
         match f {
-            MetalFieldFormats::Uniform => Self { dye: FORMAT, velocity: FORMAT, scalar: FORMAT },
+            MetalFieldFormats::Uniform => Self {
+                dye: FORMAT,
+                velocity: FORMAT,
+                scalar: FORMAT,
+            },
             MetalFieldFormats::Narrow => Self {
                 dye: FORMAT,
                 velocity: pixel_format::RG16_FLOAT,
@@ -159,7 +163,13 @@ struct Grids {
 }
 
 impl Grids {
-    fn new(device: &MetalDevice, c: &FluidConfig, f: Formats, width: u32, height: u32) -> Result<Self, MetalError> {
+    fn new(
+        device: &MetalDevice,
+        c: &FluidConfig,
+        f: Formats,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, MetalError> {
         let sim = grid(c.sim_resolution, width, height);
         let dye_size = grid(c.dye_resolution, width, height);
         let bloom = grid(c.bloom_resolution, width, height);
@@ -167,7 +177,10 @@ impl Grids {
         // As `mg_levels` and `bloom_chain` on the wgpu side.
         let mut mg = Vec::new();
         let (mut w, mut h) = sim;
-        while w / 2 >= crate::fluid::MG_COARSEST && h / 2 >= crate::fluid::MG_COARSEST && mg.len() < 8 {
+        while w / 2 >= crate::fluid::MG_COARSEST
+            && h / 2 >= crate::fluid::MG_COARSEST
+            && mg.len() < 8
+        {
             w /= 2;
             h /= 2;
             mg.push(Level {
@@ -223,7 +236,12 @@ impl Grids {
             self.sunrays_temp.id(),
         ];
         for l in &self.mg {
-            out.extend([l.pressure.read.id(), l.pressure.write.id(), l.rhs.id(), l.residual.id()]);
+            out.extend([
+                l.pressure.read.id(),
+                l.pressure.write.id(),
+                l.rhs.id(),
+                l.residual.id(),
+            ]);
         }
         out.extend(self.bloom_chain.iter().map(|(t, _)| t.id()));
         out
@@ -370,7 +388,13 @@ impl MetalFluid {
             prolong: p("fluid_fs_prolong", f.scalar)?,
             bloom_prefilter: p("fluid_fs_bloom_prefilter", f.dye)?,
             bloom_blur: p("fluid_fs_bloom_blur", f.dye)?,
-            bloom_blur_add: fullscreen_pipeline_blend(device, "fluid_vs", "fluid_fs_bloom_blur", f.dye, true)?,
+            bloom_blur_add: fullscreen_pipeline_blend(
+                device,
+                "fluid_vs",
+                "fluid_fs_bloom_blur",
+                f.dye,
+                true,
+            )?,
             bloom_final: p("fluid_fs_bloom_final", f.dye)?,
             // Into the dye's spare buffer; see `sunrays`.
             sunrays_mask: p("fluid_fs_sunrays_mask", f.dye)?,
@@ -478,7 +502,11 @@ impl MetalFluid {
 
     /// Replace the configuration, rebuilding the grids if a resolution
     /// changed — the dye and velocity resampled into them, as on wgpu.
-    pub fn set_config(&mut self, device: &MetalDevice, config: FluidConfig) -> Result<(), MetalError> {
+    pub fn set_config(
+        &mut self,
+        device: &MetalDevice,
+        config: FluidConfig,
+    ) -> Result<(), MetalError> {
         let resized = config.sim_resolution != self.config.sim_resolution
             || config.dye_resolution != self.config.dye_resolution
             || config.bloom_resolution != self.config.bloom_resolution
@@ -493,7 +521,12 @@ impl MetalFluid {
 
     /// Tell the simulation the canvas changed size: the grids are rebuilt at
     /// the new aspect, the dye and velocity resampled into them, as on wgpu.
-    pub fn resize(&mut self, device: &MetalDevice, width: u32, height: u32) -> Result<(), MetalError> {
+    pub fn resize(
+        &mut self,
+        device: &MetalDevice,
+        width: u32,
+        height: u32,
+    ) -> Result<(), MetalError> {
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) == (self.width, self.height) {
             return Ok(());
@@ -507,15 +540,29 @@ impl MetalFluid {
     /// dye and the velocity resampled into theirs, bilinearly, as the wgpu
     /// module's `resample`, so a resize does not wipe the picture.
     fn reallocate(&mut self, device: &MetalDevice) -> Result<(), MetalError> {
-        let old = std::mem::replace(&mut self.grids, Grids::new(device, &self.config, self.formats, self.width, self.height)?);
+        let old = std::mem::replace(
+            &mut self.grids,
+            Grids::new(device, &self.config, self.formats, self.width, self.height)?,
+        );
         self.zero_fields(device)?;
         let _pool = AutoreleasePool::new();
         let cmd = self.command_buffer(device);
         // The clear pass at a value of one is a copy at the target's uv.
-        let u = Params { value: 1.0, ..Default::default() };
+        let u = Params {
+            value: 1.0,
+            ..Default::default()
+        };
         for (src, dst, pipe) in [
-            (old.dye.read.id(), self.grids.dye.read.id(), &self.pipes.clear),
-            (old.velocity.read.id(), self.grids.velocity.read.id(), &self.pipes.clear_v),
+            (
+                old.dye.read.id(),
+                self.grids.dye.read.id(),
+                &self.pipes.clear,
+            ),
+            (
+                old.velocity.read.id(),
+                self.grids.velocity.read.id(),
+                &self.pipes.clear_v,
+            ),
         ] {
             encode(cmd, pipe, dst, |enc| bind(enc, u, &[src]))?;
         }
@@ -533,7 +580,8 @@ impl MetalFluid {
     /// or a touch. As [`FluidSim::pointer_down`](crate::fluid::FluidSim::pointer_down).
     pub fn pointer_down(&mut self, id: i32, x: f32, y: f32) {
         let color = self.generate_color();
-        self.pointers.down(id, x / self.width as f32, y / self.height as f32, color);
+        self.pointers
+            .down(id, x / self.width as f32, y / self.height as f32, color);
     }
 
     /// Move a pressed pointer; the next [`update`](Self::update) pushes the
@@ -598,7 +646,11 @@ impl MetalFluid {
     /// Splats in batches of up to [`MAX_BATCH`](crate::fluid::passes::MAX_BATCH),
     /// two passes and one submit a batch, as `record_splat_batch` on the
     /// wgpu side: the pass sums them, `value` of them.
-    fn splats(&mut self, device: &MetalDevice, list: &[(f32, f32, f32, f32, [f32; 3])]) -> Result<(), MetalError> {
+    fn splats(
+        &mut self,
+        device: &MetalDevice,
+        list: &[(f32, f32, f32, f32, [f32; 3])],
+    ) -> Result<(), MetalError> {
         let aspect = self.width as f32 / self.height as f32;
         // In canvas fractions, widened with the aspect so a splat keeps its
         // physical size on a wide canvas.
@@ -608,7 +660,15 @@ impl MetalFluid {
         }
         let list: Vec<FluidSplat> = list
             .iter()
-            .map(|&(x, y, dx, dy, color)| FluidSplat { x, y, dx, dy, color, radius, erase: false })
+            .map(|&(x, y, dx, dy, color)| FluidSplat {
+                x,
+                y,
+                dx,
+                dy,
+                color,
+                radius,
+                erase: false,
+            })
             .collect();
         self.splat_batch(device, &list)
     }
@@ -616,7 +676,11 @@ impl MetalFluid {
     /// Splats an application sizes itself — a brush whose width is not the
     /// configuration's, or an eraser — in as few passes as [`splat`](Self::splat)
     /// takes for one.
-    pub fn splat_batch(&mut self, device: &MetalDevice, list: &[FluidSplat]) -> Result<(), MetalError> {
+    pub fn splat_batch(
+        &mut self,
+        device: &MetalDevice,
+        list: &[FluidSplat],
+    ) -> Result<(), MetalError> {
         if list.is_empty() {
             return Ok(());
         }
@@ -642,7 +706,12 @@ impl MetalFluid {
                     batch[k * 8..k * 8 + 3].copy_from_slice(&[s.x, s.y, s.radius]);
                 }
                 velocity[k * 8 + 4..k * 8 + 6].copy_from_slice(&[s.dx, s.dy]);
-                dye[k * 8 + 4..k * 8 + 8].copy_from_slice(&[s.color[0], s.color[1], s.color[2], if s.erase { 1.0 } else { 0.0 }]);
+                dye[k * 8 + 4..k * 8 + 8].copy_from_slice(&[
+                    s.color[0],
+                    s.color[1],
+                    s.color[2],
+                    if s.erase { 1.0 } else { 0.0 },
+                ]);
             }
             let u = Params {
                 aspect_ratio: aspect,
@@ -735,25 +804,39 @@ impl MetalFluid {
             &self.pipes.vorticity,
             self.grids.velocity.write.id(),
             |enc| {
-                bind(enc, u, &[self.grids.velocity.read.id(), self.grids.curl.id()]);
+                bind(
+                    enc,
+                    u,
+                    &[self.grids.velocity.read.id(), self.grids.curl.id()],
+                );
             },
         )?;
         self.grids.velocity.swap();
 
         // 3. Divergence.
         let u = plain;
-        encode(cmd, &self.pipes.divergence, self.grids.divergence.id(), |enc| {
-            bind(enc, u, &[self.grids.velocity.read.id()]);
-        })?;
+        encode(
+            cmd,
+            &self.pipes.divergence,
+            self.grids.divergence.id(),
+            |enc| {
+                bind(enc, u, &[self.grids.velocity.read.id()]);
+            },
+        )?;
 
         // 4. Start the solve from a fraction of last frame's answer.
         let u = Params {
             value: c.pressure,
             ..Default::default()
         };
-        encode(cmd, &self.pipes.clear_s, self.grids.pressure.write.id(), |enc| {
-            bind(enc, u, &[self.grids.pressure.read.id()]);
-        })?;
+        encode(
+            cmd,
+            &self.pipes.clear_s,
+            self.grids.pressure.write.id(),
+            |enc| {
+                bind(enc, u, &[self.grids.pressure.read.id()]);
+            },
+        )?;
         self.grids.pressure.swap();
 
         // 5. Solve for the pressure.
@@ -768,9 +851,18 @@ impl MetalFluid {
             value: c.gradient_scale,
             ..Default::default()
         };
-        encode(cmd, &self.pipes.gradient, self.grids.velocity.write.id(), |enc| {
-            bind(enc, u, &[self.grids.pressure.read.id(), self.grids.velocity.read.id()]);
-        })?;
+        encode(
+            cmd,
+            &self.pipes.gradient,
+            self.grids.velocity.write.id(),
+            |enc| {
+                bind(
+                    enc,
+                    u,
+                    &[self.grids.pressure.read.id(), self.grids.velocity.read.id()],
+                );
+            },
+        )?;
         self.grids.velocity.swap();
 
         // 7. The field carries itself, and 8. it carries the dye. The texel
@@ -784,10 +876,20 @@ impl MetalFluid {
     /// Advect the velocity or the dye, as `record_advection` on the wgpu
     /// side: one pass semi-Lagrangian; for MacCormack the same forward pass
     /// without the fade, then the correction, which fades once.
-    fn advect(&mut self, cmd: Id, dt: f32, texel: [f32; 2], velocity_field: bool) -> Result<(), MetalError> {
+    fn advect(
+        &mut self,
+        cmd: Id,
+        dt: f32,
+        texel: [f32; 2],
+        velocity_field: bool,
+    ) -> Result<(), MetalError> {
         let c = self.config;
         let maccormack = c.advection == Advection::MacCormack;
-        let dissipation = if velocity_field { c.velocity_dissipation } else { c.density_dissipation };
+        let dissipation = if velocity_field {
+            c.velocity_dissipation
+        } else {
+            c.density_dissipation
+        };
         let g = &self.grids;
         let (field, scratch, size) = if velocity_field {
             (&g.velocity, g.scratch_velocity.id(), g.sim)
@@ -810,8 +912,13 @@ impl MetalFluid {
         };
         encode(cmd, advection, fwd, |enc| bind(enc, u, &[velocity, src]))?;
         if maccormack {
-            let u = Params { dissipation, ..params };
-            encode(cmd, correct, scratch, |enc| bind(enc, u, &[velocity, fwd, src]))?;
+            let u = Params {
+                dissipation,
+                ..params
+            };
+            encode(cmd, correct, scratch, |enc| {
+                bind(enc, u, &[velocity, fwd, src])
+            })?;
         }
         let g = &mut self.grids;
         match (velocity_field, maccormack) {
@@ -826,7 +933,13 @@ impl MetalFluid {
     /// `count` Jacobi sweeps relaxed by `weight`, on the simulation's own
     /// pressure (`None`) or a multigrid level's correction, against its
     /// right-hand side.
-    fn jacobi(&mut self, cmd: Id, level: Option<usize>, count: u32, weight: f32) -> Result<(), MetalError> {
+    fn jacobi(
+        &mut self,
+        cmd: Id,
+        level: Option<usize>,
+        count: u32,
+        weight: f32,
+    ) -> Result<(), MetalError> {
         let (size, rhs) = match level {
             None => (self.grids.sim, self.grids.divergence.id()),
             Some(l) => (self.grids.mg[l].size, self.grids.mg[l].rhs.id()),
@@ -846,7 +959,9 @@ impl MetalFluid {
             } else {
                 (pair.write.id(), pair.read.id())
             };
-            encode(cmd, &self.pipes.pressure, dst, |enc| bind(enc, u, &[src, rhs]))?;
+            encode(cmd, &self.pipes.pressure, dst, |enc| {
+                bind(enc, u, &[src, rhs])
+            })?;
         }
         if count % 2 == 1 {
             pair.swap();
@@ -872,17 +987,32 @@ impl MetalFluid {
                 // r = rhs - L(p) at the level above, at its own size…
                 let g = &self.grids;
                 let (pressure, rhs, fine, residual) = if level == 0 {
-                    (g.pressure.read.id(), g.divergence.id(), g.sim, g.residual.id())
+                    (
+                        g.pressure.read.id(),
+                        g.divergence.id(),
+                        g.sim,
+                        g.residual.id(),
+                    )
                 } else {
                     let l = &g.mg[level - 1];
                     (l.pressure.read.id(), l.rhs.id(), l.size, l.residual.id())
                 };
                 let coarse = (g.mg[level].rhs.id(), g.mg[level].pressure.read.id());
-                let u = Params { texel_size: texel_of(fine), ..Default::default() };
-                encode(cmd, &self.pipes.residual, residual, |enc| bind(enc, u, &[pressure, rhs]))?;
+                let u = Params {
+                    texel_size: texel_of(fine),
+                    ..Default::default()
+                };
+                encode(cmd, &self.pipes.residual, residual, |enc| {
+                    bind(enc, u, &[pressure, rhs])
+                })?;
                 // …averaged down onto this one, whose correction starts at zero.
-                let u = Params { texel_size: texel_of(fine), ..Default::default() };
-                encode(cmd, &self.pipes.restrict, coarse.0, |enc| bind(enc, u, &[residual]))?;
+                let u = Params {
+                    texel_size: texel_of(fine),
+                    ..Default::default()
+                };
+                encode(cmd, &self.pipes.restrict, coarse.0, |enc| {
+                    bind(enc, u, &[residual])
+                })?;
                 clear_to_zero(cmd, coarse.1)?;
                 let sweeps = if level + 1 == n { coarse_sweeps } else { nu };
                 self.jacobi(cmd, Some(level), sweeps, MG_WEIGHT)?;
@@ -896,7 +1026,9 @@ impl MetalFluid {
                     &mut self.grids.mg[level - 1].pressure
                 };
                 let (src, dst) = (fine.read.id(), fine.write.id());
-                encode(cmd, &self.pipes.prolong, dst, |enc| bind(enc, u, &[correction, src]))?;
+                encode(cmd, &self.pipes.prolong, dst, |enc| {
+                    bind(enc, u, &[correction, src])
+                })?;
                 fine.swap();
                 self.jacobi(cmd, level.checked_sub(1), nu, MG_WEIGHT)?;
             }
@@ -937,10 +1069,24 @@ impl MetalFluid {
     /// — and present it. The surface's sample count does not matter: the
     /// picture goes to the drawable itself.
     #[cfg(metal_backend)]
-    pub fn present(&mut self, device: &MetalDevice, frame: &crate::metal::SurfaceFrame) -> Result<(), MetalError> {
+    pub fn present(
+        &mut self,
+        device: &MetalDevice,
+        frame: &crate::metal::SurfaceFrame,
+    ) -> Result<(), MetalError> {
         let a = frame.attachments();
-        let target = if a.resolve.is_null() { a.color } else { a.resolve };
-        self.composite(device, target, a.color_format, (a.width, a.height), a.drawable)
+        let target = if a.resolve.is_null() {
+            a.color
+        } else {
+            a.resolve
+        };
+        self.composite(
+            device,
+            target,
+            a.color_format,
+            (a.width, a.height),
+            a.drawable,
+        )
     }
 
     /// [`render`](Self::render), presenting `drawable` with the same command
@@ -1028,7 +1174,11 @@ impl MetalFluid {
         } else {
             self.output(&self.pipes.display, format)
         };
-        let textures = [self.grids.dye.read.id(), self.grids.bloom.0.id(), self.grids.sunrays.0.id()];
+        let textures = [
+            self.grids.dye.read.id(),
+            self.grids.bloom.0.id(),
+            self.grids.sunrays.0.id(),
+        ];
         encode_over(cmd, pipeline, target, over, |enc| {
             bind(enc, u, &textures);
         })?;
@@ -1066,22 +1216,44 @@ impl MetalFluid {
         let c = self.config;
         let knee = c.bloom_threshold * c.bloom_soft_knee + 0.0001;
         let u = Params {
-            curve: [c.bloom_threshold - knee, knee * 2.0, 0.25 / knee, c.bloom_threshold],
+            curve: [
+                c.bloom_threshold - knee,
+                knee * 2.0,
+                0.25 / knee,
+                c.bloom_threshold,
+            ],
             ..Default::default()
         };
         let (dye, bloom) = (self.grids.dye.read.id(), self.grids.bloom.0.id());
-        encode(cmd, &self.pipes.bloom_prefilter, bloom, |enc| bind(enc, u, &[dye]))?;
+        encode(cmd, &self.pipes.bloom_prefilter, bloom, |enc| {
+            bind(enc, u, &[dye])
+        })?;
 
-        let chain: Vec<(Id, (u32, u32))> = self.grids.bloom_chain.iter().map(|(t, s)| (t.id(), *s)).collect();
+        let chain: Vec<(Id, (u32, u32))> = self
+            .grids
+            .bloom_chain
+            .iter()
+            .map(|(t, s)| (t.id(), *s))
+            .collect();
         let mut last = (bloom, self.grids.bloom.1);
         for &dest in &chain {
-            let u = Params { texel_size: texel_of(last.1), ..Default::default() };
-            encode(cmd, &self.pipes.bloom_blur, dest.0, |enc| bind(enc, u, &[last.0]))?;
+            let u = Params {
+                texel_size: texel_of(last.1),
+                ..Default::default()
+            };
+            encode(cmd, &self.pipes.bloom_blur, dest.0, |enc| {
+                bind(enc, u, &[last.0])
+            })?;
             last = dest;
         }
         for &base in chain[..chain.len() - 1].iter().rev() {
-            let u = Params { texel_size: texel_of(last.1), ..Default::default() };
-            encode_over(cmd, &self.pipes.bloom_blur_add, base.0, true, |enc| bind(enc, u, &[last.0]))?;
+            let u = Params {
+                texel_size: texel_of(last.1),
+                ..Default::default()
+            };
+            encode_over(cmd, &self.pipes.bloom_blur_add, base.0, true, |enc| {
+                bind(enc, u, &[last.0])
+            })?;
             last = base;
         }
         let u = Params {
@@ -1089,7 +1261,9 @@ impl MetalFluid {
             value: c.bloom_intensity,
             ..Default::default()
         };
-        encode(cmd, &self.pipes.bloom_final, bloom, |enc| bind(enc, u, &[last.0]))
+        encode(cmd, &self.pipes.bloom_final, bloom, |enc| {
+            bind(enc, u, &[last.0])
+        })
     }
 
     /// Mask the dye into an occlusion map, march it towards the centre, and
@@ -1097,16 +1271,32 @@ impl MetalFluid {
     /// the dye's spare buffer, free at this point in the frame.
     fn sunrays(&mut self, cmd: Id) -> Result<(), MetalError> {
         let g = &self.grids;
-        let (dye, mask, rays, temp, size) =
-            (g.dye.read.id(), g.dye.write.id(), g.sunrays.0.id(), g.sunrays_temp.id(), g.sunrays.1);
+        let (dye, mask, rays, temp, size) = (
+            g.dye.read.id(),
+            g.dye.write.id(),
+            g.sunrays.0.id(),
+            g.sunrays_temp.id(),
+            g.sunrays.1,
+        );
         let u = Params::default();
-        encode(cmd, &self.pipes.sunrays_mask, mask, |enc| bind(enc, u, &[dye]))?;
-        let u = Params { value: self.config.sunrays_weight, ..Default::default() };
+        encode(cmd, &self.pipes.sunrays_mask, mask, |enc| {
+            bind(enc, u, &[dye])
+        })?;
+        let u = Params {
+            value: self.config.sunrays_weight,
+            ..Default::default()
+        };
         encode(cmd, &self.pipes.sunrays, rays, |enc| bind(enc, u, &[mask]))?;
         let t = texel_of(size);
-        let u = Params { texel_size: [t[0], 0.0], ..Default::default() };
+        let u = Params {
+            texel_size: [t[0], 0.0],
+            ..Default::default()
+        };
         encode(cmd, &self.pipes.blur, temp, |enc| bind(enc, u, &[rays]))?;
-        let u = Params { texel_size: [0.0, t[1]], ..Default::default() };
+        let u = Params {
+            texel_size: [0.0, t[1]],
+            ..Default::default()
+        };
         encode(cmd, &self.pipes.blur, rays, |enc| bind(enc, u, &[temp]))
     }
 
@@ -1208,10 +1398,22 @@ fn grid(resolution: u32, width: u32, height: u32) -> (u32, u32) {
 fn bind(enc: Id, params: Params, textures: &[Id]) {
     let bytes = bytemuck::bytes_of(&params);
     unsafe {
-        let _: () = msg3(enc, sel!("setFragmentBytes:length:atIndex:"), bytes.as_ptr(), bytes.len(), 0usize);
+        let _: () = msg3(
+            enc,
+            sel!("setFragmentBytes:length:atIndex:"),
+            bytes.as_ptr(),
+            bytes.len(),
+            0usize,
+        );
         // The vertex stage reads the same block: it is where the neighbour
         // taps come from.
-        let _: () = msg3(enc, sel!("setVertexBytes:length:atIndex:"), bytes.as_ptr(), bytes.len(), 0usize);
+        let _: () = msg3(
+            enc,
+            sel!("setVertexBytes:length:atIndex:"),
+            bytes.as_ptr(),
+            bytes.len(),
+            0usize,
+        );
         for (i, t) in textures.iter().enumerate() {
             let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), *t, i);
         }
@@ -1222,7 +1424,13 @@ fn bind(enc: Id, params: Params, textures: &[Id]) {
 /// buffer 1.
 fn bind_batch(enc: Id, batch: &[f32]) {
     unsafe {
-        let _: () = msg3(enc, sel!("setFragmentBytes:length:atIndex:"), batch.as_ptr(), batch.len() * 4, 1usize);
+        let _: () = msg3(
+            enc,
+            sel!("setFragmentBytes:length:atIndex:"),
+            batch.as_ptr(),
+            batch.len() * 4,
+            1usize,
+        );
     }
 }
 
@@ -1301,11 +1509,18 @@ pub(super) fn clear_to_zero(cmd: Id, dst: Id) -> Result<(), MetalError> {
 /// Submit without waiting: one queue runs its command buffers in order, and
 /// each owns its uniforms (see [`bind`]) and retains its textures.
 /// Copy one row of RGBA8 from `buffer` into `texture`, `width` texels wide.
-pub(super) fn blit_row_to_texture(cmd: Id, buffer: &Owned, texture: &Owned, width: u32) -> Result<(), MetalError> {
+pub(super) fn blit_row_to_texture(
+    cmd: Id,
+    buffer: &Owned,
+    texture: &Owned,
+    width: u32,
+) -> Result<(), MetalError> {
     unsafe {
         let blit: Id = msg0(cmd, sel!("blitCommandEncoder"));
         if blit.is_null() {
-            return Err(MetalError::Unsupported("fluid: no blit encoder for the read-out".into()));
+            return Err(MetalError::Unsupported(
+                "fluid: no blit encoder for the read-out".into(),
+            ));
         }
         let _: () = super::objc::msg9(
             blit,
@@ -1594,7 +1809,11 @@ mod gpu_tests {
         fluid.pointer_move(-1, 200.0, 200.0);
         fluid.update(&device, 1.0 / 60.0);
         let src = fluid.grids.dye.read.id();
-        assert_eq!(brightest(&dump(&mut fluid, &device, src)), 0, "a hovering pointer painted");
+        assert_eq!(
+            brightest(&dump(&mut fluid, &device, src)),
+            0,
+            "a hovering pointer painted"
+        );
 
         fluid.pointer_down(-1, 40.0, 40.0);
         for k in 1..=10 {
@@ -1614,7 +1833,11 @@ mod gpu_tests {
                 .max()
                 .unwrap()
         };
-        assert!(quadrant(0, 0) > 10, "the drag left no dye under it ({})", quadrant(0, 0));
+        assert!(
+            quadrant(0, 0) > 10,
+            "the drag left no dye under it ({})",
+            quadrant(0, 0)
+        );
         assert_eq!(quadrant(64, 64), 0, "dye away from the drag");
     }
 
@@ -1624,10 +1847,16 @@ mod gpu_tests {
     fn resize_and_set_config_rebuild_the_grids() {
         let Some(device) = device() else { return };
         let mut fluid = MetalFluid::new(&device, 256, 256, FluidConfig::default()).unwrap();
-        fluid.splat(&device, 0.5, 0.5, 0.0, 0.0, [1.0, 0.5, 0.25]).unwrap();
+        fluid
+            .splat(&device, 0.5, 0.5, 0.0, 0.0, [1.0, 0.5, 0.25])
+            .unwrap();
         fluid.resize(&device, 512, 256).unwrap();
         let ((dw, dh), (sw, sh)) = fluid.grid_sizes();
-        assert_eq!((dw, dh, sw, sh), (dw.max(dh), dw.min(dh), sw.max(sh), sw.min(sh)), "landscape grids");
+        assert_eq!(
+            (dw, dh, sw, sh),
+            (dw.max(dh), dw.min(dh), sw.max(sh), sw.min(sh)),
+            "landscape grids"
+        );
         assert_eq!(dw, 2 * dh);
         let c = FluidConfig {
             dye_resolution: 256,
@@ -1637,7 +1866,10 @@ mod gpu_tests {
         assert_eq!(fluid.grid_sizes().0, (512, 256));
         // What was there survives the rebuild, resampled, as on wgpu.
         let src = fluid.grids.dye.read.id();
-        assert!(brightest(&dump(&mut fluid, &device, src)) > 100, "the resize wiped the dye");
+        assert!(
+            brightest(&dump(&mut fluid, &device, src)) > 100,
+            "the resize wiped the dye"
+        );
     }
 
     #[test]
@@ -1664,20 +1896,41 @@ mod gpu_tests {
     #[test]
     fn narrow_formats_keep_the_dye_and_the_picture() {
         let Some(device) = device() else { return };
-        let config = FluidConfig { bloom: false, sunrays: false, colorful: false, ..FluidConfig::default() };
+        let config = FluidConfig {
+            bloom: false,
+            sunrays: false,
+            colorful: false,
+            ..FluidConfig::default()
+        };
         let run = |formats| {
             let mut fluid = MetalFluid::with_formats(&device, 256, 256, config, formats).unwrap();
-            fluid.splat(&device, 0.5, 0.5, 300.0, -200.0, [1.0, 0.5, 0.25]).unwrap();
+            fluid
+                .splat(&device, 0.5, 0.5, 300.0, -200.0, [1.0, 0.5, 0.25])
+                .unwrap();
             for _ in 0..10 {
                 fluid.update(&device, 1.0 / 60.0);
             }
             fluid.capture_rgba(&device).unwrap()
         };
-        let (wide, narrow) = (run(MetalFieldFormats::Uniform), run(MetalFieldFormats::Narrow));
-        assert!(brightest(&narrow) > 100, "narrow formats lost the dye (brightest {})", brightest(&narrow));
-        let mean = wide.iter().zip(&narrow).map(|(a, b)| (*a as i32 - *b as i32).abs() as f64).sum::<f64>()
+        let (wide, narrow) = (
+            run(MetalFieldFormats::Uniform),
+            run(MetalFieldFormats::Narrow),
+        );
+        assert!(
+            brightest(&narrow) > 100,
+            "narrow formats lost the dye (brightest {})",
+            brightest(&narrow)
+        );
+        let mean = wide
+            .iter()
+            .zip(&narrow)
+            .map(|(a, b)| (*a as i32 - *b as i32).abs() as f64)
+            .sum::<f64>()
             / wide.len() as f64;
-        assert!(mean < 1.0, "narrow formats drew a different fluid (mean |diff| {mean:.3}/255)");
+        assert!(
+            mean < 1.0,
+            "narrow formats drew a different fluid (mean |diff| {mean:.3}/255)"
+        );
     }
 
     /// Everything encoded into one caller's buffer gives the picture the
@@ -1685,10 +1938,31 @@ mod gpu_tests {
     #[test]
     fn the_on_methods_draw_what_the_committing_ones_draw() {
         let Some(device) = device() else { return };
-        let config = FluidConfig { bloom: false, sunrays: false, colorful: false, ..FluidConfig::default() };
+        let config = FluidConfig {
+            bloom: false,
+            sunrays: false,
+            colorful: false,
+            ..FluidConfig::default()
+        };
         let splats = [
-            FluidSplat { x: 0.3, y: 0.4, dx: 400.0, dy: 0.0, color: [1.0, 0.2, 0.1], radius: 0.003, erase: false },
-            FluidSplat { x: 0.6, y: 0.6, dx: 0.0, dy: -300.0, color: [0.1, 0.4, 1.0], radius: 0.003, erase: false },
+            FluidSplat {
+                x: 0.3,
+                y: 0.4,
+                dx: 400.0,
+                dy: 0.0,
+                color: [1.0, 0.2, 0.1],
+                radius: 0.003,
+                erase: false,
+            },
+            FluidSplat {
+                x: 0.6,
+                y: 0.6,
+                dx: 0.0,
+                dy: -300.0,
+                color: [0.1, 0.4, 1.0],
+                radius: 0.003,
+                erase: false,
+            },
         ];
         let mut a = MetalFluid::new(&device, 256, 256, config).unwrap();
         let mut b = MetalFluid::new(&device, 256, 256, config).unwrap();
@@ -1701,14 +1975,21 @@ mod gpu_tests {
             b.step_on(cmd, 1.0 / 60.0).unwrap();
             commit(cmd);
         }
-        let (ra, rb) = (a.capture_rgba(&device).unwrap(), b.capture_rgba(&device).unwrap());
+        let (ra, rb) = (
+            a.capture_rgba(&device).unwrap(),
+            b.capture_rgba(&device).unwrap(),
+        );
         assert!(brightest(&ra) > 50);
         assert_eq!(ra, rb, "one buffer and many drew different fluids");
 
         let cmd = device.command_buffer();
         b.clear_on(cmd).unwrap();
         commit(cmd);
-        assert_eq!(brightest(&b.capture_rgba(&device).unwrap()), 0, "clear_on left dye behind");
+        assert_eq!(
+            brightest(&b.capture_rgba(&device).unwrap()),
+            0,
+            "clear_on left dye behind"
+        );
     }
 
     /// An eraser splat takes its colour back out of the dye, and stops at
@@ -1717,22 +1998,39 @@ mod gpu_tests {
     fn an_eraser_takes_dye_away_and_clear_empties_it() {
         let Some(device) = device() else { return };
         let mut fluid = MetalFluid::new(&device, 256, 256, FluidConfig::default()).unwrap();
-        let paint = FluidSplat { x: 0.5, y: 0.5, color: [1.0, 0.5, 0.25], radius: 0.0025, ..Default::default() };
+        let paint = FluidSplat {
+            x: 0.5,
+            y: 0.5,
+            color: [1.0, 0.5, 0.25],
+            radius: 0.0025,
+            ..Default::default()
+        };
         fluid.splat_batch(&device, &[paint]).unwrap();
         let src = fluid.dye_texture();
         let before = brightest(&dump(&mut fluid, &device, src));
         assert!(before > 100, "the paint did not land (brightest {before})");
 
-        let erase = FluidSplat { color: [4.0, 4.0, 4.0], erase: true, ..paint };
+        let erase = FluidSplat {
+            color: [4.0, 4.0, 4.0],
+            erase: true,
+            ..paint
+        };
         fluid.splat_batch(&device, &[erase]).unwrap();
         let src = fluid.dye_texture();
         let after = brightest(&dump(&mut fluid, &device, src));
-        assert!(after < before / 4, "the eraser left the dye ({before} → {after})");
+        assert!(
+            after < before / 4,
+            "the eraser left the dye ({before} → {after})"
+        );
 
         fluid.splat_batch(&device, &[paint]).unwrap();
         fluid.clear(&device).unwrap();
         let src = fluid.dye_texture();
-        assert_eq!(brightest(&dump(&mut fluid, &device, src)), 0, "clear left dye behind");
+        assert_eq!(
+            brightest(&dump(&mut fluid, &device, src)),
+            0,
+            "clear left dye behind"
+        );
     }
 
     /// The two backends are the same simulation: the solver and the display,
@@ -1747,7 +2045,10 @@ mod gpu_tests {
             ..FluidConfig::default()
         };
         if let Some(mean) = parity(config) {
-            assert!(mean < 0.05, "the two backends drew different fluids (mean |diff| {mean:.3}/255)");
+            assert!(
+                mean < 0.05,
+                "the two backends drew different fluids (mean |diff| {mean:.3}/255)"
+            );
         }
     }
 
@@ -1765,10 +2066,34 @@ mod gpu_tests {
             ..FluidConfig::default()
         };
         let cases = [
-            ("bloom", FluidConfig { bloom: true, ..base }),
-            ("sunrays", FluidConfig { sunrays: true, ..base }),
-            ("maccormack", FluidConfig { advection: Advection::MacCormack, ..base }),
-            ("multigrid", FluidConfig { pressure_solver: PressureSolver::Multigrid, ..base }),
+            (
+                "bloom",
+                FluidConfig {
+                    bloom: true,
+                    ..base
+                },
+            ),
+            (
+                "sunrays",
+                FluidConfig {
+                    sunrays: true,
+                    ..base
+                },
+            ),
+            (
+                "maccormack",
+                FluidConfig {
+                    advection: Advection::MacCormack,
+                    ..base
+                },
+            ),
+            (
+                "multigrid",
+                FluidConfig {
+                    pressure_solver: PressureSolver::Multigrid,
+                    ..base
+                },
+            ),
             (
                 "everything",
                 FluidConfig {
@@ -1814,8 +2139,13 @@ mod gpu_tests {
         let (w, h) = (320, 192);
         let mut metal = MetalFluid::new(&device, w, h, config).unwrap();
         let mut wgpu_sim =
-            crate::fluid::FluidSim::new(gpu.device.clone(), gpu.queue.clone(), w, h, config).unwrap();
-        assert_eq!(metal.grid_sizes(), wgpu_sim.grid_sizes(), "the two backends sized their grids differently");
+            crate::fluid::FluidSim::new(gpu.device.clone(), gpu.queue.clone(), w, h, config)
+                .unwrap();
+        assert_eq!(
+            metal.grid_sizes(),
+            wgpu_sim.grid_sizes(),
+            "the two backends sized their grids differently"
+        );
         metal.multiple_splats(&device, 8);
         wgpu_sim.multiple_splats(8);
         for _ in 0..5 {
@@ -1825,7 +2155,13 @@ mod gpu_tests {
         let a = metal.capture_rgba(&device).unwrap();
         let b = wgpu_sim.capture_rgba(w, h);
         assert_eq!(a.len(), b.len());
-        Some(a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64)
+        Some(
+            a.iter()
+                .zip(&b)
+                .map(|(x, y)| x.abs_diff(*y) as f64)
+                .sum::<f64>()
+                / a.len() as f64,
+        )
     }
 
     /// `transparent: false` means every pixel is opaque, dye or no dye — the

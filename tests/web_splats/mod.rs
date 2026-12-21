@@ -62,7 +62,13 @@ fn at(px: &[u8], x: u32, y: u32) -> [u8; 4] {
 #[wasm_bindgen_test]
 async fn a_splat_file_draws_its_gaussian() {
     let mut s = GaussianSplats::default();
-    s.push(Vector3::ZERO, [0.3; 3], [0.0, 0.0, 0.0, 1.0], 1.0, [1.0, 0.6, 0.2]);
+    s.push(
+        Vector3::ZERO,
+        [0.3; 3],
+        [0.0, 0.0, 0.0, 1.0],
+        1.0,
+        [1.0, 0.6, 0.2],
+    );
     let px = draw(&s.to_splat().unwrap(), [0.0, 0.0, 5.0]).await;
     // One standard deviation in pixels at 5 units: 0.3 · (N/2) / (5 tan 25°).
     let sigma = 0.3 * (N as f32 / 2.0) / (5.0 * 25f32.to_radians().tan());
@@ -90,8 +96,20 @@ async fn a_splat_file_draws_its_gaussian() {
 #[wasm_bindgen_test]
 async fn the_render_sorts_the_splats_for_its_camera() {
     let mut s = GaussianSplats::default();
-    s.push(Vector3::new(0.0, 0.0, 0.5), [0.5, 0.5, 0.02], [0.0, 0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0]);
-    s.push(Vector3::new(0.0, 0.0, -0.5), [0.5, 0.5, 0.02], [0.0, 0.0, 0.0, 1.0], 1.0, [0.0, 0.0, 1.0]);
+    s.push(
+        Vector3::new(0.0, 0.0, 0.5),
+        [0.5, 0.5, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        1.0,
+        [1.0, 0.0, 0.0],
+    );
+    s.push(
+        Vector3::new(0.0, 0.0, -0.5),
+        [0.5, 0.5, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        1.0,
+        [0.0, 0.0, 1.0],
+    );
     let bytes = s.to_ply().unwrap();
     let c = N / 2;
     let p = at(&draw(&bytes, [0.0, 0.0, 5.0]).await, c, c);
@@ -105,8 +123,17 @@ async fn the_render_sorts_the_splats_for_its_camera() {
 /// from storage (WebGPU) or a texture (WebGL2).
 #[wasm_bindgen_test]
 async fn view_dependent_colour_matches_the_cpu() {
-    let mut s = GaussianSplats { sh_degree: 3, ..Default::default() };
-    s.push(Vector3::ZERO, [0.4; 3], [0.0, 0.0, 0.0, 1.0], 1.0, [0.5, 0.45, 0.55]);
+    let mut s = GaussianSplats {
+        sh_degree: 3,
+        ..Default::default()
+    };
+    s.push(
+        Vector3::ZERO,
+        [0.4; 3],
+        [0.0, 0.0, 0.0, 1.0],
+        1.0,
+        [0.5, 0.45, 0.55],
+    );
     let n = s.sh.len();
     s.sh = (0..n).map(|k| ((k as f32) * 1.3).sin() * 0.12).collect();
     let bytes = s.to_ply().unwrap();
@@ -138,7 +165,11 @@ async fn spz_files_load_and_draw() {
     ] {
         let s = GaussianSplats::from_bytes(bytes).expect("the .spz decodes");
         assert_eq!(s.len(), 4);
-        assert!(s.positions[3].iter().all(|v| v.abs() < 1e-3), "{:?}", s.positions);
+        assert!(
+            s.positions[3].iter().all(|v| v.abs() < 1e-3),
+            "{:?}",
+            s.positions
+        );
         assert!((s.opacities[3] - 0.9).abs() < 0.003);
         let px = draw(bytes, [0.0, 0.0, -5.0]).await;
         let c = at(&px, N / 2, N / 2);

@@ -20,7 +20,13 @@ pub struct TreeWalk {
 
 impl TreeWalk {
     pub fn new(roots: u32, descend: bool) -> Self {
-        TreeWalk { stack: (0..roots).rev().collect(), len: roots, current: None, descend, found: None }
+        TreeWalk {
+            stack: (0..roots).rev().collect(),
+            len: roots,
+            current: None,
+            descend,
+            found: None,
+        }
     }
 
     /// The next entry to visit, or `None` when the walk is over.
@@ -71,7 +77,12 @@ mod tests {
     /// Walk `roots` as the shim does and return the visit order and what was
     /// found; `prune` names a node whose children are skipped, `find` the
     /// node searched for.
-    fn walk(roots: &[Node], descend: bool, prune: &str, find: &str) -> (Vec<&'static str>, Option<&'static str>) {
+    fn walk(
+        roots: &[Node],
+        descend: bool,
+        prune: &str,
+        find: &str,
+    ) -> (Vec<&'static str>, Option<&'static str>) {
         let mut list: Vec<&Node> = roots.iter().collect();
         let mut w = TreeWalk::new(roots.len() as u32, descend);
         let mut seen = Vec::new();
@@ -88,20 +99,29 @@ mod tests {
 
     fn tree() -> Vec<Node> {
         vec![
-            Node("a", vec![Node("a1", vec![Node("a11", vec![])]), Node("a2", vec![])]),
+            Node(
+                "a",
+                vec![Node("a1", vec![Node("a11", vec![])]), Node("a2", vec![])],
+            ),
             Node("b", vec![Node("b1", vec![])]),
         ]
     }
 
     #[test]
     fn walk_is_three_js_pre_order() {
-        assert_eq!(walk(&tree(), true, "", "").0, ["a", "a1", "a11", "a2", "b", "b1"]);
+        assert_eq!(
+            walk(&tree(), true, "", "").0,
+            ["a", "a1", "a11", "a2", "b", "b1"]
+        );
         assert_eq!(walk(&tree(), false, "", "").0, ["a", "b"]);
     }
 
     #[test]
     fn a_false_raycast_prunes_only_that_subtree() {
-        assert_eq!(walk(&tree(), true, "a1", "").0, ["a", "a1", "a2", "b", "b1"]);
+        assert_eq!(
+            walk(&tree(), true, "a1", "").0,
+            ["a", "a1", "a2", "b", "b1"]
+        );
     }
 
     #[test]
@@ -121,7 +141,10 @@ mod tests {
 
     #[test]
     fn distance_order_is_stable_ascending() {
-        assert_eq!(distance_order(&[2.0, 1.0, 2.0, -0.0, 0.0, f64::NAN, 0.5]), [3, 4, 6, 1, 0, 2, 5]);
+        assert_eq!(
+            distance_order(&[2.0, 1.0, 2.0, -0.0, 0.0, f64::NAN, 0.5]),
+            [3, 4, 6, 1, 0, 2, 5]
+        );
         assert!(distance_order(&[]).is_empty());
     }
 }

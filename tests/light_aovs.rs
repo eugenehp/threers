@@ -11,9 +11,7 @@
 
 use threers::lights::{Light, PointLight};
 use threers::prelude::*;
-use threers::raytrace::{
-    BackgroundMode, LightAov, RaytraceRenderer, RaytraceSettings,
-};
+use threers::raytrace::{BackgroundMode, LightAov, RaytraceRenderer, RaytraceSettings};
 
 const N: u32 = 96;
 const EYE: Vector3 = Vector3::new(0.0, 1.6, 7.0);
@@ -36,12 +34,18 @@ fn scene() -> Scene {
         s.add(o);
     };
     ball(
-        StandardMaterial::new(Color::from_hex(0xc03020)).with_roughness(1.0).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0xc03020))
+            .with_roughness(1.0)
+            .with_metalness(0.0)
+            .into(),
         RED,
         &mut s,
     );
     ball(
-        StandardMaterial::new(Color::from_hex(0xe0e0e0)).with_roughness(0.15).with_metalness(1.0).into(),
+        StandardMaterial::new(Color::from_hex(0xe0e0e0))
+            .with_roughness(0.15)
+            .with_metalness(1.0)
+            .into(),
         CHROME,
         &mut s,
     );
@@ -63,7 +67,10 @@ fn scene() -> Scene {
     s.add(panel);
     let mut floor = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(30.0, 30.0),
-        StandardMaterial::new(Color::from_hex(0xb0b0b0)).with_roughness(0.9).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0xb0b0b0))
+            .with_roughness(0.9)
+            .with_metalness(0.0)
+            .into(),
     ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     s.add(floor);
@@ -85,7 +92,10 @@ fn pixel_of(p: Vector3) -> (u32, u32) {
     let v = p - EYE;
     let h = (FOV_DEG.to_radians() * 0.5).tan();
     let (x, y) = (v.dot(r) / v.dot(f) / h, v.dot(u) / v.dot(f) / h);
-    (((x + 1.0) * 0.5 * N as f32) as u32, ((1.0 - y) * 0.5 * N as f32) as u32)
+    (
+        ((x + 1.0) * 0.5 * N as f32) as u32,
+        ((1.0 - y) * 0.5 * N as f32) as u32,
+    )
 }
 
 fn settings(max_bounces: u32) -> RaytraceSettings {
@@ -132,30 +142,50 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
         worst = worst.max((sum - beauty[i]).abs() / beauty[i].abs().max(1e-2));
     }
     eprintln!("{backend}: AOVs sum to the beauty pass within {worst:.2e}");
-    assert!(worst < 1e-3, "{backend}: the AOVs sum to the beauty pass only within {worst}");
+    assert!(
+        worst < 1e-3,
+        "{backend}: the AOVs sum to the beauty pass only within {worst}"
+    );
 
     let at = |aov: LightAov, p: Vector3| block(&parts[aov.index()], pixel_of(p));
     let diffuse = |p| at(LightAov::DiffuseDirect, p) + at(LightAov::DiffuseIndirect, p);
     let glossy = |p| at(LightAov::GlossyDirect, p) + at(LightAov::GlossyIndirect, p);
-    let transmission = |p| at(LightAov::TransmissionDirect, p) + at(LightAov::TransmissionIndirect, p);
+    let transmission =
+        |p| at(LightAov::TransmissionDirect, p) + at(LightAov::TransmissionIndirect, p);
     eprintln!(
         "{backend}: red ball d/g/t {:.2}/{:.2}/{:.2}, chrome {:.2}/{:.2}/{:.2}, glass {:.2}/{:.2}/{:.2}",
         diffuse(RED), glossy(RED), transmission(RED),
         diffuse(CHROME), glossy(CHROME), transmission(CHROME),
         diffuse(GLASS), glossy(GLASS), transmission(GLASS),
     );
-    assert!(diffuse(RED) > 4.0 * (glossy(RED) + transmission(RED)), "{backend}: the matte ball is not mostly diffuse");
-    assert!(glossy(CHROME) > 10.0 * (diffuse(CHROME) + transmission(CHROME)), "{backend}: the chrome ball is not glossy");
-    assert!(transmission(GLASS) > 2.0 * (diffuse(GLASS) + glossy(GLASS)), "{backend}: the glass ball is not mostly transmission");
+    assert!(
+        diffuse(RED) > 4.0 * (glossy(RED) + transmission(RED)),
+        "{backend}: the matte ball is not mostly diffuse"
+    );
+    assert!(
+        glossy(CHROME) > 10.0 * (diffuse(CHROME) + transmission(CHROME)),
+        "{backend}: the chrome ball is not glossy"
+    );
+    assert!(
+        transmission(GLASS) > 2.0 * (diffuse(GLASS) + glossy(GLASS)),
+        "{backend}: the glass ball is not mostly transmission"
+    );
     // The panel, seen straight on, is emission and nothing else.
     let panel = block(&beauty, pixel_of(PANEL));
     let emit = at(LightAov::Emission, PANEL);
-    assert!(panel > 1.0 && (emit - panel).abs() < 1e-3 * panel, "{backend}: the panel is {emit} emission of {panel}");
+    assert!(
+        panel > 1.0 && (emit - panel).abs() < 1e-3 * panel,
+        "{backend}: the panel is {emit} emission of {panel}"
+    );
 
     // One bounce: direct light only.
     r.set_settings(settings(1));
     r.render(&mut s, &camera()).unwrap();
-    for aov in [LightAov::DiffuseIndirect, LightAov::GlossyIndirect, LightAov::TransmissionIndirect] {
+    for aov in [
+        LightAov::DiffuseIndirect,
+        LightAov::GlossyIndirect,
+        LightAov::TransmissionIndirect,
+    ] {
         let img = r.resolve_light_aov(aov).unwrap();
         let total: f32 = img.chunks(4).map(|p| p[0] + p[1] + p[2]).sum();
         assert_eq!(total, 0.0, "{backend}: {aov:?} has light with one bounce");
@@ -166,7 +196,10 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
         .chunks(4)
         .map(|p| p[0] + p[1] + p[2])
         .sum();
-    assert!(direct > 1.0, "{backend}: no direct diffuse light with one bounce");
+    assert!(
+        direct > 1.0,
+        "{backend}: no direct diffuse light with one bounce"
+    );
 
     // And an EXR of it all: the beauty pass and seven layers.
     let exr = r.encode_exr().unwrap();
@@ -178,7 +211,10 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
     use threers::loaders::ExrLoader;
     let layers = ExrLoader::layers(&exr).unwrap();
     let mut want = vec![String::new()];
-    let mut names: Vec<String> = LightAov::ALL.iter().map(|a| a.label().to_string()).collect();
+    let mut names: Vec<String> = LightAov::ALL
+        .iter()
+        .map(|a| a.label().to_string())
+        .collect();
     names.sort();
     want.extend(names);
     assert_eq!(layers, want, "{backend}: the EXR's layers");
@@ -196,7 +232,10 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
         let sum: f32 = parts.iter().map(|p| p[i]).sum();
         worst = worst.max((sum - beauty[i]).abs() / beauty[i].abs().max(0.05));
     }
-    assert!(worst < 0.01, "{backend}: read back, the layers sum to the beauty within {worst}");
+    assert!(
+        worst < 0.01,
+        "{backend}: read back, the layers sum to the beauty within {worst}"
+    );
 }
 
 #[test]
@@ -253,8 +292,14 @@ fn denoised_aovs_still_sum_to_the_denoised_frame() {
             .flat_map(|((_, a), (_, b))| a.iter().zip(b).map(|(x, y)| (x - y).abs()))
             .sum();
         eprintln!("{backend}: denoised parts sum to the denoised frame within {worst:.2e}; filtering moved them by {moved:.1} in all");
-        assert!(worst < 1e-4, "{backend}: the denoised parts sum to the frame only within {worst}");
+        assert!(
+            worst < 1e-4,
+            "{backend}: the denoised parts sum to the frame only within {worst}"
+        );
         assert!(moved > 1.0, "{backend}: the parts were not denoised");
-        assert!(parts.iter().all(|(_, p)| p.iter().all(|v| *v >= 0.0)), "{backend}: a negative part");
+        assert!(
+            parts.iter().all(|(_, p)| p.iter().all(|v| *v >= 0.0)),
+            "{backend}: a negative part"
+        );
     }
 }

@@ -126,7 +126,8 @@ pub fn splat_material(
             "{n} splats is past the 2^24 a sort order can index"
         )));
     }
-    let fits = |floats_per_splat: usize| (n * floats_per_splat * 4) as u64 <= options.max_storage_bytes;
+    let fits =
+        |floats_per_splat: usize| (n * floats_per_splat * 4) as u64 <= options.max_storage_bytes;
     if !fits(STRIDE) {
         return Err(SplatError::new(format!(
             "{n} splats take {} bytes, past the {}-byte storage limit",
@@ -160,10 +161,19 @@ pub fn splat_material(
             n as f32,
             degree as f32,
             SPLATS_PER_INSTANCE as f32,
-            if options.antialiased || splats.antialiased { 1.0 } else { 0.0 },
+            if options.antialiased || splats.antialiased {
+                1.0
+            } else {
+                0.0
+            },
         ],
         // The bands' stride in texels.
-        [options.opacity, options.max_screen_radius, (sh_stride(degree) / 4) as f32, 0.0],
+        [
+            options.opacity,
+            options.max_screen_radius,
+            (sh_stride(degree) / 4) as f32,
+            0.0,
+        ],
     ];
     m.storage0 = data;
     m.storage1 = (0..n).map(|i| i as f32).collect();
@@ -216,7 +226,10 @@ pub fn splat_object(
 /// stage reads which corner it is from its index.
 fn quads(count: usize) -> BufferGeometry {
     let mut g = BufferGeometry::new();
-    g.set_attribute("position", BufferAttribute::new(vec![0.0; count * 4 * 3], 3));
+    g.set_attribute(
+        "position",
+        BufferAttribute::new(vec![0.0; count * 4 * 3], 3),
+    );
     let index = (0..count as u32)
         .flat_map(|q| [0, 1, 2, 0, 2, 3].map(|c| q * 4 + c))
         .collect();
@@ -253,7 +266,12 @@ impl SplatSorter {
     /// Sort for `camera` viewing the splat object `id` in `scene`, updating
     /// the scene's world matrices first. Returns whether the order was
     /// re-sorted (and is uploaded with the next frame).
-    pub fn update<C: Camera + ?Sized>(&mut self, scene: &mut Scene, id: ObjectId, camera: &C) -> bool {
+    pub fn update<C: Camera + ?Sized>(
+        &mut self,
+        scene: &mut Scene,
+        id: ObjectId,
+        camera: &C,
+    ) -> bool {
         scene.update_world();
         let Some(object) = scene.get(id) else {
             return false;
@@ -267,7 +285,11 @@ impl SplatSorter {
     /// space. For sorting elsewhere — on another thread, with
     /// [`threers_splat_sort::DepthSort`] over [`centres`](Self::centres) —
     /// and handing the order back with [`set_order`](Self::set_order).
-    pub fn view_axis<C: Camera + ?Sized>(scene: &mut Scene, id: ObjectId, camera: &C) -> Option<[f32; 3]> {
+    pub fn view_axis<C: Camera + ?Sized>(
+        scene: &mut Scene,
+        id: ObjectId,
+        camera: &C,
+    ) -> Option<[f32; 3]> {
         scene.update_world();
         let object = scene.get(id)?;
         axis_of(&camera.view_matrix().multiply(&object.matrix_world))

@@ -59,8 +59,10 @@ pub fn set_length_ranges(m: &mut Model, opt: &LengthRangeOptions) -> Result<(), 
     if opt.timestep > 0.0 {
         o.timestep = opt.timestep;
     }
-    let found: Result<Vec<_>, String> =
-        todo.iter().map(|&i| length_range(m, i, opt).map(|r| (i, r))).collect();
+    let found: Result<Vec<_>, String> = todo
+        .iter()
+        .map(|&i| length_range(m, i, opt).map(|r| (i, r)))
+        .collect();
     m.opt = saved;
     for (i, r) in found? {
         m.actuators[i].lengthrange = r;
@@ -86,7 +88,9 @@ fn length_range(m: &Model, index: usize, opt: &LengthRangeOptions) -> Result<[f6
         while d.time < opt.inttotal {
             let len = eval(m, &mut d, index, side, opt);
             if d.time == 0.0 {
-                return Err(format!("Unstable lengthrange simulation in actuator {index}"));
+                return Err(format!(
+                    "Unstable lengthrange simulation in actuator {index}"
+                ));
             }
             if d.time > opt.inttotal - opt.interval {
                 if len < lmin[side] || !updated {

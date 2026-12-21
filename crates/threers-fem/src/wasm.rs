@@ -32,7 +32,10 @@ fn err(e: crate::FemError) -> JsError {
 /// The built-in shapes, as `name: description` lines.
 #[wasm_bindgen(js_name = femShapes)]
 pub fn fem_shapes() -> Vec<String> {
-    flat::SHAPES.iter().map(|(n, d)| format!("{n}: {d}")).collect()
+    flat::SHAPES
+        .iter()
+        .map(|(n, d)| format!("{n}: {d}"))
+        .collect()
 }
 
 /// A meshed part with its material, supports and loads.
@@ -48,13 +51,25 @@ impl FemModel {
 
     /// Mesh a closed triangle surface (`positions` x, y, z per vertex).
     #[wasm_bindgen(js_name = fromTriangles)]
-    pub fn from_triangles(positions: &[f64], indices: &[u32], spacing: f64) -> Result<FemModel, JsError> {
-        flat::Model::from_triangles(positions, indices, spacing).map(Self).map_err(err)
+    pub fn from_triangles(
+        positions: &[f64],
+        indices: &[u32],
+        spacing: f64,
+    ) -> Result<FemModel, JsError> {
+        flat::Model::from_triangles(positions, indices, spacing)
+            .map(Self)
+            .map_err(err)
     }
 
     /// An exact box grid, `n` cubes per axis.
     #[wasm_bindgen(js_name = boxGrid)]
-    pub fn box_grid(lo: &[f64], hi: &[f64], nx: usize, ny: usize, nz: usize) -> Result<FemModel, JsError> {
+    pub fn box_grid(
+        lo: &[f64],
+        hi: &[f64],
+        nx: usize,
+        ny: usize,
+        nz: usize,
+    ) -> Result<FemModel, JsError> {
         Ok(Self(flat::Model::box_grid(v3(lo)?, v3(hi)?, [nx, ny, nz])))
     }
 
@@ -118,7 +133,13 @@ impl FemModel {
 
     /// Hold one displacement component (axis 0, 1, 2) at `value` in the box.
     #[wasm_bindgen(js_name = holdBox)]
-    pub fn hold_box(&mut self, lo: &[f64], hi: &[f64], axis: usize, value: f64) -> Result<(), JsError> {
+    pub fn hold_box(
+        &mut self,
+        lo: &[f64],
+        hi: &[f64],
+        axis: usize,
+        value: f64,
+    ) -> Result<(), JsError> {
         self.0.hold_box(v3(lo)?, v3(hi)?, axis, value);
         Ok(())
     }
@@ -154,7 +175,13 @@ impl FemModel {
     }
 
     #[wasm_bindgen(js_name = convectionBox)]
-    pub fn convection_box(&mut self, lo: &[f64], hi: &[f64], h: f64, ambient: f64) -> Result<(), JsError> {
+    pub fn convection_box(
+        &mut self,
+        lo: &[f64],
+        hi: &[f64],
+        h: f64,
+        ambient: f64,
+    ) -> Result<(), JsError> {
         self.0.convection_box(v3(lo)?, v3(hi)?, h, ambient);
         Ok(())
     }
@@ -289,7 +316,9 @@ impl FemSurface {
 
     /// An icosphere with `20·(detail + 1)²` triangles.
     pub fn sphere(radius: f64, detail: usize) -> Result<FemSurface, JsError> {
-        flat::SurfaceModel::sphere(radius, detail).map(Self).map_err(err)
+        flat::SurfaceModel::sphere(radius, detail)
+            .map(Self)
+            .map_err(err)
     }
 
     #[wasm_bindgen(js_name = fromTriangles)]
@@ -326,7 +355,13 @@ impl FemSurface {
     }
 
     /// Per-triangle velocities for a piston inside the box, facing `facing`.
-    pub fn piston(&self, lo: &[f64], hi: &[f64], facing: &[f64], velocity: f64) -> Result<Vec<f64>, JsError> {
+    pub fn piston(
+        &self,
+        lo: &[f64],
+        hi: &[f64],
+        facing: &[f64],
+        velocity: f64,
+    ) -> Result<Vec<f64>, JsError> {
         Ok(self.0.piston(v3(lo)?, v3(hi)?, v3(facing)?, velocity))
     }
 

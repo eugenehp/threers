@@ -47,7 +47,9 @@ impl Default for Staging {
 /// round a jar, tumbled packaging, a pile of capsules. Returns how many
 /// were asleep (at rest) when the time ran out.
 pub fn settle(scene: &mut Scene, props: &[ObjectId], set: &[ObjectId], staging: &Staging) -> usize {
-    let (mut world, bodies) = build(scene, props, set, staging, |_| (Vector3::ZERO, Vector3::ZERO));
+    let (mut world, bodies) = build(scene, props, set, staging, |_| {
+        (Vector3::ZERO, Vector3::ZERO)
+    });
     run(&mut world, staging);
     write_back(scene, &world, &bodies)
 }
@@ -57,17 +59,34 @@ pub fn settle(scene: &mut Scene, props: &[ObjectId], set: &[ObjectId], staging: 
 /// later — an exploded view of a product's parts, or, with gravity 0, a
 /// levitating one. `set` collides as in [`settle`]. Seeded, so a seed is
 /// a composition to iterate on.
-pub fn explode(scene: &mut Scene, props: &[ObjectId], set: &[ObjectId], centre: Vector3, speed: f32, seed: u64, staging: &Staging) {
+pub fn explode(
+    scene: &mut Scene,
+    props: &[ObjectId],
+    set: &[ObjectId],
+    centre: Vector3,
+    speed: f32,
+    seed: u64,
+    staging: &Staging,
+) {
     let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
     let mut unit = move || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((state >> 40) as f32 + 0.5) / (1u64 << 24) as f32 * 2.0 - 1.0
     };
     let (mut world, bodies) = build(scene, props, set, staging, |p| {
         let out = p - centre;
-        let dir = if out.length_sq() > 1e-12 { out.normalize() } else { Vector3::new(0.0, 1.0, 0.0) };
+        let dir = if out.length_sq() > 1e-12 {
+            out.normalize()
+        } else {
+            Vector3::new(0.0, 1.0, 0.0)
+        };
         let jitter = Vector3::new(unit(), unit(), unit()) * 0.25;
-        ((dir + jitter).normalize() * speed, Vector3::new(unit(), unit(), unit()) * (speed * 4.0))
+        (
+            (dir + jitter).normalize() * speed,
+            Vector3::new(unit(), unit(), unit()) * (speed * 4.0),
+        )
     });
     run(&mut world, staging);
     write_back(scene, &world, &bodies);
@@ -86,22 +105,37 @@ fn build(
     let mut world = World::new();
     world.gravity = Vector3::new(0.0, -9.81, 0.0) * staging.gravity;
     for &id in set {
-        let Some(obj) = scene.arena.get(id) else { continue };
-        let ObjectKind::Mesh(mesh) = &obj.kind else { continue };
+        let Some(obj) = scene.arena.get(id) else {
+            continue;
+        };
+        let ObjectKind::Mesh(mesh) = &obj.kind else {
+            continue;
+        };
         // The set's triangles in the world, as one fixed mesh.
         let g = transformed(&mesh.geometry, &obj.matrix_world);
         if let Some(shape) = Shape::trimesh_from_geometry(&g) {
-            world.add_body(RigidBody::fixed().shape(shape).friction(staging.friction).restitution(staging.restitution));
+            world.add_body(
+                RigidBody::fixed()
+                    .shape(shape)
+                    .friction(staging.friction)
+                    .restitution(staging.restitution),
+            );
         }
     }
     let mut bodies = Vec::new();
     for &id in props {
-        let Some(obj) = scene.arena.get(id) else { continue };
-        let ObjectKind::Mesh(mesh) = &obj.kind else { continue };
+        let Some(obj) = scene.arena.get(id) else {
+            continue;
+        };
+        let ObjectKind::Mesh(mesh) = &obj.kind else {
+            continue;
+        };
         // The hull at the object's scale; the body carries its position and
         // turn.
         let g = transformed(&mesh.geometry, &threers::math::Matrix4::scale(obj.scale));
-        let Some(shape) = Shape::convex_hull_from_geometry(&g) else { continue };
+        let Some(shape) = Shape::convex_hull_from_geometry(&g) else {
+            continue;
+        };
         let (v, w) = launch(obj.position);
         let body = RigidBody::dynamic()
             .shape(shape)
@@ -117,14 +151,22 @@ fn build(
 }
 
 /// `geometry` with its positions moved by `m`.
-fn transformed(geometry: &threers::core::BufferGeometry, m: &threers::math::Matrix4) -> threers::core::BufferGeometry {
+fn transformed(
+    geometry: &threers::core::BufferGeometry,
+    m: &threers::math::Matrix4,
+) -> threers::core::BufferGeometry {
     let mut g = geometry.clone();
     if let Some(pos) = geometry.get_attribute("position") {
         let moved: Vec<f32> = pos
             .array
             .chunks(pos.item_size.max(1))
             .flat_map(|v| {
-                let p = Vector3::new(v[0], v.get(1).copied().unwrap_or(0.0), v.get(2).copied().unwrap_or(0.0)).apply_matrix4(m);
+                let p = Vector3::new(
+                    v[0],
+                    v.get(1).copied().unwrap_or(0.0),
+                    v.get(2).copied().unwrap_or(0.0),
+                )
+                .apply_matrix4(m);
                 [p.x, p.y, p.z]
             })
             .collect();
@@ -165,14 +207,23 @@ mod tests {
     #[test]
     fn dropped_boxes_come_to_rest_on_the_floor() {
         let mut scene = Scene::new();
-        let mut floor = Object3D::mesh(Mesh::new(BoxGeometry::new(4.0, 0.2, 4.0), Material::Standard(StandardMaterial::new(Color::WHITE))));
+        let mut floor = Object3D::mesh(Mesh::new(
+            BoxGeometry::new(4.0, 0.2, 4.0),
+            Material::Standard(StandardMaterial::new(Color::WHITE)),
+        ));
         floor.position = Vector3::new(0.0, -0.1, 0.0);
         let floor = scene.add(floor);
         let mut props = Vec::new();
         for k in 0..3 {
-            let mut b = Object3D::mesh(Mesh::new(BoxGeometry::new(0.2, 0.2, 0.2), Material::Standard(StandardMaterial::new(Color::WHITE))));
+            let mut b = Object3D::mesh(Mesh::new(
+                BoxGeometry::new(0.2, 0.2, 0.2),
+                Material::Standard(StandardMaterial::new(Color::WHITE)),
+            ));
             b.position = Vector3::new(k as f32 * 0.5 - 0.5, 0.5 + k as f32 * 0.3, 0.0);
-            b.quaternion = Quaternion::from_axis_angle(Vector3::new(1.0, 1.0, 0.0).normalize(), 0.7 * k as f32);
+            b.quaternion = Quaternion::from_axis_angle(
+                Vector3::new(1.0, 1.0, 0.0).normalize(),
+                0.7 * k as f32,
+            );
             props.push(scene.add(b));
         }
         let asleep = settle(&mut scene, &props, &[floor], &Staging::default());
@@ -190,17 +241,36 @@ mod tests {
         let mut props = Vec::new();
         for k in 0..4 {
             let a = k as f32 * std::f32::consts::FRAC_PI_2;
-            let mut b = Object3D::mesh(Mesh::new(BoxGeometry::new(0.1, 0.1, 0.1), Material::Standard(StandardMaterial::new(Color::WHITE))));
+            let mut b = Object3D::mesh(Mesh::new(
+                BoxGeometry::new(0.1, 0.1, 0.1),
+                Material::Standard(StandardMaterial::new(Color::WHITE)),
+            ));
             b.position = Vector3::new(a.cos() * 0.1, 1.0, a.sin() * 0.1);
             props.push(scene.add(b));
         }
-        let staging = Staging { seconds: 0.5, gravity: 0.0, ..Default::default() };
-        explode(&mut scene, &props, &[], Vector3::new(0.0, 1.0, 0.0), 1.0, 3, &staging);
+        let staging = Staging {
+            seconds: 0.5,
+            gravity: 0.0,
+            ..Default::default()
+        };
+        explode(
+            &mut scene,
+            &props,
+            &[],
+            Vector3::new(0.0, 1.0, 0.0),
+            1.0,
+            3,
+            &staging,
+        );
         for &p in &props {
             let o = scene.arena.get(p).unwrap();
             let r = Vector3::new(o.position.x, 0.0, o.position.z).length();
             assert!(r > 0.3, "flew out: {r}");
-            assert!((o.position.y - 1.0).abs() < 0.3, "no gravity: {}", o.position.y);
+            assert!(
+                (o.position.y - 1.0).abs() < 0.3,
+                "no gravity: {}",
+                o.position.y
+            );
         }
     }
 }

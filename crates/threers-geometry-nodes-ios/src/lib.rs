@@ -31,7 +31,14 @@ const EDITOR: f32 = 0.62;
 const DOUBLE: (f64, f32) = (0.35, 24.0);
 
 fn standard(hex: u32, roughness: f32) -> Arc<Material> {
-    Arc::new(StandardMaterial { color: Color::from_hex(hex), roughness, ..Default::default() }.into())
+    Arc::new(
+        StandardMaterial {
+            color: Color::from_hex(hex),
+            roughness,
+            ..Default::default()
+        }
+        .into(),
+    )
 }
 
 pub struct NodesApp {
@@ -50,20 +57,41 @@ pub struct NodesApp {
 impl App for NodesApp {
     fn setup(scene: &mut Scene) -> Self {
         scene.background = Color::from_hex(0x9fb3c8);
-        scene.add_light(HemisphereLight::new(Color::from_hex(0xdde8ff), Color::from_hex(0x3a3328), 1.1));
+        scene.add_light(HemisphereLight::new(
+            Color::from_hex(0xdde8ff),
+            Color::from_hex(0x3a3328),
+            1.1,
+        ));
         let mut sun = DirectionalLight::new(Color::from_hex(0xfff2dc), 2.4);
         sun.cast_shadow = true;
         let mut l = Object3D::light(Light::Directional(sun));
         l.position = Vector3::new(-5.0, 8.0, 4.0);
         scene.add(l);
-        let object = scene.add(Object3D::mesh(Mesh::from_arc(Arc::new(BufferGeometry::new()), standard(0x8c8c88, 0.8))));
+        let object = scene.add(Object3D::mesh(Mesh::from_arc(
+            Arc::new(BufferGeometry::new()),
+            standard(0x8c8c88, 0.8),
+        )));
         let mut editor = NodeEditor::new(NodeTree::from_json(DEMO).expect("the demo tree"));
-        editor.modifier.materials.insert("ground".into(), standard(0x6f7d4a, 0.95));
-        editor.modifier.materials.insert("snow".into(), standard(0xf4f6fa, 0.6));
+        editor
+            .modifier
+            .materials
+            .insert("ground".into(), standard(0x6f7d4a, 0.95));
+        editor
+            .modifier
+            .materials
+            .insert("snow".into(), standard(0xf4f6fa, 0.6));
         if let Err(e) = editor.modifier.apply(scene, object) {
             eprintln!("{e}");
         }
-        Self { editor, ui: Ui::new(), object, built: None, last_tap: None, pinch: 1.0, top: 0.0 }
+        Self {
+            editor,
+            ui: Ui::new(),
+            object,
+            built: None,
+            last_tap: None,
+            pinch: 1.0,
+            top: 0.0,
+        }
     }
 
     fn update(&mut self, scene: &mut Scene, _frame: &threers_ios::threers::xr::Frame) {
@@ -96,7 +124,13 @@ impl App for NodesApp {
             self.ui = Ui::new();
             let root = self.ui.root();
             // The editor below the status bar.
-            let s = Style { position: Position::Absolute, top: Length::Px(top), width: Length::Px(w), height: Length::Px(h), ..Style::default() };
+            let s = Style {
+                position: Position::Absolute,
+                top: Length::Px(top),
+                width: Length::Px(w),
+                height: Length::Px(h),
+                ..Style::default()
+            };
             let below = self.ui.add_box(root, s);
             self.editor.build(&mut self.ui, below);
         }
@@ -116,9 +150,12 @@ impl App for NodesApp {
                 }
                 match phase {
                     TouchPhase::Start => {
-                        let double = self.last_tap.is_some_and(|(t, px, py)| time - t < DOUBLE.0 && (px - x).hypot(py - y) < DOUBLE.1);
+                        let double = self.last_tap.is_some_and(|(t, px, py)| {
+                            time - t < DOUBLE.0 && (px - x).hypot(py - y) < DOUBLE.1
+                        });
                         self.last_tap = Some((time, x, y));
-                        self.editor.pointer_down(x, y, if double { 2 } else { 1 }, Mods::default());
+                        self.editor
+                            .pointer_down(x, y, if double { 2 } else { 1 }, Mods::default());
                     }
                     TouchPhase::Move => self.editor.pointer_move(x, y),
                     TouchPhase::End | TouchPhase::Cancel => self.editor.pointer_up(x, y),
@@ -162,7 +199,14 @@ impl App for NodesApp {
 
     fn key(&mut self, key: &str, shift: bool) -> bool {
         let text = (key.chars().count() == 1).then_some(key);
-        self.editor.key(key, text, Mods { shift, ..Mods::default() });
+        self.editor.key(
+            key,
+            text,
+            Mods {
+                shift,
+                ..Mods::default()
+            },
+        );
         true
     }
 }

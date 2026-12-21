@@ -85,7 +85,10 @@ fn scene() -> (Scene, ObjectId) {
         standard(0x6a9a58, 0.6, 0.0),
         Vector3::new(-0.6, 1.2, -5.0),
     );
-    for (x, y, z, hex) in [(1.6f32, 2.2f32, -1.0f32, 0xffb070), (-2.6, 0.28, -2.6, 0x52e0ff)] {
+    for (x, y, z, hex) in [
+        (1.6f32, 2.2f32, -1.0f32, 0xffb070),
+        (-2.6, 0.28, -2.6, 0x52e0ff),
+    ] {
         let mut o = Object3D::mesh(Mesh::new(
             SphereGeometry::new(0.2, 32, 16),
             BasicMaterial::new(Color::from_hex(hex).scaled(12.0)).into(),
@@ -117,7 +120,11 @@ fn lens_dirt() -> Arc<Texture> {
     };
     let blobs: Vec<(f32, f32, f32, f32)> = (0..60)
         .map(|i| {
-            let r = if i < 12 { 0.08 + 0.1 * rand() } else { 0.005 + 0.015 * rand() };
+            let r = if i < 12 {
+                0.08 + 0.1 * rand()
+            } else {
+                0.005 + 0.015 * rand()
+            };
             (rand(), rand(), r, 0.3 + 0.7 * rand())
         })
         .collect();
@@ -158,11 +165,21 @@ fn main() {
         ("as rendered", Box::new(|_, _| (vec![], false))),
         (
             "temporal AA, knot moving",
-            Box::new(|_, _| (vec![Box::new(TemporalAaPass::new(0, 0)) as Box<dyn Pass>], true)),
+            Box::new(|_, _| {
+                (
+                    vec![Box::new(TemporalAaPass::new(0, 0)) as Box<dyn Pass>],
+                    true,
+                )
+            }),
         ),
         (
             "CAS",
-            Box::new(move |_, _| (vec![shader(ShaderKind::Cas, &[("sharpness", f(1.0))])], false)),
+            Box::new(move |_, _| {
+                (
+                    vec![shader(ShaderKind::Cas, &[("sharpness", f(1.0))])],
+                    false,
+                )
+            }),
         ),
         (
             "height fog",
@@ -218,7 +235,12 @@ fn main() {
         ),
         (
             "auto exposure",
-            Box::new(|_, _| (vec![Box::new(AutoExposurePass::new()) as Box<dyn Pass>], false)),
+            Box::new(|_, _| {
+                (
+                    vec![Box::new(AutoExposurePass::new()) as Box<dyn Pass>],
+                    false,
+                )
+            }),
         ),
         (
             "local tone map",
@@ -258,7 +280,12 @@ fn main() {
         ),
         (
             "hatching",
-            Box::new(move |_, _| (vec![shader(ShaderKind::Hatching, &[("tint", f(0.3))])], false)),
+            Box::new(move |_, _| {
+                (
+                    vec![shader(ShaderKind::Hatching, &[("tint", f(0.3))])],
+                    false,
+                )
+            }),
         ),
         (
             "lens drops",

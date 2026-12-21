@@ -114,9 +114,17 @@ impl VoxelGrid {
             if d.abs() < 1e-12 {
                 continue;
             }
-            let cell = |v: f32, k: usize| ((v - self.origin[k]) / self.res - 0.5).floor().max(0.0) as usize;
-            let (i0, i1) = (cell(a[0].min(b[0]).min(c[0]), 0), cell(a[0].max(b[0]).max(c[0]), 0) + 1);
-            let (j0, j1) = (cell(a[1].min(b[1]).min(c[1]), 1), cell(a[1].max(b[1]).max(c[1]), 1) + 1);
+            let cell = |v: f32, k: usize| {
+                ((v - self.origin[k]) / self.res - 0.5).floor().max(0.0) as usize
+            };
+            let (i0, i1) = (
+                cell(a[0].min(b[0]).min(c[0]), 0),
+                cell(a[0].max(b[0]).max(c[0]), 0) + 1,
+            );
+            let (j0, j1) = (
+                cell(a[1].min(b[1]).min(c[1]), 1),
+                cell(a[1].max(b[1]).max(c[1]), 1) + 1,
+            );
             for j in j0..=j1.min(ny - 1) {
                 for i in i0..=i1.min(nx - 1) {
                     let [x, y] = column(i, j);
@@ -135,8 +143,11 @@ impl VoxelGrid {
                 let h = &mut hits[j * nx + i];
                 h.sort_by(f32::total_cmp);
                 for pair in h.chunks(2).filter(|p| p.len() == 2) {
-                    let k0 = ((pair[0] - self.origin[2]) / self.res - 0.5).ceil().max(0.0) as usize;
-                    let k1 = (((pair[1] - self.origin[2]) / self.res - 0.5).floor() as isize).min(nz as isize - 1);
+                    let k0 = ((pair[0] - self.origin[2]) / self.res - 0.5)
+                        .ceil()
+                        .max(0.0) as usize;
+                    let k1 = (((pair[1] - self.origin[2]) / self.res - 0.5).floor() as isize)
+                        .min(nz as isize - 1);
                     for k in k0 as isize..=k1 {
                         cells[(k as usize * ny + j) * nx + i] = true;
                     }
@@ -193,21 +204,39 @@ impl VoxelBody {
             if !filled {
                 continue;
             }
-            let (i, j, l) = ((k % nx) as i32, ((k / nx) % ny) as i32, (k / (nx * ny)) as i32);
+            let (i, j, l) = (
+                (k % nx) as i32,
+                ((k / nx) % ny) as i32,
+                (k / (nx * ny)) as i32,
+            );
             let mut e = [0u32; 8];
             for (c, slot) in e.iter_mut().enumerate() {
-                let key = [i + (c & 1) as i32, j + ((c >> 1) & 1) as i32, l + ((c >> 2) & 1) as i32];
+                let key = [
+                    i + (c & 1) as i32,
+                    j + ((c >> 1) & 1) as i32,
+                    l + ((c >> 2) & 1) as i32,
+                ];
                 *slot = *at.entry(key).or_insert_with(|| {
-                    nodes.push([0, 1, 2].map(|k| grid.origin[k] as f64 + key[k] as f64 * res as f64));
+                    nodes.push(
+                        [0, 1, 2].map(|k| grid.origin[k] as f64 + key[k] as f64 * res as f64),
+                    );
                     nodes.len() as u32 - 1
                 });
             }
             elements.push(e);
         }
         if elements.is_empty() {
-            return Err(FemError::InvalidSurface("no cube's middle lies inside the mesh: is it closed, and larger than a cube?"));
+            return Err(FemError::InvalidSurface(
+                "no cube's middle lies inside the mesh: is it closed, and larger than a cube?",
+            ));
         }
-        Ok(VoxelBody { res, nodes, elements, at, origin: grid.origin })
+        Ok(VoxelBody {
+            res,
+            nodes,
+            elements,
+            at,
+            origin: grid.origin,
+        })
     }
 
     /// How many cubes.
@@ -229,7 +258,8 @@ impl VoxelBody {
 
     /// The node nearest `q` among those within two cubes of it.
     pub fn nearest(&self, q: V3) -> Option<u32> {
-        let base = [0, 1, 2].map(|k| ((q[k] - self.origin[k] as f64) / self.res as f64).round() as i32);
+        let base =
+            [0, 1, 2].map(|k| ((q[k] - self.origin[k] as f64) / self.res as f64).round() as i32);
         let mut best: Option<(f64, u32)> = None;
         for dx in -2..=2 {
             for dy in -2..=2 {
@@ -262,7 +292,12 @@ pub struct VoxelSolution {
 /// kept from moving in the directions marked (all three to clamp it; one, to
 /// hold it to a symmetry plane). Held too little to stop the body moving as
 /// a whole, it does not converge.
-pub fn solve(body: &VoxelBody, material: &Material, held: &[(u32, [bool; 3])], forces: &[(u32, V3)]) -> Result<VoxelSolution, FemError> {
+pub fn solve(
+    body: &VoxelBody,
+    material: &Material,
+    held: &[(u32, [bool; 3])],
+    forces: &[(u32, V3)],
+) -> Result<VoxelSolution, FemError> {
     solve_on(body, material, None, held, forces, false)
 }
 
@@ -293,7 +328,12 @@ pub fn solve_graded(
 /// little looser than the CPU's (see `voxel_gpu.rs`). Without the `gpu`
 /// feature or an adapter, or should the device fail, it solves on the CPU,
 /// so it always answers.
-pub fn solve_gpu(body: &VoxelBody, material: &Material, held: &[(u32, [bool; 3])], forces: &[(u32, V3)]) -> Result<VoxelSolution, FemError> {
+pub fn solve_gpu(
+    body: &VoxelBody,
+    material: &Material,
+    held: &[(u32, [bool; 3])],
+    forces: &[(u32, V3)],
+) -> Result<VoxelSolution, FemError> {
     solve_on(body, material, None, held, forces, true)
 }
 
@@ -347,11 +387,18 @@ fn solve_on(
 ) -> Result<VoxelSolution, FemError> {
     material.validate()?;
     if material.anisotropic.is_some() {
-        return Err(FemError::InvalidInput("voxel solver needs an isotropic material"));
+        return Err(FemError::InvalidInput(
+            "voxel solver needs an isotropic material",
+        ));
     }
-    let named = held.iter().map(|(n, _)| *n).chain(forces.iter().map(|(n, _)| *n));
+    let named = held
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(forces.iter().map(|(n, _)| *n));
     if named.into_iter().any(|n| n as usize >= body.nodes.len()) {
-        return Err(FemError::InvalidInput("a support or load names a node the body does not have"));
+        return Err(FemError::InvalidInput(
+            "a support or load names a node the body does not have",
+        ));
     }
     let shared = element(material.poisson);
     let el: &Element = &shared;
@@ -419,9 +466,14 @@ fn solve_on(
     // Multigrid: the same body on cubes two, four, eight… times as big,
     // where the slow bending modes a diagonal preconditioner leaves to
     // thousands of iterations are cheap. Small bodies keep the diagonal.
-    let hierarchy = (body.elements.len() > MULTIGRID_ABOVE).then(|| Multigrid::new(body, el, &factor, &fixed));
+    let hierarchy =
+        (body.elements.len() > MULTIGRID_ABOVE).then(|| Multigrid::new(body, el, &factor, &fixed));
     let diagonal = |r: &[f64]| -> Vec<f64> {
-        r.iter().zip(&diag).enumerate().map(|(i, (v, d))| if fixed[i] || *d == 0.0 { 0.0 } else { v / d }).collect()
+        r.iter()
+            .zip(&diag)
+            .enumerate()
+            .map(|(i, (v, d))| if fixed[i] || *d == 0.0 { 0.0 } else { v / d })
+            .collect()
     };
     let product = |x: &[f64]| -> Vec<f64> {
         match &hierarchy {
@@ -431,7 +483,13 @@ fn solve_on(
     };
     // On a GPU, the cycles there, the iteration still here in double.
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
-    let device_cycle = if on_gpu { hierarchy.as_ref().and_then(|m| gpu::DeviceCycle::new(m, el)) } else { None };
+    let device_cycle = if on_gpu {
+        hierarchy
+            .as_ref()
+            .and_then(|m| gpu::DeviceCycle::new(m, el))
+    } else {
+        None
+    };
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
     let cycled_on_device = std::cell::Cell::new(false);
     let precondition = |r: &[f64]| -> Vec<f64> {
@@ -475,10 +533,20 @@ fn solve_on(
 
 /// The conjugate gradient here, in double precision: `x` with `K x = f`,
 /// the held directions kept at zero; and how many iterations it took.
-fn cg(n: usize, product: &dyn Fn(&[f64]) -> Vec<f64>, precondition: &dyn Fn(&[f64]) -> Vec<f64>, f: &[f64], fixed: &[bool]) -> Result<(Vec<f64>, usize), FemError> {
+fn cg(
+    n: usize,
+    product: &dyn Fn(&[f64]) -> Vec<f64>,
+    precondition: &dyn Fn(&[f64]) -> Vec<f64>,
+    f: &[f64],
+    fixed: &[bool],
+) -> Result<(Vec<f64>, usize), FemError> {
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let mut x = vec![0.0f64; n];
-    let mut r: Vec<f64> = f.iter().enumerate().map(|(i, v)| if fixed[i] { 0.0 } else { *v }).collect();
+    let mut r: Vec<f64> = f
+        .iter()
+        .enumerate()
+        .map(|(i, v)| if fixed[i] { 0.0 } else { *v })
+        .collect();
     let mut z = precondition(&r);
     let mut p = z.clone();
     let mut rz = dot(&r, &z);
@@ -511,7 +579,13 @@ fn cg(n: usize, product: &dyn Fn(&[f64]) -> Vec<f64>, precondition: &dyn Fn(&[f6
 }
 
 /// The von Mises stress at each node from the displacements `x`.
-fn stresses(body: &VoxelBody, el: &Element, material: &Material, x: Vec<f64>, iterations: usize) -> Result<VoxelSolution, FemError> {
+fn stresses(
+    body: &VoxelBody,
+    el: &Element,
+    material: &Material,
+    x: Vec<f64>,
+    iterations: usize,
+) -> Result<VoxelSolution, FemError> {
     // The stress at each cube's corners, averaged where they meet. Over a
     // cube of side `res` the strain is the displacement over `res`.
     let to_stress = material.youngs / body.res as f64;
@@ -531,8 +605,14 @@ fn stresses(body: &VoxelBody, el: &Element, material: &Material, x: Vec<f64>, it
         }
     }
     Ok(VoxelSolution {
-        displacement: (0..body.nodes.len()).map(|i| [x[3 * i], x[3 * i + 1], x[3 * i + 2]]).collect(),
-        stress: sum.iter().zip(&count).map(|(s, c)| *s / (*c).max(1) as f64).collect(),
+        displacement: (0..body.nodes.len())
+            .map(|i| [x[3 * i], x[3 * i + 1], x[3 * i + 2]])
+            .collect(),
+        stress: sum
+            .iter()
+            .zip(&count)
+            .map(|(s, c)| *s / (*c).max(1) as f64)
+            .collect(),
         iterations,
         gpu: false,
     })
@@ -598,11 +678,13 @@ fn by_node(nodes: usize, f: impl Fn(usize) -> [f64; 3] + Sync) -> Vec<f64> {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     if nodes >= PARALLEL_NODES {
         use rayon::prelude::*;
-        y.par_chunks_mut(3 * 256).enumerate().for_each(|(block, out)| {
-            for (k, o) in out.chunks_mut(3).enumerate() {
-                o.copy_from_slice(&f(block * 256 + k));
-            }
-        });
+        y.par_chunks_mut(3 * 256)
+            .enumerate()
+            .for_each(|(block, out)| {
+                for (k, o) in out.chunks_mut(3).enumerate() {
+                    o.copy_from_slice(&f(block * 256 + k));
+                }
+            });
         return y;
     }
     for (i, o) in y.chunks_mut(3).enumerate() {
@@ -621,14 +703,26 @@ impl Level {
                 }
             }
         }
-        let inverse = diag.iter().zip(&fixed).map(|(d, held)| if *held || *d == 0.0 { 0.0 } else { 1.0 / d }).collect();
+        let inverse = diag
+            .iter()
+            .zip(&fixed)
+            .map(|(d, held)| if *held || *d == 0.0 { 0.0 } else { 1.0 / d })
+            .collect();
         let mut around = vec![[NO_CUBE; 8]; fixed.len() / 3];
         for (e, cube) in cubes.iter().enumerate() {
             for (c, &node) in cube.iter().enumerate() {
                 around[node as usize][c] = e as u32;
             }
         }
-        let mut level = Level { cubes, factor, fixed, inverse, from_coarse: vec![], damping: 0.0, around };
+        let mut level = Level {
+            cubes,
+            factor,
+            fixed,
+            inverse,
+            from_coarse: vec![],
+            damping: 0.0,
+            around,
+        };
         level.damping = 4.0 / 3.0 / level.largest_eigenvalue(el);
         level
     }
@@ -637,7 +731,15 @@ impl Level {
     /// iteration from a fixed start, rounded up a little for safety.
     fn largest_eigenvalue(&self, el: &Element) -> f64 {
         let n = self.fixed.len();
-        let mut v: Vec<f64> = (0..n).map(|i| if self.fixed[i] { 0.0 } else { 1.0 + ((i * 7919) % 13) as f64 / 13.0 }).collect();
+        let mut v: Vec<f64> = (0..n)
+            .map(|i| {
+                if self.fixed[i] {
+                    0.0
+                } else {
+                    1.0 + ((i * 7919) % 13) as f64 / 13.0
+                }
+            })
+            .collect();
         let mut lambda = 1.0;
         for _ in 0..12 {
             let kv = self.apply(el, &v);
@@ -670,7 +772,9 @@ impl Level {
                     let mut sum = 0.0;
                     for (b, &m) in cube.iter().enumerate() {
                         let m = m as usize * 3;
-                        sum += row[3 * b] * x[m] + row[3 * b + 1] * x[m + 1] + row[3 * b + 2] * x[m + 2];
+                        sum += row[3 * b] * x[m]
+                            + row[3 * b + 1] * x[m + 1]
+                            + row[3 * b + 2] * x[m + 2];
                     }
                     out[d] += sum * f;
                 }
@@ -704,7 +808,12 @@ impl Multigrid {
             keys[n as usize] = k.map(i64::from);
         }
         let mut zero = [0, 1, 2].map(|a| (-(body.origin[a] / body.res)).round() as i64);
-        let mut levels = vec![Level::new(body.elements.clone(), factor.to_vec(), fixed.to_vec(), el)];
+        let mut levels = vec![Level::new(
+            body.elements.clone(),
+            factor.to_vec(),
+            fixed.to_vec(),
+            el,
+        )];
         while levels.last().unwrap().cubes.len() > COARSEST && levels.len() < 8 {
             let fine = levels.last().unwrap();
             let off = zero.map(|z| z.rem_euclid(2));
@@ -732,7 +841,11 @@ impl Multigrid {
             ordered.sort();
             for (&c, &id) in ordered {
                 for (corner, slot) in cubes[id].iter_mut().enumerate() {
-                    let k = [c[0] + (corner & 1) as i64, c[1] + ((corner >> 1) & 1) as i64, c[2] + ((corner >> 2) & 1) as i64];
+                    let k = [
+                        c[0] + (corner & 1) as i64,
+                        c[1] + ((corner >> 1) & 1) as i64,
+                        c[2] + ((corner >> 2) & 1) as i64,
+                    ];
                     *slot = *ids.entry(k).or_insert_with(|| {
                         coarse_keys.push(k);
                         coarse_keys.len() as u32 - 1
@@ -751,7 +864,15 @@ impl Multigrid {
                     let k = keys[node as usize];
                     let t = [0, 1, 2].map(|a| (k[a] - off[a] - 2 * c[a]) as f64 / 2.0);
                     for (corner, &coarse) in cubes[*id].iter().enumerate() {
-                        let w: f64 = (0..3).map(|a| if (corner >> a) & 1 == 1 { t[a] } else { 1.0 - t[a] }).product();
+                        let w: f64 = (0..3)
+                            .map(|a| {
+                                if (corner >> a) & 1 == 1 {
+                                    t[a]
+                                } else {
+                                    1.0 - t[a]
+                                }
+                            })
+                            .product();
                         if w > 0.0 {
                             slot.push((coarse, w));
                             // Held where any fine node it reaches is: a
@@ -831,7 +952,11 @@ struct Element {
 
 /// Natural coordinates of corner `c`, each −1 or +1.
 fn corner(c: usize) -> [f64; 3] {
-    [(c & 1) as f64 * 2.0 - 1.0, ((c >> 1) & 1) as f64 * 2.0 - 1.0, ((c >> 2) & 1) as f64 * 2.0 - 1.0]
+    [
+        (c & 1) as f64 * 2.0 - 1.0,
+        ((c >> 1) & 1) as f64 * 2.0 - 1.0,
+        ((c >> 2) & 1) as f64 * 2.0 - 1.0,
+    ]
 }
 
 /// The strain–displacement matrix at natural point `x` of a unit cube: 24
@@ -853,7 +978,14 @@ fn b_matrix(x: [f64; 3]) -> [[f64; 33]; 6] {
     for c in 0..8 {
         let n = corner(c);
         let f = |k: usize| 1.0 + x[k] * n[k];
-        put(3 * c, [n[0] * f(1) * f(2) / 4.0, f(0) * n[1] * f(2) / 4.0, f(0) * f(1) * n[2] / 4.0]);
+        put(
+            3 * c,
+            [
+                n[0] * f(1) * f(2) / 4.0,
+                f(0) * n[1] * f(2) / 4.0,
+                f(0) * f(1) * n[2] / 4.0,
+            ],
+        );
     }
     // The modes 1 − ξ², 1 − η², 1 − ζ², each in all three directions.
     for m in 0..3 {
@@ -928,7 +1060,9 @@ impl Element {
             all[24 + i] = (0..24).map(|j| self.r[i][j] * u[j]).sum();
         }
         let b = b_matrix(x);
-        let strain: Vec<f64> = (0..6).map(|p| (0..33).map(|j| b[p][j] * all[j]).sum()).collect();
+        let strain: Vec<f64> = (0..6)
+            .map(|p| (0..33).map(|j| b[p][j] * all[j]).sum())
+            .collect();
         let d = d_matrix(self.nu);
         let mut s = [0.0; 6];
         for p in 0..6 {
@@ -960,7 +1094,9 @@ fn invert9(mut a: [[f64; 9]; 9]) -> [[f64; 9]; 9] {
         row[i] = 1.0;
     }
     for col in 0..9 {
-        let pivot = (col..9).max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs())).unwrap();
+        let pivot = (col..9)
+            .max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs()))
+            .unwrap();
         a.swap(col, pivot);
         inv.swap(col, pivot);
         let d = a[col][col];

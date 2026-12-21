@@ -19,13 +19,25 @@ fn scene() -> (Scene, PerspectiveCamera) {
     scene.background = Color::BLACK;
     let checks: Vec<u8> = (0..64 * 64)
         .flat_map(|i| {
-            let v = if (i % 64 / 4 + i / 64 / 4) % 2 == 0 { 230 } else { 30 };
+            let v = if (i % 64 / 4 + i / 64 / 4) % 2 == 0 {
+                230
+            } else {
+                30
+            };
             [v, v, v, 255]
         })
         .collect();
     let mut floor = BasicMaterial::new(Color::WHITE);
-    floor.map = Some(Arc::new(Texture::new(64, 64, TextureFormat::Rgba8UnormSrgb, checks)));
-    let mut plane = Object3D::mesh(Mesh::new(PlaneGeometry::new(3.0, 3.0), Material::Basic(floor)));
+    floor.map = Some(Arc::new(Texture::new(
+        64,
+        64,
+        TextureFormat::Rgba8UnormSrgb,
+        checks,
+    )));
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(3.0, 3.0),
+        Material::Basic(floor),
+    ));
     plane.rotate_x(-0.9);
     plane.position = Vector3::new(0.0, -0.4, 0.0);
     scene.add(plane);
@@ -78,15 +90,25 @@ fn metalfx_beats_the_bilinear_stretch() {
     let (bilinear, bi_fx) = frame(2, MetalUpscale::Bilinear).unwrap();
     let (fx, used) = frame(2, MetalUpscale::MetalFx).unwrap();
     assert!(!bi_fx, "the bilinear path does not claim MetalFX");
-    assert!(used, "MetalFX was asked for and did not run: the stretch stood in");
+    assert!(
+        used,
+        "MetalFX was asked for and did not run: the stretch stood in"
+    );
     assert_eq!(fx.len(), native.len(), "scaled to the output size");
     let (e_bi, e_fx) = (error(&bilinear, &native), error(&fx, &native));
     eprintln!("error against the full-size frame: bilinear {e_bi:.2}, MetalFX {e_fx:.2}");
-    assert!(e_fx < e_bi, "MetalFX ({e_fx:.2}) is closer than bilinear ({e_bi:.2})");
+    assert!(
+        e_fx < e_bi,
+        "MetalFX ({e_fx:.2}) is closer than bilinear ({e_bi:.2})"
+    );
     // The wires are in the top half; a flipped frame swaps the halves.
     let (n_top, n_bottom) = halves(&native);
     let (f_top, f_bottom) = halves(&fx);
-    assert_eq!(n_top > n_bottom, f_top > f_bottom, "MetalFX's frame is the right way up");
+    assert_eq!(
+        n_top > n_bottom,
+        f_top > f_bottom,
+        "MetalFX's frame is the right way up"
+    );
 }
 
 /// The orbiting camera `k` steps on — slowly, so history carries over.
@@ -103,10 +125,19 @@ fn orbit(k: usize) -> PerspectiveCamera {
 fn orbit_error(upscale: MetalUpscale, render_scale: u32) -> Option<(f64, bool)> {
     let (mut s, _) = scene();
     let (mut full_scene, _) = scene();
-    let mut hr = MetalHeadlessRenderer::builder().size(N, N).render_scale(render_scale).upscale(upscale).build().ok()?;
+    let mut hr = MetalHeadlessRenderer::builder()
+        .size(N, N)
+        .render_scale(render_scale)
+        .upscale(upscale)
+        .build()
+        .ok()?;
     // Antialiased: temporal reconstruction is, and a jagged reference would
     // score it down for being smooth.
-    let mut full = MetalHeadlessRenderer::builder().size(N, N).supersample(4).build().ok()?;
+    let mut full = MetalHeadlessRenderer::builder()
+        .size(N, N)
+        .supersample(4)
+        .build()
+        .ok()?;
     let mut sum = 0.0;
     for k in 0..24 {
         let c = orbit(k);
@@ -124,10 +155,15 @@ fn orbit_error(upscale: MetalUpscale, render_scale: u32) -> Option<(f64, bool)> 
 /// scaler can from one frame, while the camera orbits.
 #[test]
 fn metalfx_temporal_beats_spatial_while_orbiting() {
-    let Some((bilinear, _)) = orbit_error(MetalUpscale::Bilinear, 2) else { return };
+    let Some((bilinear, _)) = orbit_error(MetalUpscale::Bilinear, 2) else {
+        return;
+    };
     let (spatial, s_fx) = orbit_error(MetalUpscale::MetalFx, 2).unwrap();
     let (temporal, t_fx) = orbit_error(MetalUpscale::MetalFxTemporal, 2).unwrap();
     eprintln!("orbiting, against full size: bilinear {bilinear:.2}, spatial {spatial:.2}, temporal {temporal:.2}");
     assert!(s_fx && t_fx, "MetalFX ran");
-    assert!(temporal < spatial, "temporal ({temporal:.2}) beats spatial ({spatial:.2})");
+    assert!(
+        temporal < spatial,
+        "temporal ({temporal:.2}) beats spatial ({spatial:.2})"
+    );
 }

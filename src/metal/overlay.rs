@@ -72,7 +72,11 @@ impl MetalOverlay {
             Some(bands) if !fresh => bands,
             _ => &whole[..],
         };
-        let tex = self.texture.as_ref().map(|(t, _, _)| t.id()).expect("just made");
+        let tex = self
+            .texture
+            .as_ref()
+            .map(|(t, _, _)| t.id())
+            .expect("just made");
         // only the columns that changed (a sidebar's, not the frame's width)
         let (c0, c1) = match cols {
             Some((a, b)) if !fresh && a < b && b <= width => (a, b),
@@ -85,7 +89,11 @@ impl MetalOverlay {
             }
             let stride = width as usize * 4;
             let region = MTLRegion {
-                origin: MTLOrigin { x: c0 as NSUInteger, y: first as NSUInteger, z: 0 },
+                origin: MTLOrigin {
+                    x: c0 as NSUInteger,
+                    y: first as NSUInteger,
+                    z: 0,
+                },
                 size: MTLSize {
                     width: (c1 - c0) as NSUInteger,
                     height: (end - first) as NSUInteger,
@@ -98,20 +106,30 @@ impl MetalOverlay {
                     sel!("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
                     region,
                     0usize,
-                    rgba[first as usize * stride + c0 as usize * 4..].as_ptr() as *const std::ffi::c_void,
+                    rgba[first as usize * stride + c0 as usize * 4..].as_ptr()
+                        as *const std::ffi::c_void,
                     stride as NSUInteger,
                 );
             }
         }
 
-
         // Over the resolved image: a multisampled pass resolves into `resolve`,
         // which is what is presented or read back.
-        let dst = if pass.resolve.is_null() { pass.color } else { pass.resolve };
+        let dst = if pass.resolve.is_null() {
+            pass.color
+        } else {
+            pass.resolve
+        };
         let pipeline = match self.pipelines.get(&pass.color_format) {
             Some(p) => p.id(),
             None => {
-                let p = fullscreen_pipeline_blend(device, "vs_fullscreen", "fs_overlay", pass.color_format, true)?;
+                let p = fullscreen_pipeline_blend(
+                    device,
+                    "vs_fullscreen",
+                    "fs_overlay",
+                    pass.color_format,
+                    true,
+                )?;
                 let id = p.id();
                 self.pipelines.insert(pass.color_format, p);
                 id
@@ -128,7 +146,9 @@ impl MetalOverlay {
             let _: () = msg1(color, sel!("setLoadAction:"), load_action::LOAD);
             let enc: Id = msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), desc);
             if enc.is_null() {
-                return Err(MetalError::Unsupported("overlay render encoder failed".into()));
+                return Err(MetalError::Unsupported(
+                    "overlay render encoder failed".into(),
+                ));
             }
             let _: () = msg1(enc, sel!("setRenderPipelineState:"), pipeline);
             let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), tex, 0usize);
@@ -152,13 +172,23 @@ impl MetalOverlay {
     /// the frame in `pass`, opaque — a scene drawn and post-processed
     /// offscreen, shown in a window — then present the drawable if `pass`
     /// has one.
-    pub(crate) fn draw_texture(&mut self, device: &MetalDevice, texture: Id, pass: &PassAttachments) -> Result<(), MetalError> {
+    pub(crate) fn draw_texture(
+        &mut self,
+        device: &MetalDevice,
+        texture: Id,
+        pass: &PassAttachments,
+    ) -> Result<(), MetalError> {
         self.texture_pass(device, texture, pass, false)
     }
 
     /// [`draw_texture`](Self::draw_texture) from a texture of any size,
     /// filtered to fill the frame.
-    pub(crate) fn draw_texture_scaled(&mut self, device: &MetalDevice, texture: Id, pass: &PassAttachments) -> Result<(), MetalError> {
+    pub(crate) fn draw_texture_scaled(
+        &mut self,
+        device: &MetalDevice,
+        texture: Id,
+        pass: &PassAttachments,
+    ) -> Result<(), MetalError> {
         self.scaled_pass = true;
         let r = self.texture_pass(device, texture, pass, false);
         self.scaled_pass = false;
@@ -167,13 +197,28 @@ impl MetalOverlay {
 
     /// Blend `texture` (premultiplied linear colour, the size of the pass)
     /// over the frame in `pass`, then present the drawable if it has one.
-    pub(crate) fn blend_texture(&mut self, device: &MetalDevice, texture: Id, pass: &PassAttachments) -> Result<(), MetalError> {
+    pub(crate) fn blend_texture(
+        &mut self,
+        device: &MetalDevice,
+        texture: Id,
+        pass: &PassAttachments,
+    ) -> Result<(), MetalError> {
         self.texture_pass(device, texture, pass, true)
     }
 
-    fn texture_pass(&mut self, device: &MetalDevice, texture: Id, pass: &PassAttachments, over: bool) -> Result<(), MetalError> {
+    fn texture_pass(
+        &mut self,
+        device: &MetalDevice,
+        texture: Id,
+        pass: &PassAttachments,
+        over: bool,
+    ) -> Result<(), MetalError> {
         let _pool = AutoreleasePool::new();
-        let dst = if pass.resolve.is_null() { pass.color } else { pass.resolve };
+        let dst = if pass.resolve.is_null() {
+            pass.color
+        } else {
+            pass.resolve
+        };
         let (pipelines, fragment) = if over {
             (&mut self.blends, "fs_overlay_premultiplied")
         } else if self.scaled_pass {
@@ -184,7 +229,13 @@ impl MetalOverlay {
         let pipeline = match pipelines.get(&pass.color_format) {
             Some(p) => p.id(),
             None => {
-                let p = fullscreen_pipeline_blend(device, "vs_fullscreen", fragment, pass.color_format, over)?;
+                let p = fullscreen_pipeline_blend(
+                    device,
+                    "vs_fullscreen",
+                    fragment,
+                    pass.color_format,
+                    over,
+                )?;
                 let id = p.id();
                 pipelines.insert(pass.color_format, p);
                 id
@@ -198,15 +249,27 @@ impl MetalOverlay {
             let desc = render_pass_descriptor(dst);
             let attachments: Id = msg0(desc, sel!("colorAttachments"));
             let color: Id = msg1(attachments, sel!("objectAtIndexedSubscript:"), 0usize);
-            let load = if over { load_action::LOAD } else { load_action::DONT_CARE };
+            let load = if over {
+                load_action::LOAD
+            } else {
+                load_action::DONT_CARE
+            };
             let _: () = msg1(color, sel!("setLoadAction:"), load);
             let enc: Id = msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), desc);
             if enc.is_null() {
-                return Err(MetalError::Unsupported("texture render encoder failed".into()));
+                return Err(MetalError::Unsupported(
+                    "texture render encoder failed".into(),
+                ));
             }
             let _: () = msg1(enc, sel!("setRenderPipelineState:"), pipeline);
             let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), texture, 0usize);
-            let _: () = msg3(enc, sel!("drawPrimitives:vertexStart:vertexCount:"), primitive::TRIANGLE, 0usize, 3usize);
+            let _: () = msg3(
+                enc,
+                sel!("drawPrimitives:vertexStart:vertexCount:"),
+                primitive::TRIANGLE,
+                0usize,
+                3usize,
+            );
             let _: () = msg0(enc, sel!("endEncoding"));
             if !pass.drawable.is_null() {
                 let _: () = msg1(cmd, sel!("presentDrawable:"), pass.drawable);

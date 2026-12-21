@@ -250,7 +250,8 @@ pub(crate) fn srgb_encode(v: f32) -> u8 {
 /// thresholds.
 fn srgb_encode_buckets() -> (&'static [u8; 4096], &'static [f32; 256]) {
     static START: std::sync::OnceLock<[u8; 4096]> = std::sync::OnceLock::new();
-    let start = START.get_or_init(|| std::array::from_fn(|i| srgb_encode_search(i as f32 / 4096.0)));
+    let start =
+        START.get_or_init(|| std::array::from_fn(|i| srgb_encode_search(i as f32 / 4096.0)));
     (start, srgb_encode_thresholds())
 }
 
@@ -551,8 +552,15 @@ impl Overlay {
     /// The columns the [`dirty_bands`](Self::dirty_bands) differ in, `x0..x1`
     /// (the whole width when not known).
     pub fn dirty_columns(&self) -> (u32, u32) {
-        let (a, b) = (self.dirty_cols.0.min(self.width), self.dirty_cols.1.min(self.width));
-        if a < b { (a, b) } else { (0, self.width) }
+        let (a, b) = (
+            self.dirty_cols.0.min(self.width),
+            self.dirty_cols.1.min(self.width),
+        );
+        if a < b {
+            (a, b)
+        } else {
+            (0, self.width)
+        }
     }
 
     /// Record that `y0..y1` was drawn on: outstanding for the texture, and part
@@ -634,14 +642,23 @@ impl Overlay {
         let row = (right - left) as usize * 4;
         let at = |x: i32, y: i32| (y as usize * self.width as usize + x as usize) * 4;
         // bottom up when moving down, so no row is read after it's written
-        let rows: Box<dyn Iterator<Item = i32>> =
-            if dy > sy { Box::new((top..bottom).rev()) } else { Box::new(top..bottom) };
+        let rows: Box<dyn Iterator<Item = i32>> = if dy > sy {
+            Box::new((top..bottom).rev())
+        } else {
+            Box::new(top..bottom)
+        };
         for r in rows {
             let from = at(sx + left, sy + r);
-            self.pixels.copy_within(from..from + row, at(dx + left, dy + r));
+            self.pixels
+                .copy_within(from..from + row, at(dx + left, dy + r));
         }
         self.touched = true;
-        self.mark_rect((dx + left) as u32, (dx + right) as u32, (dy + top) as u32, (dy + bottom) as u32);
+        self.mark_rect(
+            (dx + left) as u32,
+            (dx + right) as u32,
+            (dy + top) as u32,
+            (dy + bottom) as u32,
+        );
     }
 
     /// Whether anything has been drawn since the last [`Overlay::clear`].
@@ -800,7 +817,18 @@ impl Overlay {
         alpha: f32,
         clip: Option<(f32, f32, f32, f32)>,
     ) {
-        self.image_from(x, y, width, height, rgba, image_width, image_height, alpha, clip, None);
+        self.image_from(
+            x,
+            y,
+            width,
+            height,
+            rgba,
+            image_width,
+            image_height,
+            alpha,
+            clip,
+            None,
+        );
     }
 
     /// [`image`](Self::image), its inside copied from `kept` where that's
@@ -887,18 +915,30 @@ impl Overlay {
         // written, not mixed, a large one's by several threads. (A picture
         // zoomed with the fingers is drawn whole at each step.)
         let (ix0, iy0) = ((x0 + 1.5).ceil() as u32, (y0 + 1.5).ceil() as u32);
-        let (ix1, iy1) = ((x1 - 1.5).floor().max(0.0) as u32, (y1 - 1.5).floor().max(0.0) as u32);
+        let (ix1, iy1) = (
+            (x1 - 1.5).floor().max(0.0) as u32,
+            (y1 - 1.5).floor().max(0.0) as u32,
+        );
         let solid = alpha >= 1.0
             && ix1 > ix0
             && iy1 > iy0
-            && (kept.is_some() || rgba[..iw * ih * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            && (kept.is_some()
+                || rgba[..iw * ih * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[3] == 255));
         let kept = kept.filter(|(k, kx, ky)| {
-            ix0 as i32 >= *kx && iy0 as i32 >= *ky && ix1 as i32 - kx <= k.width as i32 && iy1 as i32 - ky <= k.height as i32
+            ix0 as i32 >= *kx
+                && iy0 as i32 >= *ky
+                && ix1 as i32 - kx <= k.width as i32
+                && iy1 as i32 - ky <= k.height as i32
         });
         if let (true, Some((k, kx, ky))) = (solid, kept) {
             let (stride, n) = (self.width as usize * 4, (ix1 - ix0) as usize * 4);
             for py in iy0..iy1 {
-                let from = ((py as i32 - ky) as usize * k.width as usize + (ix0 as i32 - kx) as usize) * 4;
+                let from =
+                    ((py as i32 - ky) as usize * k.width as usize + (ix0 as i32 - kx) as usize) * 4;
                 let to = py as usize * stride + ix0 as usize * 4;
                 self.pixels[to..to + n].copy_from_slice(&k.pixels[from..from + n]);
             }
@@ -907,17 +947,22 @@ impl Overlay {
             // Where each column's samples are: the same in every row.
             let cols: Vec<(usize, usize, f32)> = (ix0..ix1)
                 .map(|px| {
-                    let u = ((px as f32 + 0.5 - x) / width * iw as f32 - 0.5).clamp(0.0, (iw - 1) as f32);
+                    let u = ((px as f32 + 0.5 - x) / width * iw as f32 - 0.5)
+                        .clamp(0.0, (iw - 1) as f32);
                     let t = u.floor() as usize;
                     (t * 4, (t + 1).min(iw - 1) * 4, u - u.floor())
                 })
                 .collect();
             let encode = |v: f32| encode_in(space, v);
             let row = |py: u32, out: &mut [u8]| {
-                let v = ((py as f32 + 0.5 - y) / height * ih as f32 - 0.5).clamp(0.0, (ih - 1) as f32);
+                let v =
+                    ((py as f32 + 0.5 - y) / height * ih as f32 - 0.5).clamp(0.0, (ih - 1) as f32);
                 let (ty0, fy) = (v.floor() as usize, v - v.floor());
                 let ty1 = (ty0 + 1).min(ih - 1);
-                let (r0, r1) = (&rgba[ty0 * iw * 4..][..iw * 4], &rgba[ty1 * iw * 4..][..iw * 4]);
+                let (r0, r1) = (
+                    &rgba[ty0 * iw * 4..][..iw * 4],
+                    &rgba[ty1 * iw * 4..][..iw * 4],
+                );
                 for (dst, &(i0, i1, fx)) in out.as_chunks_mut::<4>().0.iter_mut().zip(&cols) {
                     for k in 0..3 {
                         let (a, b) = (table[r0[i0 + k] as usize], table[r0[i1 + k] as usize]);
@@ -936,7 +981,9 @@ impl Overlay {
             let most = if cfg!(target_arch = "wasm32") || rows * cols.len() < 200_000 {
                 1
             } else {
-                std::thread::available_parallelism().map_or(1, |n| n.get()).min(4)
+                std::thread::available_parallelism()
+                    .map_or(1, |n| n.get())
+                    .min(4)
             };
             let each = rows.div_ceil(most);
             if most <= 1 {
@@ -1096,7 +1143,9 @@ impl Overlay {
                     sigma,
                     radius,
                 ) * paint.alpha
-                    * hole.map_or(1.0, |h| 1.0 - rounded_cover(h, (px as f32 + 0.5, py as f32 + 0.5)));
+                    * hole.map_or(1.0, |h| {
+                        1.0 - rounded_cover(h, (px as f32 + 0.5, py as f32 + 0.5))
+                    });
                 if a > 1.0 / 512.0 {
                     let i = (py as usize * self.width as usize + px as usize) * 4;
                     self.blend_linear(i, paint.linear, a);
@@ -1150,7 +1199,13 @@ impl Overlay {
         let r = radius.clamp(0.0, hx.abs().min(hy.abs()));
         let half = Vector2::new(hx.abs(), hy.abs());
         let sdf = move |px: f32, py: f32| d2::round_rect(Vector2::new(px - cx, py - cy), half, r);
-        self.fill_inside(cx - hx.abs(), cy - hy.abs(), cx + hx.abs(), cy + hy.abs(), r);
+        self.fill_inside(
+            cx - hx.abs(),
+            cy - hy.abs(),
+            cx + hx.abs(),
+            cy + hy.abs(),
+            r,
+        );
         self.shape(
             cx - hx.abs(),
             cy - hy.abs(),
@@ -1339,7 +1394,11 @@ impl Overlay {
     /// of its row, found once. Far from any edge the distance is just "far".
     fn polygon_of_many(&mut self, points: &[Vector2], (x0, y0, x1, y1): (f32, f32, f32, f32)) {
         const TILE: f32 = 8.0;
-        let half = if self.stroke.is_some() { self.stroke_weight * 0.5 } else { 0.0 };
+        let half = if self.stroke.is_some() {
+            self.stroke_weight * 0.5
+        } else {
+            0.0
+        };
         let n = points.len();
         // (no less than a tile across, so one sample settles a whole tile)
         let pad = half + 8.0;
@@ -1347,11 +1406,19 @@ impl Overlay {
         let cols = ((x1 - x0 + 2.0 * pad) / TILE) as usize + 1;
         let rows = ((y1 - y0 + 2.0 * pad) / TILE) as usize + 1;
         let mut tiles: Vec<Vec<u32>> = vec![Vec::new(); cols * rows];
-        let tile = |v: f32, origin: f32, most: usize| (((v - origin) / TILE).max(0.0) as usize).min(most - 1);
+        let tile = |v: f32, origin: f32, most: usize| {
+            (((v - origin) / TILE).max(0.0) as usize).min(most - 1)
+        };
         for i in 0..n {
             let (a, b) = (points[i], points[(i + 1) % n]);
-            let (c0, c1) = (tile(a.x.min(b.x) - pad, gx, cols), tile(a.x.max(b.x) + pad, gx, cols));
-            let (r0, r1) = (tile(a.y.min(b.y) - pad, gy, rows), tile(a.y.max(b.y) + pad, gy, rows));
+            let (c0, c1) = (
+                tile(a.x.min(b.x) - pad, gx, cols),
+                tile(a.x.max(b.x) + pad, gx, cols),
+            );
+            let (r0, r1) = (
+                tile(a.y.min(b.y) - pad, gy, rows),
+                tile(a.y.max(b.y) + pad, gy, rows),
+            );
             for r in r0..=r1 {
                 for c in c0..=c1 {
                     tiles[r * cols + c].push(i as u32);
@@ -1387,10 +1454,18 @@ impl Overlay {
             if c >= 0.0 && r >= 0.0 && c < cols as f32 && r < rows as f32 {
                 let p = Vector2::new(px, py);
                 for &i in &tiles[r as usize * cols + c as usize] {
-                    d = d.min(d2::segment(p, points[i as usize], points[(i as usize + 1) % n]));
+                    d = d.min(d2::segment(
+                        p,
+                        points[i as usize],
+                        points[(i as usize + 1) % n],
+                    ));
                 }
             }
-            if inside(px, py) { -d } else { d }
+            if inside(px, py) {
+                -d
+            } else {
+                d
+            }
         });
     }
 
@@ -1629,8 +1704,14 @@ impl Overlay {
                 let m = th.max(4.0);
                 // and a block that would overhang the bottom is slid up
                 let top = y.min(self.height as f32 - th);
-                let (bx0, by0) = ((left - m).floor().max(0.0) as u32, (top - m).floor().max(0.0) as u32);
-                let (bx1, by1) = (((left + tw + m).ceil().max(0.0) as u32).min(self.width), ((y + th * 2.0 + m).ceil().max(0.0) as u32).min(self.height));
+                let (bx0, by0) = (
+                    (left - m).floor().max(0.0) as u32,
+                    (top - m).floor().max(0.0) as u32,
+                );
+                let (bx1, by1) = (
+                    ((left + tw + m).ceil().max(0.0) as u32).min(self.width),
+                    ((y + th * 2.0 + m).ceil().max(0.0) as u32).min(self.height),
+                );
                 if bx1 <= wx0 || bx0 >= wx1 || by1 <= wy0 || by0 >= wy1 {
                     return false;
                 }
@@ -1689,7 +1770,12 @@ impl Overlay {
     /// The size `text` is drawn at from an anchor at `x` (see
     /// `CaptionPainter::measure_at`).
     #[cfg(feature = "captions")]
-    fn measure_text_at(&mut self, text: &str, x: f32, align: crate::captions::CaptionAlign) -> (f32, f32) {
+    fn measure_text_at(
+        &mut self,
+        text: &str,
+        x: f32,
+        align: crate::captions::CaptionAlign,
+    ) -> (f32, f32) {
         let style = self.text_style();
         let w = self.width;
         self.apply_text_style();
@@ -1826,11 +1912,16 @@ impl Overlay {
     /// covers wholly, written a row at a time (a panel of a window is most of
     /// what a UI paints). What's filled so the next `paint` passes over.
     fn fill_inside(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) {
-        let Some(paint) = self.fill.filter(|p| p.alpha >= 1.0) else { return };
+        let Some(paint) = self.fill.filter(|p| p.alpha >= 1.0) else {
+            return;
+        };
         let up = |v: f32| v.ceil().max(0.0) as u32;
         let down = |v: f32| v.floor().max(0.0) as u32;
         let (ix0, iy0) = (up(x0 + 1.0), up(y0 + r + 1.0));
-        let (ix1, iy1) = (down(x1 - 1.0).min(self.width), down(y1 - r - 1.0).min(self.height));
+        let (ix1, iy1) = (
+            down(x1 - 1.0).min(self.width),
+            down(y1 - r - 1.0).min(self.height),
+        );
         let (ix0, iy0, ix1, iy1) = self.windowed((ix0, iy0, ix1, iy1));
         // (a small one's tiles cost as little)
         if ix1 <= ix0 + 64 || iy1 <= iy0 + 16 {
@@ -2014,7 +2105,8 @@ where
         let ty1 = (ty + TILE).min(hi_y);
         for tx in (lo_x..hi_x).step_by(TILE as usize) {
             let tx1 = (tx + TILE).min(hi_x);
-            if filled.is_some_and(|(x0, y0, x1, y1)| tx >= x0 && tx1 <= x1 && ty >= y0 && ty1 <= y1) {
+            if filled.is_some_and(|(x0, y0, x1, y1)| tx >= x0 && tx1 <= x1 && ty >= y0 && ty1 <= y1)
+            {
                 continue; // done (`fill_inside`)
             }
             // Furthest a sample centre in this tile can be from its middle.
@@ -2123,7 +2215,12 @@ mod tests {
     /// A panel filled a row at a time is the one its field paints.
     #[test]
     fn a_rounded_rect_filled_inside_is_the_same_picture() {
-        for (x, y, w, h, r) in [(10.0, 10.0, 300.0, 200.0, 12.0), (3.4, 7.7, 211.3, 120.6, 20.0), (-20.0, -15.0, 400.0, 300.0, 0.0), (5.5, 5.5, 90.0, 30.0, 15.0)] {
+        for (x, y, w, h, r) in [
+            (10.0, 10.0, 300.0, 200.0, 12.0),
+            (3.4, 7.7, 211.3, 120.6, 20.0),
+            (-20.0, -15.0, 400.0, 300.0, 0.0),
+            (5.5, 5.5, 90.0, 30.0, 15.0),
+        ] {
             for stroke in [false, true] {
                 let blank = || {
                     let mut a = Overlay::new(320, 240);
@@ -2141,7 +2238,9 @@ mod tests {
                 let (hx, hy) = (w * 0.5, h * 0.5);
                 let (cx, cy) = (x + hx, y + hy);
                 let half = Vector2::new(hx, hy);
-                b.shape(x, y, x + w, y + h, |px, py| d2::round_rect(Vector2::new(px - cx, py - cy), half, r));
+                b.shape(x, y, x + w, y + h, |px, py| {
+                    d2::round_rect(Vector2::new(px - cx, py - cy), half, r)
+                });
                 assert!(a.pixels() == b.pixels(), "{x} {y} {w} {h} {r} {stroke}");
             }
         }
@@ -2158,11 +2257,17 @@ mod tests {
         // up a row (a terminal scrolling): rows 1..4 to 0..3
         o.copy_rect(0, 1, 4, 3, 0, 0);
         let red = |o: &Overlay, y: usize| o.pixels()[y * 16];
-        assert_eq!([red(&o, 0), red(&o, 1), red(&o, 2), red(&o, 3)], [10, 20, 30, 30]);
+        assert_eq!(
+            [red(&o, 0), red(&o, 1), red(&o, 2), red(&o, 3)],
+            [10, 20, 30, 30]
+        );
         assert_eq!(o.dirty_rows(), Some((0, 3)));
         // down a row, overlapping
         o.copy_rect(0, 0, 4, 3, 0, 1);
-        assert_eq!([red(&o, 0), red(&o, 1), red(&o, 2), red(&o, 3)], [10, 10, 20, 30]);
+        assert_eq!(
+            [red(&o, 0), red(&o, 1), red(&o, 2), red(&o, 3)],
+            [10, 10, 20, 30]
+        );
         // half off the canvas, either end: clipped, not a panic
         o.copy_rect(-2, -2, 100, 100, 1, 1);
         o.copy_rect(3, 3, 5, 5, -10, -10);
@@ -2209,7 +2314,9 @@ mod tests {
         assert!(o.text(4.0, 10.0, "A long line of text"));
         o.set_window(None);
         let px = o.pixels();
-        let lit = |x0: u32, x1: u32| (0..60u32).any(|y| (x0..x1).any(|x| px[((y * 240 + x) * 4 + 3) as usize] > 0));
+        let lit = |x0: u32, x1: u32| {
+            (0..60u32).any(|y| (x0..x1).any(|x| px[((y * 240 + x) * 4 + 3) as usize] > 0))
+        };
         assert!(lit(0, 60), "nothing drawn inside");
         assert!(!lit(60, 240), "drawn past the window");
         // wholly outside: nothing at all
@@ -2240,7 +2347,10 @@ mod tests {
         let (mw, mh) = o.measure_text(&line);
         // What the window's box used to be: the measured width and a margin of
         // its height. The line drawn must reach past it, or this proves nothing.
-        assert!(w > mw + mh.max(4.0) + 8.0, "drawn {w} wide, measured {mw} + {mh}");
+        assert!(
+            w > mw + mh.max(4.0) + 8.0,
+            "drawn {w} wide, measured {mw} + {mh}"
+        );
         o.set_window(Some((0, 0, 100, 80)));
         assert!(o.text(4.0, 10.0, &line));
         o.set_window(None);
@@ -3053,7 +3163,12 @@ mod tests {
     #[test]
     fn a_wide_shape_is_as_painted_by_one_core() {
         let mut points: Vec<Vector2> = (0..200)
-            .map(|i| Vector2::new(10.0 + i as f32 * 3.0, 150.0 + 90.0 * (i as f32 * 0.21).sin()))
+            .map(|i| {
+                Vector2::new(
+                    10.0 + i as f32 * 3.0,
+                    150.0 + 90.0 * (i as f32 * 0.21).sin(),
+                )
+            })
             .collect();
         points.push(Vector2::new(607.0, 390.0));
         points.push(Vector2::new(10.0, 390.0));
@@ -3103,7 +3218,12 @@ mod tests {
     #[test]
     fn a_polygon_of_many_edges_is_as_measured_whole() {
         let mut points: Vec<Vector2> = (0..120)
-            .map(|i| Vector2::new(8.0 + i as f32 * 1.5, 40.0 + 25.0 * ((i * 37 % 19) as f32 / 9.5 - 1.0)))
+            .map(|i| {
+                Vector2::new(
+                    8.0 + i as f32 * 1.5,
+                    40.0 + 25.0 * ((i * 37 % 19) as f32 / 9.5 - 1.0),
+                )
+            })
             .collect();
         points.push(Vector2::new(190.0, 90.0));
         points.push(Vector2::new(8.0, 90.0));
@@ -3124,7 +3244,11 @@ mod tests {
                 }
                 o.pixels().to_vec()
             };
-            let far = draw(true).iter().zip(draw(false)).map(|(a, b)| a.abs_diff(b)).max();
+            let far = draw(true)
+                .iter()
+                .zip(draw(false))
+                .map(|(a, b)| a.abs_diff(b))
+                .max();
             assert!(far <= Some(1), "{stroked}: {far:?}");
         }
     }

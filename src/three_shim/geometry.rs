@@ -18,7 +18,10 @@
 //! [`ArrayKind`], which decides normalisation and what a JS store of a double
 //! into it keeps.
 
-use super::math::{js_max, js_round, v2_apply_m3, v3_apply_m4, v3_apply_normal_matrix, v3_cross, v3_transform_direction, vec_normalize, Mat3, Mat4, Vec3};
+use super::math::{
+    js_max, js_round, v2_apply_m3, v3_apply_m4, v3_apply_normal_matrix, v3_cross,
+    v3_transform_direction, vec_normalize, Mat3, Mat4, Vec3,
+};
 
 /// A typed array's element type, numbered as the glue passes it
 /// (`_ARRAY_KINDS` in the shim). `Half` is a `Float16BufferAttribute`'s
@@ -40,7 +43,9 @@ pub enum ArrayKind {
 impl ArrayKind {
     pub fn from_code(code: u32) -> Option<Self> {
         use ArrayKind::*;
-        [F32, F64, I8, U8, U8Clamped, I16, U16, I32, U32, Half].get(code as usize).copied()
+        [F32, F64, I8, U8, U8Clamped, I16, U16, I32, U32, Half]
+            .get(code as usize)
+            .copied()
     }
 }
 
@@ -93,7 +98,11 @@ pub fn from_half(bits: u16) -> f64 {
 /// float32, then its base/shift tables — the mantissa is truncated, not
 /// rounded.
 pub fn to_half(v: f64) -> u16 {
-    let v = if v.is_nan() { v } else { v.clamp(-65504.0, 65504.0) };
+    let v = if v.is_nan() {
+        v
+    } else {
+        v.clamp(-65504.0, 65504.0)
+    };
     let f = (v as f32).to_bits();
     let i = (f >> 23) & 0x1ff;
     let e = (i & 0xff) as i32 - 127;
@@ -143,7 +152,11 @@ pub fn js_store(kind: ArrayKind, v: f64) -> f64 {
 /// An attribute component as three.js's `getX` returns it, from the raw
 /// array element.
 pub fn decode(raw: f64, kind: ArrayKind, normalized: bool) -> Result<f64, &'static str> {
-    let v = if kind == ArrayKind::Half { from_half(raw as u16) } else { raw };
+    let v = if kind == ArrayKind::Half {
+        from_half(raw as u16)
+    } else {
+        raw
+    };
     if normalized {
         denormalize(v, kind)
     } else {
@@ -155,7 +168,11 @@ pub fn decode(raw: f64, kind: ArrayKind, normalized: bool) -> Result<f64, &'stat
 /// own store conversion still applies, see [`js_store`]).
 pub fn encode(v: f64, kind: ArrayKind, normalized: bool) -> Result<f64, &'static str> {
     let v = if normalized { normalize(v, kind)? } else { v };
-    Ok(if kind == ArrayKind::Half { f64::from(to_half(v)) } else { v })
+    Ok(if kind == ArrayKind::Half {
+        f64::from(to_half(v))
+    } else {
+        v
+    })
 }
 
 /// A typed-array element.
@@ -192,7 +209,14 @@ pub struct Layout {
 impl Layout {
     /// A plain `BufferAttribute`'s layout.
     pub fn packed(item_size: usize, count: f64, kind: ArrayKind, normalized: bool) -> Self {
-        Layout { item_size, stride: item_size, offset: 0, count, normalized, kind }
+        Layout {
+            item_size,
+            stride: item_size,
+            offset: 0,
+            count,
+            normalized,
+            kind,
+        }
     }
     /// The vertices a three.js `for (i < count)` loop visits.
     fn vertices(&self) -> usize {
@@ -217,7 +241,13 @@ impl Layout {
     }
     /// `setComponent(i, c, v)`; past the end, nothing, as a typed array.
     #[inline(always)]
-    pub fn set<T: Elem>(&self, a: &mut [T], i: usize, c: usize, v: f64) -> Result<(), &'static str> {
+    pub fn set<T: Elem>(
+        &self,
+        a: &mut [T],
+        i: usize,
+        c: usize,
+        v: f64,
+    ) -> Result<(), &'static str> {
         let v = encode(v, self.kind, self.normalized)?;
         if let Some(slot) = a.get_mut(self.at(i, c)) {
             *slot = T::put(js_store(self.kind, v));
@@ -250,7 +280,9 @@ pub enum Transform {
 impl Transform {
     pub fn from_code(code: u32) -> Option<Self> {
         use Transform::*;
-        [Matrix3, Matrix4, NormalMatrix, Direction].get(code as usize).copied()
+        [Matrix3, Matrix4, NormalMatrix, Direction]
+            .get(code as usize)
+            .copied()
     }
 }
 
@@ -259,7 +291,12 @@ impl Transform {
 /// `InterleavedBufferAttribute` ones): each vertex read in f64 through the
 /// accessors, transformed, written back through `setXY` / `setXYZ`. `m` holds
 /// a Matrix3 in its first 9 elements for `Matrix3` and `NormalMatrix`.
-pub fn attr_transform<T: Elem>(a: &mut [T], l: &Layout, op: Transform, m: &Mat4) -> Result<(), &'static str> {
+pub fn attr_transform<T: Elem>(
+    a: &mut [T],
+    l: &Layout,
+    op: Transform,
+    m: &Mat4,
+) -> Result<(), &'static str> {
     let m3: Mat3 = m[..9].try_into().unwrap();
     for i in 0..l.vertices() {
         if op == Transform::Matrix3 && l.item_size == 2 {
@@ -296,7 +333,11 @@ pub fn gather<T: Elem>(a: &[T], l: &Layout) -> Vec<T> {
     let mut out = Vec::with_capacity(l.vertices() * l.item_size);
     for i in 0..l.vertices() {
         for c in 0..l.item_size {
-            out.push(a.get(l.at(i, c)).copied().unwrap_or_else(|| T::put(js_store(l.kind, f64::NAN))));
+            out.push(
+                a.get(l.at(i, c))
+                    .copied()
+                    .unwrap_or_else(|| T::put(js_store(l.kind, f64::NAN))),
+            );
         }
     }
     out
@@ -307,7 +348,11 @@ pub fn gather<T: Elem>(a: &[T], l: &Layout) -> Vec<T> {
 /// `f32`: how geometry crosses into the Rust renderer (`_attrPacked`) and into
 /// the kernels below.
 pub fn values<T: Elem, U: Elem>(a: &[T], l: &Layout) -> Result<Vec<U>, &'static str> {
-    let n = if l.count > 0.0 { l.count.floor() as usize } else { 0 };
+    let n = if l.count > 0.0 {
+        l.count.floor() as usize
+    } else {
+        0
+    };
     let mut out = Vec::with_capacity(n * l.item_size);
     for i in 0..n {
         for c in 0..l.item_size {
@@ -332,7 +377,11 @@ pub fn expand<T: Elem>(a: &[T], l: &Layout, index: &[u32]) -> Vec<T> {
     let mut out = Vec::with_capacity(index.len() * l.item_size);
     for &v in index {
         for c in 0..l.item_size {
-            out.push(a.get(l.at(v as usize, c)).copied().unwrap_or_else(|| T::put(js_store(l.kind, f64::NAN))));
+            out.push(
+                a.get(l.at(v as usize, c))
+                    .copied()
+                    .unwrap_or_else(|| T::put(js_store(l.kind, f64::NAN))),
+            );
         }
     }
     out
@@ -355,7 +404,12 @@ fn item3<T: Elem>(a: &[T], item_size: usize, i: usize) -> Vec3 {
 /// to its three vertices. Not indexed: each vertex takes its triangle's.
 /// `positions` are packed values `pos_item_size` a vertex. A triangle left
 /// incomplete at the end of the index is skipped.
-pub fn compute_vertex_normals<P: Elem>(positions: &[P], pos_item_size: usize, index: Option<&[u32]>, normals: &mut [f32]) {
+pub fn compute_vertex_normals<P: Elem>(
+    positions: &[P],
+    pos_item_size: usize,
+    index: Option<&[u32]>,
+    normals: &mut [f32],
+) {
     let p = |v: usize| item3(positions, pos_item_size, v);
     let add = |normals: &mut [f32], v: usize, n: Vec3| {
         if let Some(s) = normals.get_mut(v * 3..v * 3 + 3) {
@@ -400,7 +454,10 @@ pub fn compute_vertex_normals<P: Elem>(positions: &[P], pos_item_size: usize, in
 /// `cb.subVectors(pC, pB).cross(ab.subVectors(pA, pB))`.
 #[inline(always)]
 fn face_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
-    v3_cross([c[0] - b[0], c[1] - b[1], c[2] - b[2]], [a[0] - b[0], a[1] - b[1], a[2] - b[2]])
+    v3_cross(
+        [c[0] - b[0], c[1] - b[1], c[2] - b[2]],
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+    )
 }
 
 /// three.js r165 `computeTangents`, into the tangent attribute's packed `f32`
@@ -408,14 +465,30 @@ fn face_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 /// `positions` and `normals` are packed 3 a vertex, `uvs` 2, all values as
 /// the accessors read them; `groups` is `start, count` pairs, the whole index
 /// when empty. The caller has checked index, position, normal and uv exist.
-pub fn compute_tangents(positions: &[f64], normals: &[f64], uvs: &[f64], index: &[u32], groups: &[u32], tangents: &mut [f32]) {
+pub fn compute_tangents(
+    positions: &[f64],
+    normals: &[f64],
+    uvs: &[f64],
+    index: &[u32],
+    groups: &[u32],
+    tangents: &mut [f32],
+) {
     let vertices = positions.len() / 3;
     let mut tan1 = vec![[0.0f64; 3]; vertices];
     let mut tan2 = vec![[0.0f64; 3]; vertices];
     let whole = [0, index.len() as u32];
-    let groups = if groups.is_empty() { &whole[..] } else { groups };
+    let groups = if groups.is_empty() {
+        &whole[..]
+    } else {
+        groups
+    };
     let idx = |j: usize| index.get(j).map(|&v| v as usize);
-    let uv = |v: usize| [uvs.get(v * 2).copied().unwrap_or(f64::NAN), uvs.get(v * 2 + 1).copied().unwrap_or(f64::NAN)];
+    let uv = |v: usize| {
+        [
+            uvs.get(v * 2).copied().unwrap_or(f64::NAN),
+            uvs.get(v * 2 + 1).copied().unwrap_or(f64::NAN),
+        ]
+    };
     let triangles = |f: &mut dyn FnMut(usize, usize, usize)| {
         for g in groups.chunks_exact(2) {
             let (start, end) = (g[0] as usize, g[0] as usize + g[1] as usize);
@@ -431,7 +504,11 @@ pub fn compute_tangents(positions: &[f64], normals: &[f64], uvs: &[f64], index: 
         }
     };
     triangles(&mut |a, b, c| {
-        let (va, vb, vc) = (item3(positions, 3, a), item3(positions, 3, b), item3(positions, 3, c));
+        let (va, vb, vc) = (
+            item3(positions, 3, a),
+            item3(positions, 3, b),
+            item3(positions, 3, c),
+        );
         let (uva, uvb, uvc) = (uv(a), uv(b), uv(c));
         let vb = [vb[0] - va[0], vb[1] - va[1], vb[2] - va[2]];
         let vc = [vc[0] - va[0], vc[1] - va[1], vc[2] - va[2]];
@@ -488,7 +565,11 @@ pub fn triangle_count(index_len: Option<f64>, position_len: f64, item_size: f64)
     match index_len {
         Some(n) => (n / 3.0).floor(),
         None => {
-            let item_size = if item_size == 0.0 || item_size.is_nan() { 3.0 } else { item_size };
+            let item_size = if item_size == 0.0 || item_size.is_nan() {
+                3.0
+            } else {
+                item_size
+            };
             (position_len / item_size / 3.0).floor()
         }
     }
@@ -505,7 +586,9 @@ pub fn check_polygons(counts: &[u32], triangles: f64) -> Result<(), String> {
         sum += f64::from(c);
     }
     if sum != triangles {
-        return Err(format!("setPolygons: counts sum to {sum} triangles but the geometry draws {triangles}"));
+        return Err(format!(
+            "setPolygons: counts sum to {sum} triangles but the geometry draws {triangles}"
+        ));
     }
     Ok(())
 }
@@ -528,7 +611,9 @@ pub fn segments(n: f64) -> f64 {
 
 /// `QuadGeometry`'s default corners: the unit square in the XY plane,
 /// counter-clockwise from bottom-left.
-pub const QUAD_CORNERS: [f64; 12] = [-0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0];
+pub const QUAD_CORNERS: [f64; 12] = [
+    -0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0,
+];
 
 pub mod primitives;
 

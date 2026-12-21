@@ -47,7 +47,11 @@ languages! {
 
 impl std::fmt::Debug for Hyphenator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Hyphenator").field("patterns", &self.patterns.len()).field("left_min", &self.left_min).field("right_min", &self.right_min).finish()
+        f.debug_struct("Hyphenator")
+            .field("patterns", &self.patterns.len())
+            .field("left_min", &self.left_min)
+            .field("right_min", &self.right_min)
+            .finish()
     }
 }
 
@@ -96,7 +100,13 @@ impl Hyphenator {
             }
             ex.insert(w.replace('-', ""), breaks);
         }
-        Hyphenator { patterns: map, longest, exceptions: ex, left_min, right_min }
+        Hyphenator {
+            patterns: map,
+            longest,
+            exceptions: ex,
+            left_min,
+            right_min,
+        }
     }
 
     /// Where `word` may break: byte offsets into it, ascending. A word with
@@ -104,14 +114,19 @@ impl Hyphenator {
     pub fn points(&self, word: &str) -> Vec<usize> {
         let chars: Vec<(usize, char)> = word.char_indices().collect();
         let n = chars.len();
-        if n < self.left_min + self.right_min || !chars.iter().all(|(_, c)| c.is_alphabetic() || *c == '\'') {
+        if n < self.left_min + self.right_min
+            || !chars.iter().all(|(_, c)| c.is_alphabetic() || *c == '\'')
+        {
             return Vec::new();
         }
         let lower: String = word.to_lowercase();
         let counts: Vec<usize> = if let Some(b) = self.exceptions.get(&lower) {
             b.clone()
         } else {
-            let dotted: Vec<char> = std::iter::once('.').chain(lower.chars()).chain(std::iter::once('.')).collect();
+            let dotted: Vec<char> = std::iter::once('.')
+                .chain(lower.chars())
+                .chain(std::iter::once('.'))
+                .collect();
             // values between characters of the dotted word
             let mut values = vec![0u8; dotted.len() + 1];
             let mut key = String::new();
@@ -159,7 +174,8 @@ pub fn english() -> &'static Hyphenator {
 }
 
 fn language(i: usize) -> &'static Hyphenator {
-    static H: [OnceLock<Hyphenator>; LANGUAGES.len()] = [const { OnceLock::new() }; LANGUAGES.len()];
+    static H: [OnceLock<Hyphenator>; LANGUAGES.len()] =
+        [const { OnceLock::new() }; LANGUAGES.len()];
     H[i].get_or_init(|| {
         let (_, pat, hyp, l, r) = LANGUAGES[i];
         Hyphenator::new(pat, hyp, l, r)

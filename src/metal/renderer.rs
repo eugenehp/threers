@@ -29,12 +29,12 @@ pub const MAX_VIEWS: usize = 4;
 /// Light counts, matching the array sizes in `shaders.metal`.
 use crate::lights::shadow::{Caster, MAX_SHADOW_RECORDS};
 
-mod frame;
-mod collect;
-mod resources;
-mod pipelines;
-mod shadows;
 mod capture;
+mod collect;
+mod frame;
+mod pipelines;
+mod resources;
+mod shadows;
 
 const MAX_DIR_LIGHTS: usize = 4;
 /// Each face of a point light's shadow cube, texels — as the wgpu path.
@@ -266,7 +266,10 @@ struct EnvGpu {
 }
 
 impl EnvGpu {
-    fn upload(device: &MetalDevice, cube: &crate::textures::CubeTexture) -> Result<Self, MetalError> {
+    fn upload(
+        device: &MetalDevice,
+        cube: &crate::textures::CubeTexture,
+    ) -> Result<Self, MetalError> {
         let tex = crate::metal::resources::upload_cube(device, cube)?;
         let (atlas, params) = match &cube.cube_uv_atlas {
             Some(a) => (
@@ -279,7 +282,11 @@ impl EnvGpu {
             ),
             None => (None, [0.0; 4]),
         };
-        Ok(Self { cube: tex, atlas, params })
+        Ok(Self {
+            cube: tex,
+            atlas,
+            params,
+        })
     }
 }
 
@@ -413,7 +420,9 @@ const USER_SAMPLER: SamplerKey = SamplerKey {
 
 /// MeshPhysicalMaterial's own maps, in `MAP_PHYS0` order, and whether each is
 /// data (linear) rather than colour.
-fn physical_maps(slots: &crate::materials::MaterialTextureSlots) -> [(Option<&Arc<Texture>>, bool); 12] {
+fn physical_maps(
+    slots: &crate::materials::MaterialTextureSlots,
+) -> [(Option<&Arc<Texture>>, bool); 12] {
     [
         (slots.specular_intensity_map.as_ref(), true),
         (slots.specular_color_map.as_ref(), false),
@@ -451,7 +460,10 @@ fn map_xforms(slots: &crate::materials::MaterialTextureSlots) -> [[f32; 4]; 2 * 
         slots.map.as_ref(),
         slots.emissive_map.as_ref(),
         slots.normal_map.as_ref(),
-        slots.roughness_map.as_ref().or(slots.metalness_map.as_ref()),
+        slots
+            .roughness_map
+            .as_ref()
+            .or(slots.metalness_map.as_ref()),
         slots.ao_map.as_ref(),
         slots.alpha_map.as_ref(),
         slots.light_map.as_ref(),
@@ -491,7 +503,11 @@ impl Default for DrawUniforms {
             extra: [0; 4],
             map_scalars: [1.0, 1.0, 0.0, 0.0],
             env_params: [0.0, 1.0, 0.98, 0.0],
-            env_dir: [[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            env_dir: [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
             map_samplers: [[0; 4]; 6],
             physical: [[0.0; 4]; 7],
             phys_flags: [0; 4],
@@ -604,7 +620,11 @@ impl PassAttachments {
     /// The texture that reaches the screen: the resolve target where the
     /// colour is multisampled, else the colour. Borrowed — do not release.
     pub fn shown(&self) -> Id {
-        if self.resolve.is_null() { self.color } else { self.resolve }
+        if self.resolve.is_null() {
+            self.color
+        } else {
+            self.resolve
+        }
     }
 }
 
@@ -1018,7 +1038,8 @@ pub struct MetalRenderer {
     /// three.js `WebGLCubeUVMaps`: each cube texture lighting a
     /// Standard/Physical material, prefiltered through PMREM once, by its
     /// source's key — as the wgpu renderer does.
-    pmrem_cache: HashMap<crate::renderer::gpu_texture::CubeCacheKey, Arc<crate::textures::CubeTexture>>,
+    pmrem_cache:
+        HashMap<crate::renderer::gpu_texture::CubeCacheKey, Arc<crate::textures::CubeTexture>>,
     /// The scene environment's intensity and lookup rows, for the draws that
     /// read it.
     env_light: (f32, [[f32; 4]; 3]),
@@ -1111,7 +1132,14 @@ impl MetalRenderer {
         )?;
         let transmission_sampler = new_sampler(
             &device,
-            SamplerKey { mag_linear: true, min_linear: true, mipmapped: true, mip_linear: true, wrap_s: 0, wrap_t: 0 },
+            SamplerKey {
+                mag_linear: true,
+                min_linear: true,
+                mipmapped: true,
+                mip_linear: true,
+                wrap_s: 0,
+                wrap_t: 0,
+            },
         )?;
         let black_cube = crate::metal::resources::black_cube(&device)?;
         let empty_shadow = crate::metal::resources::empty_shadow_map(&device)?;
@@ -1148,7 +1176,10 @@ impl MetalRenderer {
             black_cube,
             material_envs: HashMap::new(),
             pmrem_cache: HashMap::new(),
-            env_light: (1.0, crate::materials::environment_lookup_rows(Default::default(), true)),
+            env_light: (
+                1.0,
+                crate::materials::environment_lookup_rows(Default::default(), true),
+            ),
             env_cube: None,
             shadow_map: None,
             shadow_size: 0,
@@ -1219,8 +1250,15 @@ impl MetalRenderer {
         // An empty band still composites: the frame underneath is new.
         let bands = overlay.dirty_bands();
         let cols = overlay.dirty_columns();
-        self.overlay
-            .composite(&self.device, overlay.pixels(), width, height, Some(&bands), Some(cols), pass)?;
+        self.overlay.composite(
+            &self.device,
+            overlay.pixels(),
+            width,
+            height,
+            Some(&bands),
+            Some(cols),
+            pass,
+        )?;
         overlay.mark_uploaded();
         Ok(())
     }
@@ -1234,7 +1272,8 @@ impl MetalRenderer {
         height: u32,
         pass: &PassAttachments,
     ) -> Result<(), MetalError> {
-        self.overlay.composite(&self.device, rgba, width, height, None, None, pass)
+        self.overlay
+            .composite(&self.device, rgba, width, height, None, None, pass)
     }
 
     /// Draw `texture` — a frame the size of `pass`, on this renderer's
@@ -1250,8 +1289,13 @@ impl MetalRenderer {
     /// [`draw_texture`](Self::draw_texture) from a texture of any size (a
     /// scene drawn at a share of the frame's pixels while it moves),
     /// filtered up to fill the frame.
-    pub fn draw_texture_scaled(&mut self, texture: Id, pass: &PassAttachments) -> Result<(), MetalError> {
-        self.overlay.draw_texture_scaled(&self.device, texture, pass)
+    pub fn draw_texture_scaled(
+        &mut self,
+        texture: Id,
+        pass: &PassAttachments,
+    ) -> Result<(), MetalError> {
+        self.overlay
+            .draw_texture_scaled(&self.device, texture, pass)
     }
 
     /// Blend `texture` — premultiplied linear colour the size of `pass`, on
@@ -1381,7 +1425,6 @@ impl MetalRenderer {
     // --------------------------------------------------------------- uploads
 
     // -------------------------------------------------------------- encoding
-
 }
 
 /// The clear colour for `color` — every colour clear goes through here: the
@@ -1446,13 +1489,15 @@ unsafe fn set_bytes<T>(encoder: Id, vertex_stage: bool, value: &T, index: NSUInt
     } else {
         sel!("setFragmentBytes:length:atIndex:")
     };
-    let _: () = unsafe { msg3(
-        encoder,
-        sel,
-        value as *const T as *const c_void,
-        std::mem::size_of::<T>() as NSUInteger,
-        index,
-    ) };
+    let _: () = unsafe {
+        msg3(
+            encoder,
+            sel,
+            value as *const T as *const c_void,
+            std::mem::size_of::<T>() as NSUInteger,
+            index,
+        )
+    };
 }
 
 fn scaled(color: crate::math::Color, intensity: f32) -> [f32; 4] {
@@ -1485,7 +1530,11 @@ fn metal_compare(func: crate::materials::DepthFunc) -> NSUInteger {
 /// front faces and a double-sided one's both. The point pass's cube faces
 /// mirror one axis, which reverses winding, so the faces to cull swap there.
 fn shadow_cull(side: u32, radial: bool) -> NSUInteger {
-    let (front, back) = if radial { (cull::BACK, cull::FRONT) } else { (cull::FRONT, cull::BACK) };
+    let (front, back) = if radial {
+        (cull::BACK, cull::FRONT)
+    } else {
+        (cull::FRONT, cull::BACK)
+    };
     match side {
         1 => back,
         2 => cull::NONE,
@@ -1535,7 +1584,10 @@ fn geometry_sphere(g: &BufferGeometry) -> Option<crate::math::Sphere> {
     if g.gpu_writable {
         return None;
     }
-    let (mut lo, mut hi) = (Vector3::new(f32::MAX, f32::MAX, f32::MAX), Vector3::new(f32::MIN, f32::MIN, f32::MIN));
+    let (mut lo, mut hi) = (
+        Vector3::new(f32::MAX, f32::MAX, f32::MAX),
+        Vector3::new(f32::MIN, f32::MIN, f32::MIN),
+    );
     let mut any = false;
     for p in g.positions()? {
         lo = Vector3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
@@ -1546,7 +1598,11 @@ fn geometry_sphere(g: &BufferGeometry) -> Option<crate::math::Sphere> {
         return None;
     }
     let centre = (lo + hi) * 0.5;
-    let r = g.positions()?.map(|p| (p - centre).length_sq()).fold(0.0f32, f32::max).sqrt();
+    let r = g
+        .positions()?
+        .map(|p| (p - centre).length_sq())
+        .fold(0.0f32, f32::max)
+        .sqrt();
     Some(crate::math::Sphere::new(centre, r))
 }
 
@@ -1562,20 +1618,37 @@ fn shadow_fingerprint(items: &[DrawItem]) -> u64 {
         mix(v.len() as u64);
         v.iter().for_each(|x| mix(x.to_bits() as u64));
     };
-    for item in items.iter().filter(|i| i.cast_shadow && i.primitive == primitive::TRIANGLE) {
+    for item in items
+        .iter()
+        .filter(|i| i.cast_shadow && i.primitive == primitive::TRIANGLE)
+    {
         mix(Arc::as_ptr(&item.geometry) as usize as u64);
         mix(item.geometry.geometry_version as u64);
-        item.world.elements.iter().for_each(|v| mix(v.to_bits() as u64));
+        item.world
+            .elements
+            .iter()
+            .for_each(|v| mix(v.to_bits() as u64));
         let m = &item.material;
         mix(m.side() as u64);
         mix(m.alpha_test().to_bits() as u64);
         let slots = m.texture_slots();
-        mix(slots.map.as_ref().map_or(0, |t| Arc::as_ptr(t) as usize as u64));
-        mix(slots.alpha_map.as_ref().map_or(0, |t| Arc::as_ptr(t) as usize as u64));
+        mix(slots
+            .map
+            .as_ref()
+            .map_or(0, |t| Arc::as_ptr(t) as usize as u64));
+        mix(slots
+            .alpha_map
+            .as_ref()
+            .map_or(0, |t| Arc::as_ptr(t) as usize as u64));
         mix(((item.range.0 as u64) << 32) | item.range.1 as u64);
         mix(item.instance_count as u64);
         floats(&mut mix, item.instances.as_deref().unwrap_or(&[]));
-        floats(&mut mix, item.instance_morph.as_ref().map_or(&[][..], |(rows, _)| rows));
+        floats(
+            &mut mix,
+            item.instance_morph
+                .as_ref()
+                .map_or(&[][..], |(rows, _)| rows),
+        );
         floats(&mut mix, item.bones.as_deref().unwrap_or(&[]));
         floats(&mut mix, &item.morph_influences);
     }
@@ -1630,9 +1703,12 @@ fn build_skin(geometry: &BufferGeometry, vertex_count: usize) -> Vec<SkinVertex>
         .map(|i| {
             let take = |a: Option<&BufferAttribute>, fallback: [f32; 4]| -> [f32; 4] {
                 match a {
-                    Some(a) if (i + 1) * 4 <= a.array.len() => {
-                        [a.array[i * 4], a.array[i * 4 + 1], a.array[i * 4 + 2], a.array[i * 4 + 3]]
-                    }
+                    Some(a) if (i + 1) * 4 <= a.array.len() => [
+                        a.array[i * 4],
+                        a.array[i * 4 + 1],
+                        a.array[i * 4 + 2],
+                        a.array[i * 4 + 3],
+                    ],
                     _ => fallback,
                 }
             };
@@ -1704,7 +1780,10 @@ struct SamplerPool {
 
 impl SamplerPool {
     fn new(base: Id) -> Self {
-        Self { ids: vec![base], index: [0; MAP_COUNT] }
+        Self {
+            ids: vec![base],
+            index: [0; MAP_COUNT],
+        }
     }
 
     fn set(&mut self, map: usize, sampler: Id) {
@@ -1726,7 +1805,9 @@ impl SamplerPool {
     }
 
     fn packed(&self) -> [[u32; 4]; 6] {
-        std::array::from_fn(|v| std::array::from_fn(|k| self.index.get(4 * v + k).copied().unwrap_or(0)))
+        std::array::from_fn(|v| {
+            std::array::from_fn(|k| self.index.get(4 * v + k).copied().unwrap_or(0))
+        })
     }
 }
 
@@ -1781,13 +1862,23 @@ fn draw_uniforms(
             let twilight = material.twilight_color();
             let cloud_map = slots.cloud_shadow_map.is_some() && atmos[1] > 0.0;
             [
-                [material.emissive_night_side(), sun_radius, atmos[3], scatter[0]],
+                [
+                    material.emissive_night_side(),
+                    sun_radius,
+                    atmos[3],
+                    scatter[0],
+                ],
                 [twilight.r, twilight.g, twilight.b, scatter[1]],
                 [atmos[0], atmos[1], atmos[2], cloud_map as u32 as f32],
                 eclipse,
                 {
                     let (scale, bias) = material.displacement();
-                    [material.normal_scale().y, scale, bias, slots.displacement_map.is_some() as u32 as f32]
+                    [
+                        material.normal_scale().y,
+                        scale,
+                        bias,
+                        slots.displacement_map.is_some() as u32 as f32,
+                    ]
                 },
             ]
         },
@@ -1798,30 +1889,64 @@ fn draw_uniforms(
         phys_flags: [0; 4],
         physical: match &**material {
             Material::Physical(m) => [
-                [m.ior, m.specular_intensity, m.clearcoat, m.clearcoat_roughness],
-                [m.specular_color.r, m.specular_color.g, m.specular_color.b, m.sheen],
-                [m.sheen_color.r, m.sheen_color.g, m.sheen_color.b, m.sheen_roughness],
+                [
+                    m.ior,
+                    m.specular_intensity,
+                    m.clearcoat,
+                    m.clearcoat_roughness,
+                ],
+                [
+                    m.specular_color.r,
+                    m.specular_color.g,
+                    m.specular_color.b,
+                    m.sheen,
+                ],
+                [
+                    m.sheen_color.r,
+                    m.sheen_color.g,
+                    m.sheen_color.b,
+                    m.sheen_roughness,
+                ],
                 [
                     m.iridescence,
                     m.iridescence_ior,
                     m.iridescence_thickness_range[0],
                     m.iridescence_thickness_range[1],
                 ],
-                [m.anisotropy, m.anisotropy_rotation, m.clearcoat_normal_scale.x, m.clearcoat_normal_scale.y],
+                [
+                    m.anisotropy,
+                    m.anisotropy_rotation,
+                    m.clearcoat_normal_scale.x,
+                    m.clearcoat_normal_scale.y,
+                ],
                 [
                     m.transmission,
                     m.thickness,
-                    if m.attenuation_distance.is_finite() { m.attenuation_distance.max(0.0) } else { 0.0 },
+                    if m.attenuation_distance.is_finite() {
+                        m.attenuation_distance.max(0.0)
+                    } else {
+                        0.0
+                    },
                     m.dispersion,
                 ],
-                [m.attenuation_color.r, m.attenuation_color.g, m.attenuation_color.b, 0.0],
+                [
+                    m.attenuation_color.r,
+                    m.attenuation_color.g,
+                    m.attenuation_color.b,
+                    0.0,
+                ],
             ],
             // The atmosphere has no physical maps; its own parameters ride
             // in these slots, as the wgpu path's `params3/4/13/14` (see
             // `KIND_ATMOSPHERE` in the shader).
             Material::Atmosphere(m) => [
                 [m.planet_radius, m.atmosphere_radius, m.intensity, m.falloff],
-                [m.sunset_color.r, m.sunset_color.g, m.sunset_color.b, m.airglow],
+                [
+                    m.sunset_color.r,
+                    m.sunset_color.g,
+                    m.sunset_color.b,
+                    m.airglow,
+                ],
                 material.scatter_params(),
                 material.aurora_params(),
                 [0.0; 4],
@@ -1838,12 +1963,7 @@ fn draw_uniforms(
             material.shadow_only() as u32,
             material.tone_mapped() as u32,
         ],
-        map_params: [
-            material.normal_scale().x,
-            material.ao_intensity(),
-            1.0,
-            0.0,
-        ],
+        map_params: [material.normal_scale().x, material.ao_intensity(), 1.0, 0.0],
         misc: [
             0.0,
             material.point_size(),
@@ -1859,7 +1979,11 @@ fn draw_uniforms(
             has_map as u32,
             geometry.attributes.contains_key("color") as u32,
             // Bit 0: instanced; above it, where the instance colours start.
-            if instanced { 1 | (item.instance_color_offset << 1) } else { 0 },
+            if instanced {
+                1 | (item.instance_color_offset << 1)
+            } else {
+                0
+            },
         ],
     }
     .with_depth_range(depth_near, depth_far)
@@ -2073,7 +2197,16 @@ mod tests {
             // two `map_xform` rows a map; the five `planet` rows; and the
             // `clip` plane — the members `struct Draw` declares in
             // `shaders.metal`.
-            64 + 64 + 9 * 16 + 6 * 16 + 6 * 16 + 7 * 16 + 16 + 2 * MAP_COUNT * 16 + 5 * 16 + 16 + 16
+            64 + 64
+                + 9 * 16
+                + 6 * 16
+                + 6 * 16
+                + 7 * 16
+                + 16
+                + 2 * MAP_COUNT * 16
+                + 5 * 16
+                + 16
+                + 16
         );
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),

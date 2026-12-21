@@ -378,9 +378,18 @@ pub fn build(ui: &mut Ui, input: &mut Input<State>, state: &State, page: NodeId)
         "Visitors by platform",
         &months,
         &[
-            Series::new("Web", [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0]),
-            Series::new("iOS", [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0]),
-            Series::new("Android", [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0]),
+            Series::new(
+                "Web",
+                [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0],
+            ),
+            Series::new(
+                "iOS",
+                [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0],
+            ),
+            Series::new(
+                "Android",
+                [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::Lines,

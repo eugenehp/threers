@@ -30,7 +30,11 @@ fn lookup(r: Reader, at: usize, glyph: u16) -> Option<u16> {
                     break;
                 }
                 if (first..=last).contains(&g) {
-                    return if format == 2 { u(seg + 4) } else { u(at + u(seg + 4)? as usize + 2 * (g - first) as usize) };
+                    return if format == 2 {
+                        u(seg + 4)
+                    } else {
+                        u(at + u(seg + 4)? as usize + 2 * (g - first) as usize)
+                    };
                 }
             }
             None
@@ -38,12 +42,17 @@ fn lookup(r: Reader, at: usize, glyph: u16) -> Option<u16> {
         6 => {
             let unit = u(at + 2)? as usize;
             let n = u(at + 4)? as usize;
-            (0..n).map(|k| at + 12 + k * unit).find(|&e| u(e) == Some(g)).and_then(|e| u(e + 2))
+            (0..n)
+                .map(|k| at + 12 + k * unit)
+                .find(|&e| u(e) == Some(g))
+                .and_then(|e| u(e + 2))
         }
         8 => {
             let first = u(at + 2)?;
             let n = u(at + 4)?;
-            (g >= first && g - first < n).then(|| u(at + 6 + 2 * (g - first) as usize)).flatten()
+            (g >= first && g - first < n)
+                .then(|| u(at + 6 + 2 * (g - first) as usize))
+                .flatten()
         }
         10 => {
             let size = u(at + 2)? as usize;
@@ -93,7 +102,8 @@ impl States {
     /// The entry for a state and class: its index.
     fn entry(&self, r: Reader, state: u16, class: u32) -> u16 {
         let class = if class >= self.classes { 1 } else { class };
-        r.u16(self.states + 2 * (state as usize * self.classes as usize + class as usize)).unwrap_or(0)
+        r.u16(self.states + 2 * (state as usize * self.classes as usize + class as usize))
+            .unwrap_or(0)
     }
 }
 
@@ -109,8 +119,16 @@ pub(super) fn morx(face: &Face, buf: &mut Vec<Info>, rtl: bool) {
 /// where it says it applies), with features asked for (type, setting) as
 /// HarfBuzz maps them onto each chain's flags: vertical forms (4, 0) for
 /// text set vertically.
-pub(super) fn morx_with(face: &Face, buf: &mut Vec<Info>, rtl: bool, vertical: bool, features: &[(u16, u16)]) {
-    let Some(table) = face.table(b"morx") else { return };
+pub(super) fn morx_with(
+    face: &Face,
+    buf: &mut Vec<Info>,
+    rtl: bool,
+    vertical: bool,
+    features: &[(u16, u16)],
+) {
+    let Some(table) = face.table(b"morx") else {
+        return;
+    };
     let r = Reader::new(table);
     let chains = r.u32(4).unwrap_or(0) as usize;
     let mut at = 8;
@@ -140,7 +158,11 @@ pub(super) fn morx_with(face: &Face, buf: &mut Vec<Info>, rtl: bool, vertical: b
                 // bit 28: in logical order (else in layout order, which
                 // right-to-left text has backwards); bit 30: reversed
                 let reversed = coverage & 0x4000_0000 != 0;
-                let backwards = if coverage & 0x1000_0000 != 0 { reversed } else { reversed != rtl };
+                let backwards = if coverage & 0x1000_0000 != 0 {
+                    reversed
+                } else {
+                    reversed != rtl
+                };
                 if backwards {
                     buf.reverse();
                 }
@@ -173,7 +195,13 @@ pub(super) fn morx_with(face: &Face, buf: &mut Vec<Info>, rtl: bool, vertical: b
 /// with the entry's index, its flags and the place, saying how many glyphs
 /// it put in before the place; it moves on unless the entry says not to
 /// (but never forever).
-fn drive(r: Reader, s: &States, size: usize, buf: &mut Vec<Info>, mut act: impl FnMut(&mut Vec<Info>, usize, u16, usize) -> usize) {
+fn drive(
+    r: Reader,
+    s: &States,
+    size: usize,
+    buf: &mut Vec<Info>,
+    mut act: impl FnMut(&mut Vec<Info>, usize, u16, usize) -> usize,
+) {
     let mut state = 0u16;
     let mut i = 0;
     let mut stuck = 0;
@@ -283,7 +311,11 @@ fn contextual(r: Reader, at: usize, buf: &mut Vec<Info>) {
             }
             if current_index != 0xFFFF {
                 // at the text's end: the last glyph
-                let c = if i < buf.len() { Some(i) } else { buf.len().checked_sub(1) };
+                let c = if i < buf.len() {
+                    Some(i)
+                } else {
+                    buf.len().checked_sub(1)
+                };
                 if let Some(c) = c
                     && let Some(g) = sub(current_index, buf[c].glyph)
                 {
@@ -300,8 +332,16 @@ fn contextual(r: Reader, at: usize, buf: &mut Vec<Info>) {
 
 fn ligature(r: Reader, at: usize, buf: &mut Vec<Info>) {
     let Some(s) = States::read(r, at) else { return };
-    let (Ok(actions), Ok(components), Ok(ligatures)) = (r.u32(at + 16), r.u32(at + 20), r.u32(at + 24)) else { return };
-    let (actions, components, ligatures) = (at + actions as usize, at + components as usize, at + ligatures as usize);
+    let (Ok(actions), Ok(components), Ok(ligatures)) =
+        (r.u32(at + 16), r.u32(at + 20), r.u32(at + 24))
+    else {
+        return;
+    };
+    let (actions, components, ligatures) = (
+        at + actions as usize,
+        at + components as usize,
+        at + ligatures as usize,
+    );
     let entries = s.entries;
     let mut stack: Vec<usize> = Vec::new();
     {
@@ -334,9 +374,12 @@ fn ligature(r: Reader, at: usize, buf: &mut Vec<Info>) {
                     offset |= 0xC000_0000;
                 }
                 let component = (u32::from(buf[pos].glyph)).wrapping_add(offset) as usize;
-                index = index.wrapping_add(u32::from(r.u16(components + 2 * component).unwrap_or(0)));
+                index =
+                    index.wrapping_add(u32::from(r.u16(components + 2 * component).unwrap_or(0)));
                 if action & 0xC000_0000 != 0 {
-                    let lig = r.u16(ligatures + 2 * index as usize).unwrap_or(buf[pos].glyph);
+                    let lig = r
+                        .u16(ligatures + 2 * index as usize)
+                        .unwrap_or(buf[pos].glyph);
                     buf[pos].glyph = lig;
                     buf[pos].ligated = true;
                     // the components after it go, their clusters with it
@@ -380,14 +423,23 @@ fn insertion(r: Reader, at: usize, buf: &mut Vec<Info>) {
         let marked = r.u16(rec + 6).unwrap_or(0xFFFF);
         // put in before the glyph at `at`, or after the one before it: copies
         // of that glyph (its cluster), as HarfBuzz makes them
-        let insert = |buf: &mut Vec<Info>, index: u16, count: usize, at: usize, before: bool| -> usize {
-            let at = at.min(buf.len());
-            let from = if before { at } else { at.saturating_sub(1) };
-            let template = buf.get(from.min(buf.len().saturating_sub(1))).copied().unwrap_or_default();
-            let new: Vec<Info> = (0..count).map(|k| Info { glyph: r.u16(glyphs + 2 * (index as usize + k)).unwrap_or(0), ..template }).collect();
-            buf.splice(at..at, new);
-            count
-        };
+        let insert =
+            |buf: &mut Vec<Info>, index: u16, count: usize, at: usize, before: bool| -> usize {
+                let at = at.min(buf.len());
+                let from = if before { at } else { at.saturating_sub(1) };
+                let template = buf
+                    .get(from.min(buf.len().saturating_sub(1)))
+                    .copied()
+                    .unwrap_or_default();
+                let new: Vec<Info> = (0..count)
+                    .map(|k| Info {
+                        glyph: r.u16(glyphs + 2 * (index as usize + k)).unwrap_or(0),
+                        ..template
+                    })
+                    .collect();
+                buf.splice(at..at, new);
+                count
+            };
         let mut moved = 0;
         if marked != 0xFFFF
             && let Some(m) = mark
@@ -424,8 +476,14 @@ fn insertion(r: Reader, at: usize, buf: &mut Vec<Info>) {
 /// the two points that meet (from `ankr`'s anchors, or given in the
 /// table): (glyph, the one it attaches to, x and y from its point to that
 /// one's, in font units).
-pub(super) fn kerx_attachments(face: &Face, buf: &[Info], rtl: bool) -> Vec<(usize, usize, i32, i32)> {
-    let Some(table) = face.table(b"kerx") else { return Vec::new() };
+pub(super) fn kerx_attachments(
+    face: &Face,
+    buf: &[Info],
+    rtl: bool,
+) -> Vec<(usize, usize, i32, i32)> {
+    let Some(table) = face.table(b"kerx") else {
+        return Vec::new();
+    };
     let r = Reader::new(table);
     let ankr = face.table(b"ankr").map(Reader::new);
     let n = r.u32(4).unwrap_or(0) as usize;
@@ -442,7 +500,11 @@ pub(super) fn kerx_attachments(face: &Face, buf: &[Info], rtl: bool) -> Vec<(usi
             if let Some(states) = States::read(r, machine) {
                 // in logical order, or reversed (its backwards bit against the text's direction)
                 let reverse = (coverage & 0x1000_0000 != 0) != rtl;
-                let order: Vec<usize> = if reverse { (0..buf.len()).rev().collect() } else { (0..buf.len()).collect() };
+                let order: Vec<usize> = if reverse {
+                    (0..buf.len()).rev().collect()
+                } else {
+                    (0..buf.len()).collect()
+                };
                 let mut glyphs: Vec<Info> = order.iter().map(|&k| buf[k]).collect();
                 let mut mark: Option<usize> = None;
                 drive(r, &states, 6, &mut glyphs, |g, e, fl, i| {
@@ -467,7 +529,10 @@ pub(super) fn kerx_attachments(face: &Face, buf: &[Info], rtl: bool) -> Vec<(usi
                         let found = match action {
                             1 => {
                                 let k = data + 4 * index as usize;
-                                match (point(base, r.u16(k).unwrap_or(0)), point(cur, r.u16(k + 2).unwrap_or(0))) {
+                                match (
+                                    point(base, r.u16(k).unwrap_or(0)),
+                                    point(cur, r.u16(k + 2).unwrap_or(0)),
+                                ) {
                                     (Some(b), Some(c)) => Some((b.0 - c.0, b.1 - c.1)),
                                     _ => None,
                                 }
@@ -502,8 +567,16 @@ pub(super) fn kerx_attachments(face: &Face, buf: &[Info], rtl: bool) -> Vec<(usi
 /// (to its advance and offset), or across it (cross-stream: up or down,
 /// each glyph carrying the shift of the one before it, as a chain, until
 /// a reset). Values in font units, scaled by `em`.
-pub(super) fn kern_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], rtl: bool, em: &dyn Fn(i32) -> i32) {
-    let Some(table) = face.table(b"kern") else { return };
+pub(super) fn kern_states(
+    face: &Face,
+    buf: &[Info],
+    pos: &mut [GlyphPosition],
+    rtl: bool,
+    em: &dyn Fn(i32) -> i32,
+) {
+    let Some(table) = face.table(b"kern") else {
+        return;
+    };
     let r = Reader::new(table);
     if r.u32(0).ok() != Some(0x0001_0000) {
         return;
@@ -537,12 +610,18 @@ pub(super) fn kern_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
                 match g {
                     None => 0,
                     Some(DELETED) => 2,
-                    Some(g) if g >= first && g - first < count => r.slice(class_table + 4 + (g - first) as usize, 1).map_or(1, |b| b[0] as usize),
+                    Some(g) if g >= first && g - first < count => r
+                        .slice(class_table + 4 + (g - first) as usize, 1)
+                        .map_or(1, |b| b[0] as usize),
                     Some(_) => 1,
                 }
             };
             // the glyphs in the order the subtable reads them (right-to-left text backwards)
-            let order: Vec<usize> = if rtl { (0..len).rev().collect() } else { (0..len).collect() };
+            let order: Vec<usize> = if rtl {
+                (0..len).rev().collect()
+            } else {
+                (0..len).collect()
+            };
             let mut stack: Vec<usize> = Vec::new();
             let mut state = 0usize;
             let mut i = 0usize;
@@ -551,7 +630,9 @@ pub(super) fn kern_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
                 let glyph = order.get(i).map(|&k| buf[k].glyph);
                 let class = class_of(glyph);
                 let class = if class >= classes { 1 } else { class };
-                let e = r.slice(m + states + state * classes + class, 1).map_or(0, |b| b[0] as usize);
+                let e = r
+                    .slice(m + states + state * classes + class, 1)
+                    .map_or(0, |b| b[0] as usize);
                 let entry = entries + 4 * e;
                 let new_state = r.u16(entry).unwrap_or(0) as usize;
                 let flags = r.u16(entry + 2).unwrap_or(0);
@@ -566,7 +647,11 @@ pub(super) fn kern_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
                 // a value for each glyph on the stack must be in the
                 // subtable (the table, for the last), else none is applied
                 // (as HarfBuzz checks)
-                let limit = if sub + 1 < n { at + sub_len as usize } else { r.data.len() };
+                let limit = if sub + 1 < n {
+                    at + sub_len as usize
+                } else {
+                    r.data.len()
+                };
                 if action != 0 && !stack.is_empty() && m + action + 2 * stack.len() > limit {
                     stack.clear();
                 }
@@ -575,7 +660,10 @@ pub(super) fn kern_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
                     let mut last = false;
                     while !last {
                         let Some(idx) = stack.pop() else { break };
-                        let Ok(v) = r.i16(a) else { stack.clear(); break };
+                        let Ok(v) = r.i16(a) else {
+                            stack.clear();
+                            break;
+                        };
                         a += 2;
                         let Some(&k) = order.get(idx) else { continue };
                         last = v & 1 != 0;
@@ -627,7 +715,11 @@ fn carry_chain(ch: &[bool], rtl: bool, pos: &mut [GlyphPosition]) {
             if !ch[i] {
                 return None;
             }
-            if rtl { (i + 1 < len).then_some(i + 1) } else { i.checked_sub(1) }
+            if rtl {
+                (i + 1 < len).then_some(i + 1)
+            } else {
+                i.checked_sub(1)
+            }
         })
         .collect();
     fn settle(i: usize, link: &mut [Option<usize>], pos: &mut [GlyphPosition], level: u32) {
@@ -647,8 +739,16 @@ fn carry_chain(ch: &[bool], rtl: bool, pos: &mut [GlyphPosition]) {
 /// HarfBuzz applies them (unlike `kern`'s: the glyphs kept in eight places
 /// round; an action's values, one per tuple, given to them from the latest
 /// back until a -1).
-pub(super) fn kerx_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], rtl: bool, em: &dyn Fn(i32) -> i32) {
-    let Some(table) = face.table(b"kerx") else { return };
+pub(super) fn kerx_states(
+    face: &Face,
+    buf: &[Info],
+    pos: &mut [GlyphPosition],
+    rtl: bool,
+    em: &dyn Fn(i32) -> i32,
+) {
+    let Some(table) = face.table(b"kerx") else {
+        return;
+    };
     let r = Reader::new(table);
     let len = buf.len();
     let n = r.u32(4).unwrap_or(0) as usize;
@@ -667,9 +767,17 @@ pub(super) fn kerx_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
             let machine = at + 12;
             if let Some(states) = States::read(r, machine) {
                 let values = machine + r.u32(machine + 16).unwrap_or(0) as usize;
-                let limit = if sub + 1 < n { at + sub_len as usize } else { r.data.len() };
+                let limit = if sub + 1 < n {
+                    at + sub_len as usize
+                } else {
+                    r.data.len()
+                };
                 let reverse = (coverage & 0x1000_0000 != 0) != rtl;
-                let order: Vec<usize> = if reverse { (0..len).rev().collect() } else { (0..len).collect() };
+                let order: Vec<usize> = if reverse {
+                    (0..len).rev().collect()
+                } else {
+                    (0..len).collect()
+                };
                 let mut glyphs: Vec<Info> = order.iter().map(|&k| buf[k]).collect();
                 // HarfBuzz's: eight places round, not emptied by an action
                 // (CoreText ignores the reset flag)
@@ -698,7 +806,10 @@ pub(super) fn kerx_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
                             }
                             a += 2 * tuples;
                             cursor = (cursor + 7) % 8;
-                            let Some(k) = slots[cursor].and_then(|idx| order.get(idx).copied()) else { continue };
+                            let Some(k) = slots[cursor].and_then(|idx| order.get(idx).copied())
+                            else {
+                                continue;
+                            };
                             let v = i32::from(v);
                             if cross {
                                 let ch = chained.as_mut().unwrap();
@@ -730,12 +841,16 @@ pub(super) fn kerx_states(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], 
 
 /// Whether `kerx`'s pair subtables read the glyphs backwards.
 pub(super) fn kerx_backwards(face: &Face) -> bool {
-    let Some(t) = face.table(b"kerx") else { return false };
+    let Some(t) = face.table(b"kerx") else {
+        return false;
+    };
     let r = Reader::new(t);
     let n = r.u32(4).unwrap_or(0) as usize;
     let mut at = 8;
     for _ in 0..n {
-        let (Ok(len), Ok(coverage)) = (r.u32(at), r.u32(at + 4)) else { break };
+        let (Ok(len), Ok(coverage)) = (r.u32(at), r.u32(at + 4)) else {
+            break;
+        };
         if matches!(coverage & 0xFF, 0 | 2) && coverage & 0xE000_0000 == 0 {
             return coverage & 0x1000_0000 != 0;
         }
@@ -746,7 +861,9 @@ pub(super) fn kerx_backwards(face: &Face) -> bool {
 
 /// Whether Apple's `kern` table kerns by state machines (format 1).
 pub(super) fn machine_kern(face: &Face) -> bool {
-    let Some(t) = face.table(b"kern") else { return false };
+    let Some(t) = face.table(b"kern") else {
+        return false;
+    };
     let r = Reader::new(t);
     if r.u32(0).ok() != Some(0x0001_0000) {
         return false;
@@ -754,7 +871,9 @@ pub(super) fn machine_kern(face: &Face) -> bool {
     let n = r.u32(4).unwrap_or(0) as usize;
     let mut at = 8;
     for _ in 0..n {
-        let (Ok(len), Ok(coverage)) = (r.u32(at), r.u16(at + 4)) else { break };
+        let (Ok(len), Ok(coverage)) = (r.u32(at), r.u16(at + 4)) else {
+            break;
+        };
         if coverage & 0xFF == 1 {
             return true;
         }
@@ -765,13 +884,17 @@ pub(super) fn machine_kern(face: &Face) -> bool {
 
 /// Whether the `kern` table moves glyphs across the line (a cross-stream subtable).
 pub(super) fn cross_kern(face: &Face) -> bool {
-    let Some(t) = face.table(b"kern") else { return false };
+    let Some(t) = face.table(b"kern") else {
+        return false;
+    };
     let r = Reader::new(t);
     if r.u32(0).ok() == Some(0x0001_0000) {
         let n = r.u32(4).unwrap_or(0) as usize;
         let mut at = 8;
         for _ in 0..n {
-            let (Ok(len), Ok(coverage)) = (r.u32(at), r.u16(at + 4)) else { break };
+            let (Ok(len), Ok(coverage)) = (r.u32(at), r.u16(at + 4)) else {
+                break;
+            };
             if coverage & 0x4000 != 0 {
                 return true;
             }
@@ -782,7 +905,9 @@ pub(super) fn cross_kern(face: &Face) -> bool {
         let n = r.u16(2).unwrap_or(0) as usize;
         let mut at = 4;
         for _ in 0..n {
-            let (Ok(len), Ok(coverage)) = (r.u16(at + 2), r.u16(at + 4)) else { break };
+            let (Ok(len), Ok(coverage)) = (r.u16(at + 2), r.u16(at + 4)) else {
+                break;
+            };
             if coverage & 0x04 != 0 {
                 return true;
             }
@@ -831,7 +956,11 @@ pub(super) fn kerx_pair(face: &Face, left: u16, right: u16) -> Option<i32> {
                     let arr = at + r.u32(at + 24).ok()? as usize;
                     // only glyphs the class tables have kern (as HarfBuzz)
                     match (lookup(r, lt, left), lookup(r, rt, right)) {
-                        (Some(l), Some(rc)) => r.i16(arr + l as usize + rc as usize).ok().map(i32::from).filter(|&v| v != 0),
+                        (Some(l), Some(rc)) => r
+                            .i16(arr + l as usize + rc as usize)
+                            .ok()
+                            .map(i32::from)
+                            .filter(|&v| v != 0),
                         _ => None,
                     }
                 }

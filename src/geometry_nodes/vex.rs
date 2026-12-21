@@ -52,8 +52,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::field::{fbm, hash01, CurveContext, FieldContext, InstanceContext, MeshContext, PointContext};
-use super::geometry::{Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value};
+use super::field::{
+    fbm, hash01, CurveContext, FieldContext, InstanceContext, MeshContext, PointContext,
+};
+use super::geometry::{
+    Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value,
+};
 use crate::math::{Quaternion, Vector3};
 
 /// How many loop iterations and calls one element may run, so a loop that
@@ -88,11 +92,26 @@ struct Ty {
 }
 
 impl Ty {
-    const INT: Ty = Ty { base: Base::Int, array: false };
-    const FLOAT: Ty = Ty { base: Base::Float, array: false };
-    const VECTOR: Ty = Ty { base: Base::Vector, array: false };
-    const VECTOR4: Ty = Ty { base: Base::Vector4, array: false };
-    const STR: Ty = Ty { base: Base::Str, array: false };
+    const INT: Ty = Ty {
+        base: Base::Int,
+        array: false,
+    };
+    const FLOAT: Ty = Ty {
+        base: Base::Float,
+        array: false,
+    };
+    const VECTOR: Ty = Ty {
+        base: Base::Vector,
+        array: false,
+    };
+    const VECTOR4: Ty = Ty {
+        base: Base::Vector4,
+        array: false,
+    };
+    const STR: Ty = Ty {
+        base: Base::Str,
+        array: false,
+    };
 
     fn of(base: Base) -> Ty {
         Ty { base, array: false }
@@ -159,7 +178,9 @@ enum Val {
 }
 
 const IDENTITY3: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-const IDENTITY4: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+const IDENTITY4: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
 
 impl Val {
     fn kind(&self) -> &'static str {
@@ -182,7 +203,10 @@ impl Val {
             Val::Vec(_) => Ty::VECTOR,
             Val::Vec4(_) => Ty::VECTOR4,
             Val::Str(_) => Ty::STR,
-            Val::Arr(a) => Ty { base: a.first().map(|v| v.ty().base).unwrap_or(Base::Float), array: true },
+            Val::Arr(a) => Ty {
+                base: a.first().map(|v| v.ty().base).unwrap_or(Base::Float),
+                array: true,
+            },
             Val::Mat3(_) => Ty::of(Base::Matrix3),
             Val::Mat4(_) => Ty::of(Base::Matrix4),
         }
@@ -273,7 +297,12 @@ fn cast(v: Val, ty: Ty) -> Result<Val, String> {
             Val::Vec4(v) => v.iter().map(|c| Val::Float(*c)).collect(),
             other => return Err(format!("a {} is not a {}", other.kind(), ty.name())),
         };
-        return Ok(Val::Arr(Arc::new(items.into_iter().map(|x| cast(x, elem)).collect::<Result<_, _>>()?)));
+        return Ok(Val::Arr(Arc::new(
+            items
+                .into_iter()
+                .map(|x| cast(x, elem))
+                .collect::<Result<_, _>>()?,
+        )));
     }
     if let Val::Arr(_) = v {
         return Err(format!("an array is not a {}", ty.name()));
@@ -292,7 +321,10 @@ fn cast(v: Val, ty: Ty) -> Result<Val, String> {
         }),
         Base::Matrix4 => Val::Mat4(match v {
             Val::Mat4(m) => m,
-            Val::Mat3(m) => [m[0], m[1], m[2], 0.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8], 0.0, 0.0, 0.0, 0.0, 1.0],
+            Val::Mat3(m) => [
+                m[0], m[1], m[2], 0.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8], 0.0, 0.0, 0.0, 0.0,
+                1.0,
+            ],
             Val::Int(_) | Val::Float(_) => IDENTITY4.map(|c| c * v.float().unwrap_or(0.0)),
             other => return Err(format!("a {} is not a matrix", other.kind())),
         }),
@@ -323,7 +355,9 @@ fn new_column(ty: Ty, group: bool, n: usize) -> Result<Column, String> {
         Base::Vector => Column::Vector(vec![Vector3::ZERO; n].into()),
         Base::Vector4 => Column::Color(vec![[0.0; 4]; n].into()),
         Base::Str => return Err("string attributes are not supported".into()),
-        Base::Matrix3 | Base::Matrix4 => return Err("matrix attributes are not supported (instances have @transform)".into()),
+        Base::Matrix3 | Base::Matrix4 => {
+            return Err("matrix attributes are not supported (instances have @transform)".into())
+        }
     })
 }
 
@@ -369,7 +403,12 @@ fn quaternion(v: [f32; 4]) -> crate::math::Quaternion {
     if len < 1e-12 || !len.is_finite() {
         return crate::math::Quaternion::IDENTITY;
     }
-    crate::math::Quaternion { x: v[0] / len, y: v[1] / len, z: v[2] / len, w: v[3] / len }
+    crate::math::Quaternion {
+        x: v[0] / len,
+        y: v[1] / len,
+        z: v[2] / len,
+        w: v[3] / len,
+    }
 }
 
 // ---- lexing ---------------------------------------------------------------------
@@ -386,8 +425,8 @@ enum Tok {
 }
 
 const PUNCT: [&str; 34] = [
-    "+=", "-=", "*=", "/=", "%=", "++", "--", "==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "^", "(", ")", "{", "}", "[", "]", ",", ";",
-    "?", ":", "<", ">", "!", "=", ".",
+    "+=", "-=", "*=", "/=", "%=", "++", "--", "==", "!=", "<=", ">=", "&&", "||", "+", "-", "*",
+    "/", "%", "^", "(", ")", "{", "}", "[", "]", ",", ";", "?", ":", "<", ">", "!", "=", ".",
 ];
 
 fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
@@ -404,17 +443,29 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
                 i += 1;
             }
         } else if src[i..].starts_with("/*") {
-            let end = src[i + 2..].find("*/").ok_or((i, "a comment that never ends".to_string()))?;
+            let end = src[i + 2..]
+                .find("*/")
+                .ok_or((i, "a comment that never ends".to_string()))?;
             i += end + 4;
         } else if c == b'#' {
-            return Err((i, "preprocessor lines (#include, #define) are not supported".into()));
-        } else if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+            return Err((
+                i,
+                "preprocessor lines (#include, #define) are not supported".into(),
+            ));
+        } else if c.is_ascii_digit()
+            || (c == b'.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             let start = i;
             let mut float = false;
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
             }
-            if i < b.len() && b[i] == b'.' && !b.get(i + 1).is_some_and(|d| d.is_ascii_alphabetic() || *d == b'_') {
+            if i < b.len()
+                && b[i] == b'.'
+                && !b
+                    .get(i + 1)
+                    .is_some_and(|d| d.is_ascii_alphabetic() || *d == b'_')
+            {
                 float = true;
                 i += 1;
                 while i < b.len() && b[i].is_ascii_digit() {
@@ -422,7 +473,11 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
                 }
             }
             if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-                let digits_at = if matches!(b.get(i + 1), Some(b'+' | b'-')) { i + 2 } else { i + 1 };
+                let digits_at = if matches!(b.get(i + 1), Some(b'+' | b'-')) {
+                    i + 2
+                } else {
+                    i + 1
+                };
                 if b.get(digits_at).is_some_and(|d| d.is_ascii_digit()) {
                     float = true;
                     i = digits_at;
@@ -434,7 +489,10 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
             let text = &src[start..i];
             let tok = match (float, text.parse::<i32>()) {
                 (false, Ok(n)) => Tok::Int(n),
-                _ => Tok::Float(text.parse::<f32>().map_err(|_| (start, format!("bad number {text:?}")))?),
+                _ => Tok::Float(
+                    text.parse::<f32>()
+                        .map_err(|_| (start, format!("bad number {text:?}")))?,
+                ),
             };
             out.push((tok, start));
         } else if c == b'"' || c == b'\'' {
@@ -450,7 +508,9 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
                     break;
                 }
                 if ch == b'\\' {
-                    let esc = *b.get(i + 1).ok_or((start, "a string that never ends".to_string()))?;
+                    let esc = *b
+                        .get(i + 1)
+                        .ok_or((start, "a string that never ends".to_string()))?;
                     s.push(match esc {
                         b'n' => '\n',
                         b't' => '\t',
@@ -468,7 +528,10 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
             let start = i;
             // A type letter before `@`: `f@name`, `v@name`.
             let mut letter = None;
-            if c != b'@' && b.get(i + 1) == Some(&b'@') && matches!(c, b'f' | b'i' | b'v' | b'p' | b's' | b'u') {
+            if c != b'@'
+                && b.get(i + 1) == Some(&b'@')
+                && matches!(c, b'f' | b'i' | b'v' | b'p' | b's' | b'u')
+            {
                 letter = Some(c as char);
                 i += 1;
             }
@@ -637,34 +700,159 @@ struct AttrUse {
 
 /// The functions VEX code can call, with how many arguments each takes.
 pub(super) const FUNCTIONS: &[(&str, usize, usize)] = &[
-    ("abs", 1, 1), ("floor", 1, 1), ("ceil", 1, 1), ("frac", 1, 1), ("fract", 1, 1), ("round", 1, 1), ("rint", 1, 1), ("trunc", 1, 1),
-    ("sign", 1, 1), ("sqrt", 1, 1), ("exp", 1, 1), ("log", 1, 1), ("log10", 1, 1), ("pow", 2, 2), ("sin", 1, 1), ("cos", 1, 1),
-    ("tan", 1, 1), ("asin", 1, 1), ("acos", 1, 1), ("atan", 1, 2), ("atan2", 2, 2), ("sinh", 1, 1), ("cosh", 1, 1), ("tanh", 1, 1),
-    ("min", 1, 64), ("max", 1, 64), ("clamp", 3, 3), ("fit", 5, 5), ("efit", 5, 5), ("fit01", 3, 3), ("fit10", 3, 3), ("fit11", 3, 3),
-    ("lerp", 3, 3), ("mix", 3, 3), ("smooth", 3, 4), ("smoothstep", 3, 3), ("step", 2, 2), ("radians", 1, 1), ("degrees", 1, 1),
-    ("select", 3, 3), ("avg", 1, 64), ("sum", 1, 1), ("mod", 2, 2), ("length", 1, 1), ("length2", 1, 1), ("normalize", 1, 1),
-    ("dot", 2, 2), ("cross", 2, 2), ("distance", 2, 2), ("distance2", 2, 2), ("set", 1, 4), ("vec", 1, 4), ("vector", 1, 3),
-    ("vector4", 1, 4), ("float", 1, 1), ("int", 1, 1), ("getcomp", 2, 3), ("rand", 1, 2), ("random", 1, 2), ("noise", 1, 2),
-    ("curlnoise", 1, 1), ("quaternion", 1, 2), ("eulertoquaternion", 1, 2), ("qmultiply", 2, 2), ("qrotate", 2, 2),
-    ("qinvert", 1, 1), ("slerp", 3, 3), ("dihedral", 2, 2), ("sphere", 2, 2), ("box", 2, 2), ("torus", 3, 3), ("gyroid", 2, 2),
-    ("schwarz", 2, 2), ("diamond", 2, 2), ("len", 1, 1), ("find", 2, 2), ("reverse", 1, 1), ("sort", 1, 1), ("array", 0, 64),
-    ("itoa", 1, 1), ("atoi", 1, 1), ("atof", 1, 1), ("strlen", 1, 1), ("concat", 1, 64), ("sprintf", 1, 64), ("startswith", 2, 2),
-    ("endswith", 2, 2), ("error", 1, 64), ("ch", 1, 1), ("chf", 1, 1), ("chi", 1, 1), ("chv", 1, 1), ("chs", 1, 1), ("chp", 1, 1),
-    ("npoints", 1, 1), ("nprimitives", 1, 1), ("nprims", 1, 1), ("nvertices", 1, 1), ("point", 3, 3), ("prim", 3, 3),
-    ("vertex", 3, 3), ("primpoints", 2, 2), ("pointprims", 2, 2), ("primvertexcount", 2, 2), ("neighbours", 2, 2),
-    ("neighbourcount", 2, 2), ("nearpoint", 2, 3), ("nearpoints", 3, 4), ("pcfind", 5, 5), ("inpointgroup", 3, 3),
-    ("inprimgroup", 3, 3), ("addpoint", 2, 2), ("addprim", 2, 64), ("addvertex", 3, 3), ("removepoint", 2, 3),
-    ("removeprim", 3, 3), ("setpointattrib", 4, 5), ("setprimattrib", 4, 5), ("setpointgroup", 4, 5), ("setprimgroup", 4, 5),
-    ("primuv", 4, 4), ("qconvert", 1, 1), ("ident", 0, 0), ("transpose", 1, 1), ("invert", 1, 1), ("determinant", 1, 1),
-    ("maketransform", 2, 5), ("xyzdist", 2, 4),
+    ("abs", 1, 1),
+    ("floor", 1, 1),
+    ("ceil", 1, 1),
+    ("frac", 1, 1),
+    ("fract", 1, 1),
+    ("round", 1, 1),
+    ("rint", 1, 1),
+    ("trunc", 1, 1),
+    ("sign", 1, 1),
+    ("sqrt", 1, 1),
+    ("exp", 1, 1),
+    ("log", 1, 1),
+    ("log10", 1, 1),
+    ("pow", 2, 2),
+    ("sin", 1, 1),
+    ("cos", 1, 1),
+    ("tan", 1, 1),
+    ("asin", 1, 1),
+    ("acos", 1, 1),
+    ("atan", 1, 2),
+    ("atan2", 2, 2),
+    ("sinh", 1, 1),
+    ("cosh", 1, 1),
+    ("tanh", 1, 1),
+    ("min", 1, 64),
+    ("max", 1, 64),
+    ("clamp", 3, 3),
+    ("fit", 5, 5),
+    ("efit", 5, 5),
+    ("fit01", 3, 3),
+    ("fit10", 3, 3),
+    ("fit11", 3, 3),
+    ("lerp", 3, 3),
+    ("mix", 3, 3),
+    ("smooth", 3, 4),
+    ("smoothstep", 3, 3),
+    ("step", 2, 2),
+    ("radians", 1, 1),
+    ("degrees", 1, 1),
+    ("select", 3, 3),
+    ("avg", 1, 64),
+    ("sum", 1, 1),
+    ("mod", 2, 2),
+    ("length", 1, 1),
+    ("length2", 1, 1),
+    ("normalize", 1, 1),
+    ("dot", 2, 2),
+    ("cross", 2, 2),
+    ("distance", 2, 2),
+    ("distance2", 2, 2),
+    ("set", 1, 4),
+    ("vec", 1, 4),
+    ("vector", 1, 3),
+    ("vector4", 1, 4),
+    ("float", 1, 1),
+    ("int", 1, 1),
+    ("getcomp", 2, 3),
+    ("rand", 1, 2),
+    ("random", 1, 2),
+    ("noise", 1, 2),
+    ("curlnoise", 1, 1),
+    ("quaternion", 1, 2),
+    ("eulertoquaternion", 1, 2),
+    ("qmultiply", 2, 2),
+    ("qrotate", 2, 2),
+    ("qinvert", 1, 1),
+    ("slerp", 3, 3),
+    ("dihedral", 2, 2),
+    ("sphere", 2, 2),
+    ("box", 2, 2),
+    ("torus", 3, 3),
+    ("gyroid", 2, 2),
+    ("schwarz", 2, 2),
+    ("diamond", 2, 2),
+    ("len", 1, 1),
+    ("find", 2, 2),
+    ("reverse", 1, 1),
+    ("sort", 1, 1),
+    ("array", 0, 64),
+    ("itoa", 1, 1),
+    ("atoi", 1, 1),
+    ("atof", 1, 1),
+    ("strlen", 1, 1),
+    ("concat", 1, 64),
+    ("sprintf", 1, 64),
+    ("startswith", 2, 2),
+    ("endswith", 2, 2),
+    ("error", 1, 64),
+    ("ch", 1, 1),
+    ("chf", 1, 1),
+    ("chi", 1, 1),
+    ("chv", 1, 1),
+    ("chs", 1, 1),
+    ("chp", 1, 1),
+    ("npoints", 1, 1),
+    ("nprimitives", 1, 1),
+    ("nprims", 1, 1),
+    ("nvertices", 1, 1),
+    ("point", 3, 3),
+    ("prim", 3, 3),
+    ("vertex", 3, 3),
+    ("primpoints", 2, 2),
+    ("pointprims", 2, 2),
+    ("primvertexcount", 2, 2),
+    ("neighbours", 2, 2),
+    ("neighbourcount", 2, 2),
+    ("nearpoint", 2, 3),
+    ("nearpoints", 3, 4),
+    ("pcfind", 5, 5),
+    ("inpointgroup", 3, 3),
+    ("inprimgroup", 3, 3),
+    ("addpoint", 2, 2),
+    ("addprim", 2, 64),
+    ("addvertex", 3, 3),
+    ("removepoint", 2, 3),
+    ("removeprim", 3, 3),
+    ("setpointattrib", 4, 5),
+    ("setprimattrib", 4, 5),
+    ("setpointgroup", 4, 5),
+    ("setprimgroup", 4, 5),
+    ("primuv", 4, 4),
+    ("qconvert", 1, 1),
+    ("ident", 0, 0),
+    ("transpose", 1, 1),
+    ("invert", 1, 1),
+    ("determinant", 1, 1),
+    ("maketransform", 2, 5),
+    ("xyzdist", 2, 4),
 ];
 
 /// Functions that make or delete geometry: code calling them runs in
 /// element order, on one thread.
-const EDITING: [&str; 9] = ["addpoint", "addprim", "addvertex", "removepoint", "removeprim", "setpointattrib", "setprimattrib", "setpointgroup", "setprimgroup"];
+const EDITING: [&str; 9] = [
+    "addpoint",
+    "addprim",
+    "addvertex",
+    "removepoint",
+    "removeprim",
+    "setpointattrib",
+    "setprimattrib",
+    "setpointgroup",
+    "setprimgroup",
+];
 
 /// Functions that change their first argument.
-pub(super) const MUTATING: &[(&str, usize, usize)] = &[("append", 2, 2), ("push", 2, 2), ("pop", 1, 2), ("insert", 3, 3), ("removeindex", 2, 2), ("resize", 2, 2)];
+pub(super) const MUTATING: &[(&str, usize, usize)] = &[
+    ("append", 2, 2),
+    ("push", 2, 2),
+    ("pop", 1, 2),
+    ("insert", 3, 3),
+    ("removeindex", 2, 2),
+    ("resize", 2, 2),
+];
 
 struct Scope {
     names: Vec<(String, usize)>,
@@ -695,7 +883,10 @@ type PResult<T> = Result<T, (usize, String)>;
 
 impl<'s> Parser<'s> {
     fn pos(&self) -> usize {
-        self.toks.get(self.at).map(|t| t.1).unwrap_or(self.src.len())
+        self.toks
+            .get(self.at)
+            .map(|t| t.1)
+            .unwrap_or(self.src.len())
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -768,13 +959,23 @@ impl<'s> Parser<'s> {
         }
         let slot = f.slot_ty.len();
         f.slot_ty.push(ty);
-        f.scopes.last_mut().unwrap().names.push((name.to_string(), slot));
+        f.scopes
+            .last_mut()
+            .unwrap()
+            .names
+            .push((name.to_string(), slot));
         Ok(slot)
     }
 
     fn lookup(&self, name: &str) -> Option<usize> {
         let f = self.frames.last().unwrap();
-        f.scopes.iter().rev().find_map(|s| s.names.iter().rev().find(|(n, _)| n == name).map(|(_, slot)| *slot))
+        f.scopes.iter().rev().find_map(|s| {
+            s.names
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, slot)| *slot)
+        })
     }
 
     fn attr(&mut self, letter: Option<char>, name: &str, at: usize) -> PResult<usize> {
@@ -789,15 +990,24 @@ impl<'s> Parser<'s> {
         };
         if let Some(k) = self.attrs.iter().position(|a| a.name == name) {
             if let (Some(t), Some(prev)) = (ty, self.attrs[k].ty)
-                && t != prev {
-                    return Err((at, format!("@{name} is used as a {} and a {}", prev.name(), t.name())));
-                }
+                && t != prev
+            {
+                return Err((
+                    at,
+                    format!("@{name} is used as a {} and a {}", prev.name(), t.name()),
+                ));
+            }
             if self.attrs[k].ty.is_none() {
                 self.attrs[k].ty = ty;
             }
             return Ok(k);
         }
-        self.attrs.push(AttrUse { name: name.into(), ty, at, written: false });
+        self.attrs.push(AttrUse {
+            name: name.into(),
+            ty,
+            at,
+            written: false,
+        });
         Ok(self.attrs.len() - 1)
     }
 
@@ -813,7 +1023,14 @@ impl<'s> Parser<'s> {
             body.push(self.statement()?);
         }
         let main = self.frames.pop().unwrap();
-        Ok(Program { src: self.src.to_string(), body, slot_ty: main.slot_ty, funcs: self.funcs, attrs: self.attrs, edits: self.edits })
+        Ok(Program {
+            src: self.src.to_string(),
+            body,
+            slot_ty: main.slot_ty,
+            funcs: self.funcs,
+            attrs: self.attrs,
+            edits: self.edits,
+        })
     }
 
     /// A type: `float`, `int[]`.
@@ -822,7 +1039,9 @@ impl<'s> Parser<'s> {
             return None;
         };
         let mut ty = Ty::from_keyword(w)?;
-        if matches!(self.peek_at(1), Some(Tok::P("["))) && matches!(self.peek_at(2), Some(Tok::P("]"))) {
+        if matches!(self.peek_at(1), Some(Tok::P("[")))
+            && matches!(self.peek_at(2), Some(Tok::P("]")))
+        {
             ty.array = true;
             return Some((ty, 3));
         }
@@ -831,7 +1050,8 @@ impl<'s> Parser<'s> {
 
     /// Whether a declaration starts here: a type, then a name.
     fn declaration_here(&self) -> bool {
-        self.type_here().is_some_and(|(_, n)| matches!(self.peek_at(n), Some(Tok::Ident(_))))
+        self.type_here()
+            .is_some_and(|(_, n)| matches!(self.peek_at(n), Some(Tok::Ident(_))))
     }
 
     /// A function definition, if one starts here.
@@ -844,16 +1064,25 @@ impl<'s> Parser<'s> {
                 None => return Ok(None),
             },
         };
-        if !matches!(self.peek_at(skip), Some(Tok::Ident(_))) || !matches!(self.peek_at(skip + 1), Some(Tok::P("("))) {
+        if !matches!(self.peek_at(skip), Some(Tok::Ident(_)))
+            || !matches!(self.peek_at(skip + 1), Some(Tok::P("(")))
+        {
             return Ok(None);
         }
         self.at += skip;
         let name = self.ident()?;
-        if FUNCTIONS.iter().chain(MUTATING).any(|(n, _, _)| *n == name) || self.funcs.iter().any(|f| f.name == name) {
+        if FUNCTIONS.iter().chain(MUTATING).any(|(n, _, _)| *n == name)
+            || self.funcs.iter().any(|f| f.name == name)
+        {
             return Err((start, format!("a function {name} already exists")));
         }
         self.expect("(")?;
-        self.frames.push(FrameScopes { scopes: vec![Scope { names: Vec::new() }], slot_ty: Vec::new(), ret: Some(ret), assigned: Vec::new() });
+        self.frames.push(FrameScopes {
+            scopes: vec![Scope { names: Vec::new() }],
+            slot_ty: Vec::new(),
+            ret: Some(ret),
+            assigned: Vec::new(),
+        });
         let mut params = Vec::new();
         let mut ty = None;
         while !self.is(")") {
@@ -861,7 +1090,10 @@ impl<'s> Parser<'s> {
                 ty = Some(t);
                 self.at += n;
             } else if ty.is_none() {
-                return Err((self.pos(), format!("expected a parameter type{}", self.found())));
+                return Err((
+                    self.pos(),
+                    format!("expected a parameter type{}", self.found()),
+                ));
             }
             let at = self.pos();
             let pname = self.ident()?;
@@ -878,7 +1110,14 @@ impl<'s> Parser<'s> {
         }
         self.expect(")")?;
         // Registered before its body is read, so it can call itself.
-        self.funcs.push(Func { name: name.clone(), params, writes: Vec::new(), ret, body: Vec::new(), slot_ty: Vec::new() });
+        self.funcs.push(Func {
+            name: name.clone(),
+            params,
+            writes: Vec::new(),
+            ret,
+            body: Vec::new(),
+            slot_ty: Vec::new(),
+        });
         let index = self.funcs.len() - 1;
         let body = match self.block()?.s {
             S::Block(b) => b,
@@ -888,7 +1127,11 @@ impl<'s> Parser<'s> {
         let mut f = self.funcs.pop().unwrap();
         debug_assert_eq!(index, self.funcs.len());
         f.body = body;
-        f.writes = f.params.iter().map(|(slot, _)| frame.assigned.contains(slot)).collect();
+        f.writes = f
+            .params
+            .iter()
+            .map(|(slot, _)| frame.assigned.contains(slot))
+            .collect();
         f.slot_ty = frame.slot_ty;
         Ok(Some(f))
     }
@@ -908,7 +1151,10 @@ impl<'s> Parser<'s> {
         self.at += 1;
         self.frame().scopes.pop();
         self.nesting -= 1;
-        Ok(Stmt { at, s: S::Block(body) })
+        Ok(Stmt {
+            at,
+            s: S::Block(body),
+        })
     }
 
     /// A statement as its own scope (an `if`'s or a loop's body).
@@ -942,7 +1188,10 @@ impl<'s> Parser<'s> {
                     } else {
                         None
                     };
-                    return Ok(Stmt { at, s: S::If(c, Box::new(then), other) });
+                    return Ok(Stmt {
+                        at,
+                        s: S::If(c, Box::new(then), other),
+                    });
                 }
                 "while" => {
                     self.at += 1;
@@ -950,7 +1199,10 @@ impl<'s> Parser<'s> {
                     let c = self.expr()?;
                     self.expect(")")?;
                     let b = self.body()?;
-                    return Ok(Stmt { at, s: S::While(c, Box::new(b)) });
+                    return Ok(Stmt {
+                        at,
+                        s: S::While(c, Box::new(b)),
+                    });
                 }
                 "do" => {
                     self.at += 1;
@@ -963,7 +1215,10 @@ impl<'s> Parser<'s> {
                     let c = self.expr()?;
                     self.expect(")")?;
                     self.end_statement()?;
-                    return Ok(Stmt { at, s: S::Do(Box::new(b), c) });
+                    return Ok(Stmt {
+                        at,
+                        s: S::Do(Box::new(b), c),
+                    });
                 }
                 "for" => {
                     self.at += 1;
@@ -975,21 +1230,38 @@ impl<'s> Parser<'s> {
                         vec![self.declaration()?]
                     } else {
                         let first = self.expr()?;
-                        let mut list = vec![Stmt { at: first.at, s: S::Expr(first) }];
+                        let mut list = vec![Stmt {
+                            at: first.at,
+                            s: S::Expr(first),
+                        }];
                         while self.eat(",") {
                             let e = self.expr()?;
-                            list.push(Stmt { at: e.at, s: S::Expr(e) });
+                            list.push(Stmt {
+                                at: e.at,
+                                s: S::Expr(e),
+                            });
                         }
                         self.expect(";")?;
                         list
                     };
-                    let cond = if self.is(";") { None } else { Some(self.expr()?) };
+                    let cond = if self.is(";") {
+                        None
+                    } else {
+                        Some(self.expr()?)
+                    };
                     self.expect(";")?;
-                    let step = if self.is(")") { None } else { Some(self.expr()?) };
+                    let step = if self.is(")") {
+                        None
+                    } else {
+                        Some(self.expr()?)
+                    };
                     self.expect(")")?;
                     let b = self.body()?;
                     self.frame().scopes.pop();
-                    return Ok(Stmt { at, s: S::For(init, cond, step, Box::new(b)) });
+                    return Ok(Stmt {
+                        at,
+                        s: S::For(init, cond, step, Box::new(b)),
+                    });
                 }
                 "foreach" => {
                     self.at += 1;
@@ -1001,7 +1273,9 @@ impl<'s> Parser<'s> {
                             Some((t, n)) => (Some(t), n),
                             None => (None, 0),
                         };
-                        if !(matches!(self.peek_at(skip), Some(Tok::Ident(_))) && matches!(self.peek_at(skip + 1), Some(Tok::P(";")))) {
+                        if !(matches!(self.peek_at(skip), Some(Tok::Ident(_)))
+                            && matches!(self.peek_at(skip + 1), Some(Tok::P(";"))))
+                        {
                             break;
                         }
                         self.at += skip;
@@ -1020,29 +1294,46 @@ impl<'s> Parser<'s> {
                         if ity.is_some_and(|t| t != Ty::INT) {
                             return Err((iat, "a foreach index is an int".into()));
                         }
-                        (Some(self.declare(&iname, Some(Ty::INT), iat)?), names.remove(0))
+                        (
+                            Some(self.declare(&iname, Some(Ty::INT), iat)?),
+                            names.remove(0),
+                        )
                     } else {
                         (None, names.remove(0))
                     };
                     let slot = self.declare(&item.1, item.0, item.2)?;
                     let b = self.body()?;
                     self.frame().scopes.pop();
-                    return Ok(Stmt { at, s: S::Foreach(index, slot, item.0, arr, Box::new(b)) });
+                    return Ok(Stmt {
+                        at,
+                        s: S::Foreach(index, slot, item.0, arr, Box::new(b)),
+                    });
                 }
                 "break" | "continue" => {
                     self.at += 1;
                     self.end_statement()?;
-                    return Ok(Stmt { at, s: if w == "break" { S::Break } else { S::Continue } });
+                    return Ok(Stmt {
+                        at,
+                        s: if w == "break" { S::Break } else { S::Continue },
+                    });
                 }
                 "return" => {
                     self.at += 1;
-                    let value = if self.is(";") || self.is("}") || self.peek().is_none() { None } else { Some(self.expr()?) };
+                    let value = if self.is(";") || self.is("}") || self.peek().is_none() {
+                        None
+                    } else {
+                        Some(self.expr()?)
+                    };
                     self.end_statement()?;
                     if let Some(Some(ret)) = self.frame().ret
-                        && value.is_none() {
-                            return Err((at, format!("this function returns a {}", ret.name())));
-                        }
-                    return Ok(Stmt { at, s: S::Return(value) });
+                        && value.is_none()
+                    {
+                        return Err((at, format!("this function returns a {}", ret.name())));
+                    }
+                    return Ok(Stmt {
+                        at,
+                        s: S::Return(value),
+                    });
                 }
                 "const" => {
                     self.at += 1;
@@ -1056,9 +1347,13 @@ impl<'s> Parser<'s> {
             }
             if self.declaration_here() {
                 if let Some((_, n)) = self.type_here()
-                    && matches!(self.peek_at(n + 1), Some(Tok::P("("))) {
-                        return Err((at, "functions are defined at the top, not inside a block".into()));
-                    }
+                    && matches!(self.peek_at(n + 1), Some(Tok::P("(")))
+                {
+                    return Err((
+                        at,
+                        "functions are defined at the top, not inside a block".into(),
+                    ));
+                }
                 return self.declaration();
             }
         }
@@ -1090,7 +1385,11 @@ impl<'s> Parser<'s> {
             }
             // Declared after its value is read: `float x = x + 1` reads an
             // outer `x`.
-            let init = if self.eat("=") { Some(self.assign()?) } else { None };
+            let init = if self.eat("=") {
+                Some(self.assign()?)
+            } else {
+                None
+            };
             let slot = self.declare(&name, Some(t), nat)?;
             list.push((slot, t, init));
             if !self.eat(",") {
@@ -1098,7 +1397,10 @@ impl<'s> Parser<'s> {
             }
         }
         self.end_statement()?;
-        Ok(Stmt { at, s: S::Decl(list) })
+        Ok(Stmt {
+            at,
+            s: S::Decl(list),
+        })
     }
 
     // ---- expressions ----
@@ -1126,7 +1428,10 @@ impl<'s> Parser<'s> {
                 self.at += 1;
                 let place = self.place(lhs, at)?;
                 let rhs = self.assign()?;
-                Expr { at, e: E::Assign(place, op, Box::new(rhs)) }
+                Expr {
+                    at,
+                    e: E::Assign(place, op, Box::new(rhs)),
+                }
             }
         };
         self.nesting -= 1;
@@ -1142,18 +1447,27 @@ impl<'s> Parser<'s> {
                 E::Local(slot) => {
                     path.reverse();
                     self.frame().assigned.push(slot);
-                    return Ok(Place { root: Root::Local(slot), path });
+                    return Ok(Place {
+                        root: Root::Local(slot),
+                        path,
+                    });
                 }
                 E::Attr(k) => {
                     self.attrs[k].written = true;
                     path.reverse();
-                    return Ok(Place { root: Root::Attr(k), path });
+                    return Ok(Place {
+                        root: Root::Attr(k),
+                        path,
+                    });
                 }
                 E::Builtin(Bi::P) => {
                     let k = self.attr(None, "P", cur.at)?;
                     self.attrs[k].written = true;
                     path.reverse();
-                    return Ok(Place { root: Root::Attr(k), path });
+                    return Ok(Place {
+                        root: Root::Attr(k),
+                        path,
+                    });
                 }
                 E::Comp(inner, c) => {
                     path.push(Sel::Comp(c));
@@ -1176,7 +1490,10 @@ impl<'s> Parser<'s> {
             let a = self.assign()?;
             self.expect(":")?;
             let b = self.assign()?;
-            return Ok(Expr { at, e: E::Cond(Box::new(c), Box::new(a), Box::new(b)) });
+            return Ok(Expr {
+                at,
+                e: E::Cond(Box::new(c), Box::new(a), Box::new(b)),
+            });
         }
         Ok(c)
     }
@@ -1187,7 +1504,10 @@ impl<'s> Parser<'s> {
             let at = self.pos();
             self.at += 1;
             let b = self.and()?;
-            a = Expr { at, e: E::Or(Box::new(a), Box::new(b)) };
+            a = Expr {
+                at,
+                e: E::Or(Box::new(a), Box::new(b)),
+            };
         }
         Ok(a)
     }
@@ -1198,12 +1518,19 @@ impl<'s> Parser<'s> {
             let at = self.pos();
             self.at += 1;
             let b = self.equality()?;
-            a = Expr { at, e: E::And(Box::new(a), Box::new(b)) };
+            a = Expr {
+                at,
+                e: E::And(Box::new(a), Box::new(b)),
+            };
         }
         Ok(a)
     }
 
-    fn binary_level(&mut self, ops: &[(&str, Op)], next: fn(&mut Self) -> PResult<Expr>) -> PResult<Expr> {
+    fn binary_level(
+        &mut self,
+        ops: &[(&str, Op)],
+        next: fn(&mut Self) -> PResult<Expr>,
+    ) -> PResult<Expr> {
         let mut a = next(self)?;
         'outer: loop {
             for (p, op) in ops {
@@ -1211,7 +1538,10 @@ impl<'s> Parser<'s> {
                     let at = self.pos();
                     self.at += 1;
                     let b = next(self)?;
-                    a = Expr { at, e: E::Bin(*op, Box::new(a), Box::new(b)) };
+                    a = Expr {
+                        at,
+                        e: E::Bin(*op, Box::new(a), Box::new(b)),
+                    };
                     continue 'outer;
                 }
             }
@@ -1224,7 +1554,10 @@ impl<'s> Parser<'s> {
     }
 
     fn relation(&mut self) -> PResult<Expr> {
-        self.binary_level(&[("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)], Self::sum)
+        self.binary_level(
+            &[("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)],
+            Self::sum,
+        )
     }
 
     fn sum(&mut self) -> PResult<Expr> {
@@ -1232,7 +1565,10 @@ impl<'s> Parser<'s> {
     }
 
     fn product(&mut self) -> PResult<Expr> {
-        self.binary_level(&[("*", Op::Mul), ("/", Op::Div), ("%", Op::Mod)], Self::unary)
+        self.binary_level(
+            &[("*", Op::Mul), ("/", Op::Div), ("%", Op::Mod)],
+            Self::unary,
+        )
     }
 
     fn unary(&mut self) -> PResult<Expr> {
@@ -1241,19 +1577,39 @@ impl<'s> Parser<'s> {
         let out = if self.eat("-") {
             let e = self.unary()?;
             match e.e {
-                E::Lit(Val::Int(i)) => Expr { at, e: E::Lit(Val::Int(i.wrapping_neg())) },
-                E::Lit(Val::Float(f)) => Expr { at, e: E::Lit(Val::Float(-f)) },
-                _ => Expr { at, e: E::Neg(Box::new(e)) },
+                E::Lit(Val::Int(i)) => Expr {
+                    at,
+                    e: E::Lit(Val::Int(i.wrapping_neg())),
+                },
+                E::Lit(Val::Float(f)) => Expr {
+                    at,
+                    e: E::Lit(Val::Float(-f)),
+                },
+                _ => Expr {
+                    at,
+                    e: E::Neg(Box::new(e)),
+                },
             }
         } else if self.eat("+") {
             self.unary()?
         } else if self.eat("!") {
-            Expr { at, e: E::Not(Box::new(self.unary()?)) }
+            Expr {
+                at,
+                e: E::Not(Box::new(self.unary()?)),
+            }
         } else if self.is("++") || self.is("--") {
-            let step = if self.eat("++") { 1 } else { self.at += 1; -1 };
+            let step = if self.eat("++") {
+                1
+            } else {
+                self.at += 1;
+                -1
+            };
             let target = self.unary()?;
             let place = self.place(target, at)?;
-            Expr { at, e: E::Step(place, step, false) }
+            Expr {
+                at,
+                e: E::Step(place, step, false),
+            }
         } else {
             self.power()?
         };
@@ -1267,7 +1623,10 @@ impl<'s> Parser<'s> {
             let at = self.pos();
             self.at += 1;
             let b = self.unary()?;
-            return Ok(Expr { at, e: E::Bin(Op::Pow, Box::new(a), Box::new(b)) });
+            return Ok(Expr {
+                at,
+                e: E::Bin(Op::Pow, Box::new(a), Box::new(b)),
+            });
         }
         Ok(a)
     }
@@ -1283,17 +1642,33 @@ impl<'s> Parser<'s> {
                     "y" | "g" | "v" => 1,
                     "z" | "b" => 2,
                     "w" | "a" => 3,
-                    other => return Err((at, format!("no component .{other}: use .x .y .z or .w"))),
+                    other => {
+                        return Err((at, format!("no component .{other}: use .x .y .z or .w")))
+                    }
                 };
-                e = Expr { at, e: E::Comp(Box::new(e), c) };
+                e = Expr {
+                    at,
+                    e: E::Comp(Box::new(e), c),
+                };
             } else if self.eat("[") {
                 let i = self.expr()?;
                 self.expect("]")?;
-                e = Expr { at, e: E::Index(Box::new(e), Box::new(i)) };
+                e = Expr {
+                    at,
+                    e: E::Index(Box::new(e), Box::new(i)),
+                };
             } else if self.is("++") || self.is("--") {
-                let step = if self.eat("++") { 1 } else { self.at += 1; -1 };
+                let step = if self.eat("++") {
+                    1
+                } else {
+                    self.at += 1;
+                    -1
+                };
                 let place = self.place(e, at)?;
-                e = Expr { at, e: E::Step(place, step, true) };
+                e = Expr {
+                    at,
+                    e: E::Step(place, step, true),
+                };
             } else {
                 return Ok(e);
             }
@@ -1321,9 +1696,18 @@ impl<'s> Parser<'s> {
         };
         self.at += 1;
         match tok {
-            Tok::Int(i) => Ok(Expr { at, e: E::Lit(Val::Int(i)) }),
-            Tok::Float(f) => Ok(Expr { at, e: E::Lit(Val::Float(f)) }),
-            Tok::Str(s) => Ok(Expr { at, e: E::Lit(Val::Str(Arc::from(s.as_str()))) }),
+            Tok::Int(i) => Ok(Expr {
+                at,
+                e: E::Lit(Val::Int(i)),
+            }),
+            Tok::Float(f) => Ok(Expr {
+                at,
+                e: E::Lit(Val::Float(f)),
+            }),
+            Tok::Str(s) => Ok(Expr {
+                at,
+                e: E::Lit(Val::Str(Arc::from(s.as_str()))),
+            }),
             Tok::Attr(letter, name) => {
                 let k = self.attr(letter, &name, at)?;
                 Ok(Expr { at, e: E::Attr(k) })
@@ -1345,12 +1729,25 @@ impl<'s> Parser<'s> {
                     }
                 }
                 // Constants made once, not each time the code runs.
-                let consts: Option<Vec<Val>> = items.iter().map(|e| if let E::Lit(v) = &e.e { Some(v.clone()) } else { None }).collect();
+                let consts: Option<Vec<Val>> = items
+                    .iter()
+                    .map(|e| {
+                        if let E::Lit(v) = &e.e {
+                            Some(v.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
                 if let Some(vals) = consts
-                    && let Ok(v) = list(vals) {
-                        return Ok(Expr { at, e: E::Lit(v) });
-                    }
-                Ok(Expr { at, e: E::List(items) })
+                    && let Ok(v) = list(vals)
+                {
+                    return Ok(Expr { at, e: E::Lit(v) });
+                }
+                Ok(Expr {
+                    at,
+                    e: E::List(items),
+                })
             }
             Tok::Ident(name) => {
                 if self.eat("(") {
@@ -1358,13 +1755,19 @@ impl<'s> Parser<'s> {
                     return self.call(&name, args, at);
                 }
                 if let Some(slot) = self.lookup(&name) {
-                    return Ok(Expr { at, e: E::Local(slot) });
+                    return Ok(Expr {
+                        at,
+                        e: E::Local(slot),
+                    });
                 }
                 // `name = …` with no type: a new local, as the formula
                 // language's wrangles had.
                 if self.is("=") {
                     let slot = self.declare(&name, None, at)?;
-                    return Ok(Expr { at, e: E::Local(slot) });
+                    return Ok(Expr {
+                        at,
+                        e: E::Local(slot),
+                    });
                 }
                 let e = match name.as_str() {
                     "P" | "pos" | "position" => E::Builtin(Bi::P),
@@ -1393,8 +1796,20 @@ impl<'s> Parser<'s> {
     fn call(&mut self, name: &str, mut args: Vec<Expr>, at: usize) -> PResult<Expr> {
         let arity = |(lo, hi): (usize, usize), n: usize| -> PResult<()> {
             if n < lo || n > hi {
-                let want = if lo == hi { format!("{lo}") } else if hi >= 64 { format!("at least {lo}") } else { format!("{lo} to {hi}") };
-                return Err((at, format!("{name} takes {want} argument{}, not {n}", if lo == 1 && hi == 1 { "" } else { "s" })));
+                let want = if lo == hi {
+                    format!("{lo}")
+                } else if hi >= 64 {
+                    format!("at least {lo}")
+                } else {
+                    format!("{lo} to {hi}")
+                };
+                return Err((
+                    at,
+                    format!(
+                        "{name} takes {want} argument{}, not {n}",
+                        if lo == 1 && hi == 1 { "" } else { "s" }
+                    ),
+                ));
             }
             Ok(())
         };
@@ -1405,15 +1820,32 @@ impl<'s> Parser<'s> {
             let places = args
                 .iter()
                 .enumerate()
-                .map(|(i, a)| if writes.get(i) == Some(&true) { self.place(a.clone(), at).ok() } else { None })
+                .map(|(i, a)| {
+                    if writes.get(i) == Some(&true) {
+                        self.place(a.clone(), at).ok()
+                    } else {
+                        None
+                    }
+                })
                 .collect();
-            return Ok(Expr { at, e: E::User(k, args, places) });
+            return Ok(Expr {
+                at,
+                e: E::User(k, args, places),
+            });
         }
         if let Some(&(fname, lo, hi)) = MUTATING.iter().find(|(n, _, _)| *n == name) {
             arity((lo, hi), args.len())?;
             let first = args.remove(0);
-            let place = self.place(first, at).map_err(|(a, _)| (a, format!("{name} changes its first argument, which must be a variable")))?;
-            return Ok(Expr { at, e: E::Mutate(fname, place, args) });
+            let place = self.place(first, at).map_err(|(a, _)| {
+                (
+                    a,
+                    format!("{name} changes its first argument, which must be a variable"),
+                )
+            })?;
+            return Ok(Expr {
+                at,
+                e: E::Mutate(fname, place, args),
+            });
         }
         let Some(&(fname, lo, hi)) = FUNCTIONS.iter().find(|(n, _, _)| *n == name) else {
             return Err((at, format!("unknown function {name:?}")));
@@ -1426,18 +1858,47 @@ impl<'s> Parser<'s> {
             let outs = args.split_off(2);
             let places = outs
                 .into_iter()
-                .map(|e| self.place(e, at).map_err(|(a, _)| (a, "xyzdist gives the primitive and uv through variables".to_string())))
+                .map(|e| {
+                    self.place(e, at).map_err(|(a, _)| {
+                        (
+                            a,
+                            "xyzdist gives the primitive and uv through variables".to_string(),
+                        )
+                    })
+                })
                 .collect::<PResult<Vec<_>>>()?;
-            return Ok(Expr { at, e: E::CallOut(fname, args, places) });
+            return Ok(Expr {
+                at,
+                e: E::CallOut(fname, args, places),
+            });
         }
-        Ok(Expr { at, e: E::Call(fname, args) })
+        Ok(Expr {
+            at,
+            e: E::Call(fname, args),
+        })
     }
 }
 
 fn is_reserved(name: &str) -> bool {
     matches!(
         name,
-        "if" | "else" | "for" | "foreach" | "while" | "do" | "break" | "continue" | "return" | "int" | "float" | "vector" | "vector4" | "string" | "matrix" | "matrix3" | "void" | "const"
+        "if" | "else"
+            | "for"
+            | "foreach"
+            | "while"
+            | "do"
+            | "break"
+            | "continue"
+            | "return"
+            | "int"
+            | "float"
+            | "vector"
+            | "vector4"
+            | "string"
+            | "matrix"
+            | "matrix3"
+            | "void"
+            | "const"
     )
 }
 
@@ -1471,18 +1932,30 @@ impl Program {
             src,
             toks,
             at: 0,
-            frames: vec![FrameScopes { scopes: vec![Scope { names: Vec::new() }], slot_ty: Vec::new(), ret: None, assigned: Vec::new() }],
+            frames: vec![FrameScopes {
+                scopes: vec![Scope { names: Vec::new() }],
+                slot_ty: Vec::new(),
+                ret: None,
+                assigned: Vec::new(),
+            }],
             funcs: Vec::new(),
             attrs: Vec::new(),
             nesting: 0,
             edits: false,
         };
-        p.program().map_err(|(at, m)| format!("{}: {m}", where_is(src, at)))
+        p.program()
+            .map_err(|(at, m)| format!("{}: {m}", where_is(src, at)))
     }
 
     /// Runs the code over `over` of `geometry`. `inputs` are the second to
     /// fourth inputs (`point(1, …)`), `channels` what `ch` reads.
-    pub fn run(&self, geometry: &Geometry, over: RunOver, inputs: &[Geometry], channels: &Channels) -> Result<Geometry, String> {
+    pub fn run(
+        &self,
+        geometry: &Geometry,
+        over: RunOver,
+        inputs: &[Geometry],
+        channels: &Channels,
+    ) -> Result<Geometry, String> {
         let extra: Vec<View> = inputs.iter().take(3).map(|g| View::new(home(g))).collect();
         let mut g = geometry.clone();
         let mut pieces = Vec::new();
@@ -1540,10 +2013,20 @@ impl Program {
         Ok(super::nodes::join(&pieces))
     }
 
-    fn run_part(&self, src: Src, class: Class, extra: &[View], channels: &Channels) -> Result<Geometry, String> {
+    fn run_part(
+        &self,
+        src: Src,
+        class: Class,
+        extra: &[View],
+        channels: &Channels,
+    ) -> Result<Geometry, String> {
         let view = View::new(src);
         let at_err = |at: usize, m: String| format!("{}: {m}", where_is(&self.src, at));
-        let bound = self.attrs.iter().map(|a| bind(a, class, &view).map_err(|m| at_err(a.at, m))).collect::<Result<Vec<_>, _>>()?;
+        let bound = self
+            .attrs
+            .iter()
+            .map(|a| bind(a, class, &view).map_err(|m| at_err(a.at, m)))
+            .collect::<Result<Vec<_>, _>>()?;
         let n = match class {
             Class::Point => view.t.npoints(),
             Class::Prim => view.t.nprims(),
@@ -1565,15 +2048,25 @@ impl Program {
         // what it makes is numbered as it would be.
         // An attribute whose type its first write fixes needs that write to
         // come first, as in one run in order.
-        let typed = self.attrs.iter().zip(&bound).all(|(a, b)| !a.written || !matches!(b, Bound::Named { ty: None, .. }));
-        let parallel = cfg!(all(feature = "parallel", not(target_arch = "wasm32"))) && !self.edits && typed && class != Class::Detail && n >= 4096;
+        let typed = self
+            .attrs
+            .iter()
+            .zip(&bound)
+            .all(|(a, b)| !a.written || !matches!(b, Bound::Named { ty: None, .. }));
+        let parallel = cfg!(all(feature = "parallel", not(target_arch = "wasm32")))
+            && !self.edits
+            && typed
+            && class != Class::Detail
+            && n >= 4096;
         let parts: Vec<(usize, usize)> = if parallel {
             let size = (n / (parallelism() * 4)).max(1024);
             (0..n).step_by(size).map(|b| (b, size.min(n - b))).collect()
         } else {
             vec![(0, n)]
         };
-        let run = |&(base, len): &(usize, usize)| self.run_chunk(&inputs, class, n, base, len, bound.clone(), &asrc, channels);
+        let run = |&(base, len): &(usize, usize)| {
+            self.run_chunk(&inputs, class, n, base, len, bound.clone(), &asrc, channels)
+        };
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         let results: Vec<_> = if parallel {
             use rayon::prelude::*;
@@ -1641,12 +2134,20 @@ impl Program {
             ex.depth = 0;
             ex.nest = 0;
             frame.clear();
-            frame.extend(self.slot_ty.iter().map(|t| t.map(|t| t.default()).unwrap_or(Val::Float(0.0))));
+            frame.extend(
+                self.slot_ty
+                    .iter()
+                    .map(|t| t.map(|t| t.default()).unwrap_or(Val::Float(0.0))),
+            );
             if let Err(RtErr { at, msg }) = ex.block(&self.body, &mut frame, &self.slot_ty) {
                 return Err(RunErr { at, elem: e, msg });
             }
         }
-        Ok(Chunk { out: ex.out, abufs: ex.abufs, bound: ex.bound })
+        Ok(Chunk {
+            out: ex.out,
+            abufs: ex.abufs,
+            bound: ex.bound,
+        })
     }
 }
 
@@ -1679,7 +2180,14 @@ struct Chunk {
 
 /// The parts' buffers put together over all `n` elements; the edits are
 /// the one part's (code that edits runs in one part).
-fn merge(mut chunks: Vec<Chunk>, parts: &[(usize, usize)], view: &View, class: Class, n: usize, asrc: &[Option<Arc<Column>>]) -> Result<Out, String> {
+fn merge(
+    mut chunks: Vec<Chunk>,
+    parts: &[(usize, usize)],
+    view: &View,
+    class: Class,
+    n: usize,
+    asrc: &[Option<Arc<Column>>],
+) -> Result<Out, String> {
     let mut out = Out::default();
     if chunks.iter().any(|c| c.out.pos.is_some()) {
         let mut full = view.t.pos.clone();
@@ -1691,7 +2199,12 @@ fn merge(mut chunks: Vec<Chunk>, parts: &[(usize, usize)], view: &View, class: C
         out.pos = Some(full);
     }
     if chunks.iter().any(|c| c.out.xforms.is_some()) {
-        let mut full: Vec<[f32; 16]> = view.t.inst.as_ref().map(|i| i.transforms.iter().map(|t| t.elements).collect()).unwrap_or_default();
+        let mut full: Vec<[f32; 16]> = view
+            .t
+            .inst
+            .as_ref()
+            .map(|i| i.transforms.iter().map(|t| t.elements).collect())
+            .unwrap_or_default();
         for (c, &(b, l)) in chunks.iter().zip(parts) {
             if let Some(x) = &c.out.xforms {
                 full[b..b + l].copy_from_slice(x);
@@ -1704,13 +2217,22 @@ fn merge(mut chunks: Vec<Chunk>, parts: &[(usize, usize)], view: &View, class: C
         let Some(first) = chunks.iter().position(|c| c.abufs[k].is_some()) else {
             continue;
         };
-        let Bound::Named { name, ty: Some(ty), group } = &chunks[first].bound[k] else {
+        let Bound::Named {
+            name,
+            ty: Some(ty),
+            group,
+        } = &chunks[first].bound[k]
+        else {
             continue;
         };
         let (name, ty, group) = (name.clone(), *ty, *group);
         let mut full = match &asrc[k] {
             Some(c) => convert_column(c, ty, group)?,
-            None if name == "normal" && !group && view.normals(class).len() == n => convert_column(&Column::Vector(view.normals(class).clone().into()), ty, false)?,
+            None if name == "normal" && !group && view.normals(class).len() == n => convert_column(
+                &Column::Vector(view.normals(class).clone().into()),
+                ty,
+                false,
+            )?,
             None => new_column(ty, group, n)?,
         };
         for (c, &(b, _)) in chunks.iter().zip(parts) {
@@ -1920,7 +2442,11 @@ impl Tables {
             }
             Src::Instances(i) => {
                 t.home = Home::Instances;
-                t.pos = i.transforms.iter().map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14])).collect();
+                t.pos = i
+                    .transforms
+                    .iter()
+                    .map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14]))
+                    .collect();
                 t.pa = i.attributes.clone();
                 t.inst = Some(i.clone());
             }
@@ -1971,11 +2497,26 @@ impl Tables {
     /// the primitives using dead points). Faces stay a mesh, lines curves;
     /// a primitive of the other kind becomes the other component, with
     /// copies of its points.
-    fn into_geometry(self, point_alive: &[bool], prim_alive: &[bool], old_points: usize) -> Geometry {
+    fn into_geometry(
+        self,
+        point_alive: &[bool],
+        prim_alive: &[bool],
+        old_points: usize,
+    ) -> Geometry {
         let t = self;
-        let alive: Vec<usize> = (0..t.nprims()).filter(|&p| prim_alive[p] && t.prim(p).iter().all(|&v| point_alive[v as usize])).collect();
-        let polys: Vec<usize> = alive.iter().copied().filter(|&p| !t.line[p] && t.prim(p).len() >= 3).collect();
-        let lines: Vec<usize> = alive.iter().copied().filter(|&p| t.line[p] || (2..3).contains(&t.prim(p).len())).collect();
+        let alive: Vec<usize> = (0..t.nprims())
+            .filter(|&p| prim_alive[p] && t.prim(p).iter().all(|&v| point_alive[v as usize]))
+            .collect();
+        let polys: Vec<usize> = alive
+            .iter()
+            .copied()
+            .filter(|&p| !t.line[p] && t.prim(p).len() >= 3)
+            .collect();
+        let lines: Vec<usize> = alive
+            .iter()
+            .copied()
+            .filter(|&p| t.line[p] || (2..3).contains(&t.prim(p).len()))
+            .collect();
         let mut used = vec![false; t.npoints()];
         for &p in &alive {
             for &v in t.prim(p) {
@@ -2002,7 +2543,14 @@ impl Tables {
                 // Points that are only points: the cloud's own, and new
                 // ones no primitive took.
                 let lone: Vec<usize> = (0..t.npoints())
-                    .filter(|&i| point_alive[i] && (if i < old_points { t.home == Home::Points } else { !used[i] }))
+                    .filter(|&i| {
+                        point_alive[i]
+                            && (if i < old_points {
+                                t.home == Home::Points
+                            } else {
+                                !used[i]
+                            })
+                    })
                     .collect();
                 if t.home == Home::Instances {
                     let inst = t.inst.as_ref().unwrap();
@@ -2021,19 +2569,30 @@ impl Tables {
                         references: inst.references.clone(),
                         reference_index: kept.iter().map(|&i| inst.reference_index[i]).collect(),
                         transforms,
-                        attributes: t.pa.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect(),
+                        attributes: t
+                            .pa
+                            .iter()
+                            .map(|(k, c)| (k.clone(), c.gather(&kept)))
+                            .collect(),
                     });
                 }
                 if !lone.is_empty() || (t.home == Home::Points && old_points > 0) {
                     g.points = Some(PointCloud {
                         positions: lone.iter().map(|&i| t.pos[i]).collect(),
-                        attributes: t.pa.iter().map(|(k, c)| (k.clone(), c.gather(&lone))).collect(),
+                        attributes: t
+                            .pa
+                            .iter()
+                            .map(|(k, c)| (k.clone(), c.gather(&lone)))
+                            .collect(),
                     });
                 }
             }
         }
         if !lines.is_empty() || t.home == Home::Curves {
-            let mut c = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+            let mut c = Curves {
+                curve_offsets: vec![0].into(),
+                ..Default::default()
+            };
             let mut pts = Vec::new();
             for &p in &lines {
                 pts.extend(t.prim(p).iter().map(|&v| v as usize));
@@ -2041,8 +2600,14 @@ impl Tables {
                 c.cyclic.push(t.line[p] && t.closed[p]);
             }
             c.positions = pts.iter().map(|&i| t.pos[i]).collect();
-            c.point_attributes = t.pa.iter().map(|(k, col)| (k.clone(), col.gather(&pts))).collect();
-            c.curve_attributes = t.ra.iter().map(|(k, col)| (k.clone(), col.gather(&lines))).collect();
+            c.point_attributes =
+                t.pa.iter()
+                    .map(|(k, col)| (k.clone(), col.gather(&pts)))
+                    .collect();
+            c.curve_attributes =
+                t.ra.iter()
+                    .map(|(k, col)| (k.clone(), col.gather(&lines)))
+                    .collect();
             g.curves = Some(c);
         }
         g
@@ -2054,13 +2619,33 @@ impl Tables {
         for (n, &i) in kept.iter().enumerate() {
             remap[i] = n as u32;
         }
-        let mut m = Mesh { positions: kept.iter().map(|&i| self.pos[i]).collect(), face_offsets: vec![0].into(), ..Default::default() };
-        m.point_attributes = self.pa.iter().map(|(k, c)| (k.clone(), c.gather(kept))).collect();
-        m.face_attributes = self.ra.iter().map(|(k, c)| (k.clone(), c.gather(polys))).collect();
-        let corners: Vec<usize> = polys.iter().flat_map(|&p| self.offsets[p] as usize..self.offsets[p + 1] as usize).collect();
-        m.corner_attributes = self.va.iter().map(|(k, c)| (k.clone(), c.gather(&corners))).collect();
+        let mut m = Mesh {
+            positions: kept.iter().map(|&i| self.pos[i]).collect(),
+            face_offsets: vec![0].into(),
+            ..Default::default()
+        };
+        m.point_attributes = self
+            .pa
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(kept)))
+            .collect();
+        m.face_attributes = self
+            .ra
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(polys)))
+            .collect();
+        let corners: Vec<usize> = polys
+            .iter()
+            .flat_map(|&p| self.offsets[p] as usize..self.offsets[p + 1] as usize)
+            .collect();
+        m.corner_attributes = self
+            .va
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&corners)))
+            .collect();
         for &p in polys {
-            m.corner_verts.extend(self.prim(p).iter().map(|&v| remap[v as usize]));
+            m.corner_verts
+                .extend(self.prim(p).iter().map(|&v| remap[v as usize]));
             m.face_offsets.push(m.corner_verts.len() as u32);
         }
         m.loose_edges = self
@@ -2141,7 +2726,9 @@ impl<'g> View<'g> {
         if pts.is_empty() {
             return Vector3::ZERO;
         }
-        pts.iter().fold(Vector3::ZERO, |a, &v| a + self.t.pos[v as usize]) * (1.0 / pts.len() as f32)
+        pts.iter()
+            .fold(Vector3::ZERO, |a, &v| a + self.t.pos[v as usize])
+            * (1.0 / pts.len() as f32)
     }
 
     fn position(&self, class: Class, i: usize) -> Vector3 {
@@ -2166,8 +2753,16 @@ impl<'g> View<'g> {
                 MeshContext { mesh: m, domain: d }.normal()
             }
             Src::Curves(c) => {
-                let d = if class == Class::Prim { Domain::Curve } else { Domain::Point };
-                CurveContext { curves: c, domain: d }.normal()
+                let d = if class == Class::Prim {
+                    Domain::Curve
+                } else {
+                    Domain::Point
+                };
+                CurveContext {
+                    curves: c,
+                    domain: d,
+                }
+                .normal()
             }
             Src::Points(p) => PointContext(p).normal(),
             Src::Instances(i) => InstanceContext(i).normal(),
@@ -2193,15 +2788,36 @@ impl<'g> View<'g> {
         let moved = if let Some(c) = own {
             Some(c.clone())
         } else {
-            let from = [Class::Point, Class::Prim, Class::Vertex].into_iter().filter(|c| *c != class).find(|c| t.attrs(*c).contains_key(name));
+            let from = [Class::Point, Class::Prim, Class::Vertex]
+                .into_iter()
+                .filter(|c| *c != class)
+                .find(|c| t.attrs(*c).contains_key(name));
             from.map(|from| {
                 let c = &t.attrs(from)[name];
                 let curves = t.home == Home::Curves;
                 match (from, class) {
-                    (Class::Point, Class::Prim) => c.mean_of(&(0..t.nprims()).map(|p| t.prim(p).iter().map(|&v| v as usize).collect()).collect::<Vec<_>>()),
-                    (Class::Point, Class::Vertex) => c.gather(&t.verts.iter().map(|&v| v as usize).collect::<Vec<_>>()),
-                    (Class::Prim, Class::Point) => c.mean_of(&self.point_prims().iter().map(|ps| ps.iter().map(|&p| p as usize).collect()).collect::<Vec<_>>()),
-                    (Class::Prim, Class::Vertex) => c.gather(&self.vertex_prim().iter().map(|&p| p as usize).collect::<Vec<_>>()),
+                    (Class::Point, Class::Prim) => c.mean_of(
+                        &(0..t.nprims())
+                            .map(|p| t.prim(p).iter().map(|&v| v as usize).collect())
+                            .collect::<Vec<_>>(),
+                    ),
+                    (Class::Point, Class::Vertex) => {
+                        c.gather(&t.verts.iter().map(|&v| v as usize).collect::<Vec<_>>())
+                    }
+                    (Class::Prim, Class::Point) => c.mean_of(
+                        &self
+                            .point_prims()
+                            .iter()
+                            .map(|ps| ps.iter().map(|&p| p as usize).collect())
+                            .collect::<Vec<_>>(),
+                    ),
+                    (Class::Prim, Class::Vertex) => c.gather(
+                        &self
+                            .vertex_prim()
+                            .iter()
+                            .map(|&p| p as usize)
+                            .collect::<Vec<_>>(),
+                    ),
                     (Class::Vertex, Class::Point) if !curves => {
                         let mut groups = vec![Vec::new(); t.npoints()];
                         for (v, &p) in t.verts.iter().enumerate() {
@@ -2209,7 +2825,11 @@ impl<'g> View<'g> {
                         }
                         c.mean_of(&groups)
                     }
-                    (Class::Vertex, Class::Prim) => c.mean_of(&(0..t.nprims()).map(|p| (t.offsets[p] as usize..t.offsets[p + 1] as usize).collect()).collect::<Vec<_>>()),
+                    (Class::Vertex, Class::Prim) => c.mean_of(
+                        &(0..t.nprims())
+                            .map(|p| (t.offsets[p] as usize..t.offsets[p + 1] as usize).collect())
+                            .collect::<Vec<_>>(),
+                    ),
                     _ => c.clone(),
                 }
             })
@@ -2236,7 +2856,13 @@ impl<'g> View<'g> {
 
     fn sorted_by_x(&self) -> &Vec<(f32, u32)> {
         self.by_x.get_or_init(|| {
-            let mut v: Vec<(f32, u32)> = self.t.pos.iter().enumerate().map(|(i, p)| (p.x, i as u32)).collect();
+            let mut v: Vec<(f32, u32)> = self
+                .t
+                .pos
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.x, i as u32))
+                .collect();
             v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             v
         })
@@ -2266,10 +2892,26 @@ impl<'g> View<'g> {
             let start = xs.partition_point(|e| e.0 < p.x);
             let (mut l, mut r) = (start, start);
             loop {
-                let worst = if found.len() >= max { found.last().map(|f| f.0).unwrap_or(f32::INFINITY) } else { f32::INFINITY };
-                let dl = if l > 0 { p.x - xs[l - 1].0 } else { f32::INFINITY };
-                let dr = if r < xs.len() { xs[r].0 - p.x } else { f32::INFINITY };
-                let (gap, take) = if dl <= dr { (dl, l.wrapping_sub(1)) } else { (dr, r) };
+                let worst = if found.len() >= max {
+                    found.last().map(|f| f.0).unwrap_or(f32::INFINITY)
+                } else {
+                    f32::INFINITY
+                };
+                let dl = if l > 0 {
+                    p.x - xs[l - 1].0
+                } else {
+                    f32::INFINITY
+                };
+                let dr = if r < xs.len() {
+                    xs[r].0 - p.x
+                } else {
+                    f32::INFINITY
+                };
+                let (gap, take) = if dl <= dr {
+                    (dl, l.wrapping_sub(1))
+                } else {
+                    (dr, r)
+                };
                 if gap == f32::INFINITY || gap * gap > worst {
                     break;
                 }
@@ -2305,7 +2947,11 @@ impl<'g> View<'g> {
             return vec![(s, 1.0)];
         }
         if self.t.line[p] || n == 2 {
-            let segs = if self.t.closed[p] && self.t.line[p] { n } else { n - 1 };
+            let segs = if self.t.closed[p] && self.t.line[p] {
+                n
+            } else {
+                n - 1
+            };
             let x = (uv.x.clamp(0.0, 1.0) * segs as f32).min(segs as f32);
             let j = (x.floor() as usize).min(segs - 1);
             let t = x - j as f32;
@@ -2335,17 +2981,30 @@ impl<'g> View<'g> {
                 return Some(c.get(self.t.verts[v] as usize));
             }
             if tname == "normal" {
-                return self.normals(Class::Vertex).get(v).map(|n| Value::Vector(*n));
+                return self
+                    .normals(Class::Vertex)
+                    .get(v)
+                    .map(|n| Value::Vector(*n));
             }
             None
         };
-        if name != "P" && !self.t.va.contains_key(tname) && !self.t.pa.contains_key(tname) && tname != "normal" {
+        if name != "P"
+            && !self.t.va.contains_key(tname)
+            && !self.t.pa.contains_key(tname)
+            && tname != "normal"
+        {
             return self.t.ra.get(tname).map(|c| Val::from_value(c.get(p)));
         }
-        let vals: Vec<(Value, f32)> = weights.iter().map(|&(v, w)| value(v).map(|x| (x, w))).collect::<Option<_>>()?;
+        let vals: Vec<(Value, f32)> = weights
+            .iter()
+            .map(|&(v, w)| value(v).map(|x| (x, w)))
+            .collect::<Option<_>>()?;
         Some(match vals[0].0 {
             Value::Float(_) => Val::Float(vals.iter().map(|(x, w)| x.as_float() * w).sum()),
-            Value::Vector(_) => Val::Vec(vals.iter().fold(Vector3::ZERO, |a, (x, w)| a + x.as_vector() * *w)),
+            Value::Vector(_) => Val::Vec(
+                vals.iter()
+                    .fold(Vector3::ZERO, |a, (x, w)| a + x.as_vector() * *w),
+            ),
             Value::Color(_) => {
                 let mut c = [0.0; 4];
                 for (x, w) in &vals {
@@ -2385,9 +3044,17 @@ impl<'g> View<'g> {
                 for j in 0..segs {
                     let (a, b) = (pts[j], pts[(j + 1) % n]);
                     let ab = b - a;
-                    let s = if ab.length_sq() > 0.0 { ((q - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+                    let s = if ab.length_sq() > 0.0 {
+                        ((q - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
                     let c = a + ab * s;
-                    offer((c - q).length_sq(), p, Vector3::new((j as f32 + s) / segs as f32, 0.0, 0.0));
+                    offer(
+                        (c - q).length_sq(),
+                        p,
+                        Vector3::new((j as f32 + s) / segs as f32, 0.0, 0.0),
+                    );
                 }
             } else {
                 for k in 0..n - 2 {
@@ -2506,7 +3173,8 @@ fn threers_name(name: &str) -> (&str, bool) {
 /// The type Houdini gives an attribute by its name.
 fn known_type(name: &str) -> Option<Ty> {
     Some(match name {
-        "P" | "N" | "Cd" | "v" | "up" | "uv" | "scale" | "trans" | "pivot" | "accel" | "force" | "rest" | "color" | "normal" | "velocity" => Ty::VECTOR,
+        "P" | "N" | "Cd" | "v" | "up" | "uv" | "scale" | "trans" | "pivot" | "accel" | "force"
+        | "rest" | "color" | "normal" | "velocity" => Ty::VECTOR,
         "orient" | "rot" => Ty::VECTOR4,
         "id" | "material_index" => Ty::INT,
         "pscale" | "Alpha" | "age" | "life" | "lifetime" | "radius" => Ty::FLOAT,
@@ -2523,7 +3191,11 @@ enum Bound {
     Transform,
     Num(Count),
     Channel(&'static str, f32),
-    Named { name: String, ty: Option<Ty>, group: bool },
+    Named {
+        name: String,
+        ty: Option<Ty>,
+        group: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2539,7 +3211,13 @@ enum Count {
 }
 
 fn bind(a: &AttrUse, class: Class, view: &View) -> Result<Bound, String> {
-    let read_only = |b: Bound| if a.written { Err(format!("@{} cannot be written", a.name)) } else { Ok(b) };
+    let read_only = |b: Bound| {
+        if a.written {
+            Err(format!("@{} cannot be written", a.name))
+        } else {
+            Ok(b)
+        }
+    };
     let count = |c: Count| read_only(Bound::Num(c));
     match a.name.as_str() {
         "ptnum" => return count(Count::PtNum),
@@ -2577,12 +3255,26 @@ fn bind(a: &AttrUse, class: Class, view: &View) -> Result<Bound, String> {
     if group && a.ty.is_some_and(|t| t != Ty::INT) {
         return Err(format!("@{} is a group: an int", a.name));
     }
-    let ty = if group { Some(Ty::INT) } else { a.ty.or_else(|| known_type(&a.name)).or_else(|| view.column(name, class).map(|c| column_ty(&c))) };
+    let ty = if group {
+        Some(Ty::INT)
+    } else {
+        a.ty.or_else(|| known_type(&a.name))
+            .or_else(|| view.column(name, class).map(|c| column_ty(&c)))
+    };
     if let Some(t) = ty
-        && (t.base == Base::Str || t.array) {
-            return Err(format!("@{}: {} attributes are not supported", a.name, t.name()));
-        }
-    Ok(Bound::Named { name: name.to_string(), ty, group })
+        && (t.base == Base::Str || t.array)
+    {
+        return Err(format!(
+            "@{}: {} attributes are not supported",
+            a.name,
+            t.name()
+        ));
+    }
+    Ok(Bound::Named {
+        name: name.to_string(),
+        ty,
+        group,
+    })
 }
 
 // ---- running --------------------------------------------------------------------
@@ -2680,11 +3372,19 @@ impl Out {
             }
             let attrs = t.attrs_mut(class);
             if !attrs.contains_key(&name) {
-                let ty = if group { Ty::INT } else { known_type(&name).unwrap_or(v.ty()) };
+                let ty = if group {
+                    Ty::INT
+                } else {
+                    known_type(&name).unwrap_or(v.ty())
+                };
                 attrs.insert(name.clone(), new_column(ty, group, n)?);
             }
             let col = attrs.get_mut(&name).unwrap();
-            let v = if add { binop(Op::Add, Val::from_value(col.get(i)), v)? } else { v };
+            let v = if add {
+                binop(Op::Add, Val::from_value(col.get(i)), v)?
+            } else {
+                v
+            };
             set_cell(col, i, &v)?;
         }
         let mut point_alive = vec![true; t.npoints()];
@@ -2711,7 +3411,10 @@ impl Out {
             let mut offsets = vec![0u32];
             for p in 0..t.nprims() {
                 let before = kept.len();
-                kept.extend((t.offsets[p] as usize..t.offsets[p + 1] as usize).filter(|&v| point_alive[t.verts[v] as usize]));
+                kept.extend(
+                    (t.offsets[p] as usize..t.offsets[p + 1] as usize)
+                        .filter(|&v| point_alive[t.verts[v] as usize]),
+                );
                 if kept.len() - before < if t.line[p] { 2 } else { 3 } {
                     prim_alive[p] = false;
                 }
@@ -2770,12 +3473,22 @@ impl<'p, 'g> Exec<'p, 'g> {
     fn tick(&mut self, at: usize) -> Result<(), RtErr> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
-            return Err(RtErr { at, msg: format!("more than {MAX_STEPS} loop steps for one element: a loop that never ends?") });
+            return Err(RtErr {
+                at,
+                msg: format!(
+                    "more than {MAX_STEPS} loop steps for one element: a loop that never ends?"
+                ),
+            });
         }
         Ok(())
     }
 
-    fn block(&mut self, body: &[Stmt], frame: &mut Vec<Val>, tys: &[Option<Ty>]) -> Result<Flow, RtErr> {
+    fn block(
+        &mut self,
+        body: &[Stmt],
+        frame: &mut Vec<Val>,
+        tys: &[Option<Ty>],
+    ) -> Result<Flow, RtErr> {
         for s in body {
             match self.stmt(s, frame, tys)? {
                 Flow::Next => {}
@@ -2838,9 +3551,10 @@ impl<'p, 'g> Exec<'p, 'g> {
                 }
                 loop {
                     if let Some(c) = c
-                        && !self.eval(c, frame, tys)?.truthy() {
-                            break;
-                        }
+                        && !self.eval(c, frame, tys)?.truthy()
+                    {
+                        break;
+                    }
                     self.tick(s.at)?;
                     match self.stmt(body, frame, tys)? {
                         Flow::Break => break,
@@ -2858,7 +3572,12 @@ impl<'p, 'g> Exec<'p, 'g> {
                     Val::Arr(a) => a.iter().cloned().collect(),
                     Val::Vec(v) => vec![Val::Float(v.x), Val::Float(v.y), Val::Float(v.z)],
                     Val::Vec4(v) => v.iter().map(|c| Val::Float(*c)).collect(),
-                    other => return Err(RtErr { at: arr.at, msg: format!("foreach goes through an array, not a {}", other.kind()) }),
+                    other => {
+                        return Err(RtErr {
+                            at: arr.at,
+                            msg: format!("foreach goes through an array, not a {}", other.kind()),
+                        })
+                    }
                 };
                 for (k, item) in items.into_iter().enumerate() {
                     self.tick(s.at)?;
@@ -2892,14 +3611,22 @@ impl<'p, 'g> Exec<'p, 'g> {
     fn eval(&mut self, x: &Expr, frame: &mut Vec<Val>, tys: &[Option<Ty>]) -> Result<Val, RtErr> {
         self.nest += 1;
         if self.nest > MAX_EVAL_DEPTH {
-            return Err(RtErr { at: x.at, msg: format!("evaluation nested more than {MAX_EVAL_DEPTH} deep (recursion?)") });
+            return Err(RtErr {
+                at: x.at,
+                msg: format!("evaluation nested more than {MAX_EVAL_DEPTH} deep (recursion?)"),
+            });
         }
         let v = self.eval_inner(x, frame, tys);
         self.nest -= 1;
         v
     }
 
-    fn eval_inner(&mut self, x: &Expr, frame: &mut Vec<Val>, tys: &[Option<Ty>]) -> Result<Val, RtErr> {
+    fn eval_inner(
+        &mut self,
+        x: &Expr,
+        frame: &mut Vec<Val>,
+        tys: &[Option<Ty>],
+    ) -> Result<Val, RtErr> {
         let at = x.at;
         Ok(match &x.e {
             E::Lit(v) => v.clone(),
@@ -2913,7 +3640,12 @@ impl<'p, 'g> Exec<'p, 'g> {
                 Val::Vec4(v) => Val::Vec4(v.map(|c| -c)),
                 Val::Mat3(m) => Val::Mat3(m.map(|c| -c)),
                 Val::Mat4(m) => Val::Mat4(m.map(|c| -c)),
-                other => return Err(RtErr { at, msg: format!("cannot negate a {}", other.kind()) }),
+                other => {
+                    return Err(RtErr {
+                        at,
+                        msg: format!("cannot negate a {}", other.kind()),
+                    })
+                }
             },
             E::Not(a) => Val::Int(!self.eval(a, frame, tys)?.truthy() as i32),
             E::Bin(op, a, b) => {
@@ -2921,8 +3653,12 @@ impl<'p, 'g> Exec<'p, 'g> {
                 let b = self.eval(b, frame, tys)?;
                 binop(*op, a, b).at(at)?
             }
-            E::And(a, b) => Val::Int((self.eval(a, frame, tys)?.truthy() && self.eval(b, frame, tys)?.truthy()) as i32),
-            E::Or(a, b) => Val::Int((self.eval(a, frame, tys)?.truthy() || self.eval(b, frame, tys)?.truthy()) as i32),
+            E::And(a, b) => Val::Int(
+                (self.eval(a, frame, tys)?.truthy() && self.eval(b, frame, tys)?.truthy()) as i32,
+            ),
+            E::Or(a, b) => Val::Int(
+                (self.eval(a, frame, tys)?.truthy() || self.eval(b, frame, tys)?.truthy()) as i32,
+            ),
             E::Cond(c, a, b) => {
                 if self.eval(c, frame, tys)?.truthy() {
                     self.eval(a, frame, tys)?
@@ -2940,7 +3676,10 @@ impl<'p, 'g> Exec<'p, 'g> {
                 component(&a, *c).at(at)?
             }
             E::List(items) => {
-                let vals = items.iter().map(|e| self.eval(e, frame, tys)).collect::<Result<Vec<_>, _>>()?;
+                let vals = items
+                    .iter()
+                    .map(|e| self.eval(e, frame, tys))
+                    .collect::<Result<Vec<_>, _>>()?;
                 list(vals).at(at)?
             }
             E::Assign(place, op, rhs) => {
@@ -2966,19 +3705,28 @@ impl<'p, 'g> Exec<'p, 'g> {
                     }
                     self.call(name, &buf[..args.len()]).at(at)?
                 } else {
-                    let vals = args.iter().map(|e| self.eval(e, frame, tys)).collect::<Result<Vec<_>, _>>()?;
+                    let vals = args
+                        .iter()
+                        .map(|e| self.eval(e, frame, tys))
+                        .collect::<Result<Vec<_>, _>>()?;
                     self.call(name, &vals).at(at)?
                 }
             }
             E::Mutate(name, place, args) => {
-                let vals = args.iter().map(|e| self.eval(e, frame, tys)).collect::<Result<Vec<_>, _>>()?;
+                let vals = args
+                    .iter()
+                    .map(|e| self.eval(e, frame, tys))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let mut arr = self.load(place, frame, tys, at)?;
                 let out = mutate(name, &mut arr, vals).at(at)?;
                 self.store(place, None, arr, frame, tys, at)?;
                 out
             }
             E::CallOut(name, args, places) => {
-                let vals = args.iter().map(|e| self.eval(e, frame, tys)).collect::<Result<Vec<_>, _>>()?;
+                let vals = args
+                    .iter()
+                    .map(|e| self.eval(e, frame, tys))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let (v, outs) = self.call_out(name, vals).at(at)?;
                 for (place, out) in places.iter().zip(outs) {
                     self.store(place, None, out, frame, tys, at)?;
@@ -2988,13 +3736,23 @@ impl<'p, 'g> Exec<'p, 'g> {
             E::User(k, args, places) => {
                 let prog = self.prog;
                 let f = &prog.funcs[*k];
-                let vals = args.iter().map(|e| self.eval(e, frame, tys)).collect::<Result<Vec<_>, _>>()?;
+                let vals = args
+                    .iter()
+                    .map(|e| self.eval(e, frame, tys))
+                    .collect::<Result<Vec<_>, _>>()?;
                 self.depth += 1;
                 if self.depth > MAX_CALL_DEPTH {
-                    return Err(RtErr { at, msg: format!("functions called more than {MAX_CALL_DEPTH} deep") });
+                    return Err(RtErr {
+                        at,
+                        msg: format!("functions called more than {MAX_CALL_DEPTH} deep"),
+                    });
                 }
                 self.tick(at)?;
-                let mut inner: Vec<Val> = f.slot_ty.iter().map(|t| t.map(|t| t.default()).unwrap_or(Val::Float(0.0))).collect();
+                let mut inner: Vec<Val> = f
+                    .slot_ty
+                    .iter()
+                    .map(|t| t.map(|t| t.default()).unwrap_or(Val::Float(0.0)))
+                    .collect();
                 for ((slot, ty), v) in f.params.iter().zip(vals) {
                     inner[*slot] = match ty {
                         Some(t) => cast(v, *t).at(at)?,
@@ -3013,7 +3771,10 @@ impl<'p, 'g> Exec<'p, 'g> {
                 match (flow, f.ret) {
                     (Flow::Return(Some(v)), Some(t)) => cast(v, t).at(at)?,
                     (_, Some(t)) => {
-                        return Err(RtErr { at, msg: format!("{} ended without returning a {}", f.name, t.name()) });
+                        return Err(RtErr {
+                            at,
+                            msg: format!("{} ended without returning a {}", f.name, t.name()),
+                        });
                     }
                     (_, None) => Val::Int(0),
                 }
@@ -3026,7 +3787,11 @@ impl<'p, 'g> Exec<'p, 'g> {
             Bi::P => Val::Vec(self.own_position()),
             Bi::N => Val::Vec(self.view().normal(self.class, self.elem)),
             Bi::Comp(normal, c) => {
-                let v = if normal { self.view().normal(self.class, self.elem) } else { self.own_position() };
+                let v = if normal {
+                    self.view().normal(self.class, self.elem)
+                } else {
+                    self.own_position()
+                };
                 Val::Float([v.x, v.y, v.z][c])
             }
             Bi::Elem => Val::Int(self.elem as i32),
@@ -3056,7 +3821,11 @@ impl<'p, 'g> Exec<'p, 'g> {
             Bound::Transform => {
                 let mut m = match &self.out.xforms {
                     Some(x) => x[e - self.base],
-                    None => t.inst.as_ref().map(|i| i.transforms[e].elements).unwrap_or(IDENTITY4),
+                    None => t
+                        .inst
+                        .as_ref()
+                        .map(|i| i.transforms[e].elements)
+                        .unwrap_or(IDENTITY4),
                 };
                 let p = self.own_position();
                 m[12..15].copy_from_slice(&[p.x, p.y, p.z]);
@@ -3112,19 +3881,30 @@ impl<'p, 'g> Exec<'p, 'g> {
             Bound::P => {
                 let p = v.vector()?;
                 let view = self.view();
-                let pos = self.out.pos.get_or_insert_with(|| view.t.pos[b..b + l].to_vec());
+                let pos = self
+                    .out
+                    .pos
+                    .get_or_insert_with(|| view.t.pos[b..b + l].to_vec());
                 pos[e - b] = p;
                 Ok(Val::Vec(p))
             }
             Bound::Transform => {
-                let Val::Mat4(m) = cast(v, Ty::of(Base::Matrix4))? else { unreachable!() };
+                let Val::Mat4(m) = cast(v, Ty::of(Base::Matrix4))? else {
+                    unreachable!()
+                };
                 let view = self.view();
-                let xf = self
-                    .out
-                    .xforms
-                    .get_or_insert_with(|| view.t.inst.as_ref().map(|i| i.transforms[b..b + l].iter().map(|t| t.elements).collect()).unwrap_or_default());
+                let xf = self.out.xforms.get_or_insert_with(|| {
+                    view.t
+                        .inst
+                        .as_ref()
+                        .map(|i| i.transforms[b..b + l].iter().map(|t| t.elements).collect())
+                        .unwrap_or_default()
+                });
                 xf[e - b] = m;
-                let pos = self.out.pos.get_or_insert_with(|| view.t.pos[b..b + l].to_vec());
+                let pos = self
+                    .out
+                    .pos
+                    .get_or_insert_with(|| view.t.pos[b..b + l].to_vec());
                 pos[e - b] = Vector3::new(m[12], m[13], m[14]);
                 Ok(Val::Mat4(m))
             }
@@ -3144,23 +3924,38 @@ impl<'p, 'g> Exec<'p, 'g> {
     /// The first write to `@name` in this run: its values for the run's
     /// elements as they came in, as the type it is (or the type of `v`).
     fn start_buffer(&mut self, k: usize, v: &Val) -> Result<(), String> {
-        let Bound::Named { name, ty, group } = &self.bound[k] else { unreachable!() };
+        let Bound::Named { name, ty, group } = &self.bound[k] else {
+            unreachable!()
+        };
         let group = *group;
         let ty = ty.unwrap_or_else(|| v.ty());
         if ty.array || ty.base == Base::Str || matches!(ty.base, Base::Matrix3 | Base::Matrix4) {
-            return Err(format!("@{name}: {} attributes are not supported", ty.name()));
+            return Err(format!(
+                "@{name}: {} attributes are not supported",
+                ty.name()
+            ));
         }
         let view = self.view();
         let (b, l) = (self.base, self.len);
         let col = match &self.asrc[k] {
             Some(c) => convert_column(&c.gather(&(b..b + l).collect::<Vec<_>>()), ty, group)?,
             // Normals start as the computed ones.
-            None if name == "normal" && !group && view.normals(self.class).len() == view.len(self.class) => {
-                convert_column(&Column::Vector(view.normals(self.class)[b..b + l].to_vec().into()), ty, false)?
+            None if name == "normal"
+                && !group
+                && view.normals(self.class).len() == view.len(self.class) =>
+            {
+                convert_column(
+                    &Column::Vector(view.normals(self.class)[b..b + l].to_vec().into()),
+                    ty,
+                    false,
+                )?
             }
             None => new_column(ty, group, l)?,
         };
-        if let Bound::Named { ty: slot @ None, .. } = &mut self.bound[k] {
+        if let Bound::Named {
+            ty: slot @ None, ..
+        } = &mut self.bound[k]
+        {
             *slot = Some(ty);
         }
         self.abufs[k] = Some(col);
@@ -3168,7 +3963,13 @@ impl<'p, 'g> Exec<'p, 'g> {
     }
 
     /// The whole value a place starts from.
-    fn load(&mut self, p: &Place, frame: &mut Vec<Val>, tys: &[Option<Ty>], at: usize) -> Result<Val, RtErr> {
+    fn load(
+        &mut self,
+        p: &Place,
+        frame: &mut Vec<Val>,
+        tys: &[Option<Ty>],
+        at: usize,
+    ) -> Result<Val, RtErr> {
         let root = match p.root {
             Root::Local(s) => frame[s].clone(),
             Root::Attr(k) => self.read_attr(k).at(at)?,
@@ -3188,7 +3989,15 @@ impl<'p, 'g> Exec<'p, 'g> {
 
     /// Stores `r` (or the old value `op` `r`) into a place; gives what was
     /// stored.
-    fn store(&mut self, p: &Place, op: Option<Op>, r: Val, frame: &mut Vec<Val>, tys: &[Option<Ty>], at: usize) -> Result<Val, RtErr> {
+    fn store(
+        &mut self,
+        p: &Place,
+        op: Option<Op>,
+        r: Val,
+        frame: &mut Vec<Val>,
+        tys: &[Option<Ty>],
+        at: usize,
+    ) -> Result<Val, RtErr> {
         let mut sels = Vec::with_capacity(p.path.len());
         for s in &p.path {
             sels.push(match s {
@@ -3217,7 +4026,11 @@ impl<'p, 'g> Exec<'p, 'g> {
                     Some(t) => cast(root, t).at(at)?,
                     None => root,
                 };
-                Ok(if sels.is_empty() { frame[s].clone() } else { stored })
+                Ok(if sels.is_empty() {
+                    frame[s].clone()
+                } else {
+                    stored
+                })
             }
             Root::Attr(k) => {
                 let written = self.write_attr(k, root).at(at)?;
@@ -3230,7 +4043,10 @@ impl<'p, 'g> Exec<'p, 'g> {
         let i = match v {
             Val::Int(i) => *i,
             Val::Float(f) => *f as i32,
-            Val::Str(s) => s.strip_prefix("opinput:").and_then(|n| n.parse().ok()).ok_or_else(|| format!("no input {s:?}"))?,
+            Val::Str(s) => s
+                .strip_prefix("opinput:")
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| format!("no input {s:?}"))?,
             other => return Err(format!("an input is a number, not a {}", other.kind())),
         };
         if i < 0 || i as usize >= self.inputs.len() {
@@ -3246,7 +4062,10 @@ impl<'p, 'g> Exec<'p, 'g> {
                 let v = self.input(&a[0])?;
                 Ok(match v.closest(a[1].vector()?) {
                     Some((d, p, uv)) => (Val::Float(d), vec![Val::Int(p), Val::Vec(uv)]),
-                    None => (Val::Float(-1.0), vec![Val::Int(-1), Val::Vec(Vector3::ZERO)]),
+                    None => (
+                        Val::Float(-1.0),
+                        vec![Val::Int(-1), Val::Vec(Vector3::ZERO)],
+                    ),
                 })
             }
             other => Err(format!("{other} gives nothing through its arguments")),
@@ -3266,13 +4085,47 @@ impl<'p, 'g> Exec<'p, 'g> {
         let view = self.view();
         let int = |k: usize| a[k].int();
         Ok(match name {
-            "ch" | "chf" => Val::Float(self.channels.values.get(&*a[0].string()?).map(|v| v.as_float()).unwrap_or(0.0)),
-            "chi" => Val::Int(self.channels.values.get(&*a[0].string()?).map(|v| v.as_int()).unwrap_or(0)),
-            "chv" => Val::Vec(self.channels.values.get(&*a[0].string()?).map(|v| v.as_vector()).unwrap_or(Vector3::ZERO)),
-            "chp" => Val::Vec4(self.channels.values.get(&*a[0].string()?).map(|v| v.as_color()).unwrap_or([0.0; 4])),
-            "chs" => Val::Str(Arc::from(self.channels.strings.get(&*a[0].string()?).map(|s| s.as_str()).unwrap_or(""))),
+            "ch" | "chf" => Val::Float(
+                self.channels
+                    .values
+                    .get(&*a[0].string()?)
+                    .map(|v| v.as_float())
+                    .unwrap_or(0.0),
+            ),
+            "chi" => Val::Int(
+                self.channels
+                    .values
+                    .get(&*a[0].string()?)
+                    .map(|v| v.as_int())
+                    .unwrap_or(0),
+            ),
+            "chv" => Val::Vec(
+                self.channels
+                    .values
+                    .get(&*a[0].string()?)
+                    .map(|v| v.as_vector())
+                    .unwrap_or(Vector3::ZERO),
+            ),
+            "chp" => Val::Vec4(
+                self.channels
+                    .values
+                    .get(&*a[0].string()?)
+                    .map(|v| v.as_color())
+                    .unwrap_or([0.0; 4]),
+            ),
+            "chs" => Val::Str(Arc::from(
+                self.channels
+                    .strings
+                    .get(&*a[0].string()?)
+                    .map(|s| s.as_str())
+                    .unwrap_or(""),
+            )),
             "error" => {
-                let msg = if a.len() == 1 { a[0].string()?.to_string() } else { sprintf(&a[0].string()?, &a[1..])? };
+                let msg = if a.len() == 1 {
+                    a[0].string()?.to_string()
+                } else {
+                    sprintf(&a[0].string()?, &a[1..])?
+                };
                 return Err(msg);
             }
             "npoints" => Val::Int(self.input(&a[0])?.t.npoints() as i32),
@@ -3287,28 +4140,55 @@ impl<'p, 'g> Exec<'p, 'g> {
                 };
                 let attr = a[1].string()?;
                 let i = int(2)?;
-                let found = if i < 0 { None } else { v.read(&attr, class, i as usize) };
-                found.unwrap_or_else(|| known_type(&attr).map(|t| t.default()).unwrap_or(Val::Float(0.0)))
+                let found = if i < 0 {
+                    None
+                } else {
+                    v.read(&attr, class, i as usize)
+                };
+                found.unwrap_or_else(|| {
+                    known_type(&attr)
+                        .map(|t| t.default())
+                        .unwrap_or(Val::Float(0.0))
+                })
             }
             "primpoints" => {
                 let v = self.input(&a[0])?;
                 let p = int(1)?;
-                ints(if p >= 0 && (p as usize) < v.t.nprims() { v.t.prim(p as usize).iter().map(|&x| x as i32).collect() } else { Vec::new() })
+                ints(if p >= 0 && (p as usize) < v.t.nprims() {
+                    v.t.prim(p as usize).iter().map(|&x| x as i32).collect()
+                } else {
+                    Vec::new()
+                })
             }
             "primvertexcount" => {
                 let v = self.input(&a[0])?;
                 let p = int(1)?;
-                Val::Int(if p >= 0 && (p as usize) < v.t.nprims() { v.t.prim(p as usize).len() as i32 } else { 0 })
+                Val::Int(if p >= 0 && (p as usize) < v.t.nprims() {
+                    v.t.prim(p as usize).len() as i32
+                } else {
+                    0
+                })
             }
             "pointprims" => {
                 let v = self.input(&a[0])?;
                 let p = int(1)?;
-                ints(if p >= 0 && (p as usize) < v.t.npoints() { v.point_prims()[p as usize].iter().map(|&x| x as i32).collect() } else { Vec::new() })
+                ints(if p >= 0 && (p as usize) < v.t.npoints() {
+                    v.point_prims()[p as usize]
+                        .iter()
+                        .map(|&x| x as i32)
+                        .collect()
+                } else {
+                    Vec::new()
+                })
             }
             "neighbours" | "neighbourcount" => {
                 let v = self.input(&a[0])?;
                 let p = int(1)?;
-                let list = if p >= 0 && (p as usize) < v.t.npoints() { v.neighbours(p as usize) } else { Vec::new() };
+                let list = if p >= 0 && (p as usize) < v.t.npoints() {
+                    v.neighbours(p as usize)
+                } else {
+                    Vec::new()
+                };
                 if name == "neighbourcount" {
                     Val::Int(list.len() as i32)
                 } else {
@@ -3317,12 +4197,20 @@ impl<'p, 'g> Exec<'p, 'g> {
             }
             "nearpoint" => {
                 let v = self.input(&a[0])?;
-                let r = if a.len() > 2 { a[2].float()? } else { f32::INFINITY };
+                let r = if a.len() > 2 {
+                    a[2].float()?
+                } else {
+                    f32::INFINITY
+                };
                 Val::Int(v.near(a[1].vector()?, r, 1).first().copied().unwrap_or(-1))
             }
             "nearpoints" => {
                 let v = self.input(&a[0])?;
-                let max = if a.len() > 3 { int(3)?.max(0) as usize } else { usize::MAX };
+                let max = if a.len() > 3 {
+                    int(3)?.max(0) as usize
+                } else {
+                    usize::MAX
+                };
                 ints(v.near(a[1].vector()?, a[2].float()?, max))
             }
             "pcfind" => {
@@ -3334,10 +4222,16 @@ impl<'p, 'g> Exec<'p, 'g> {
             }
             "inpointgroup" | "inprimgroup" => {
                 let v = self.input(&a[0])?;
-                let class = if name == "inpointgroup" { Class::Point } else { Class::Prim };
+                let class = if name == "inpointgroup" {
+                    Class::Point
+                } else {
+                    Class::Prim
+                };
                 let g = a[1].string()?;
                 let i = int(2)?;
-                let hit = i >= 0 && v.column(&g, class).is_some_and(|c| (i as usize) < c.len() && c.get(i as usize).as_bool());
+                let hit = i >= 0
+                    && v.column(&g, class)
+                        .is_some_and(|c| (i as usize) < c.len() && c.get(i as usize).as_bool());
                 Val::Int(hit as i32)
             }
             "primuv" => {
@@ -3345,9 +4239,16 @@ impl<'p, 'g> Exec<'p, 'g> {
                 let attr = a[1].string()?;
                 let p = int(2)?;
                 if p < 0 {
-                    return Ok(known_type(&attr).map(|t| t.default()).unwrap_or(Val::Float(0.0)));
+                    return Ok(known_type(&attr)
+                        .map(|t| t.default())
+                        .unwrap_or(Val::Float(0.0)));
                 }
-                v.at_uv(&attr, p as usize, a[3].vector()?).unwrap_or_else(|| known_type(&attr).map(|t| t.default()).unwrap_or(Val::Float(0.0)))
+                v.at_uv(&attr, p as usize, a[3].vector()?)
+                    .unwrap_or_else(|| {
+                        known_type(&attr)
+                            .map(|t| t.default())
+                            .unwrap_or(Val::Float(0.0))
+                    })
             }
             "xyzdist" => self.call_out("xyzdist", a.to_vec())?.0,
             "addpoint" => {
@@ -3356,7 +4257,11 @@ impl<'p, 'g> Exec<'p, 'g> {
                 match &a[1] {
                     Val::Int(from) => {
                         let from = *from;
-                        let p = if from >= 0 && (from as usize) < view.t.npoints() { view.t.pos[from as usize] } else { return Ok(Val::Int(-1)) };
+                        let p = if from >= 0 && (from as usize) < view.t.npoints() {
+                            view.t.pos[from as usize]
+                        } else {
+                            return Ok(Val::Int(-1));
+                        };
                         self.out.new_points.push((p, Some(from as usize)));
                     }
                     other => self.out.new_points.push((other.vector()?, None)),
@@ -3368,7 +4273,11 @@ impl<'p, 'g> Exec<'p, 'g> {
                 let line = match &*a[1].string()? {
                     "poly" => false,
                     "polyline" => true,
-                    other => return Err(format!("addprim makes \"poly\" or \"polyline\", not {other:?}")),
+                    other => {
+                        return Err(format!(
+                            "addprim makes \"poly\" or \"polyline\", not {other:?}"
+                        ))
+                    }
                 };
                 let total = view.t.npoints() + self.out.new_points.len();
                 let mut pts = Vec::new();
@@ -3386,7 +4295,9 @@ impl<'p, 'g> Exec<'p, 'g> {
                     return Err(format!("addprim: there is no point {bad}"));
                 }
                 let n = view.t.nprims() + self.out.new_prims.len();
-                self.out.new_prims.push((line, pts.into_iter().map(|p| p as u32).collect()));
+                self.out
+                    .new_prims
+                    .push((line, pts.into_iter().map(|p| p as u32).collect()));
                 Val::Int(n as i32)
             }
             "addvertex" => {
@@ -3399,10 +4310,17 @@ impl<'p, 'g> Exec<'p, 'g> {
                     return Err(format!("addvertex: there is no point {pt}"));
                 }
                 if p < base as i32 || p as usize >= base + self.out.new_prims.len() {
-                    return Err(format!("addvertex adds to primitives this wrangle made, not {p}"));
+                    return Err(format!(
+                        "addvertex adds to primitives this wrangle made, not {p}"
+                    ));
                 }
                 self.out.new_prims[p as usize - base].1.push(pt as u32);
-                Val::Int((view.t.verts.len() + self.out.new_prims.iter().map(|p| p.1.len()).sum::<usize>()) as i32 - 1)
+                Val::Int(
+                    (view.t.verts.len()
+                        + self.out.new_prims.iter().map(|p| p.1.len()).sum::<usize>())
+                        as i32
+                        - 1,
+                )
             }
             "removepoint" => {
                 self.writable(&a[0])?;
@@ -3411,12 +4329,18 @@ impl<'p, 'g> Exec<'p, 'g> {
             }
             "removeprim" => {
                 self.writable(&a[0])?;
-                self.out.dead_prims.push((int(1)?.max(0) as usize, a[2].truthy()));
+                self.out
+                    .dead_prims
+                    .push((int(1)?.max(0) as usize, a[2].truthy()));
                 Val::Int(0)
             }
             "setpointattrib" | "setprimattrib" | "setpointgroup" | "setprimgroup" => {
                 self.writable(&a[0])?;
-                let class = if name.starts_with("setpoint") { Class::Point } else { Class::Prim };
+                let class = if name.starts_with("setpoint") {
+                    Class::Point
+                } else {
+                    Class::Prim
+                };
                 let group = name.ends_with("group");
                 let attr = a[1].string()?;
                 let (tname, is_group) = threers_name(&attr);
@@ -3434,7 +4358,14 @@ impl<'p, 'g> Exec<'p, 'g> {
                     return Err(format!("{} attributes are not supported", a[3].kind()));
                 }
                 if i >= 0 {
-                    self.out.sets.push((class, tname.to_string(), group, i as usize, a[3].clone(), add));
+                    self.out.sets.push((
+                        class,
+                        tname.to_string(),
+                        group,
+                        i as usize,
+                        a[3].clone(),
+                        add,
+                    ));
                 }
                 Val::Int(i)
             }
@@ -3476,7 +4407,11 @@ fn ints(v: Vec<i32>) -> Val {
 fn component(v: &Val, c: usize) -> Result<Val, String> {
     match v {
         Val::Vec(_) | Val::Vec4(_) => index(v, c as i32),
-        other => Err(format!("a {} has no .{}", other.kind(), ["x", "y", "z", "w"][c])),
+        other => Err(format!(
+            "a {} has no .{}",
+            other.kind(),
+            ["x", "y", "z", "w"][c]
+        )),
     }
 }
 
@@ -3490,15 +4425,32 @@ fn index(v: &Val, i: i32) -> Result<Val, String> {
             2 => v.z,
             _ => return Err(format!("a vector has no component {i}")),
         }),
-        Val::Vec4(v) => Val::Float(*v.get(i as usize).filter(|_| i >= 0).ok_or_else(|| format!("a vector4 has no component {i}"))?),
+        Val::Vec4(v) => Val::Float(
+            *v.get(i as usize)
+                .filter(|_| i >= 0)
+                .ok_or_else(|| format!("a vector4 has no component {i}"))?,
+        ),
         Val::Arr(a) => {
-            let k = if i < 0 { a.len() as i64 + i as i64 } else { i as i64 };
+            let k = if i < 0 {
+                a.len() as i64 + i as i64
+            } else {
+                i as i64
+            };
             match a.get(k as usize).filter(|_| k >= 0) {
                 Some(x) => x.clone(),
-                None => a.first().map(|x| x.ty().default()).unwrap_or(Val::Float(0.0)),
+                None => a
+                    .first()
+                    .map(|x| x.ty().default())
+                    .unwrap_or(Val::Float(0.0)),
             }
         }
-        Val::Str(s) => Val::Str(Arc::from(s.chars().nth(i.max(0) as usize).map(|c| c.to_string()).unwrap_or_default().as_str())),
+        Val::Str(s) => Val::Str(Arc::from(
+            s.chars()
+                .nth(i.max(0) as usize)
+                .map(|c| c.to_string())
+                .unwrap_or_default()
+                .as_str(),
+        )),
         other => return Err(format!("a {} cannot be indexed", other.kind())),
     })
 }
@@ -3533,19 +4485,32 @@ fn set_path(root: &mut Val, sels: &[i32], v: Val) -> Result<Val, String> {
         }
         Val::Arr(a) => {
             let items = Arc::make_mut(a);
-            let k = if first < 0 { items.len() as i64 + first as i64 } else { first as i64 };
+            let k = if first < 0 {
+                items.len() as i64 + first as i64
+            } else {
+                first as i64
+            };
             if k < 0 {
                 return Err(format!("index {first} is before the array's start"));
             }
             let k = k as usize;
             if k >= items.len() {
                 if k >= MAX_LEN {
-                    return Err(format!("index {k} is past the longest array allowed ({MAX_LEN})"));
+                    return Err(format!(
+                        "index {k} is past the longest array allowed ({MAX_LEN})"
+                    ));
                 }
-                let fill = items.first().map(|x| x.ty().default()).unwrap_or_else(|| v.ty().default());
+                let fill = items
+                    .first()
+                    .map(|x| x.ty().default())
+                    .unwrap_or_else(|| v.ty().default());
                 items.resize(k + 1, fill);
             }
-            let elem_ty = items.iter().enumerate().find(|(j, _)| *j != k).map(|(_, x)| x.ty());
+            let elem_ty = items
+                .iter()
+                .enumerate()
+                .find(|(j, _)| *j != k)
+                .map(|(_, x)| x.ty());
             let v = match elem_ty {
                 Some(t) if rest.is_empty() => cast(v, t)?,
                 _ => v,
@@ -3559,14 +4524,33 @@ fn set_path(root: &mut Val, sels: &[i32], v: Val) -> Result<Val, String> {
 /// `{a, b, c}`: a vector of three numbers, a vector4 of four, else an
 /// array.
 fn list(vals: Vec<Val>) -> Result<Val, String> {
-    let numbers = vals.iter().all(|v| matches!(v, Val::Int(_) | Val::Float(_)));
+    let numbers = vals
+        .iter()
+        .all(|v| matches!(v, Val::Int(_) | Val::Float(_)));
     Ok(match (numbers, vals.len()) {
-        (true, 3) => Val::Vec(Vector3::new(vals[0].float()?, vals[1].float()?, vals[2].float()?)),
-        (true, 4) => Val::Vec4([vals[0].float()?, vals[1].float()?, vals[2].float()?, vals[3].float()?]),
+        (true, 3) => Val::Vec(Vector3::new(
+            vals[0].float()?,
+            vals[1].float()?,
+            vals[2].float()?,
+        )),
+        (true, 4) => Val::Vec4([
+            vals[0].float()?,
+            vals[1].float()?,
+            vals[2].float()?,
+            vals[3].float()?,
+        ]),
         _ => {
-            let ty = vals.iter().find(|v| matches!(v, Val::Float(_))).or(vals.first()).map(|v| v.ty());
+            let ty = vals
+                .iter()
+                .find(|v| matches!(v, Val::Float(_)))
+                .or(vals.first())
+                .map(|v| v.ty());
             match ty {
-                Some(t) => Val::Arr(Arc::new(vals.into_iter().map(|v| cast(v, t)).collect::<Result<_, _>>()?)),
+                Some(t) => Val::Arr(Arc::new(
+                    vals.into_iter()
+                        .map(|v| cast(v, t))
+                        .collect::<Result<_, _>>()?,
+                )),
                 None => Val::Arr(Arc::new(Vec::new())),
             }
         }
@@ -3611,7 +4595,11 @@ fn binop(op: Op, a: Val, b: Val) -> Result<Val, String> {
             Float(scalar(op, x, y))
         }
         (Str(x), Str(y)) => match op {
-            Op::Add if x.len() + y.len() > MAX_LEN => return Err(format!("a string longer than the longest allowed ({MAX_LEN})")),
+            Op::Add if x.len() + y.len() > MAX_LEN => {
+                return Err(format!(
+                    "a string longer than the longest allowed ({MAX_LEN})"
+                ))
+            }
             Op::Add => Str(Arc::from(format!("{x}{y}").as_str())),
             _ if is_cmp => cmp(x.cmp(y)),
             _ => return Err("strings only add and compare".into()),
@@ -3625,7 +4613,11 @@ fn binop(op: Op, a: Val, b: Val) -> Result<Val, String> {
                     _ => Err("vectors do not compare by size: compare their lengths".into()),
                 };
             }
-            Vec(Vector3::new(scalar(op, x.x, y.x), scalar(op, x.y, y.y), scalar(op, x.z, y.z)))
+            Vec(Vector3::new(
+                scalar(op, x.x, y.x),
+                scalar(op, x.y, y.y),
+                scalar(op, x.z, y.z),
+            ))
         }
         (Vec4(_) | Int(_) | Float(_), Vec4(_) | Int(_) | Float(_)) => {
             let (x, y) = (a.vec4()?, b.vec4()?);
@@ -3638,8 +4630,17 @@ fn binop(op: Op, a: Val, b: Val) -> Result<Val, String> {
             }
             Vec4([0, 1, 2, 3].map(|k| scalar(op, x[k], y[k])))
         }
-        (Arr(x), Arr(y)) if matches!(op, Op::Eq | Op::Ne) => Int(((x == y) == (op == Op::Eq)) as i32),
-        _ => return Err(format!("cannot {} a {} and a {}", op_name(op), a.kind(), b.kind())),
+        (Arr(x), Arr(y)) if matches!(op, Op::Eq | Op::Ne) => {
+            Int(((x == y) == (op == Op::Eq)) as i32)
+        }
+        _ => {
+            return Err(format!(
+                "cannot {} a {} and a {}",
+                op_name(op),
+                a.kind(),
+                b.kind()
+            ))
+        }
     })
 }
 
@@ -3665,11 +4666,22 @@ fn matrix_op(op: Op, a: &Val, b: &Val) -> Option<Result<Val, String>> {
             return Some(Ok(Vec4([r(0), r(1), r(2), r(3)])));
         }
         (Mat3(_) | Mat4(_), _) | (_, Mat3(_) | Mat4(_)) => {
-            return Some(Err(format!("cannot {} a {} and a {}", op_name(op), a.kind(), b.kind())));
+            return Some(Err(format!(
+                "cannot {} a {} and a {}",
+                op_name(op),
+                a.kind(),
+                b.kind()
+            )));
         }
         _ => return None,
     };
-    let wrap = |v: std::vec::Vec<f32>| if n == 3 { Mat3(v.try_into().unwrap()) } else { Mat4(v.try_into().unwrap()) };
+    let wrap = |v: std::vec::Vec<f32>| {
+        if n == 3 {
+            Mat3(v.try_into().unwrap())
+        } else {
+            Mat4(v.try_into().unwrap())
+        }
+    };
     Some(match (op, y) {
         (Op::Mul, Some(y)) => Ok(wrap(mat_mul(&x, &y, n))),
         (Op::Add, Some(y)) => Ok(wrap(x.iter().zip(&y).map(|(p, q)| p + q).collect())),
@@ -3677,7 +4689,11 @@ fn matrix_op(op: Op, a: &Val, b: &Val) -> Option<Result<Val, String>> {
         (Op::Eq, Some(y)) => Ok(Int((x == y) as i32)),
         (Op::Ne, Some(y)) => Ok(Int((x != y) as i32)),
         (Op::Mul | Op::Div, None) => {
-            let k = if matches!(a, Int(_) | Float(_)) { a.float() } else { b.float() };
+            let k = if matches!(a, Int(_) | Float(_)) {
+                a.float()
+            } else {
+                b.float()
+            };
             let k = match k {
                 Ok(k) => k,
                 Err(e) => return Some(Err(e)),
@@ -3685,10 +4701,23 @@ fn matrix_op(op: Op, a: &Val, b: &Val) -> Option<Result<Val, String>> {
             if op == Op::Div && matches!(a, Int(_) | Float(_)) {
                 return Some(Err("cannot divide by a matrix: invert it".into()));
             }
-            let k = if op == Op::Div { if k == 0.0 { 0.0 } else { 1.0 / k } } else { k };
+            let k = if op == Op::Div {
+                if k == 0.0 {
+                    0.0
+                } else {
+                    1.0 / k
+                }
+            } else {
+                k
+            };
             Ok(wrap(x.iter().map(|c| c * k).collect()))
         }
-        _ => Err(format!("cannot {} a {} and a {}", op_name(op), a.kind(), b.kind())),
+        _ => Err(format!(
+            "cannot {} a {} and a {}",
+            op_name(op),
+            a.kind(),
+            b.kind()
+        )),
     })
 }
 
@@ -3705,9 +4734,12 @@ fn mat_mul(a: &[f32], b: &[f32], n: usize) -> Vec<f32> {
 /// The inverse by Gauss–Jordan elimination; `None` if singular.
 fn mat_invert(m: &[f32], n: usize) -> Option<Vec<f32>> {
     let mut a: Vec<f64> = m.iter().map(|&x| x as f64).collect();
-    let mut inv: Vec<f64> = (0..n * n).map(|i| if i % (n + 1) == 0 { 1.0 } else { 0.0 }).collect();
+    let mut inv: Vec<f64> = (0..n * n)
+        .map(|i| if i % (n + 1) == 0 { 1.0 } else { 0.0 })
+        .collect();
     for col in 0..n {
-        let pivot = (col..n).max_by(|&p, &q| a[p * n + col].abs().total_cmp(&a[q * n + col].abs()))?;
+        let pivot =
+            (col..n).max_by(|&p, &q| a[p * n + col].abs().total_cmp(&a[q * n + col].abs()))?;
         if a[pivot * n + col].abs() < 1e-12 {
             return None;
         }
@@ -3735,12 +4767,15 @@ fn mat_invert(m: &[f32], n: usize) -> Option<Vec<f32>> {
 
 fn mat_det(m: &[f32], n: usize) -> f32 {
     if n == 3 {
-        return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+            + m[2] * (m[3] * m[7] - m[4] * m[6]);
     }
     // Expansion along the first row into 3 × 3 minors.
     (0..4)
         .map(|c| {
-            let minor: Vec<f32> = (1..4).flat_map(|r| (0..4).filter(move |&k| k != c).map(move |k| m[r * 4 + k])).collect();
+            let minor: Vec<f32> = (1..4)
+                .flat_map(|r| (0..4).filter(move |&k| k != c).map(move |k| m[r * 4 + k]))
+                .collect();
             let sign = if c % 2 == 0 { 1.0 } else { -1.0 };
             sign * m[c] * mat_det(&minor, 3)
         })
@@ -3817,7 +4852,9 @@ fn mutate(name: &str, target: &mut Val, a: Vec<Val>) -> Result<Val, String> {
                 _ => 1,
             };
             if items.len() + more > MAX_LEN {
-                return Err(format!("an array longer than the longest allowed ({MAX_LEN})"));
+                return Err(format!(
+                    "an array longer than the longest allowed ({MAX_LEN})"
+                ));
             }
             match &a[0] {
                 Val::Arr(more) if name == "append" => {
@@ -3834,7 +4871,11 @@ fn mutate(name: &str, target: &mut Val, a: Vec<Val>) -> Result<Val, String> {
                 Some(i) => i.int()?,
                 None => -1,
             };
-            let k = if i < 0 { items.len() as i64 + i as i64 } else { i as i64 };
+            let k = if i < 0 {
+                items.len() as i64 + i as i64
+            } else {
+                i as i64
+            };
             if k < 0 || k as usize >= items.len() {
                 elem_ty.map(|t| t.default()).unwrap_or(Val::Float(0.0))
             } else {
@@ -3845,7 +4886,9 @@ fn mutate(name: &str, target: &mut Val, a: Vec<Val>) -> Result<Val, String> {
             let i = a[0].int()?.max(0) as usize;
             let v = fit(a[1].clone())?;
             if i >= MAX_LEN {
-                return Err(format!("index {i} is past the longest array allowed ({MAX_LEN})"));
+                return Err(format!(
+                    "index {i} is past the longest array allowed ({MAX_LEN})"
+                ));
             }
             if i > items.len() {
                 let fill = v.ty().default();
@@ -3856,7 +4899,11 @@ fn mutate(name: &str, target: &mut Val, a: Vec<Val>) -> Result<Val, String> {
         }
         "removeindex" => {
             let i = a[0].int()?;
-            let k = if i < 0 { items.len() as i64 + i as i64 } else { i as i64 };
+            let k = if i < 0 {
+                items.len() as i64 + i as i64
+            } else {
+                i as i64
+            };
             if k >= 0 && (k as usize) < items.len() {
                 items.remove(k as usize)
             } else {
@@ -3866,7 +4913,9 @@ fn mutate(name: &str, target: &mut Val, a: Vec<Val>) -> Result<Val, String> {
         _ => {
             let n = a[0].int()?.max(0) as usize;
             if n > MAX_LEN {
-                return Err(format!("{n} is longer than the longest array allowed ({MAX_LEN})"));
+                return Err(format!(
+                    "{n} is longer than the longest array allowed ({MAX_LEN})"
+                ));
             }
             let fill = elem_ty.map(|t| t.default()).unwrap_or(Val::Float(0.0));
             items.resize(n, fill);
@@ -3880,9 +4929,23 @@ fn seed_bits(v: &Val) -> Result<u32, String> {
     Ok(match v {
         Val::Int(i) => (*i as u32).wrapping_mul(0x9E37_79B1) ^ 0x5bd1_e995,
         Val::Float(f) => f.to_bits(),
-        Val::Vec(p) => p.x.to_bits() ^ p.y.to_bits().rotate_left(11).wrapping_mul(0x85EB_CA77) ^ p.z.to_bits().rotate_left(22).wrapping_mul(0xC2B2_AE3D),
-        Val::Vec4(p) => p.iter().enumerate().fold(0u32, |h, (k, c)| h ^ c.to_bits().rotate_left(8 * k as u32).wrapping_mul(0x2C1B_3C6D)),
-        other => return Err(format!("rand takes a number or vector, not a {}", other.kind())),
+        Val::Vec(p) => {
+            p.x.to_bits()
+                ^ p.y.to_bits().rotate_left(11).wrapping_mul(0x85EB_CA77)
+                ^ p.z.to_bits().rotate_left(22).wrapping_mul(0xC2B2_AE3D)
+        }
+        Val::Vec4(p) => p.iter().enumerate().fold(0u32, |h, (k, c)| {
+            h ^ c
+                .to_bits()
+                .rotate_left(8 * k as u32)
+                .wrapping_mul(0x2C1B_3C6D)
+        }),
+        other => {
+            return Err(format!(
+                "rand takes a number or vector, not a {}",
+                other.kind()
+            ))
+        }
     })
 }
 
@@ -3903,7 +4966,12 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             Val::Int(_) | Val::Float(_) => Val::Float(g(a[0].float()?)),
             Val::Vec(v) => Val::Vec(Vector3::new(g(v.x), g(v.y), g(v.z))),
             Val::Vec4(v) => Val::Vec4(v.map(g)),
-            other => return Err(format!("{name} takes a number or vector, not a {}", other.kind())),
+            other => {
+                return Err(format!(
+                    "{name} takes a number or vector, not a {}",
+                    other.kind()
+                ))
+            }
         })
     };
     let lerp = |x: &Val, y: &Val, t: &Val| -> Result<Val, String> {
@@ -3911,12 +4979,20 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         binop(Op::Add, x.clone(), binop(Op::Mul, d, t.clone())?)
     };
     let fit = |v: f32, omin: f32, omax: f32, nmin: f32, nmax: f32, clamp: bool| {
-        let t = if omax == omin { 0.0 } else { (v - omin) / (omax - omin) };
+        let t = if omax == omin {
+            0.0
+        } else {
+            (v - omin) / (omax - omin)
+        };
         let t = if clamp { t.clamp(0.0, 1.0) } else { t };
         nmin + (nmax - nmin) * t
     };
     let smooth = |e0: f32, e1: f32, x: f32| {
-        let t = if e1 == e0 { (x >= e1) as i32 as f32 } else { ((x - e0) / (e1 - e0)).clamp(0.0, 1.0) };
+        let t = if e1 == e0 {
+            (x >= e1) as i32 as f32
+        } else {
+            ((x - e0) / (e1 - e0)).clamp(0.0, 1.0)
+        };
         t * t * (3.0 - 2.0 * t)
     };
     Ok(match name {
@@ -3929,7 +5005,15 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         "frac" | "fract" => map1(|x| x - x.floor())?,
         "round" | "rint" => map1(f32::round)?,
         "trunc" => map1(f32::trunc)?,
-        "sign" => map1(|x| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 })?,
+        "sign" => map1(|x| {
+            if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        })?,
         "sqrt" => map1(|x| x.max(0.0).sqrt())?,
         "exp" => map1(f32::exp)?,
         "log" => map1(|x| if x > 0.0 { x.ln() } else { 0.0 })?,
@@ -3950,14 +5034,20 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         "pow" => binop(Op::Pow, a[0].clone(), a[1].clone())?,
         "mod" => binop(Op::Mod, a[0].clone(), a[1].clone())?,
         "min" | "max" => {
-            let list: Vec<Val> = if a.len() == 1 { items(&a[0])? } else { a.to_vec() };
+            let list: Vec<Val> = if a.len() == 1 {
+                items(&a[0])?
+            } else {
+                a.to_vec()
+            };
             let mut it = list.into_iter();
             let Some(mut best) = it.next() else {
                 return Ok(Val::Float(0.0));
             };
             for v in it {
                 best = match (&best, &v) {
-                    (Val::Int(x), Val::Int(y)) => Val::Int(if name == "min" { *x.min(y) } else { *x.max(y) }),
+                    (Val::Int(x), Val::Int(y)) => {
+                        Val::Int(if name == "min" { *x.min(y) } else { *x.max(y) })
+                    }
                     (Val::Int(_) | Val::Float(_), Val::Int(_) | Val::Float(_)) => {
                         let (x, y) = (best.float()?, v.float()?);
                         Val::Float(if name == "min" { x.min(y) } else { x.max(y) })
@@ -3973,7 +5063,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         "clamp" => match (&a[0], &a[1], &a[2]) {
             (Val::Vec(v), _, _) => {
                 let (l, h) = (a[1].vector()?, a[2].vector()?);
-                Val::Vec(Vector3::new(v.x.max(l.x).min(h.x.max(l.x)), v.y.max(l.y).min(h.y.max(l.y)), v.z.max(l.z).min(h.z.max(l.z))))
+                Val::Vec(Vector3::new(
+                    v.x.max(l.x).min(h.x.max(l.x)),
+                    v.y.max(l.y).min(h.y.max(l.y)),
+                    v.z.max(l.z).min(h.z.max(l.z)),
+                ))
             }
             (Val::Int(x), Val::Int(l), Val::Int(h)) => Val::Int((*x).max(*l).min((*h).max(*l))),
             _ => {
@@ -3985,7 +5079,12 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             let clamp = name == "fit";
             match &a[0] {
                 Val::Vec(v) => {
-                    let (omin, omax, nmin, nmax) = (a[1].vector()?, a[2].vector()?, a[3].vector()?, a[4].vector()?);
+                    let (omin, omax, nmin, nmax) = (
+                        a[1].vector()?,
+                        a[2].vector()?,
+                        a[3].vector()?,
+                        a[4].vector()?,
+                    );
                     Val::Vec(Vector3::new(
                         fit(v.x, omin.x, omax.x, nmin.x, nmax.x, clamp),
                         fit(v.y, omin.y, omax.y, nmin.y, nmax.y, clamp),
@@ -4035,12 +5134,17 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
                 return Ok(Val::Float(0.0));
             }
             let n = items.len() as f32;
-            let s = items.into_iter().try_fold(Val::Float(0.0), |s, v| binop(Op::Add, s, v))?;
+            let s = items
+                .into_iter()
+                .try_fold(Val::Float(0.0), |s, v| binop(Op::Add, s, v))?;
             binop(Op::Div, s, Val::Float(n))?
         }
         "sum" => match &a[0] {
             Val::Vec(v) => Val::Float(v.x + v.y + v.z),
-            Val::Arr(x) => x.iter().cloned().try_fold(Val::Int(0), |s, v| binop(Op::Add, s, v))?,
+            Val::Arr(x) => x
+                .iter()
+                .cloned()
+                .try_fold(Val::Int(0), |s, v| binop(Op::Add, s, v))?,
             other => other.clone(),
         },
         "length" => match &a[0] {
@@ -4053,7 +5157,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             Val::Vec4(v) => qval(quat(*v).normalize()),
             v => {
                 let v = v.vector()?;
-                Val::Vec(if v.length() > 0.0 { v.normalize() } else { Vector3::ZERO })
+                Val::Vec(if v.length() > 0.0 {
+                    v.normalize()
+                } else {
+                    Vector3::ZERO
+                })
             }
         },
         "dot" => match (&a[0], &a[1]) {
@@ -4069,7 +5177,12 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             1 => Val::Vec(a[0].vector()?),
             2 => return Err(format!("{name} takes 1, 3 or 4 numbers")),
             3 if name != "vector4" => Val::Vec(Vector3::new(f(0)?, f(1)?, f(2)?)),
-            _ => Val::Vec4([f(0)?, f(1)?, f(2)?, a.get(3).map(|v| v.float()).transpose()?.unwrap_or(0.0)]),
+            _ => Val::Vec4([
+                f(0)?,
+                f(1)?,
+                f(2)?,
+                a.get(3).map(|v| v.float()).transpose()?.unwrap_or(0.0),
+            ]),
         },
         "float" => Val::Float(match &a[0] {
             Val::Str(s) => s.trim().parse().unwrap_or(0.0),
@@ -4087,7 +5200,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             };
             let h = seed_bits(&a[0])?;
             match &a[0] {
-                Val::Vec(_) | Val::Vec4(_) => Val::Vec(Vector3::new(hash01(h, seed, 0), hash01(h, seed, 1), hash01(h, seed, 2))),
+                Val::Vec(_) | Val::Vec4(_) => Val::Vec(Vector3::new(
+                    hash01(h, seed, 0),
+                    hash01(h, seed, 1),
+                    hash01(h, seed, 2),
+                )),
                 _ => Val::Float(hash01(h, seed, 0)),
             }
         }
@@ -4104,10 +5221,18 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             let p = a[0].vector()?;
             let h = 1e-2;
             let field = |q: Vector3| {
-                Vector3::new(fbm(q), fbm(q + Vector3::new(31.4, 47.2, 12.8)), fbm(q + Vector3::new(-19.1, 7.7, 53.3)))
+                Vector3::new(
+                    fbm(q),
+                    fbm(q + Vector3::new(31.4, 47.2, 12.8)),
+                    fbm(q + Vector3::new(-19.1, 7.7, 53.3)),
+                )
             };
             let d = |axis: Vector3| (field(p + axis * h) - field(p - axis * h)) * (1.0 / (2.0 * h));
-            let (dx, dy, dz) = (d(Vector3::new(1.0, 0.0, 0.0)), d(Vector3::new(0.0, 1.0, 0.0)), d(Vector3::new(0.0, 0.0, 1.0)));
+            let (dx, dy, dz) = (
+                d(Vector3::new(1.0, 0.0, 0.0)),
+                d(Vector3::new(0.0, 1.0, 0.0)),
+                d(Vector3::new(0.0, 0.0, 1.0)),
+            );
             Val::Vec(Vector3::new(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x))
         }
         "quaternion" if matches!(a[0], Val::Mat3(_)) => {
@@ -4161,7 +5286,10 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
                     Val::Mat3(r)
                 } else {
                     let t = a[2].vector()?;
-                    Val::Mat4([r[0], r[1], r[2], 0.0, r[3], r[4], r[5], 0.0, r[6], r[7], r[8], 0.0, t.x, t.y, t.z, 1.0])
+                    Val::Mat4([
+                        r[0], r[1], r[2], 0.0, r[3], r[4], r[5], 0.0, r[6], r[7], r[8], 0.0, t.x,
+                        t.y, t.z, 1.0,
+                    ])
                 }
             }
             // maketransform(trs, xyz, t, r, s): scale, then rotate (degrees,
@@ -4175,7 +5303,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
                     Some(s) => s.vector()?,
                     None => Vector3::ONE,
                 };
-                let q = euler_xyz_houdini(Vector3::new(r.x.to_radians(), r.y.to_radians(), r.z.to_radians()));
+                let q = euler_xyz_houdini(Vector3::new(
+                    r.x.to_radians(),
+                    r.y.to_radians(),
+                    r.z.to_radians(),
+                ));
                 Val::Mat4(crate::math::Matrix4::compose(t, q, s).elements)
             }
         },
@@ -4184,7 +5316,12 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             let (n, m): (i32, Vec<f32>) = match &a[0] {
                 Val::Mat3(m) => (3, m.to_vec()),
                 Val::Mat4(m) => (4, m.to_vec()),
-                other => return Err(format!("getcomp with a row and column takes a matrix, not a {}", other.kind())),
+                other => {
+                    return Err(format!(
+                        "getcomp with a row and column takes a matrix, not a {}",
+                        other.kind()
+                    ))
+                }
             };
             if !(0..n).contains(&r) || !(0..n).contains(&c) {
                 return Err(format!("no component ({r}, {c}) in a {}", a[0].kind()));
@@ -4194,12 +5331,20 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         "quaternion" => {
             if a.len() == 2 {
                 let axis = a[1].vector()?;
-                let axis = if axis.length() > 0.0 { axis.normalize() } else { Vector3::UP };
+                let axis = if axis.length() > 0.0 {
+                    axis.normalize()
+                } else {
+                    Vector3::UP
+                };
                 qval(Quaternion::from_axis_angle(axis, f(0)?))
             } else {
                 let v = a[0].vector()?;
                 let angle = v.length();
-                qval(if angle > 0.0 { Quaternion::from_axis_angle(v * (1.0 / angle), angle) } else { Quaternion::IDENTITY })
+                qval(if angle > 0.0 {
+                    Quaternion::from_axis_angle(v * (1.0 / angle), angle)
+                } else {
+                    Quaternion::IDENTITY
+                })
             }
         }
         "eulertoquaternion" => {
@@ -4242,7 +5387,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
                 "schwarz" => cx + cy + cz,
                 _ => sx * sy * sz + sx * cy * cz + cx * sy * cz + cx * cy * sz,
             };
-            Val::Float(if cells == 0.0 { 0.0 } else { v / (cells * k * 1.5) })
+            Val::Float(if cells == 0.0 {
+                0.0
+            } else {
+                v / (cells * k * 1.5)
+            })
         }
         "len" => Val::Int(match &a[0] {
             Val::Arr(x) => x.len() as i32,
@@ -4254,9 +5403,21 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         "find" => match &a[0] {
             Val::Str(_) => Val::Int({
                 let s = a[0].string()?;
-                s.find(&*a[1].string()?).map(|i| s[..i].chars().count() as i32).unwrap_or(-1)
+                s.find(&*a[1].string()?)
+                    .map(|i| s[..i].chars().count() as i32)
+                    .unwrap_or(-1)
             }),
-            v => Val::Int(items(v)?.iter().position(|v| binop(Op::Eq, v.clone(), a[1].clone()).map(|r| r.truthy()).unwrap_or(false)).map(|i| i as i32).unwrap_or(-1)),
+            v => Val::Int(
+                items(v)?
+                    .iter()
+                    .position(|v| {
+                        binop(Op::Eq, v.clone(), a[1].clone())
+                            .map(|r| r.truthy())
+                            .unwrap_or(false)
+                    })
+                    .map(|i| i as i32)
+                    .unwrap_or(-1),
+            ),
         },
         "reverse" => match &a[0] {
             Val::Arr(x) => Val::Arr(Arc::new(x.iter().rev().cloned().collect())),
@@ -4268,7 +5429,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             if x.iter().all(|v| matches!(v, Val::Int(_))) {
                 x.sort_by_key(|v| v.int().unwrap_or(0));
             } else if x.iter().all(|v| matches!(v, Val::Int(_) | Val::Float(_))) {
-                x.sort_by(|p, q| p.float().unwrap_or(0.0).total_cmp(&q.float().unwrap_or(0.0)));
+                x.sort_by(|p, q| {
+                    p.float()
+                        .unwrap_or(0.0)
+                        .total_cmp(&q.float().unwrap_or(0.0))
+                });
             } else if x.iter().all(|v| matches!(v, Val::Str(_))) {
                 x.sort_by_key(|p| p.string().unwrap_or_default());
             } else {
@@ -4277,7 +5442,11 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
             Val::Arr(Arc::new(x))
         }
         "array" => list(a.to_vec()).map(|v| match v {
-            Val::Vec(p) => Val::Arr(Arc::new(vec![Val::Float(p.x), Val::Float(p.y), Val::Float(p.z)])),
+            Val::Vec(p) => Val::Arr(Arc::new(vec![
+                Val::Float(p.x),
+                Val::Float(p.y),
+                Val::Float(p.z),
+            ])),
             Val::Vec4(p) => Val::Arr(Arc::new(p.iter().map(|c| Val::Float(*c)).collect())),
             other => other,
         })?,
@@ -4285,10 +5454,22 @@ fn pure(name: &str, a: &[Val]) -> Result<Val, String> {
         "atoi" => Val::Int(a[0].string()?.trim().parse().unwrap_or(0)),
         "atof" => Val::Float(a[0].string()?.trim().parse().unwrap_or(0.0)),
         "strlen" => Val::Int(a[0].string()?.chars().count() as i32),
-        "concat" if a.iter().map(|v| v.string().map(|s| s.len()).unwrap_or(0)).sum::<usize>() > MAX_LEN => {
-            return Err(format!("a string longer than the longest allowed ({MAX_LEN})"));
+        "concat"
+            if a.iter()
+                .map(|v| v.string().map(|s| s.len()).unwrap_or(0))
+                .sum::<usize>()
+                > MAX_LEN =>
+        {
+            return Err(format!(
+                "a string longer than the longest allowed ({MAX_LEN})"
+            ));
         }
-        "concat" => Val::Str(Arc::from(a.iter().map(|v| v.string().map(|s| s.to_string())).collect::<Result<String, _>>()?.as_str())),
+        "concat" => Val::Str(Arc::from(
+            a.iter()
+                .map(|v| v.string().map(|s| s.to_string()))
+                .collect::<Result<String, _>>()?
+                .as_str(),
+        )),
         "sprintf" => Val::Str(Arc::from(sprintf(&a[0].string()?, &a[1..])?.as_str())),
         "startswith" => Val::Int(a[0].string()?.starts_with(&*a[1].string()?) as i32),
         "endswith" => Val::Int(a[0].string()?.ends_with(&*a[1].string()?) as i32),
@@ -4326,7 +5507,10 @@ fn sprintf(fmt: &str, args: &[Val]) -> Result<String, String> {
         let left = spec.starts_with('-');
         let spec = spec.trim_start_matches('-');
         let (width, prec) = match spec.split_once('.') {
-            Some((w, p)) => (w.parse::<usize>().unwrap_or(0), p.parse::<usize>().ok().map(|p| p.min(100))),
+            Some((w, p)) => (
+                w.parse::<usize>().unwrap_or(0),
+                p.parse::<usize>().ok().map(|p| p.min(100)),
+            ),
             None => (spec.parse::<usize>().unwrap_or(0), None),
         };
         let v = it.next().ok_or("sprintf: more %s than values")?;
@@ -4341,7 +5525,13 @@ fn sprintf(fmt: &str, args: &[Val]) -> Result<String, String> {
                 };
                 match v {
                     Val::Vec(p) => format!("{{{}, {}, {}}}", one(p.x), one(p.y), one(p.z)),
-                    Val::Vec4(p) => format!("{{{}, {}, {}, {}}}", one(p[0]), one(p[1]), one(p[2]), one(p[3])),
+                    Val::Vec4(p) => format!(
+                        "{{{}, {}, {}, {}}}",
+                        one(p[0]),
+                        one(p[1]),
+                        one(p[2]),
+                        one(p[3])
+                    ),
                     v => one(v.float()?),
                 }
             }

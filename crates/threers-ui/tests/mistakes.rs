@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use threers_ui::{Style, Ui, css, mistake};
+use threers_ui::{css, mistake, Style, Ui};
 
 #[test]
 fn mistakes_are_reported_and_skipped() {
@@ -33,9 +33,18 @@ fn mistakes_are_reported_and_skipped() {
     assert_eq!(ui.style(kept).opacity, 1.0, "the new node untouched");
 
     let seen = seen.lock().unwrap();
-    assert!(seen.iter().any(|m| m.contains("unsupported `z-index")), "{seen:?}");
-    assert!(seen.iter().any(|m| m.contains("is not in this Ui")), "{seen:?}");
+    assert!(
+        seen.iter().any(|m| m.contains("unsupported `z-index")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter().any(|m| m.contains("is not in this Ui")),
+        "{seen:?}"
+    );
     // each once
-    let stale = seen.iter().filter(|m| m.contains("is not in this Ui")).count();
+    let stale = seen
+        .iter()
+        .filter(|m| m.contains("is not in this Ui"))
+        .count();
     assert!(stale <= 3, "{seen:?}");
 }

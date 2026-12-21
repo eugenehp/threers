@@ -73,13 +73,21 @@ pub use crate::Rect;
 
 /// A rectangle.
 pub fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
-    Rect { x, y, width, height }
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 /// The smallest rectangle holding both.
 pub fn union(a: &Rect, b: &Rect) -> Rect {
     let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
-    let (x1, y1) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
+    let (x1, y1) = (
+        (a.x + a.width).max(b.x + b.width),
+        (a.y + a.height).max(b.y + b.height),
+    );
     rect(x0, y0, x1 - x0, y1 - y0)
 }
 
@@ -94,12 +102,20 @@ pub struct Selection {
 
 impl Selection {
     pub fn caret(p: Pos) -> Selection {
-        Selection { anchor: p, head: p, upstream: false }
+        Selection {
+            anchor: p,
+            head: p,
+            upstream: false,
+        }
     }
 
     /// Its ends in order.
     pub fn range(&self) -> (Pos, Pos) {
-        if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) }
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
     }
 
     pub fn is_caret(&self) -> bool {
@@ -161,7 +177,10 @@ pub trait Document {
         let mut text = String::new();
         for p in a.para..=b.para {
             let t = self.text(p);
-            let (x, y) = (if p == a.para { a.off } else { 0 }, if p == b.para { b.off } else { t.len() });
+            let (x, y) = (
+                if p == a.para { a.off } else { 0 },
+                if p == b.para { b.off } else { t.len() },
+            );
             text.push_str(&t[x..y]);
             if p < b.para {
                 text.push('\n');
@@ -171,7 +190,13 @@ pub trait Document {
             let end = self.replace(to, to, &text, false);
             self.replace(a, b, "", false);
             // what was after `b` in its paragraph moved back by what went
-            let shift = |p: Pos| if p.para == b.para { Pos::new(a.para, a.off + p.off - b.off) } else { Pos::new(p.para - (b.para - a.para), p.off) };
+            let shift = |p: Pos| {
+                if p.para == b.para {
+                    Pos::new(a.para, a.off + p.off - b.off)
+                } else {
+                    Pos::new(p.para - (b.para - a.para), p.off)
+                }
+            };
             Some((shift(to), shift(end)))
         } else {
             self.replace(a, b, "", false);
@@ -325,7 +350,11 @@ impl RichTextArea {
 
     /// Selects `a..b` (the head at `b`).
     pub fn select(&mut self, doc: &mut dyn Document, a: Pos, b: Pos) {
-        doc.set_selection(Selection { anchor: a, head: b, upstream: false });
+        doc.set_selection(Selection {
+            anchor: a,
+            head: b,
+            upstream: false,
+        });
         self.after_move();
     }
 
@@ -345,10 +374,18 @@ impl RichTextArea {
 
     /// A key (DOM `KeyboardEvent.key`: `ArrowLeft`, `Backspace`, `a`), at a
     /// time in seconds. Whether it was taken, and what the app is to do.
-    pub fn key(&mut self, doc: &mut dyn Document, key: &str, mods: Mods, time: f64) -> (bool, Vec<Effect>) {
+    pub fn key(
+        &mut self,
+        doc: &mut dyn Document,
+        key: &str,
+        mods: Mods,
+        time: f64,
+    ) -> (bool, Vec<Effect>) {
         self.moved_at = time;
         self.touch.dismiss();
-        let Some(action) = self.keymap.action(key, mods) else { return (false, Vec::new()) };
+        let Some(action) = self.keymap.action(key, mods) else {
+            return (false, Vec::new());
+        };
         let fx = self.act(doc, action, time);
         (true, fx)
     }
@@ -379,7 +416,10 @@ impl RichTextArea {
                 vec![Effect::Redraw, Effect::ShowCaret]
             }
             KeyAction::Command(c) => {
-                if matches!(c, Command::Enter | Command::LineBreak | Command::Tab | Command::PageBreak) {
+                if matches!(
+                    c,
+                    Command::Enter | Command::LineBreak | Command::Tab | Command::PageBreak
+                ) {
                     // a word ends here too: corrected first
                     self.autocorrect.word_ends(doc);
                     self.last = Last::None;
@@ -405,21 +445,29 @@ impl RichTextArea {
             (2, Motion::Right) | (1, Motion::Left) => Motion::Up,
             _ => m,
         };
-        let vertical = matches!(m, Motion::Up | Motion::Down | Motion::PageUp | Motion::PageDown);
+        let vertical = matches!(
+            m,
+            Motion::Up | Motion::Down | Motion::PageUp | Motion::PageDown
+        );
         if vertical && self.goal_x.is_none() {
             let r = doc.caret_rect(s.head, s.upstream);
             self.goal_x = Some(if turned != 0 { r.y } else { r.x });
         }
-        let (to, upstream) = if !extend && !s.is_caret() && matches!(m, Motion::Left | Motion::Right) {
-            // a selection collapses to its end that way
-            let (a, b) = s.range();
-            (if m == Motion::Left { a } else { b }, false)
-        } else {
-            motion::step(doc, s.head, s.upstream, m, self.goal_x.unwrap_or(0.0))
-        };
+        let (to, upstream) =
+            if !extend && !s.is_caret() && matches!(m, Motion::Left | Motion::Right) {
+                // a selection collapses to its end that way
+                let (a, b) = s.range();
+                (if m == Motion::Left { a } else { b }, false)
+            } else {
+                motion::step(doc, s.head, s.upstream, m, self.goal_x.unwrap_or(0.0))
+            };
         let goal = self.goal_x;
         let anchor = if extend { s.anchor } else { to };
-        doc.set_selection(Selection { anchor, head: to, upstream });
+        doc.set_selection(Selection {
+            anchor,
+            head: to,
+            upstream,
+        });
         self.after_move();
         self.goal_x = if vertical { goal } else { None };
         self.granularity = 1;
@@ -428,7 +476,10 @@ impl RichTextArea {
     /// Deletes by a motion from the caret, or the selection.
     fn delete(&mut self, doc: &mut dyn Document, m: Motion) -> Vec<Effect> {
         let s = doc.selection();
-        let backward = matches!(m, Motion::Left | Motion::WordLeft | Motion::LineStart | Motion::ParaStart);
+        let backward = matches!(
+            m,
+            Motion::Left | Motion::WordLeft | Motion::LineStart | Motion::ParaStart
+        );
         // Backspace straight after a correction: the word as it was typed
         if backward && m == Motion::Left && s.is_caret() && self.autocorrect.revert(doc) {
             self.last = Last::None;
@@ -436,7 +487,11 @@ impl RichTextArea {
         }
         let (a, b) = if s.is_caret() {
             let (to, _) = motion::step(doc, s.head, s.upstream, m, 0.0);
-            if to <= s.head { (to, s.head) } else { (s.head, to) }
+            if to <= s.head {
+                (to, s.head)
+            } else {
+                (s.head, to)
+            }
         } else {
             s.range()
         };
@@ -444,7 +499,9 @@ impl RichTextArea {
             return Vec::new();
         }
         // a character at a time goes on deleting in one step; anything else is its own
-        let continuing = s.is_caret() && matches!(m, Motion::Left | Motion::Right) && self.last == Last::Deleting;
+        let continuing = s.is_caret()
+            && matches!(m, Motion::Left | Motion::Right)
+            && self.last == Last::Deleting;
         if !continuing {
             doc.checkpoint();
         }
@@ -452,7 +509,11 @@ impl RichTextArea {
         self.autocorrect.forget();
         let at = doc.delete(a, b, backward);
         doc.set_selection(Selection::caret(at));
-        self.last = if s.is_caret() && matches!(m, Motion::Left | Motion::Right) { Last::Deleting } else { Last::None };
+        self.last = if s.is_caret() && matches!(m, Motion::Left | Motion::Right) {
+            Last::Deleting
+        } else {
+            Last::None
+        };
         self.goal_x = None;
         vec![Effect::Redraw, Effect::ShowCaret]
     }
@@ -467,18 +528,30 @@ impl RichTextArea {
         }
         if let Some((a, b)) = self.marked.take() {
             // the composed text, final
-            doc.set_selection(Selection { anchor: a, head: b, upstream: false });
+            doc.set_selection(Selection {
+                anchor: a,
+                head: b,
+                upstream: false,
+            });
         }
         let single = text.chars().count() == 1 && !text.contains('\n');
         if !single || self.last != Last::Typing || !doc.selection().is_caret() {
             doc.checkpoint();
         }
-        let text = if single { self.autocorrect.typed(doc, text) } else { text.to_string() };
+        let text = if single {
+            self.autocorrect.typed(doc, text)
+        } else {
+            text.to_string()
+        };
         let (a, b) = doc.selection().range();
         let end = doc.replace(a, b, &text, single);
         doc.set_selection(Selection::caret(end));
         // a space ends a word, and its undo step
-        self.last = if single && !text.chars().all(char::is_whitespace) { Last::Typing } else { Last::None };
+        self.last = if single && !text.chars().all(char::is_whitespace) {
+            Last::Typing
+        } else {
+            Last::None
+        };
         self.goal_x = None;
         vec![Effect::Redraw, Effect::ShowCaret]
     }
@@ -524,7 +597,11 @@ impl RichTextArea {
         let text = text.replace(['\n', '\r'], " ");
         let end = doc.replace(a, b, &text, true);
         doc.set_selection(Selection::caret(end));
-        self.marked = if text.is_empty() { None } else { Some((a, end)) };
+        self.marked = if text.is_empty() {
+            None
+        } else {
+            Some((a, end))
+        };
         self.last = Last::Typing;
     }
 
@@ -559,7 +636,9 @@ impl RichTextArea {
         match p.phase {
             Phase::Down => {
                 // two or three presses close in time and place
-                self.clicks.retain(|c| p.time - c.0 < 0.5 && (c.1 - p.x).abs() < 5.0 && (c.2 - p.y).abs() < 5.0);
+                self.clicks.retain(|c| {
+                    p.time - c.0 < 0.5 && (c.1 - p.x).abs() < 5.0 && (c.2 - p.y).abs() < 5.0
+                });
                 self.clicks.push((p.time, p.x, p.y));
                 let count = (self.clicks.len() as u32).min(3);
                 if count == 3 {
@@ -598,7 +677,11 @@ impl RichTextArea {
                         let (a, b) = doc.selection().range();
                         doc.checkpoint();
                         if let Some((na, nb)) = doc.move_range(a, b, to) {
-                            doc.set_selection(Selection { anchor: na, head: nb, upstream: false });
+                            doc.set_selection(Selection {
+                                anchor: na,
+                                head: nb,
+                                upstream: false,
+                            });
                             self.last = Last::None;
                         }
                     }
@@ -632,11 +715,19 @@ impl RichTextArea {
         if extend {
             let (a, b) = doc.selection().range();
             let (anchor, head) = if unit.0 < a { (b, unit.0) } else { (a, unit.1) };
-            doc.set_selection(Selection { anchor, head, upstream: false });
+            doc.set_selection(Selection {
+                anchor,
+                head,
+                upstream: false,
+            });
             self.origin = (anchor, anchor);
         } else {
             self.origin = unit;
-            doc.set_selection(Selection { anchor: unit.0, head: unit.1, upstream: upstream && self.granularity == 1 });
+            doc.set_selection(Selection {
+                anchor: unit.0,
+                head: unit.1,
+                upstream: upstream && self.granularity == 1,
+            });
         }
         self.after_move();
     }
@@ -648,9 +739,17 @@ impl RichTextArea {
         let unit = self.unit_at(doc, p, self.granularity);
         let (oa, ob) = self.origin;
         let s = if unit.0 < oa {
-            Selection { anchor: ob, head: unit.0, upstream: false }
+            Selection {
+                anchor: ob,
+                head: unit.0,
+                upstream: false,
+            }
         } else {
-            Selection { anchor: oa, head: unit.1.max(ob), upstream: upstream && self.granularity == 1 }
+            Selection {
+                anchor: oa,
+                head: unit.1.max(ob),
+                upstream: upstream && self.granularity == 1,
+            }
         };
         doc.set_selection(s);
         self.marked = None;
@@ -663,7 +762,10 @@ impl RichTextArea {
                 let (a, b) = motion::word_at(&doc.text(p.para), p.off);
                 (Pos::new(p.para, a), Pos::new(p.para, b))
             }
-            3 => (Pos::new(p.para, 0), Pos::new(p.para, doc.text(p.para).len())),
+            3 => (
+                Pos::new(p.para, 0),
+                Pos::new(p.para, doc.text(p.para).len()),
+            ),
             _ => (p, p),
         }
     }
@@ -695,7 +797,12 @@ impl RichTextArea {
     }
 
     /// The misspelt word at a point, selected, and fixes for it.
-    pub fn spelling_at(&mut self, doc: &mut dyn Document, x: f32, y: f32) -> Option<(String, Vec<String>)> {
+    pub fn spelling_at(
+        &mut self,
+        doc: &mut dyn Document,
+        x: f32,
+        y: f32,
+    ) -> Option<(String, Vec<String>)> {
         let (p, _) = doc.hit(x, y);
         let m = self.misspelled(doc, p.para);
         let &(a, b) = m.iter().find(|(a, b)| *a <= p.off && p.off <= *b)?;
@@ -714,18 +821,34 @@ impl RichTextArea {
 
     /// Selects the next (or previous) match of `query` from the selection,
     /// round the end; whether there is one.
-    pub fn find(&mut self, doc: &mut dyn Document, query: &str, backward: bool, case: bool) -> bool {
+    pub fn find(
+        &mut self,
+        doc: &mut dyn Document,
+        query: &str,
+        backward: bool,
+        case: bool,
+    ) -> bool {
         if query.is_empty() {
             return false;
         }
-        let norm = |s: &str| if case { s.to_string() } else { s.to_lowercase() };
+        let norm = |s: &str| {
+            if case {
+                s.to_string()
+            } else {
+                s.to_lowercase()
+            }
+        };
         let q = norm(query);
         let (a, b) = doc.selection().range();
         let n = doc.paragraphs();
         let find_in = |t: &str, from: usize, to: usize, back: bool| -> Option<usize> {
             let hay = norm(t);
             // lowercasing changed lengths: compare as written
-            let (hay, q) = if hay.len() == t.len() { (hay, q.clone()) } else { (t.to_string(), query.to_string()) };
+            let (hay, q) = if hay.len() == t.len() {
+                (hay, q.clone())
+            } else {
+                (t.to_string(), query.to_string())
+            };
             let (from, to) = (from.min(hay.len()), to.min(hay.len()));
             if back {
                 hay[..to].rfind(&q).filter(|&i| i >= from)
@@ -754,7 +877,13 @@ impl RichTextArea {
     /// The selection, when it is a match, replaced; then the next match.
     pub fn replace(&mut self, doc: &mut dyn Document, query: &str, with: &str, case: bool) -> bool {
         let sel = self.selected_text(doc);
-        if !sel.is_empty() && (if case { sel == query } else { sel.to_lowercase() == query.to_lowercase() }) {
+        if !sel.is_empty()
+            && (if case {
+                sel == query
+            } else {
+                sel.to_lowercase() == query.to_lowercase()
+            })
+        {
             doc.checkpoint();
             let (a, b) = doc.selection().range();
             let end = doc.replace(a, b, with, false);
@@ -764,18 +893,32 @@ impl RichTextArea {
     }
 
     /// Every match replaced, one undo step; how many.
-    pub fn replace_all(&mut self, doc: &mut dyn Document, query: &str, with: &str, case: bool) -> usize {
+    pub fn replace_all(
+        &mut self,
+        doc: &mut dyn Document,
+        query: &str,
+        with: &str,
+        case: bool,
+    ) -> usize {
         if query.is_empty() {
             return 0;
         }
         let mut count = 0;
         for p in 0..doc.paragraphs() {
             let text = doc.text(p);
-            let hay = if case { text.clone() } else { text.to_lowercase() };
+            let hay = if case {
+                text.clone()
+            } else {
+                text.to_lowercase()
+            };
             if hay.len() != text.len() {
                 continue;
             }
-            let q = if case { query.to_string() } else { query.to_lowercase() };
+            let q = if case {
+                query.to_string()
+            } else {
+                query.to_lowercase()
+            };
             let hits: Vec<usize> = hay.match_indices(&q).map(|(i, _)| i).collect();
             for &i in hits.iter().rev() {
                 if count == 0 {
@@ -799,10 +942,18 @@ impl RichTextArea {
 
     /// The selection, caret, handles, loupe, menu, marked text and
     /// misspellings, at a time (the caret blinks), over paragraphs `visible`.
-    pub fn overlay(&mut self, doc: &dyn Document, time: f64, visible: std::ops::Range<usize>) -> Overlay {
+    pub fn overlay(
+        &mut self,
+        doc: &dyn Document,
+        time: f64,
+        visible: std::ops::Range<usize>,
+    ) -> Overlay {
         let s = doc.selection();
         let (a, b) = s.range();
-        let mut o = Overlay { scale: self.scale, ..Default::default() };
+        let mut o = Overlay {
+            scale: self.scale,
+            ..Default::default()
+        };
         if !s.is_caret() {
             o.selection = doc.selection_rects(a, b);
         } else if self.focused && self.caret_on(time) && self.marked.is_none() {
@@ -825,9 +976,18 @@ impl RichTextArea {
                     // under the text: by the caret's box where it is in the
                     // line's (a line made tall by a picture has its text low)
                     let caret = doc.caret_rect(Pos::new(para, x), false);
-                    for (k, r) in doc.selection_rects(Pos::new(para, x), Pos::new(para, y)).into_iter().enumerate() {
-                        let inside = caret.y >= r.y - 0.5 && caret.y + caret.height <= r.y + r.height + 0.5;
-                        let under = if k == 0 && inside { caret.y + caret.height * 0.86 } else { r.y + r.height * 0.86 };
+                    for (k, r) in doc
+                        .selection_rects(Pos::new(para, x), Pos::new(para, y))
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let inside =
+                            caret.y >= r.y - 0.5 && caret.y + caret.height <= r.y + r.height + 0.5;
+                        let under = if k == 0 && inside {
+                            caret.y + caret.height * 0.86
+                        } else {
+                            r.y + r.height * 0.86
+                        };
                         o.squiggles.push((r.x, r.x + r.width, under));
                     }
                 }
@@ -843,7 +1003,14 @@ pub fn text_between(doc: &dyn Document, a: Pos, b: Pos) -> String {
     let mut s = String::new();
     for p in a.para..=b.para {
         let t = doc.text(p);
-        let (x, y) = (if p == a.para { a.off.min(t.len()) } else { 0 }, if p == b.para { b.off.min(t.len()) } else { t.len() });
+        let (x, y) = (
+            if p == a.para { a.off.min(t.len()) } else { 0 },
+            if p == b.para {
+                b.off.min(t.len())
+            } else {
+                t.len()
+            },
+        );
         s.push_str(&t[x..y.max(x)]);
         if p < b.para {
             s.push('\n');

@@ -285,17 +285,30 @@ pub struct RayHit {
 /// two. The mesh is the one dense sampling gives: away from the surface only
 /// the sign matters. A body is mostly
 /// inside or outside, so most of a fine grid is skipped.
-fn sample_narrow_band<F: Fn(Vector3) -> f32 + ?Sized>(f: &F, cell: f32, min: Vector3, max: Vector3) -> Vec<f32> {
+fn sample_narrow_band<F: Fn(Vector3) -> f32 + ?Sized>(
+    f: &F,
+    cell: f32,
+    min: Vector3,
+    max: Vector3,
+) -> Vec<f32> {
     let grid = NarrowBand::new(cell, min, max);
     (0..grid.slabs()).flat_map(|kb| grid.slab(f, kb)).collect()
 }
 
 /// [`sample_narrow_band`] with the slabs on every core.
 #[cfg(feature = "parallel")]
-fn sample_narrow_band_par<F: Fn(Vector3) -> f32 + Sync + ?Sized>(f: &F, cell: f32, min: Vector3, max: Vector3) -> Vec<f32> {
+fn sample_narrow_band_par<F: Fn(Vector3) -> f32 + Sync + ?Sized>(
+    f: &F,
+    cell: f32,
+    min: Vector3,
+    max: Vector3,
+) -> Vec<f32> {
     use rayon::prelude::*;
     let grid = NarrowBand::new(cell, min, max);
-    let slabs: Vec<Vec<f32>> = (0..grid.slabs()).into_par_iter().map(|kb| grid.slab(f, kb)).collect();
+    let slabs: Vec<Vec<f32>> = (0..grid.slabs())
+        .into_par_iter()
+        .map(|kb| grid.slab(f, kb))
+        .collect();
     slabs.concat()
 }
 
@@ -318,7 +331,11 @@ impl NarrowBand {
     fn new(cell: f32, min: Vector3, max: Vector3) -> Self {
         let g = cell.max(1e-6);
         let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
-        Self { g, min, n: [n(min.x, max.x), n(min.y, max.y), n(min.z, max.z)] }
+        Self {
+            g,
+            min,
+            n: [n(min.x, max.x), n(min.y, max.y), n(min.z, max.z)],
+        }
     }
 
     fn slabs(&self) -> usize {
@@ -349,8 +366,11 @@ impl NarrowBand {
                 for k in k0..k1 {
                     for j in j0..j1 {
                         for i in i0..i1 {
-                            out[(k - k0) * nx * ny + j * nx + i] =
-                                if skip { d.signum() * (d.abs() - reach + 2.0 * g) } else { f(self.at(i, j, k)) };
+                            out[(k - k0) * nx * ny + j * nx + i] = if skip {
+                                d.signum() * (d.abs() - reach + 2.0 * g)
+                            } else {
+                                f(self.at(i, j, k))
+                            };
                         }
                     }
                 }
@@ -470,7 +490,13 @@ pub trait Sdf3 {
     /// then `z`, on the grid [`Self::to_surface_nets`] lays over `min..max`
     /// at `cell`).
     #[doc(hidden)]
-    fn surface_nets_of(&self, field: Vec<f32>, cell: f32, min: Vector3, max: Vector3) -> SurfaceNets {
+    fn surface_nets_of(
+        &self,
+        field: Vec<f32>,
+        cell: f32,
+        min: Vector3,
+        max: Vector3,
+    ) -> SurfaceNets {
         let g = cell.max(1e-6);
         let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
         let (nx, ny, nz) = (n(min.x, max.x), n(min.y, max.y), n(min.z, max.z));
@@ -657,11 +683,23 @@ mod tests {
         let field = |p: Vector3| {
             calls.set(calls.get() + 1);
             let a = d3::sphere(p - Vector3::new(0.0, 0.3, 0.0), 0.35);
-            let b = d3::capsule(p, Vector3::new(-0.6, 0.0, 0.0), Vector3::new(0.6, -0.1, 0.0), 0.12);
-            let c = d3::ellipsoid(p - Vector3::new(0.2, -0.3, 0.1), Vector3::new(0.3, 0.15, 0.2));
+            let b = d3::capsule(
+                p,
+                Vector3::new(-0.6, 0.0, 0.0),
+                Vector3::new(0.6, -0.1, 0.0),
+                0.12,
+            );
+            let c = d3::ellipsoid(
+                p - Vector3::new(0.2, -0.3, 0.1),
+                Vector3::new(0.3, 0.15, 0.2),
+            );
             smooth_union(smooth_union(a, b, 0.15), c, 0.1)
         };
-        let (cell, lo, hi) = (0.01, Vector3::new(-0.9, -0.7, -0.6), Vector3::new(0.9, 0.9, 0.6));
+        let (cell, lo, hi) = (
+            0.01,
+            Vector3::new(-0.9, -0.7, -0.6),
+            Vector3::new(0.9, 0.9, 0.6),
+        );
         let grid = NarrowBand::new(cell, lo, hi);
         let [nx, ny, nz] = grid.n;
         let mut dense = vec![0.0f32; nx * ny * nz];
@@ -683,8 +721,15 @@ mod tests {
                 assert_eq!(d, b);
             }
         }
-        assert_eq!(field.surface_nets_of(dense, cell, lo, hi).position, field.surface_nets_of(band, cell, lo, hi).position);
-        assert!(sampled * 3 < nx * ny * nz, "sampled {sampled} of {}", nx * ny * nz);
+        assert_eq!(
+            field.surface_nets_of(dense, cell, lo, hi).position,
+            field.surface_nets_of(band, cell, lo, hi).position
+        );
+        assert!(
+            sampled * 3 < nx * ny * nz,
+            "sampled {sampled} of {}",
+            nx * ny * nz
+        );
     }
 
     use super::*;

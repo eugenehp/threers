@@ -26,13 +26,13 @@
 //! ```
 
 mod backend;
+mod cmaa2;
 mod composer;
 mod context;
+mod learned_taa;
 pub mod params;
 mod pass;
 mod passes;
-mod cmaa2;
-mod learned_taa;
 mod post_aa;
 pub mod random;
 mod target;

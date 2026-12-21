@@ -323,7 +323,8 @@ pub fn sample_emissive(
     // An area light's face emits from its front only, falling off by its
     // spread.
     if material.area_light {
-        let falloff = super::scene::spread_falloff((dir * -1.0).dot(face.normalize()), material.spread);
+        let falloff =
+            super::scene::spread_falloff((dir * -1.0).dot(face.normalize()), material.spread);
         if falloff <= 0.0 {
             return None;
         }
@@ -338,7 +339,8 @@ pub fn sample_emissive(
     if material.unlit {
         let tint = scene.instance_color(entry.instance);
         let c = sh.colors[0] * b0 + sh.colors[1] * b1 + sh.colors[2] * b2;
-        radiance = radiance.mul_componentwise(Vector3::new(c.x * tint.x, c.y * tint.y, c.z * tint.z));
+        radiance =
+            radiance.mul_componentwise(Vector3::new(c.x * tint.x, c.y * tint.y, c.z * tint.z));
     }
     if radiance.length_sq() <= 0.0 {
         return None;
@@ -363,7 +365,14 @@ pub fn sample_emissive(
 /// `instance` is the hit's (`RtHit::instance`): a copy of an instanced
 /// emitter has its own entries, and its own area in the world. `from` is
 /// the point the ray left, which the light tree's choice depends on.
-pub fn emissive_pdf(scene: &RaytraceScene, triangle: u32, instance: u32, distance: f32, cos_light: f32, from: Vector3) -> f32 {
+pub fn emissive_pdf(
+    scene: &RaytraceScene,
+    triangle: u32,
+    instance: u32,
+    distance: f32,
+    cos_light: f32,
+    from: Vector3,
+) -> f32 {
     let p_select = scene.emitter_probability(triangle, instance, from);
     if p_select <= 0.0 || cos_light.abs() <= 1e-6 {
         return 0.0;
@@ -828,7 +837,10 @@ mod tests {
                 sum += rt.emissive.probability_of(l.triangle, k) as f64;
             }
         }
-        assert!((sum - 1.0).abs() < 1e-4, "the picks' probabilities sum to {sum}");
+        assert!(
+            (sum - 1.0).abs() < 1e-4,
+            "the picks' probabilities sum to {sum}"
+        );
 
         let mut rng = Rng::new(3, 7);
         let mut checked = 0;
@@ -840,8 +852,19 @@ mod tests {
             let tri = rt.world_triangle(s.triangle, s.instance);
             let face = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize();
             let cos_light = (s.direction * -1.0).dot(face).abs();
-            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light, Vector3::ZERO);
-            assert!((pdf - s.pdf).abs() < 1e-3 * s.pdf.max(1.0), "sample pdf {} vs emissive_pdf {pdf}", s.pdf);
+            let pdf = emissive_pdf(
+                &rt,
+                s.triangle,
+                s.instance,
+                s.distance,
+                cos_light,
+                Vector3::ZERO,
+            );
+            assert!(
+                (pdf - s.pdf).abs() < 1e-3 * s.pdf.max(1.0),
+                "sample pdf {} vs emissive_pdf {pdf}",
+                s.pdf
+            );
             checked += 1;
         }
         assert!(checked > 2000, "only {checked} samples were usable");

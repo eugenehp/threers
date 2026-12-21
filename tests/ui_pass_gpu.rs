@@ -542,14 +542,53 @@ fn turned_boxes_are_the_same_on_both() {
         return;
     };
     let (device, queue) = (&gpu.device, &gpu.queue);
-    let t = Transform3d { perspective: 400.0, ..Transform3d::default() };
+    let t = Transform3d {
+        perspective: 400.0,
+        ..Transform3d::default()
+    };
     for (name, one, two) in [
-        ("about the vertical", Transform3d { rotate_y: 0.8, ..t }, None),
-        ("the other way, glare", Transform3d { rotate_y: -0.8, glare: true, ..t }, None),
-        ("tipped", Transform3d { rotate_x: 0.6, rotate_y: 0.3, ..t }, None),
+        (
+            "about the vertical",
+            Transform3d { rotate_y: 0.8, ..t },
+            None,
+        ),
+        (
+            "the other way, glare",
+            Transform3d {
+                rotate_y: -0.8,
+                glare: true,
+                ..t
+            },
+            None,
+        ),
+        (
+            "tipped",
+            Transform3d {
+                rotate_x: 0.6,
+                rotate_y: 0.3,
+                ..t
+            },
+            None,
+        ),
         ("rolled", Transform3d { rotate_z: 0.5, ..t }, None),
-        ("lifted, with its shadow", Transform3d { depth: 60.0, shadow: true, ..t }, None),
-        ("one in another", Transform3d { rotate_y: 0.5, ..t }, Some(Transform3d { rotate_z: 0.3, rotate_x: 0.4, ..t })),
+        (
+            "lifted, with its shadow",
+            Transform3d {
+                depth: 60.0,
+                shadow: true,
+                ..t
+            },
+            None,
+        ),
+        (
+            "one in another",
+            Transform3d { rotate_y: 0.5, ..t },
+            Some(Transform3d {
+                rotate_z: 0.3,
+                rotate_x: 0.4,
+                ..t
+            }),
+        ),
     ] {
         for scale in [1.0f32, 2.0] {
             let mut pass = UiPass::new(device);
@@ -558,7 +597,10 @@ fn turned_boxes_are_the_same_on_both() {
             let frame = ui.add_box(root, style! { position: absolute; left: 20px; top: 16px; width: 180px; height: 180px; overflow: hidden; background: #202428; });
             let card = ui.add_box(frame, style! { position: absolute; left: 30px; top: 40px; width: 150px; height: 100px; background: #3b6fd8; border-radius: 12px; overflow: hidden; color: white; font-size: 18px; padding: 12px; });
             ui.add_text(card, "Turned");
-            let inner = ui.add_box(card, style! { width: 90px; height: 40px; background: #e5c07b; border-radius: 8px; });
+            let inner = ui.add_box(
+                card,
+                style! { width: 90px; height: 40px; background: #e5c07b; border-radius: 8px; },
+            );
             ui.set_transform3d(card, one);
             if let Some(t) = two {
                 ui.set_transform3d(inner, t);
@@ -569,15 +611,33 @@ fn turned_boxes_are_the_same_on_both() {
             let b = pass.render_to_rgba(device, queue, &ui.scene(), scale, (w, h), [0.0; 4]);
             // Where nothing is shown, colour means nothing.
             let over = |p: &[u8]| -> Vec<f32> {
-                p.as_chunks::<4>().0.iter().flat_map(|c| [0, 1, 2, 3].map(|i| f32::from(c[i]) * if i < 3 { f32::from(c[3]) / 255.0 } else { 1.0 })).collect()
+                p.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|c| {
+                        [0, 1, 2, 3].map(|i| {
+                            f32::from(c[i]) * if i < 3 { f32::from(c[3]) / 255.0 } else { 1.0 }
+                        })
+                    })
+                    .collect()
             };
             let (a, b) = (over(&a), over(&b));
-            let diff: Vec<f32> = a.chunks(4).zip(b.chunks(4)).map(|(p, q)| (0..4).map(|i| (p[i] - q[i]).abs()).fold(0.0, f32::max)).collect();
+            let diff: Vec<f32> = a
+                .chunks(4)
+                .zip(b.chunks(4))
+                .map(|(p, q)| (0..4).map(|i| (p[i] - q[i]).abs()).fold(0.0, f32::max))
+                .collect();
             let mean = diff.iter().sum::<f32>() / diff.len() as f32;
             let far = diff.iter().filter(|d| **d > 64.0).count() as f32 / diff.len() as f32;
-            eprintln!("{name} at {scale}: mean {mean:.2}, {:.2} % far off", far * 100.0);
+            eprintln!(
+                "{name} at {scale}: mean {mean:.2}, {:.2} % far off",
+                far * 100.0
+            );
             // Edges and letters are sampled differently; the rest is alike.
-            assert!(mean < 2.0 && far < 0.01, "{name} at {scale}: mean {mean}, {far} far off");
+            assert!(
+                mean < 2.0 && far < 0.01,
+                "{name} at {scale}: mean {mean}, {far} far off"
+            );
         }
     }
 }
@@ -600,7 +660,11 @@ fn a_rounded_clip_cuts_images_the_same_on_both() {
         let size = ((W as f32 * scale) as u32, (H as f32 * scale) as u32);
         let b = pass.render_to_rgba(device, queue, &ui.scene(), scale, size, [0.0; 4]);
         let a = cpu(&ui, scale);
-        let far = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p[3].abs_diff(q[3]) > 24).count();
+        let far = a
+            .chunks(4)
+            .zip(b.chunks(4))
+            .filter(|(p, q)| p[3].abs_diff(q[3]) > 24)
+            .count();
         eprintln!("clip at {scale}: {far} pixels far off");
         assert!(far < 40, "{far} pixels differ");
     }
@@ -1178,7 +1242,10 @@ fn arcs_are_smooth_and_match_the_cpu() {
         .collect();
     let mut arcs: Vec<(threers::ui::ArcShape, f32)> = vec![];
     for (arc, width) in all {
-        match arcs.iter_mut().find(|(a, _)| (a.cx - arc.cx).hypot(a.cy - arc.cy) < 1.0) {
+        match arcs
+            .iter_mut()
+            .find(|(a, _)| (a.cx - arc.cx).hypot(a.cy - arc.cy) < 1.0)
+        {
             Some(a) if arc.sweep.abs() < a.0.sweep.abs() => *a = (arc, width),
             Some(_) => {}
             None => arcs.push((arc, width)),
@@ -1352,7 +1419,14 @@ fn glass_has_its_shadow_round_it_to_the_corners() {
         );
         let mut pass = UiPass::new(&gpu.device);
         ui.layout(140.0, 140.0, &mut pass.text_measure(1.0));
-        pass.render_to_rgba(&gpu.device, &gpu.queue, &ui.scene(), 1.0, (140, 140), [1.0, 1.0, 1.0, 1.0])
+        pass.render_to_rgba(
+            &gpu.device,
+            &gpu.queue,
+            &ui.scene(),
+            1.0,
+            (140, 140),
+            [1.0, 1.0, 1.0, 1.0],
+        )
     };
     let (plain, glass) = (draw(""), draw("backdrop-filter: blur(2px)"));
     let at = |im: &[u8], x: usize, y: usize| im[(y * 140 + x) * 4] as i32;
@@ -1380,14 +1454,24 @@ fn right_to_left_pieces_keep_their_spaces() {
         let mut ui = Ui::new();
         ui.set_layout_direction(threers::ui::environment::LayoutDirection::RightToLeft);
         let root = ui.root();
-        let b = ui.add_box(root, style! { width: 200px; color: #ffffff; font-size: 20px; });
+        let b = ui.add_box(
+            root,
+            style! { width: 200px; color: #ffffff; font-size: 20px; },
+        );
         let s = "\u{5d0}\u{5d1} EEG \u{5d2}\u{5d3}";
         let t = ui.add_text(b, s);
         if runs {
             ui.set_text_runs(t, vec![threers::ui::rich_text::TextRun::new(s.len())]);
         }
         ui.layout(200.0, 40.0, &mut pass.text_measure(1.0));
-        let image = pass.render_to_rgba(&gpu.device, &gpu.queue, &ui.scene(), 1.0, (200, 40), [0.0, 0.0, 0.0, 1.0]);
+        let image = pass.render_to_rgba(
+            &gpu.device,
+            &gpu.queue,
+            &ui.scene(),
+            1.0,
+            (200, 40),
+            [0.0, 0.0, 0.0, 1.0],
+        );
         // Which columns have ink.
         (0..200)
             .filter(|x| (0..40).any(|y| image[(y * 200 + x) * 4] > 100))
@@ -1395,7 +1479,10 @@ fn right_to_left_pieces_keep_their_spaces() {
     };
     let (whole, pieces) = (draw(false), draw(true));
     assert!(whole.len() > 20);
-    let (a, b) = (whole[0].abs_diff(pieces[0]), whole.len().abs_diff(pieces.len()));
+    let (a, b) = (
+        whole[0].abs_diff(pieces[0]),
+        whole.len().abs_diff(pieces.len()),
+    );
     assert!(a <= 1 && b <= 4, "{whole:?} {pieces:?}");
     // As many gaps between letters, as wide.
     let gaps = |v: &[usize]| v.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 3).count();

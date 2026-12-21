@@ -308,9 +308,9 @@ impl Antialias {
                 p.set("feedback", ParamValue::Float(0.5));
                 Box::new(p)
             }
-            Antialias::TemporalUpscale { scale } => {
-                Box::new(crate::postprocessing::TemporalUpscalePass::new(0, 0, scale.clamp(0.25, 1.0)))
-            }
+            Antialias::TemporalUpscale { scale } => Box::new(
+                crate::postprocessing::TemporalUpscalePass::new(0, 0, scale.clamp(0.25, 1.0)),
+            ),
             _ => return None,
         };
         let mut c = crate::postprocessing::EffectComposer::with_size(width, height);
@@ -345,7 +345,8 @@ fn blackman_harris_offset(u: f32) -> f32 {
     use std::f64::consts::PI;
     // The window over x in [0, 1] (centred on 0.5) and its integral.
     let cdf = |x: f64| {
-        A[0] * x - A[1] * (2.0 * PI * x).sin() / (2.0 * PI) + A[2] * (4.0 * PI * x).sin() / (4.0 * PI)
+        A[0] * x - A[1] * (2.0 * PI * x).sin() / (2.0 * PI)
+            + A[2] * (4.0 * PI * x).sin() / (4.0 * PI)
             - A[3] * (6.0 * PI * x).sin() / (6.0 * PI)
     };
     let total = cdf(1.0);
@@ -402,7 +403,11 @@ fn frame_fits(device: &wgpu::Device, width: u32, height: u32, format: wgpu::Text
     let make = |format, sample_count| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some("threers headless memory probe"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count,
             dimension: wgpu::TextureDimension::D2,
@@ -839,16 +844,26 @@ impl HeadlessRenderer {
         // `Depth32Float` at 8 samples; counts past WebGPU's 1 and 4 need the
         // adapter-specific format features on the device. Otherwise 4x.
         let wants8 = config.msaa_samples >= 8 || config.antialias.msaa() >= 8;
-        let can8 = adapter.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+        let can8 = adapter
+            .features()
+            .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
             && [config.color_format, wgpu::TextureFormat::Depth32Float]
                 .iter()
-                .all(|f| adapter.get_texture_format_features(*f).flags.sample_count_supported(8));
+                .all(|f| {
+                    adapter
+                        .get_texture_format_features(*f)
+                        .flags
+                        .sample_count_supported(8)
+                });
         if wants8 && !can8 {
             // Once a process: a program building many renderers needs to hear
             // it once, not once each.
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| {
-                eprintln!("threers: 8x MSAA is not supported by this adapter for {:?}; using 4x", config.color_format);
+                eprintln!(
+                    "threers: 8x MSAA is not supported by this adapter for {:?}; using 4x",
+                    config.color_format
+                );
             });
         }
         let msaa8 = wants8 && can8;
@@ -873,7 +888,12 @@ impl HeadlessRenderer {
         // 4K at 3×. Taking 2× here instead costs nothing when it does fit.
         if config.supersample_auto
             && config.supersample > 2
-            && !frame_fits(&device, width * config.supersample, height * config.supersample, config.color_format)
+            && !frame_fits(
+                &device,
+                width * config.supersample,
+                height * config.supersample,
+                config.color_format,
+            )
         {
             config.supersample = 2;
         }
@@ -1206,7 +1226,10 @@ impl HeadlessRenderer {
                     // Output pixels to render pixels: the jitter is applied in
                     // the target the scene draws into.
                     let w = width * ss;
-                    (blackman_harris_offset(x + 0.5) * w, blackman_harris_offset(y + 0.5) * w)
+                    (
+                        blackman_harris_offset(x + 0.5) * w,
+                        blackman_harris_offset(y + 0.5) * w,
+                    )
                 })
                 .collect(),
         };
@@ -1496,7 +1519,10 @@ impl HeadlessRenderer {
             // drawing the scene a second time for it.
             let frozen = self.renderer.frozen();
             if let Some(p) = composer.passes_mut().first_mut() {
-                p.set("staticScene", crate::postprocessing::ParamValue::Bool(frozen));
+                p.set(
+                    "staticScene",
+                    crate::postprocessing::ParamValue::Bool(frozen),
+                );
             }
             let px = self.compose(&mut composer, scene, camera);
             self.aa_composer = Some(composer);
@@ -1529,7 +1555,11 @@ impl HeadlessRenderer {
         }
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("threers post aa upload"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -2797,7 +2827,10 @@ mod readback_format_tests {
 
     #[test]
     fn blackman_harris_offsets_follow_the_window() {
-        assert!(super::blackman_harris_offset(0.5).abs() < 1e-6, "the median is the centre");
+        assert!(
+            super::blackman_harris_offset(0.5).abs() < 1e-6,
+            "the median is the centre"
+        );
         let mut last = -1.0;
         for k in 1..100 {
             let u = k as f32 / 100.0;

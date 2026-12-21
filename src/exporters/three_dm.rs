@@ -13,7 +13,9 @@
 //! changed and the object table filled. Mesh arrays are written stored rather
 //! than zlib-compressed, which openNURBS reads as readily.
 
-use super::{apply_matrix4, attr3, count, normal_matrix, transform_normal, ExportKind, ExportObject};
+use super::{
+    apply_matrix4, attr3, count, normal_matrix, transform_normal, ExportKind, ExportObject,
+};
 use crate::utils::png::crc32;
 
 /// The model's length unit.
@@ -145,7 +147,9 @@ pub fn write_3dm(objects: &[ExportObject], options: &ThreeDmOptions) -> Vec<u8> 
     let records: Vec<u8> = objects
         .iter()
         .enumerate()
-        .filter(|(_, o)| o.kind == ExportKind::Mesh && count(&o.geometry, "position").is_some_and(|n| n > 0))
+        .filter(|(_, o)| {
+            o.kind == ExportKind::Mesh && count(&o.geometry, "position").is_some_and(|n| n > 0)
+        })
         .flat_map(|(k, o)| record(o, k, options.colors.get(k)))
         .collect();
 
@@ -154,7 +158,11 @@ pub fn write_3dm(objects: &[ExportObject], options: &ThreeDmOptions) -> Vec<u8> 
     while at + 12 <= TEMPLATE.len() {
         let typecode = u32::from_le_bytes(TEMPLATE[at..at + 4].try_into().unwrap());
         let value = i64::from_le_bytes(TEMPLATE[at + 4..at + 12].try_into().unwrap());
-        let end = if typecode & TCODE_SHORT != 0 { at + 12 } else { at + 12 + value as usize };
+        let end = if typecode & TCODE_SHORT != 0 {
+            at + 12
+        } else {
+            at + 12 + value as usize
+        };
         match typecode {
             TCODE_SETTINGS_TABLE => {
                 let mut payload = TEMPLATE[at + 12..end].to_vec();
@@ -215,7 +223,10 @@ fn record(o: &ExportObject, k: usize, color: Option<&[u8; 3]>) -> Vec<u8> {
     let class = chunk(
         TCODE_OPENNURBS_CLASS,
         vec![
-            Part::Nested(chunk(TCODE_OPENNURBS_CLASS_UUID, vec![Part::Direct(ON_MESH_CLASS.to_vec())])),
+            Part::Nested(chunk(
+                TCODE_OPENNURBS_CLASS_UUID,
+                vec![Part::Direct(ON_MESH_CLASS.to_vec())],
+            )),
             Part::Nested(mesh(o)),
             Part::Nested(short(TCODE_OPENNURBS_CLASS_END, 0)),
         ],
@@ -244,7 +255,10 @@ fn record(o: &ExportObject, k: usize, color: Option<&[u8; 3]>) -> Vec<u8> {
         vec![
             Part::Nested(short(TCODE_OBJECT_RECORD_TYPE, MESH_OBJECT)),
             Part::Nested(class),
-            Part::Nested(chunk(TCODE_OBJECT_RECORD_ATTRIBUTES, vec![Part::Direct(attributes)])),
+            Part::Nested(chunk(
+                TCODE_OBJECT_RECORD_ATTRIBUTES,
+                vec![Part::Direct(attributes)],
+            )),
             Part::Nested(short(TCODE_OBJECT_RECORD_END, 0)),
         ],
     )
@@ -256,7 +270,9 @@ fn record(o: &ExportObject, k: usize, color: Option<&[u8; 3]>) -> Vec<u8> {
 fn mesh(o: &ExportObject) -> Vec<u8> {
     let g = &*o.geometry;
     let n = count(g, "position").unwrap_or(0);
-    let world: Vec<[f64; 3]> = (0..n).map(|i| apply_matrix4(&o.matrix_world, attr3(g, "position", i))).collect();
+    let world: Vec<[f64; 3]> = (0..n)
+        .map(|i| apply_matrix4(&o.matrix_world, attr3(g, "position", i)))
+        .collect();
     let index: Vec<u32> = g.index.clone().unwrap_or_else(|| (0..n as u32).collect());
     let faces: Vec<[u32; 3]> = index.as_chunks::<3>().0.to_vec();
 
@@ -274,7 +290,13 @@ fn mesh(o: &ExportObject) -> Vec<u8> {
     d.extend((-1i32).to_le_bytes());
     d.extend([0u8; 5]);
     // Faces: four corners each, a triangle repeating its third.
-    let size: usize = if n < 256 { 1 } else if n < 65536 { 2 } else { 4 };
+    let size: usize = if n < 256 {
+        1
+    } else if n < 65536 {
+        2
+    } else {
+        4
+    };
     d.extend((size as i32).to_le_bytes());
     for f in &faces {
         for i in [f[0], f[1], f[2], f[2]] {
@@ -285,7 +307,9 @@ fn mesh(o: &ExportObject) -> Vec<u8> {
     d.extend(buffer(&floats(&v32)));
     let normals: Vec<f32> = if count(g, "normal") == Some(n) {
         let nm = normal_matrix(&o.matrix_world);
-        (0..n).flat_map(|i| transform_normal(&nm, attr3(g, "normal", i)).map(|c| c as f32)).collect()
+        (0..n)
+            .flat_map(|i| transform_normal(&nm, attr3(g, "normal", i)).map(|c| c as f32))
+            .collect()
     } else {
         vec![]
     };
@@ -297,7 +321,11 @@ fn mesh(o: &ExportObject) -> Vec<u8> {
 
     let mut doubles = vec![1, 0, 0, 0, 0, 0, 0, 0];
     doubles.extend((n as i32).to_le_bytes());
-    let dv: Vec<u8> = world.iter().flatten().flat_map(|c| c.to_le_bytes()).collect();
+    let dv: Vec<u8> = world
+        .iter()
+        .flatten()
+        .flat_map(|c| c.to_le_bytes())
+        .collect();
     doubles.extend(buffer(&dv));
     let mut tail = vec![];
     for _ in 0..6 {
@@ -344,7 +372,11 @@ mod tests {
                 // Leaves: the CRC is of the whole payload. (The mesh's own
                 // excludes its nested chunks; openNURBS checks that one.)
                 let stored = u32::from_le_bytes(b[end - 4..end].try_into().unwrap());
-                assert_eq!(crc32(&b[at + 12..end - 4]), stored, "CRC of {tc:08x} at {at}");
+                assert_eq!(
+                    crc32(&b[at + 12..end - 4]),
+                    stored,
+                    "CRC of {tc:08x} at {at}"
+                );
             }
             at = end;
         }
@@ -354,12 +386,22 @@ mod tests {
     fn a_box_is_one_object_and_the_file_holds_together() {
         let mut o = ExportObject::mesh("box", BoxGeometry::new(2.0, 2.0, 2.0));
         o.matrix_world[12] = 5.0;
-        let bytes = write_3dm(&[o], &ThreeDmOptions { units: ThreeDmUnits::Meters, colors: vec![[200, 100, 0]] });
+        let bytes = write_3dm(
+            &[o],
+            &ThreeDmOptions {
+                units: ThreeDmUnits::Meters,
+                colors: vec![[200, 100, 0]],
+            },
+        );
         assert!(bytes.starts_with(b"3D Geometry File Format "));
         let mut records = 0;
         walk(&bytes, 32, bytes.len(), false, &mut records);
         assert_eq!(records, 1);
         let length = u64::from_le_bytes(bytes[bytes.len() - 8..].try_into().unwrap());
-        assert_eq!(length, bytes.len() as u64, "the end says how long the file is");
+        assert_eq!(
+            length,
+            bytes.len() as u64,
+            "the end says how long the file is"
+        );
     }
 }

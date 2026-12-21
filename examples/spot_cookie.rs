@@ -18,8 +18,8 @@ use threers::lights::{Light, SpotLight};
 use threers::renderer::WindowRenderer;
 use threers::textures::{Texture, TextureFormat};
 use threers::{
-    AmbientLight, Color, CylinderGeometry, Euler, Mesh, Object3D, PerspectiveCamera,
-    PlaneGeometry, Scene, StandardMaterial, Vector3,
+    AmbientLight, Color, CylinderGeometry, Euler, Mesh, Object3D, PerspectiveCamera, PlaneGeometry,
+    Scene, StandardMaterial, Vector3,
 };
 
 use winit::event::{Event, WindowEvent};
@@ -72,13 +72,24 @@ fn palm_cookie(size: u32) -> Arc<Texture> {
             data.extend([v, v, v, 255]);
         }
     }
-    Arc::new(Texture::new(size, size, TextureFormat::Rgba8UnormSrgb, data))
+    Arc::new(Texture::new(
+        size,
+        size,
+        TextureFormat::Rgba8UnormSrgb,
+        data,
+    ))
 }
 
 /// Darken a soft disc of radius `r` at `(cx, cy)`.
 fn stamp(alpha: &mut [f32], size: u32, cx: f32, cy: f32, r: f32) {
-    let (x0, x1) = ((cx - r * 2.0).max(0.0) as u32, ((cx + r * 2.0) as u32).min(size - 1));
-    let (y0, y1) = ((cy - r * 2.0).max(0.0) as u32, ((cy + r * 2.0) as u32).min(size - 1));
+    let (x0, x1) = (
+        (cx - r * 2.0).max(0.0) as u32,
+        ((cx + r * 2.0) as u32).min(size - 1),
+    );
+    let (y0, y1) = (
+        (cy - r * 2.0).max(0.0) as u32,
+        ((cy + r * 2.0) as u32).min(size - 1),
+    );
     for y in y0..=y1 {
         for x in x0..=x1 {
             let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / r;
@@ -146,7 +157,10 @@ fn main() {
         let (mut scene, _, _, camera) = build();
 
         let (w, h) = (960, 640);
-        let mut hr = threers::HeadlessRenderer::builder().size(w, h).build().expect("a GPU");
+        let mut hr = threers::HeadlessRenderer::builder()
+            .size(w, h)
+            .build()
+            .expect("a GPU");
         let px = hr.render_to_rgba(&mut scene, &camera);
         std::fs::write(&path, threers::prelude::encode_png(w, h, &px)).unwrap();
         println!("wrote {path}");
@@ -180,11 +194,8 @@ async fn run() {
                         // Sway: the aim wanders a little around the can, so
                         // the frond shadows drift over it.
                         let t = start.elapsed().as_secs_f32();
-                        let aim = Vector3::new(
-                            0.35 * (t * 0.7).sin(),
-                            0.0,
-                            0.25 * (t * 0.45).cos(),
-                        );
+                        let aim =
+                            Vector3::new(0.35 * (t * 0.7).sin(), 0.0, 0.25 * (t * 0.45).cos());
                         if let Some(obj) = scene.get_mut(light_id)
                             && let threers::core::ObjectKind::Light(Light::Spot(l)) = &mut obj.kind
                         {

@@ -90,7 +90,11 @@ impl RenderRect {
         for y in self.y..y_end {
             let row = y as usize * fw as usize;
             for x in self.x..x_end {
-                if !film.pixels()[row + x as usize].is_converged_with_floor(threshold, min_samples, film.zero_variance_floor()) {
+                if !film.pixels()[row + x as usize].is_converged_with_floor(
+                    threshold,
+                    min_samples,
+                    film.zero_variance_floor(),
+                ) {
                     return true;
                 }
             }
@@ -211,7 +215,11 @@ fn render_pixels_standard(
             break;
         }
         for _s in 0..samples {
-            if pixel.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor()) {
+            if pixel.is_converged_with_floor(
+                settings.adaptive_threshold,
+                settings.adaptive_min_samples,
+                settings.zero_variance_floor(),
+            ) {
                 break;
             }
             trace_one(
@@ -275,7 +283,11 @@ fn render_pixels_redistributed(
         }
         let (x, y) = coords[pi];
         let pixel = &mut pixels[pi];
-        if pixel.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor()) {
+        if pixel.is_converged_with_floor(
+            settings.adaptive_threshold,
+            settings.adaptive_min_samples,
+            settings.zero_variance_floor(),
+        ) {
             budget -= per_pixel[pi];
             per_pixel[pi] = 0;
             active.swap_remove(slot);
@@ -296,7 +308,11 @@ fn render_pixels_redistributed(
         budget -= 1;
         per_pixel[pi] -= 1;
         if per_pixel[pi] == 0
-            || pixel.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor())
+            || pixel.is_converged_with_floor(
+                settings.adaptive_threshold,
+                settings.adaptive_min_samples,
+                settings.zero_variance_floor(),
+            )
         {
             active.swap_remove(slot);
         }
@@ -409,14 +425,28 @@ pub trait RaytraceBackend {
 /// One pass's caustic photon map, when `RaytraceSettings::caustic_photons`
 /// asks for one: shot afresh for each batch, gathered at a radius that
 /// shrinks with the samples taken so far (`first_sample`).
-fn caustic_pass(scene: &RaytraceScene, settings: &RaytraceSettings, first_sample: u32) -> Option<super::photons::PhotonMap> {
+fn caustic_pass(
+    scene: &RaytraceScene,
+    settings: &RaytraceSettings,
+    first_sample: u32,
+) -> Option<super::photons::PhotonMap> {
     if settings.caustic_photons == 0 || settings.spectral {
         return None;
     }
     let shooter = Integrator::new(scene, settings);
-    let photons = shooter.shoot_caustic_photons(settings.caustic_photons, settings.seed ^ (first_sample as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let r0 = if settings.caustic_photon_radius > 0.0 { settings.caustic_photon_radius } else { scene.scale() * 0.005 };
-    Some(super::photons::PhotonMap::new(photons, super::photons::radius_for_pass(r0, first_sample + 1)))
+    let photons = shooter.shoot_caustic_photons(
+        settings.caustic_photons,
+        settings.seed ^ (first_sample as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+    );
+    let r0 = if settings.caustic_photon_radius > 0.0 {
+        settings.caustic_photon_radius
+    } else {
+        scene.scale() * 0.005
+    };
+    Some(super::photons::PhotonMap::new(
+        photons,
+        super::photons::radius_for_pass(r0, first_sample + 1),
+    ))
 }
 
 /// The reference backend: plain Rust, one path at a time.
@@ -1159,7 +1189,11 @@ mod tests {
                 .pixels()
                 .iter()
                 .filter(|p| {
-                    p.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor())
+                    p.is_converged_with_floor(
+                        settings.adaptive_threshold,
+                        settings.adaptive_min_samples,
+                        settings.zero_variance_floor(),
+                    )
                 })
                 .count();
             let counts = film.resolve_sample_counts();

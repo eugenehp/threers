@@ -147,7 +147,13 @@ pub(crate) fn parse(face: &Face, gid: u16) -> Result<RawGlyph<'_>, Error> {
             points[i].1 = v;
         }
 
-        return Ok(RawGlyph::Simple { bbox, points, flags, contours, instructions });
+        return Ok(RawGlyph::Simple {
+            bbox,
+            points,
+            flags,
+            contours,
+            instructions,
+        });
     }
 
     let mut components = Vec::new();
@@ -187,7 +193,12 @@ pub(crate) fn parse(face: &Face, gid: u16) -> Result<RawGlyph<'_>, Error> {
             Some(t)
         } else if flags & WE_HAVE_A_TWO_BY_TWO != 0 {
             // xx, yx, xy, yy in the file
-            let (xx, yx, xy, yy) = (f2dot14(r.i16(at)?), f2dot14(r.i16(at + 2)?), f2dot14(r.i16(at + 4)?), f2dot14(r.i16(at + 6)?));
+            let (xx, yx, xy, yy) = (
+                f2dot14(r.i16(at)?),
+                f2dot14(r.i16(at + 2)?),
+                f2dot14(r.i16(at + 4)?),
+                f2dot14(r.i16(at + 6)?),
+            );
             at += 8;
             Some([xx, xy, yx, yy])
         } else {
@@ -195,7 +206,13 @@ pub(crate) fn parse(face: &Face, gid: u16) -> Result<RawGlyph<'_>, Error> {
         };
 
         have_instructions |= flags & WE_HAVE_INSTRUCTIONS != 0;
-        components.push(Component { flags, gid, arg1, arg2, transform });
+        components.push(Component {
+            flags,
+            gid,
+            arg1,
+            arg2,
+            transform,
+        });
 
         if flags & MORE_COMPONENTS == 0 {
             break;
@@ -209,12 +226,19 @@ pub(crate) fn parse(face: &Face, gid: u16) -> Result<RawGlyph<'_>, Error> {
         &[]
     };
 
-    Ok(RawGlyph::Composite { bbox, components, instructions })
+    Ok(RawGlyph::Composite {
+        bbox,
+        components,
+        instructions,
+    })
 }
 
 /// `FT_Vector_Transform` of a 16.16 matrix (xx, xy, yx, yy).
 pub(crate) fn transform(p: (i64, i64), m: [i64; 4]) -> (i64, i64) {
-    (mul_fix(p.0, m[0]) + mul_fix(p.1, m[1]), mul_fix(p.0, m[2]) + mul_fix(p.1, m[3]))
+    (
+        mul_fix(p.0, m[0]) + mul_fix(p.1, m[1]),
+        mul_fix(p.0, m[2]) + mul_fix(p.1, m[3]),
+    )
 }
 
 /// `FT_Hypot` of two 16.16 values (`FT_Vector_Length`), for the scale of a
@@ -247,11 +271,20 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
     let mut pp2 = pp1 + i64::from(advance);
     // A variable font's instance moves the points (`gvar`): its deltas for
     // `points` (font units) and the phantom points, or none.
-    let gvar = if face.coords().is_empty() { None } else { face.table(b"gvar") };
+    let gvar = if face.coords().is_empty() {
+        None
+    } else {
+        face.table(b"gvar")
+    };
     let (base1, base2) = (pp1, pp2);
     let vary = |points: &[(f64, f64)], contours: &[u16]| -> Option<Vec<(f64, f64)>> {
         let mut all = points.to_vec();
-        all.extend([(base1 as f64, 0.0), (base2 as f64, 0.0), (0.0, 0.0), (0.0, 0.0)]);
+        all.extend([
+            (base1 as f64, 0.0),
+            (base2 as f64, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+        ]);
         crate::gvar::deltas(gvar?, gid, face.coords(), &all, contours)
     };
     // The phantom points' deltas: the origin moves with them; the advance
@@ -273,15 +306,27 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
             tags: vec![0; 4],
             contours: Vec::new(),
         }),
-        RawGlyph::Simple { points, flags, contours, .. } => {
-            let mut at: Vec<(f64, f64)> = points.iter().map(|p| (f64::from(p.0), f64::from(p.1))).collect();
+        RawGlyph::Simple {
+            points,
+            flags,
+            contours,
+            ..
+        } => {
+            let mut at: Vec<(f64, f64)> = points
+                .iter()
+                .map(|p| (f64::from(p.0), f64::from(p.1)))
+                .collect();
             if let Some(d) = vary(&at, &contours) {
                 for (p, d) in at.iter_mut().zip(&d) {
                     *p = (p.0 + d.0, p.1 + d.1);
                 }
                 (pp1, pp2) = phantom_moved(&d);
             }
-            let mut outline = Outline { points: Vec::with_capacity(points.len() + 4), tags: Vec::new(), contours };
+            let mut outline = Outline {
+                points: Vec::with_capacity(points.len() + 4),
+                tags: Vec::new(),
+                contours,
+            };
 
             for (p, f) in at.iter().zip(&flags) {
                 let (x, y) = (p.0.round() as i64, p.1.round() as i64);
@@ -289,13 +334,18 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
                 outline.tags.push(f & TAG_ON);
             }
 
-            outline.points.extend([(mul_fix(pp1, xs), 0), (mul_fix(pp2, xs), 0), (0, 0), (0, 0)]);
+            outline
+                .points
+                .extend([(mul_fix(pp1, xs), 0), (mul_fix(pp2, xs), 0), (0, 0), (0, 0)]);
             outline.tags.extend([0; 4]);
             Ok(outline)
         }
         RawGlyph::Composite { components, .. } => {
             // A composite's deltas move its components' offsets.
-            let offsets: Vec<(f64, f64)> = components.iter().map(|c| (f64::from(c.arg1), f64::from(c.arg2))).collect();
+            let offsets: Vec<(f64, f64)> = components
+                .iter()
+                .map(|c| (f64::from(c.arg1), f64::from(c.arg2)))
+                .collect();
             let moved = vary(&offsets, &[]);
             if let Some(d) = &moved {
                 (pp1, pp2) = phantom_moved(d);
@@ -326,17 +376,25 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
                     }
 
                     if let Some(m) = c.transform
-                        && c.flags & SCALED_COMPONENT_OFFSET != 0 && c.flags & UNSCALED_COMPONENT_OFFSET == 0 {
-                            x = mul_fix(x, hypot(m[0], m[2]));
-                            y = mul_fix(y, hypot(m[1], m[3]));
-                        }
+                        && c.flags & SCALED_COMPONENT_OFFSET != 0
+                        && c.flags & UNSCALED_COMPONENT_OFFSET == 0
+                    {
+                        x = mul_fix(x, hypot(m[0], m[2]));
+                        y = mul_fix(y, hypot(m[1], m[3]));
+                    }
 
                     (mul_fix(x, xs), mul_fix(y, ys))
                 } else {
                     // match a point of the glyph so far with one of the component
                     let (k, l) = (c.arg1 as usize, c.arg2 as usize);
-                    let base = outline.points.get(k).ok_or(Error::Unsupported("a component anchor past the points"))?;
-                    let own = sub.points.get(l).ok_or(Error::Unsupported("a component anchor past the points"))?;
+                    let base = outline
+                        .points
+                        .get(k)
+                        .ok_or(Error::Unsupported("a component anchor past the points"))?;
+                    let own = sub
+                        .points
+                        .get(l)
+                        .ok_or(Error::Unsupported("a component anchor past the points"))?;
                     (base.0 - own.0, base.1 - own.1)
                 };
 
@@ -346,7 +404,9 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
                     *p = (p.0 + dx, p.1 + dy);
                 }
 
-                outline.contours.extend(sub.contours.iter().map(|e| e + offset));
+                outline
+                    .contours
+                    .extend(sub.contours.iter().map(|e| e + offset));
                 outline.points.extend(sub.points);
                 outline.tags.extend(sub.tags[..n].iter().copied());
             }
@@ -363,14 +423,26 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
 fn load_cff(face: &Face, size: &Size, gid: u16) -> Result<Outline, Error> {
     let table = face.table(b"CFF ").ok_or(Error::MissingTable("CFF "))?;
     let cff = crate::cff::Cff::new(table).ok_or(Error::Unsupported("a CFF table not read"))?;
-    let path = cff.path(gid).ok_or(Error::Unsupported("a charstring not read"))?;
+    let path = cff
+        .path(gid)
+        .ok_or(Error::Unsupported("a charstring not read"))?;
     let (xs, ys) = (size.metrics.x_scale, size.metrics.y_scale);
     // 16.16 font units to whole ones as FreeType's CFF engine has them
     // unhinted (at a scale of 1/64, then down to 26.6's whole units), then to 26.6
     let scale = |v: i64, s: i64| mul_fix(crate::cff::whole_unit(v), s);
-    let mut outline = Outline { points: path.points.iter().map(|&(x, y)| (scale(x, xs), scale(y, ys))).collect(), tags: path.tags, contours: path.contours };
+    let mut outline = Outline {
+        points: path
+            .points
+            .iter()
+            .map(|&(x, y)| (scale(x, xs), scale(y, ys)))
+            .collect(),
+        tags: path.tags,
+        contours: path.contours,
+    };
     let advance = i64::from(face.h_metrics(gid).0);
-    outline.points.extend([(0, 0), (mul_fix(advance, xs), 0), (0, 0), (0, 0)]);
+    outline
+        .points
+        .extend([(0, 0), (mul_fix(advance, xs), 0), (0, 0), (0, 0)]);
     outline.tags.extend([0; 4]);
     Ok(outline)
 }
@@ -396,14 +468,23 @@ impl Glyph {
         }
 
         let left_bearing = outline.points.iter().map(|p| p.0).min().unwrap_or(0);
-        Ok(Glyph { outline, advance, left_bearing })
+        Ok(Glyph {
+            outline,
+            advance,
+            left_bearing,
+        })
     }
 }
 
 impl Glyph {
     /// `FT_Load_Glyph` with the default flags: the glyph hinted by its
     /// instructions at the size `hinter` was made for.
-    pub fn load_hinted(face: &Face, size: &Size, hinter: &mut crate::hint::Hinter, gid: u16) -> Result<Glyph, Error> {
+    pub fn load_hinted(
+        face: &Face,
+        size: &Size,
+        hinter: &mut crate::hint::Hinter,
+        gid: u16,
+    ) -> Result<Glyph, Error> {
         crate::hint::load_hinted(face, size, hinter, gid)
     }
 }
@@ -543,7 +624,8 @@ impl Outline {
                                         break;
                                     }
                                     0 => {
-                                        let middle = ((control.0 + vec.0) / 2, (control.1 + vec.1) / 2);
+                                        let middle =
+                                            ((control.0 + vec.0) / 2, (control.1 + vec.1) / 2);
                                         out.push(Segment::ConicTo(control, middle));
                                         control = vec;
                                     }
@@ -621,14 +703,22 @@ fn vector_norm_len(v: &mut (i64, i64)) -> u32 {
         return x;
     }
 
-    let mut l = if x > y { x.wrapping_add(y >> 1) } else { y.wrapping_add(x >> 1) };
+    let mut l = if x > y {
+        x.wrapping_add(y >> 1)
+    } else {
+        y.wrapping_add(x >> 1)
+    };
     let mut shift = 31 - (31 - l.leading_zeros() as i32);
     shift -= 15 + i32::from(l >= (0xAAAA_AAAAu32 >> shift));
 
     if shift > 0 {
         x <<= shift;
         y <<= shift;
-        l = if x > y { x.wrapping_add(y >> 1) } else { y.wrapping_add(x >> 1) };
+        l = if x > y {
+            x.wrapping_add(y >> 1)
+        } else {
+            y.wrapping_add(x >> 1)
+        };
     } else {
         x >>= -shift;
         y >>= -shift;
@@ -642,7 +732,8 @@ fn vector_norm_len(v: &mut (i64, i64)) -> u32 {
     loop {
         u = xi.wrapping_add(xi.wrapping_mul(b) >> 16) as u32;
         w = yi.wrapping_add(yi.wrapping_mul(b) >> 16) as u32;
-        let mut z = (u.wrapping_mul(u).wrapping_add(w.wrapping_mul(w)) as i32).wrapping_neg() / 0x200;
+        let mut z =
+            (u.wrapping_mul(u).wrapping_add(w.wrapping_mul(w)) as i32).wrapping_neg() / 0x200;
         z = z.wrapping_mul((0x10000i32.wrapping_add(b)) >> 8) / 0x10000;
         b = b.wrapping_add(z);
 
@@ -654,7 +745,8 @@ fn vector_norm_len(v: &mut (i64, i64)) -> u32 {
     v.0 = if sx < 0 { -i64::from(u) } else { i64::from(u) };
     v.1 = if sy < 0 { -i64::from(w) } else { i64::from(w) };
 
-    let mut l = 0x10000u32.wrapping_add((u.wrapping_mul(x).wrapping_add(w.wrapping_mul(y)) as i32 / 0x10000) as u32);
+    let mut l = 0x10000u32
+        .wrapping_add((u.wrapping_mul(x).wrapping_add(w.wrapping_mul(y)) as i32 / 0x10000) as u32);
 
     if shift > 0 {
         l = (l.wrapping_add(1 << (shift - 1))) >> shift;
@@ -742,8 +834,16 @@ impl Outline {
 
                         let l = l_in.min(l_out);
 
-                        shift.0 = if mul_fix(xs, q) <= mul_fix(l, d) { mul_div(shift.0, xs, d) } else { mul_div(shift.0, l, q) };
-                        shift.1 = if mul_fix(ys, q) <= mul_fix(l, d) { mul_div(shift.1, ys, d) } else { mul_div(shift.1, l, q) };
+                        shift.0 = if mul_fix(xs, q) <= mul_fix(l, d) {
+                            mul_div(shift.0, xs, d)
+                        } else {
+                            mul_div(shift.0, l, q)
+                        };
+                        shift.1 = if mul_fix(ys, q) <= mul_fix(l, d) {
+                            mul_div(shift.1, ys, d)
+                        } else {
+                            mul_div(shift.1, l, q)
+                        };
                     } else {
                         shift = (0, 0);
                     }
@@ -786,7 +886,9 @@ mod tests {
     fn a_cff_glyph_is_as_freetype_loads_it_unhinted() {
         // STIX's E at 12 points, as FT_Load_Glyph( FT_LOAD_NO_HINTING ) and
         // FT_Outline_Decompose give it
-        let Ok(data) = std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf") else { return };
+        let Ok(data) = std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf") else {
+            return;
+        };
         let face = Face::new(data, 0).unwrap();
         let size = Size::char_size(&face, 0, 768, 72, 72);
         let g = Glyph::load(&face, &size, 38).unwrap();
@@ -799,7 +901,9 @@ mod tests {
                 Segment::MoveTo(p) => format!("M {} {}", p.0, p.1),
                 Segment::LineTo(p) => format!("L {} {}", p.0, p.1),
                 Segment::ConicTo(c, p) => format!("Q {} {} {} {}", c.0, c.1, p.0, p.1),
-                Segment::CubicTo(a, b, p) => format!("C {} {} {} {} {} {}", a.0, a.1, b.0, b.1, p.0, p.1),
+                Segment::CubicTo(a, b, p) => {
+                    format!("C {} {} {} {} {} {}", a.0, a.1, b.0, b.1, p.0, p.1)
+                }
             })
             .collect();
         assert_eq!(walk.join(";"), "M 458 130;L 437 130;C 402 48 369 28 260 28;L 232 28;C 175 28 154 32 154 65;L 154 251;L 270 251;C 336 251 348 241 357 177;L 375 177;L 375 356;L 357 356;C 348 296 336 283 270 283;L 154 283;L 154 452;C 154 476 160 479 181 479;L 282 479;C 371 479 389 468 400 399;L 419 399;L 416 508;L 9 508;L 9 494;C 67 491 76 479 76 422;L 76 88;C 76 28 68 18 9 15;L 9 0;L 423 0;L 458 130");

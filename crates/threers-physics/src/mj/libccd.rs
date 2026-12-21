@@ -70,7 +70,11 @@ fn eq(a: f64, b: f64) -> bool {
         return true;
     }
     let (a, b) = (a.abs(), b.abs());
-    if b > a { ab < EPS * b } else { ab < EPS * a }
+    if b > a {
+        ab < EPS * b
+    } else {
+        ab < EPS * a
+    }
 }
 
 /// `ccdVec3Eq` with the origin.
@@ -96,7 +100,11 @@ struct Point {
 fn support(o1: &mut Obj, o2: &mut Obj, dir: V3) -> Point {
     let v1 = o1.ccd_support(dir);
     let v2 = o2.ccd_support(scl(dir, -1.0));
-    Point { v: sub(v1, v2), v1, v2 }
+    Point {
+        v: sub(v1, v2),
+        v1,
+        v2,
+    }
 }
 
 /// What `discoverPortal` found.
@@ -120,7 +128,11 @@ fn plane_dir(p: &[Point; 4]) -> V3 {
 /// ray to the origin passes through.
 fn discover(o1: &mut Obj, o2: &mut Obj, p: &mut [Point; 4]) -> Portal {
     let (c1, c2) = (o1.center(), o2.center());
-    p[0] = Point { v: sub(c1, c2), v1: c1, v2: c2 };
+    p[0] = Point {
+        v: sub(c1, c2),
+        v1: c1,
+        v2: c2,
+    };
     if at_origin(p[0].v) {
         // The centre is moved off the origin.
         p[0].v = add(p[0].v, [EPS * 10.0, 0.0, 0.0]);
@@ -133,7 +145,11 @@ fn discover(o1: &mut Obj, o2: &mut Obj, p: &mut [Point; 4]) -> Portal {
     }
     dir = cross(p[0].v, p[1].v);
     if is_zero(dot(dir, dir)) {
-        return if at_origin(p[1].v) { Portal::Vertex } else { Portal::Segment };
+        return if at_origin(p[1].v) {
+            Portal::Vertex
+        } else {
+            Portal::Segment
+        };
     }
     dir = unit(dir);
     p[2] = support(o1, o2, dir);
@@ -188,7 +204,11 @@ fn reached(p: &[Point; 4], v4: &Point, dir: V3, tolerance: f64) -> bool {
 fn expand(p: &mut [Point; 4], v4: Point) {
     let c = cross(v4.v, p[0].v);
     let k = if dot(p[1].v, c) > 0.0 {
-        if dot(p[2].v, c) > 0.0 { 1 } else { 3 }
+        if dot(p[2].v, c) > 0.0 {
+            1
+        } else {
+            3
+        }
     } else if dot(p[3].v, c) > 0.0 {
         2
     } else {
@@ -336,5 +356,9 @@ pub fn penetration(
     if at_origin(dir) {
         return None;
     }
-    Some(Found { dist: margin - depth, pos, normal: dir })
+    Some(Found {
+        dist: margin - depth,
+        pos,
+        normal: dir,
+    })
 }

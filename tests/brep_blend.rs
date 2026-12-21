@@ -121,7 +121,10 @@ fn an_uneven_chamfer_takes_more_of_one_face() {
     // Two meeting at a corner of the top, each further back on the top.
     let mut edges = edges_where(&cube, |p| p[0] > 0.0 && p[2] > 0.0);
     edges.extend(edges_where(&cube, |p| p[1] > 0.0 && p[2] > 0.0));
-    let spec: Vec<_> = edges.iter().map(|&e| (e, [0.0, 0.0, 1.0], 0.5, 0.3)).collect();
+    let spec: Vec<_> = edges
+        .iter()
+        .map(|&e| (e, [0.0, 0.0, 1.0], 0.5, 0.3))
+        .collect();
     let out = cube.chamfer_uneven(&spec, TOL).unwrap();
     assert!(out.is_valid_solid(TOL));
     assert_eq!(out.faces().len(), 8);

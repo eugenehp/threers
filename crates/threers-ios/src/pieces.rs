@@ -192,13 +192,15 @@ impl<S: 'static> PieceOf<S> {
 
     fn describe(&mut self, state: &S) {
         let body = (self.body)(state);
-        self.view.update_with(&mut self.ui, &mut self.input, state, body);
+        self.view
+            .update_with(&mut self.ui, &mut self.input, state, body);
         // none wider than the piece (a row of tabs at a large text size):
         // centred, it would be cut off at both edges
         let root = self.view.root();
         for c in self.ui.children(root).to_vec() {
             if self.ui.style(c).max_width == Length::Auto {
-                self.ui.update_style(c, |s| s.max_width = Length::Percent(100.0));
+                self.ui
+                    .update_style(c, |s| s.max_width = Length::Percent(100.0));
             }
         }
     }
@@ -226,7 +228,20 @@ pub struct PieceSet<S> {
 
 impl<S: 'static> PieceSet<S> {
     pub fn new(state: S) -> Self {
-        PieceSet { state, all: vec![], arrange: vec![], glass: Glass::None, see_through: 0.0, dwell: 0.0, raised: 0.0, movable: false, measure: Overlay::new(1, 1), clock: std::time::Instant::now(), stepped: false, last: 0.0 }
+        PieceSet {
+            state,
+            all: vec![],
+            arrange: vec![],
+            glass: Glass::None,
+            see_through: 0.0,
+            dwell: 0.0,
+            raised: 0.0,
+            movable: false,
+            measure: Overlay::new(1, 1),
+            clock: std::time::Instant::now(),
+            stepped: false,
+            last: 0.0,
+        }
     }
 
     /// What they are made of (nothing, unless said here or of one by itself).
@@ -263,7 +278,10 @@ impl<S: 'static> PieceSet<S> {
     pub fn add(&mut self, body: impl Fn(&S) -> Vec<El<S>> + 'static) -> &mut PieceOf<S> {
         let (mut ui, input) = (Ui::new(), Input::new());
         let root = ui.root();
-        ui.update_style(root, |s| *s = style! { display: flex; flex-direction: column; align-items: flex-start; });
+        ui.update_style(
+            root,
+            |s| *s = style! { display: flex; flex-direction: column; align-items: flex-start; },
+        );
         // as large as what is in it, or as it is told
         let frame = ui.add_box(
             root,
@@ -324,7 +342,11 @@ impl<S: 'static> PieceSet<S> {
             p.restyle();
             p.describe(&self.state);
             // its own size, then (a surface is whole pixels) a size it fits
-            p.ui.layout(4096.0, 4096.0, &mut OverlayPainter::with_scale(&mut self.measure, 3.0));
+            p.ui.layout(
+                4096.0,
+                4096.0,
+                &mut OverlayPainter::with_scale(&mut self.measure, 3.0),
+            );
             let r = p.ui.rect(p.frame);
             (p.piece.width, p.piece.height) = (r.width.ceil().max(1.0), r.height.ceil().max(1.0));
             p.piece.glass = p.glass.unwrap_or(self.glass);
@@ -356,7 +378,9 @@ impl<S: 'static> PieceSet<S> {
     /// For [`App::ui`](crate::App::ui): a piece's; `None` for any other
     /// place.
     pub fn ui(&mut self, surface: &Surface) -> Option<&mut Ui> {
-        let Place::Piece(id) = surface.place else { return None };
+        let Place::Piece(id) = surface.place else {
+            return None;
+        };
         let p = self.all.get_mut(id as usize).filter(|p| p.shown)?;
         p.restyle();
         p.describe(&self.state);
@@ -365,8 +389,12 @@ impl<S: 'static> PieceSet<S> {
 
     /// For [`App::ui_event`](crate::App::ui_event).
     pub fn ui_event(&mut self, place: Place, event: Event, time: f64) -> bool {
-        let Place::Piece(id) = place else { return false };
-        let Some(p) = self.all.get_mut(id as usize) else { return false };
+        let Place::Piece(id) = place else {
+            return false;
+        };
+        let Some(p) = self.all.get_mut(id as usize) else {
+            return false;
+        };
         p.input.tick(&mut p.ui, &mut self.state, time);
         p.input.dispatch(&mut p.ui, &mut self.state, event);
         p.describe(&self.state);
@@ -375,10 +403,16 @@ impl<S: 'static> PieceSet<S> {
 
     /// For [`App::ui_text`](crate::App::ui_text).
     pub fn ui_text(&mut self, place: Place, text: String) -> bool {
-        let Place::Piece(id) = place else { return false };
-        let Some(p) = self.all.get_mut(id as usize) else { return false };
+        let Place::Piece(id) = place else {
+            return false;
+        };
+        let Some(p) = self.all.get_mut(id as usize) else {
+            return false;
+        };
         let n = text.chars().count();
-        let did = p.input.set_focused_text(&mut p.ui, &mut self.state, text, n, n);
+        let did = p
+            .input
+            .set_focused_text(&mut p.ui, &mut self.state, text, n, n);
         p.describe(&self.state);
         did
     }
@@ -448,11 +482,32 @@ mod tests {
     impl App for Set {
         fn setup(_: &mut Scene) -> Self {
             let mut pieces = PieceSet::new(N::default());
-            pieces.glass(Glass::liquid(20.0)).see_through(0.5).raised(0.01).movable(true);
-            pieces.add(|s: &N| vec![text(format!("{} {}", s.0, "wide ".repeat(s.0 as usize))), button("Go", |s: &mut N| s.0 += 1)]);
-            pieces.add(|s: &N| vec![text(format!("n {}", s.0))]).width(200.0).height(90.0).raised(0.0);
+            pieces
+                .glass(Glass::liquid(20.0))
+                .see_through(0.5)
+                .raised(0.01)
+                .movable(true);
+            pieces.add(|s: &N| {
+                vec![
+                    text(format!("{} {}", s.0, "wide ".repeat(s.0 as usize))),
+                    button("Go", |s: &mut N| s.0 += 1),
+                ]
+            });
+            pieces
+                .add(|s: &N| vec![text(format!("n {}", s.0))])
+                .width(200.0)
+                .height(90.0)
+                .raised(0.0);
             pieces.add(|_| vec![text("off")]).shown(false);
-            pieces.arrange(PieceIn::Room, |p| Piece::row(p, Vector3::new(0.0, 1.5, -1.0), Default::default(), 0.05, Align::Center));
+            pieces.arrange(PieceIn::Room, |p| {
+                Piece::row(
+                    p,
+                    Vector3::new(0.0, 1.5, -1.0),
+                    Default::default(),
+                    0.05,
+                    Align::Center,
+                )
+            });
             Set { pieces }
         }
         crate::piece_set!(pieces);
@@ -468,23 +523,50 @@ mod tests {
         assert_eq!(p.len(), 2 * PIECE_FLOATS, "the hidden one is not there");
         let (w, h) = (p[2], p[3]);
         assert_eq!(p[20..22], [0.01, 1.0], "raised, and can be moved");
-        assert_eq!(p[PIECE_FLOATS + 20..][..2], [0.0, 1.0], "or as it says itself");
+        assert_eq!(
+            p[PIECE_FLOATS + 20..][..2],
+            [0.0, 1.0],
+            "or as it says itself"
+        );
         assert_eq!(p[23], 0.5, "as see-through as the set is");
-        assert!(w > 40.0 && w < 200.0 && h > 50.0 && h < 140.0, "as large as it needs: {w}×{h}");
-        assert_eq!((p[PIECE_FLOATS + 2], p[PIECE_FLOATS + 3]), (200.0, 90.0), "or as told");
-        let gap = |p: &[f32]| (p[PIECE_FLOATS + 5] - p[PIECE_FLOATS + 2] * p[PIECE_FLOATS + 4] / 2.0) - (p[5] + p[2] * p[4] / 2.0);
+        assert!(
+            w > 40.0 && w < 200.0 && h > 50.0 && h < 140.0,
+            "as large as it needs: {w}×{h}"
+        );
+        assert_eq!(
+            (p[PIECE_FLOATS + 2], p[PIECE_FLOATS + 3]),
+            (200.0, 90.0),
+            "or as told"
+        );
+        let gap = |p: &[f32]| {
+            (p[PIECE_FLOATS + 5] - p[PIECE_FLOATS + 2] * p[PIECE_FLOATS + 4] / 2.0)
+                - (p[5] + p[2] * p[4] / 2.0)
+        };
         assert!((gap(&p) - 0.05).abs() < 1e-4);
-        assert!(v.ui(PIECES, (w * 2.0) as u32, (h * 2.0) as u32, 2.0).is_some());
+        assert!(v
+            .ui(PIECES, (w * 2.0) as u32, (h * 2.0) as u32, 2.0)
+            .is_some());
         assert!(v.ui(PIECES + 1, 400, 180, 2.0).is_some());
         // in the middle, both ways
         let set = &mut v.app().pieces;
         let one = &mut set.all[1];
         let t = one.ui.children(one.view.root())[0];
         let r = one.ui.rect(t);
-        assert!((r.x + r.width / 2.0 - 100.0).abs() < 1.0 && (r.y + r.height / 2.0 - 45.0).abs() < 1.0, "{r:?}");
+        assert!(
+            (r.x + r.width / 2.0 - 100.0).abs() < 1.0 && (r.y + r.height / 2.0 - 45.0).abs() < 1.0,
+            "{r:?}"
+        );
         // pressed, all of them follow, and the first grows and the rest move
         let json = v.controls(PIECES).unwrap().to_owned();
-        let key: u64 = json.split("\"key\":\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        let key: u64 = json
+            .split("\"key\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         for _ in 0..3 {
             crate::threers_ios_press_on(PIECES as u32, key);
             v.ui(PIECES, (w * 2.0) as u32, (h * 2.0) as u32, 2.0);

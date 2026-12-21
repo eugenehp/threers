@@ -174,7 +174,9 @@ pub const fn check_tokens(src: &str, needs_shade: bool) {
                 i += 1;
             }
             if same(b, start, i, b"mut") {
-                panic!("shared shader syntax: `let mut` is Rust; a mutable local is `var x = ...;`");
+                panic!(
+                    "shared shader syntax: `let mut` is Rust; a mutable local is `var x = ...;`"
+                );
             }
             if same(b, start, i, b"as") {
                 panic!("shared shader syntax: `as` is Rust; convert with the type's constructor, `f32(x)`");
@@ -1125,12 +1127,60 @@ impl Item {
 /// `var<private>`, `sampler`, `bool`, `default`), which the source cannot
 /// use as a name anyway.
 const MSL_ONLY_RESERVED: &[&str] = &[
-    "half", "half2", "half3", "half4", "float", "float2", "float3", "float4", "int", "int2", "int3",
-    "int4", "uint", "uint2", "uint3", "uint4", "char", "short", "long", "double", "signed",
-    "unsigned", "auto", "register", "static", "constant", "device", "thread", "threadgroup",
-    "kernel", "vertex", "fragment", "namespace", "template", "typename", "class", "union",
-    "using", "this", "new", "delete", "operator", "public", "protected", "virtual", "friend",
-    "inline", "goto", "volatile", "extern", "sizeof", "typedef", "metal", "texture",
+    "half",
+    "half2",
+    "half3",
+    "half4",
+    "float",
+    "float2",
+    "float3",
+    "float4",
+    "int",
+    "int2",
+    "int3",
+    "int4",
+    "uint",
+    "uint2",
+    "uint3",
+    "uint4",
+    "char",
+    "short",
+    "long",
+    "double",
+    "signed",
+    "unsigned",
+    "auto",
+    "register",
+    "static",
+    "constant",
+    "device",
+    "thread",
+    "threadgroup",
+    "kernel",
+    "vertex",
+    "fragment",
+    "namespace",
+    "template",
+    "typename",
+    "class",
+    "union",
+    "using",
+    "this",
+    "new",
+    "delete",
+    "operator",
+    "public",
+    "protected",
+    "virtual",
+    "friend",
+    "inline",
+    "goto",
+    "volatile",
+    "extern",
+    "sizeof",
+    "typedef",
+    "metal",
+    "texture",
 ];
 
 /// Names Rust allows that WGSL or MSL reserves — what the shared syntax
@@ -1163,7 +1213,10 @@ pub(super) fn reserved_function(items: &[Item]) -> Option<String> {
 
 /// [`rename_reserved`] with the shared syntax's list, after refusing a
 /// reserved function name — for `macro_name`'s error.
-pub(super) fn dsl_source<'a>(src: &'a str, macro_name: &str) -> Result<std::borrow::Cow<'a, str>, String> {
+pub(super) fn dsl_source<'a>(
+    src: &'a str,
+    macro_name: &str,
+) -> Result<std::borrow::Cow<'a, str>, String> {
     let items = parse_items(src).map_err(|e| e.replace("shader!", macro_name))?;
     if let Some(name) = reserved_function(&items) {
         return Err(format!(
@@ -2082,7 +2135,10 @@ mod tests {
         assert!(out.contains("vec4<f32>(constant_, 1.0)"), "{out}");
         assert!(out.starts_with("@fragment"), "{out}");
         assert!(!out.contains("halfway"), "only whole names");
-        assert!(matches!(msl_safe_identifiers("let halfway = 1.0;"), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(
+            msl_safe_identifiers("let halfway = 1.0;"),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     use super::*;

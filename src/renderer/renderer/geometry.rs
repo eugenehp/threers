@@ -216,11 +216,7 @@ impl Renderer {
             None => true,
         };
         // Another renderer on the device has this version up already.
-        let shared = if stale {
-            self.shared.mesh(geom)
-        } else {
-            None
-        };
+        let shared = if stale { self.shared.mesh(geom) } else { None };
         if let Some(mesh) = shared {
             let old = self.geom_cache.insert(
                 key,
@@ -756,8 +752,7 @@ impl Renderer {
     /// [`ensure_geometry`](Self::ensure_geometry) for a `wireframe: true`
     /// material; a re-upload drops the list, so it follows `geometry_version`.
     pub(super) fn ensure_wire_indices(&mut self, geom: &std::sync::Arc<BufferGeometry>) {
-        if let Some(e) = self.geom_cache.get_mut(&geom_cache_key(geom))
-        {
+        if let Some(e) = self.geom_cache.get_mut(&geom_cache_key(geom)) {
             // Once for every renderer sharing the mesh.
             e.mesh.ensure_wire_indices(&self.device, geom);
         }

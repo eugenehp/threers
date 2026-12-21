@@ -14,8 +14,8 @@
 //! cargo run --release --features ui --example ui_thread
 //! ```
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use threers::renderer::{FramePacer, ThreadEvent, UiPass, WindowRenderer, WindowThread};
@@ -191,7 +191,10 @@ fn main() {
                     target.set_control_flow(ControlFlow::Wait);
                 }
                 let now = Instant::now();
-                shared.loop_ms.store(now.duration_since(last).as_millis() as u32, Ordering::Relaxed);
+                shared.loop_ms.store(
+                    now.duration_since(last).as_millis() as u32,
+                    Ordering::Relaxed,
+                );
                 last = now;
                 if thread.as_ref().is_some_and(WindowThread::is_finished) {
                     target.exit();

@@ -15,14 +15,29 @@ fn cloud(geometry: &Geometry) -> Option<(Vec<Vector3>, PointCloud)> {
     if pts.is_empty() {
         return None;
     }
-    let attrs = geometry.points.as_ref().filter(|_| geometry.mesh.is_none() && geometry.curves.is_none()).map(|p| p.attributes.clone()).unwrap_or_default();
-    Some((pts.clone(), PointCloud { positions: pts.into(), attributes: attrs }))
+    let attrs = geometry
+        .points
+        .as_ref()
+        .filter(|_| geometry.mesh.is_none() && geometry.curves.is_none())
+        .map(|p| p.attributes.clone())
+        .unwrap_or_default();
+    Some((
+        pts.clone(),
+        PointCloud {
+            positions: pts.into(),
+            attributes: attrs,
+        },
+    ))
 }
 
 fn keep(cloud: &PointCloud, kept: &[usize]) -> Geometry {
     Geometry::from_points(PointCloud {
         positions: kept.iter().map(|&i| cloud.positions[i]).collect(),
-        attributes: cloud.attributes.iter().map(|(k, c)| (k.clone(), c.gather(kept))).collect(),
+        attributes: cloud
+            .attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(kept)))
+            .collect(),
     })
 }
 
@@ -34,12 +49,31 @@ pub fn self_prune(geometry: &Geometry, radius: &Field, priority: &Field) -> Geom
         return Geometry::default();
     };
     let ctx = PointContext(&c);
-    let r: Vec<f32> = radius.evaluate(&ctx).iter().map(|v| v.as_float().max(0.0)).collect();
-    let pr: Vec<f32> = priority.evaluate(&ctx).iter().map(|v| v.as_float()).collect();
+    let r: Vec<f32> = radius
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_float().max(0.0))
+        .collect();
+    let pr: Vec<f32> = priority
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_float())
+        .collect();
     let mut order: Vec<usize> = (0..pts.len()).collect();
-    order.sort_by(|&a, &b| pr[b].partial_cmp(&pr[a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| {
+        pr[b]
+            .partial_cmp(&pr[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(&b))
+    });
     let cell = r.iter().cloned().fold(1e-6f32, f32::max) * 2.0;
-    let key = |p: Vector3| [(p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64];
+    let key = |p: Vector3| {
+        [
+            (p.x / cell).floor() as i64,
+            (p.y / cell).floor() as i64,
+            (p.z / cell).floor() as i64,
+        ]
+    };
     let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
     let mut kept = Vec::new();
     for i in order {
@@ -48,7 +82,11 @@ pub fn self_prune(geometry: &Geometry, radius: &Field, priority: &Field) -> Geom
         'look: for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    for &j in grid.get(&[k[0] + dx, k[1] + dy, k[2] + dz]).into_iter().flatten() {
+                    for &j in grid
+                        .get(&[k[0] + dx, k[1] + dy, k[2] + dz])
+                        .into_iter()
+                        .flatten()
+                    {
                         if pts[i].distance_to(pts[j]) < r[i] + r[j] {
                             clear = false;
                             break 'look;
@@ -72,7 +110,9 @@ pub fn density_filter(geometry: &Geometry, density: &Field, lower: f32, upper: f
         return Geometry::default();
     };
     let d = density.evaluate(&PointContext(&c));
-    let kept: Vec<usize> = (0..c.positions.len()).filter(|&i| (lower..=upper).contains(&d[i].as_float())).collect();
+    let kept: Vec<usize> = (0..c.positions.len())
+        .filter(|&i| (lower..=upper).contains(&d[i].as_float()))
+        .collect();
     keep(&c, &kept)
 }
 
@@ -102,15 +142,30 @@ pub fn difference(geometry: &Geometry, other: &Geometry, distance: f32) -> Geome
     };
     let tris: Vec<[Vector3; 3]> = other
         .realized_mesh()
-        .map(|m| m.triangle_corners().iter().map(|t| t.map(|k| m.positions[m.corner_verts[k] as usize])).collect())
+        .map(|m| {
+            m.triangle_corners()
+                .iter()
+                .map(|t| t.map(|k| m.positions[m.corner_verts[k] as usize]))
+                .collect()
+        })
         .unwrap_or_default();
     let near = if distance > 0.0 {
-        let f = Field::proximity(other, super::sample::ProximityTarget::Faces, Field::Position, super::sample::ProximityOutput::Distance);
-        f.evaluate(&PointContext(&c)).iter().map(|v| v.as_float() < distance).collect()
+        let f = Field::proximity(
+            other,
+            super::sample::ProximityTarget::Faces,
+            Field::Position,
+            super::sample::ProximityOutput::Distance,
+        );
+        f.evaluate(&PointContext(&c))
+            .iter()
+            .map(|v| v.as_float() < distance)
+            .collect()
     } else {
         vec![false; pts.len()]
     };
-    let kept: Vec<usize> = (0..pts.len()).filter(|&i| !near[i] && !inside(pts[i], &tris)).collect();
+    let kept: Vec<usize> = (0..pts.len())
+        .filter(|&i| !near[i] && !inside(pts[i], &tris))
+        .collect();
     keep(&c, &kept)
 }
 
@@ -124,7 +179,15 @@ pub fn weighted_index(weights: &[f32], seed: u32) -> Field {
     let mut index = Field::from(0);
     for w in &weights[..weights.len().saturating_sub(1)] {
         acc += w.max(0.0) / total;
-        index = Field::binary(Binary::Add, index, Field::switch(Field::compare(Compare::GreaterEqual, r.clone(), Field::from(acc)), Field::from(1), Field::from(0)));
+        index = Field::binary(
+            Binary::Add,
+            index,
+            Field::switch(
+                Field::compare(Compare::GreaterEqual, r.clone(), Field::from(acc)),
+                Field::from(1),
+                Field::from(0),
+            ),
+        );
     }
     index
 }

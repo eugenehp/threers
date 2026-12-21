@@ -211,7 +211,10 @@ fn models(args: &Args) -> Result<Vec<Named>, String> {
     }
     for p in args.get("neural").into_iter().flat_map(|l| l.split(',')) {
         #[cfg(feature = "rlx")]
-        out.push((format!("neural {}", stem(p)), Rc::new(threers_swipe::neural::NeuralLm::load(p)?)));
+        out.push((
+            format!("neural {}", stem(p)),
+            Rc::new(threers_swipe::neural::NeuralLm::load(p)?),
+        ));
         #[cfg(not(feature = "rlx"))]
         return Err(format!("{p}: built without the `rlx` feature"));
     }
@@ -226,13 +229,23 @@ fn models(args: &Args) -> Result<Vec<Named>, String> {
         let weights = match given.as_slice() {
             [w] if out.len() == 2 => vec![*w, 1.0 - w],
             w if w.len() == out.len() => w.to_vec(),
-            _ => return Err(format!("--mix: {} weights for {} models", given.len(), out.len())),
+            _ => {
+                return Err(format!(
+                    "--mix: {} weights for {} models",
+                    given.len(),
+                    out.len()
+                ))
+            }
         };
         let mix = out
             .iter()
             .zip(&weights)
             .fold(Interpolated::new(), |m, ((_, x), &w)| m.with(x.clone(), w));
-        let label = weights.iter().map(|w| format!("{w}")).collect::<Vec<_>>().join(":");
+        let label = weights
+            .iter()
+            .map(|w| format!("{w}"))
+            .collect::<Vec<_>>()
+            .join(":");
         out.push((format!("mix {label}"), Rc::new(mix)));
     }
     if out.is_empty() {
@@ -245,7 +258,10 @@ fn models(args: &Args) -> Result<Vec<Named>, String> {
 /// Seconds of CPU this thread has used.
 #[cfg(unix)]
 fn cpu_now() -> f64 {
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: `t` is a valid timespec for the call to fill.
     unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
     t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
@@ -271,7 +287,12 @@ fn timed(name: &str, n: usize, mut f: impl FnMut(usize)) {
         .collect();
     t.sort_by(f64::total_cmp);
     let at = |q: f64| t[((t.len() - 1) as f64 * q) as usize] * 1e3;
-    println!("{name:<34} {:>9.3} {:>9.3} {:>9.3} ms  ({n} runs)", at(0.1), at(0.5), at(0.9));
+    println!(
+        "{name:<34} {:>9.3} {:>9.3} {:>9.3} ms  ({n} runs)",
+        at(0.1),
+        at(0.5),
+        at(0.9)
+    );
 }
 
 /// Load and query times of the models, on this thread's CPU clock.
@@ -324,13 +345,19 @@ fn cmd_bench(args: &Args) -> Result<(), String> {
 fn bench_model(name: &str, m: &dyn WordModel, cases: &[(Vec<String>, String)]) {
     let ctx = |i: usize| -> Vec<&str> { cases[i].0.iter().map(String::as_str).collect() };
     // A first call each, as the page's first keystroke would be.
-    timed(&format!("{name} next word (new context)"), cases.len(), |i| {
-        std::hint::black_box(m.predict(&ctx(i), "", 3));
-    });
+    timed(
+        &format!("{name} next word (new context)"),
+        cases.len(),
+        |i| {
+            std::hint::black_box(m.predict(&ctx(i), "", 3));
+        },
+    );
     timed(&format!("{name} after one letter"), cases.len(), |i| {
         std::hint::black_box(m.predict(&ctx(i), &cases[i].1, 3));
     });
-    let words = ["the", "to", "of", "and", "a", "in", "is", "it", "that", "for"];
+    let words = [
+        "the", "to", "of", "and", "a", "in", "is", "it", "that", "for",
+    ];
     timed(&format!("{name} 10 words' log p"), cases.len(), |i| {
         std::hint::black_box(m.log_probs(&ctx(i), &words));
     });
@@ -363,11 +390,17 @@ fn cmd_eval(args: &Args) -> Result<(), String> {
     // Each model, and with --learn each again with a user model learning
     // the text as it goes (a word scored, then learnt).
     #[allow(clippy::type_complexity)]
-    let mut models: Vec<(String, Rc<dyn WordModel>, Option<Rc<Learning>>)> =
-        models(args)?.into_iter().map(|(n, m)| (n, m, None)).collect();
+    let mut models: Vec<(String, Rc<dyn WordModel>, Option<Rc<Learning>>)> = models(args)?
+        .into_iter()
+        .map(|(n, m)| (n, m, None))
+        .collect();
     if learn > 0.0 {
         for (name, m, _) in models.clone() {
-            let l = Rc::new(Learning { base: m, user: UserModel::new(), weight: learn });
+            let l = Rc::new(Learning {
+                base: m,
+                user: UserModel::new(),
+                weight: learn,
+            });
             models.push((format!("{name} + you {learn}"), l.clone(), Some(l)));
         }
     }
@@ -427,7 +460,11 @@ struct Learning {
 
 impl Learning {
     fn mixed(&self) -> WithUser<'_> {
-        WithUser { base: self.base.as_ref(), user: &self.user, weight: self.weight }
+        WithUser {
+            base: self.base.as_ref(),
+            user: &self.user,
+            weight: self.weight,
+        }
     }
 }
 
@@ -463,12 +500,16 @@ fn in_context(path: &str, futo: &FutoKeyboard, n: usize) -> Result<Vec<InContext
         sentence: Option<String>,
         word_idx: Option<usize>,
     }
-    let lines = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?)
-        .lines()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{path}: {e}"))?;
+    let lines = std::io::BufReader::with_capacity(
+        1 << 20,
+        std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?,
+    )
+    .lines()
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| format!("{path}: {e}"))?;
     let stride = (lines.len() / n.max(1)).max(1);
-    let phone = KeyboardGeometry::from_config(&KeyboardConfig::iphone(), &KeyboardLayout::english(), 390.0);
+    let phone =
+        KeyboardGeometry::from_config(&KeyboardConfig::iphone(), &KeyboardLayout::english(), 390.0);
     let mut out = vec![];
     for line in lines.iter().step_by(stride) {
         let Ok(L {
@@ -500,7 +541,9 @@ fn cmd_swipes(args: &Args) -> Result<(), String> {
     let model = Model::load(args.need("model")?)?;
     let lexicon = Lexicon::load(args.need("words")?)?;
     let mut futo = match args.get("futo-layout") {
-        Some(p) => FutoKeyboard::from_layout_json(&std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?)?,
+        Some(p) => FutoKeyboard::from_layout_json(
+            &std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?,
+        )?,
         None => FutoKeyboard::default(),
     };
     if args.get("futo-aspect").is_some() {
@@ -530,9 +573,20 @@ fn cmd_swipes(args: &Args) -> Result<(), String> {
     };
     #[cfg(not(feature = "parallel"))]
     let hits: Vec<Vec<(String, f32)>> = cases.iter().map(search).collect();
-    eprintln!("{} swipes searched ({:.0}s)", cases.len(), start.elapsed().as_secs_f32());
-    let freq: HashMap<&str, f32> = lexicon.words.iter().map(|(w, f)| (w.as_str(), *f)).collect();
-    let known = cases.iter().filter(|c| freq.contains_key(c.word.as_str())).count();
+    eprintln!(
+        "{} swipes searched ({:.0}s)",
+        cases.len(),
+        start.elapsed().as_secs_f32()
+    );
+    let freq: HashMap<&str, f32> = lexicon
+        .words
+        .iter()
+        .map(|(w, f)| (w.as_str(), *f))
+        .collect();
+    let known = cases
+        .iter()
+        .filter(|c| freq.contains_key(c.word.as_str()))
+        .count();
     // Each word's log p: the lexicon's, and each model's after the context.
     let mut scorers: Vec<(String, Vec<Vec<f32>>)> = vec![(
         "word list".into(),
@@ -545,7 +599,8 @@ fn cmd_swipes(args: &Args) -> Result<(), String> {
             .iter()
             .zip(&hits)
             .map(|(c, h)| {
-                let (ctx, _) = next_word::split_context(&format!("{} ", c.before), lm.context_len());
+                let (ctx, _) =
+                    next_word::split_context(&format!("{} ", c.before), lm.context_len());
                 let ctx: Vec<&str> = ctx.iter().map(String::as_str).collect();
                 let words: Vec<&str> = h.iter().map(|(w, _)| w.as_str()).collect();
                 next_word::log_probs_or(lm.as_ref(), &ctx, &words, |w| freq[w])
@@ -599,19 +654,29 @@ fn cmd_demo(args: &Args) -> Result<(), String> {
     let (name, lm) = lms.last().expect("models() gives one at least");
     let bar = |before: &str| {
         let words = next_word::suggest(lm.as_ref(), before, 3);
-        words.iter().map(|w| format!("[{w}]")).collect::<Vec<_>>().join(" ")
+        words
+            .iter()
+            .map(|w| format!("[{w}]"))
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     println!("── the bar, {name} ──");
     for text in args
         .get("type")
-        .unwrap_or("I am going to the|Thank you so much for|The capital of France is|What time do you")
+        .unwrap_or(
+            "I am going to the|Thank you so much for|The capital of France is|What time do you",
+        )
         .split('|')
     {
         let mut typed = String::new();
         for w in text.split_whitespace() {
             println!("  {:<36} {}", format!("{typed}▏"), bar(&typed));
             let first: String = w.chars().take(1).collect();
-            println!("  {:<36} {}", format!("{typed}{first}▏"), bar(&format!("{typed}{first}")));
+            println!(
+                "  {:<36} {}",
+                format!("{typed}{first}▏"),
+                bar(&format!("{typed}{first}"))
+            );
             typed.push_str(w);
             typed.push(' ');
         }
@@ -623,7 +688,9 @@ fn cmd_demo(args: &Args) -> Result<(), String> {
     let model = Model::load(args.need("model")?)?;
     let lexicon = Lexicon::load(args.need("words")?)?;
     let futo = match args.get("futo-layout") {
-        Some(p) => FutoKeyboard::from_layout_json(&std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?)?,
+        Some(p) => FutoKeyboard::from_layout_json(
+            &std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?,
+        )?,
         None => FutoKeyboard::default(),
     };
     let cases = in_context(held, &futo, args.num("n", 3000)?)?;
@@ -635,7 +702,9 @@ fn cmd_demo(args: &Args) -> Result<(), String> {
     let show: usize = args.num("show", 12)?;
     let (mut fixed, mut broke, mut shown) = (vec![], vec![], 0);
     for c in &cases {
-        let alone = decoder.decode_on(&model, &c.keyboard, &c.points, 3).unwrap_or_default();
+        let alone = decoder
+            .decode_on(&model, &c.keyboard, &c.points, 3)
+            .unwrap_or_default();
         let (ctx, _) = next_word::split_context(&format!("{} ", c.before), lm.context_len());
         let ctx: Vec<&str> = ctx.iter().map(String::as_str).collect();
         let after = decoder
@@ -650,7 +719,14 @@ fn cmd_demo(args: &Args) -> Result<(), String> {
         }
         let line = format!(
             "  …{:>34} ⟨{}⟩   word list: {:<12} in context: {:<12}",
-            c.before.chars().rev().take(34).collect::<String>().chars().rev().collect::<String>(),
+            c.before
+                .chars()
+                .rev()
+                .take(34)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>(),
             c.word,
             a,
             b
@@ -662,7 +738,11 @@ fn cmd_demo(args: &Args) -> Result<(), String> {
         }
         shown += 1;
     }
-    println!("── {} recorded swipes (held out), the swiped word in ⟨⟩, lm-weight {} ──", cases.len(), decoder.config.lm_weight);
+    println!(
+        "── {} recorded swipes (held out), the swiped word in ⟨⟩, lm-weight {} ──",
+        cases.len(),
+        decoder.config.lm_weight
+    );
     println!("fixed by the words before ({}):", fixed.len());
     for l in fixed.iter().take(show) {
         println!("{l}");
@@ -689,7 +769,9 @@ fn main() -> ExitCode {
         "demo" => cmd_demo(&args),
         "convert" => cmd_convert(&args),
         "bench" => cmd_bench(&args),
-        other => Err(format!("no command `{other}`: ngram, neural, convert, eval, swipes, demo, bench")),
+        other => Err(format!(
+            "no command `{other}`: ngram, neural, convert, eval, swipes, demo, bench"
+        )),
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

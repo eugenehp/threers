@@ -88,11 +88,12 @@ impl Path {
         let mut cur: Vec<(f64, f64)> = Vec::new();
         let mut at = (0.0, 0.0);
         let mut start = (0.0, 0.0);
-        let flush = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<(Vec<(f64, f64)>, bool)>, closed: bool| {
-            if !cur.is_empty() {
-                out.push((std::mem::take(cur), closed));
-            }
-        };
+        let flush =
+            |cur: &mut Vec<(f64, f64)>, out: &mut Vec<(Vec<(f64, f64)>, bool)>, closed: bool| {
+                if !cur.is_empty() {
+                    out.push((std::mem::take(cur), closed));
+                }
+            };
         for s in &self.segs {
             match *s {
                 Seg::Move(x, y) => {
@@ -113,13 +114,22 @@ impl Path {
                         cur.push(at);
                     }
                     let (x0, y0) = at;
-                    let d = ((x1 - x0).abs() + (y1 - y0).abs() + (x2 - x1).abs() + (y2 - y1).abs() + (x3 - x2).abs() + (y3 - y2).abs()).max(0.0);
+                    let d = ((x1 - x0).abs()
+                        + (y1 - y0).abs()
+                        + (x2 - x1).abs()
+                        + (y2 - y1).abs()
+                        + (x3 - x2).abs()
+                        + (y3 - y2).abs())
+                    .max(0.0);
                     let n = ((d / tol.max(1e-6)).sqrt() * 0.6).ceil().clamp(1.0, 256.0) as usize;
                     for i in 1..=n {
                         let t = i as f64 / n as f64;
                         let u = 1.0 - t;
                         let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-                        cur.push((a * x0 + b * x1 + c * x2 + e * x3, a * y0 + b * y1 + c * y2 + e * y3));
+                        cur.push((
+                            a * x0 + b * x1 + c * x2 + e * x3,
+                            a * y0 + b * y1 + c * y2 + e * y3,
+                        ));
                     }
                     at = (x3, y3);
                 }
@@ -151,7 +161,12 @@ pub struct Bounds {
 
 impl Bounds {
     pub fn intersect(&self, o: &Bounds) -> Bounds {
-        Bounds { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
+        Bounds {
+            x0: self.x0.max(o.x0),
+            y0: self.y0.max(o.y0),
+            x1: self.x1.min(o.x1),
+            y1: self.y1.min(o.y1),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -167,10 +182,20 @@ impl Bounds {
             y1 = y1.max(y);
         }
         if x0 > x1 {
-            return Bounds { x0: 0, y0: 0, x1: 0, y1: 0 };
+            return Bounds {
+                x0: 0,
+                y0: 0,
+                x1: 0,
+                y1: 0,
+            };
         }
         let c = |v: f64| v.clamp(-1e7, 1e7);
-        Bounds { x0: c(x0).floor() as i32, y0: c(y0).floor() as i32, x1: c(x1).ceil() as i32 + 1, y1: c(y1).ceil() as i32 + 1 }
+        Bounds {
+            x0: c(x0).floor() as i32,
+            y0: c(y0).floor() as i32,
+            x1: c(x1).ceil() as i32 + 1,
+            y1: c(y1).ceil() as i32 + 1,
+        }
     }
 }
 
@@ -202,16 +227,32 @@ pub struct Clip {
 pub fn coverage(polys: &[Vec<(f64, f64)>], even_odd: bool, area: Bounds) -> Mask {
     let b = Bounds::of(polys.iter().flatten().copied()).intersect(&area);
     if b.is_empty() {
-        return Mask { bounds: Bounds { x0: 0, y0: 0, x1: 0, y1: 0 }, alpha: Vec::new() };
+        return Mask {
+            bounds: Bounds {
+                x0: 0,
+                y0: 0,
+                x1: 0,
+                y1: 0,
+            },
+            alpha: Vec::new(),
+        };
     }
     let (w, h) = ((b.x1 - b.x0) as usize, (b.y1 - b.y0) as usize);
-    let alpha = if even_odd { even_odd_fill(polys, b, w, h) } else { non_zero_fill(polys, b, w, h) };
+    let alpha = if even_odd {
+        even_odd_fill(polys, b, w, h)
+    } else {
+        non_zero_fill(polys, b, w, h)
+    };
     Mask { bounds: b, alpha }
 }
 
 /// Signed area accumulated (exact anti-aliasing), as fonts are filled.
 fn non_zero_fill(polys: &[Vec<(f64, f64)>], b: Bounds, w: usize, h: usize) -> Vec<u8> {
-    let contours: Vec<Vec<(f32, f32)>> = polys.iter().filter(|p| p.len() > 2).map(|p| p.iter().map(|&(x, y)| (x as f32, y as f32)).collect()).collect();
+    let contours: Vec<Vec<(f32, f32)>> = polys
+        .iter()
+        .filter(|p| p.len() > 2)
+        .map(|p| p.iter().map(|&(x, y)| (x as f32, y as f32)).collect())
+        .collect();
     let mut acc = Vec::new();
     threers_font::raster::accumulate(&contours, b.x0 as f32, b.y0 as f32, w, h, &mut acc);
     let mut alpha = vec![0u8; w * h];
@@ -234,7 +275,12 @@ fn even_odd_fill(polys: &[Vec<(f64, f64)>], b: Bounds, w: usize, h: usize) -> Ve
             let (a, c) = (p[i], p[(i + 1) % p.len()]);
             if a.1 != c.1 {
                 let (a, c) = if a.1 < c.1 { (a, c) } else { (c, a) };
-                edges.push((a.0 - b.x0 as f64, a.1 - b.y0 as f64, c.0 - b.x0 as f64, c.1 - b.y0 as f64));
+                edges.push((
+                    a.0 - b.x0 as f64,
+                    a.1 - b.y0 as f64,
+                    c.0 - b.x0 as f64,
+                    c.1 - b.y0 as f64,
+                ));
             }
         }
     }
@@ -262,7 +308,12 @@ fn even_odd_fill(polys: &[Vec<(f64, f64)>], b: Bounds, w: usize, h: usize) -> Ve
             }
             xs.sort_by(f64::total_cmp);
             for pair in xs.as_chunks::<2>().0 {
-                span(&mut cov, pair[0].clamp(0.0, w as f64), pair[1].clamp(0.0, w as f64), 1.0 / SUB as f32);
+                span(
+                    &mut cov,
+                    pair[0].clamp(0.0, w as f64),
+                    pair[1].clamp(0.0, w as f64),
+                    1.0 / SUB as f32,
+                );
             }
         }
         for (x, a) in alpha[row * w..(row + 1) * w].iter_mut().enumerate() {
@@ -306,12 +357,23 @@ pub struct StrokeStyle {
 
 impl Default for StrokeStyle {
     fn default() -> Self {
-        StrokeStyle { width: 1.0, cap: 0, join: 0, miter: 10.0, dash: Arc::new(Vec::new()), phase: 0.0 }
+        StrokeStyle {
+            width: 1.0,
+            cap: 0,
+            join: 0,
+            miter: 10.0,
+            dash: Arc::new(Vec::new()),
+            phase: 0.0,
+        }
     }
 }
 
 /// Polylines cut by a dash pattern.
-fn dashed(lines: Vec<(Vec<(f64, f64)>, bool)>, dash: &[f64], phase: f64) -> Vec<(Vec<(f64, f64)>, bool)> {
+fn dashed(
+    lines: Vec<(Vec<(f64, f64)>, bool)>,
+    dash: &[f64],
+    phase: f64,
+) -> Vec<(Vec<(f64, f64)>, bool)> {
     let total: f64 = dash.iter().sum();
     if dash.is_empty() || total <= 0.0 || dash.iter().any(|d| *d < 0.0) {
         return lines;
@@ -371,10 +433,12 @@ fn dashed(lines: Vec<(Vec<(f64, f64)>, bool)>, dash: &[f64], phase: f64) -> Vec<
 }
 
 fn oriented(mut p: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
-    let area: f64 = (0..p.len()).map(|i| {
-        let (a, b) = (p[i], p[(i + 1) % p.len()]);
-        a.0 * b.1 - b.0 * a.1
-    }).sum();
+    let area: f64 = (0..p.len())
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum();
     if area < 0.0 {
         p.reverse();
     }
@@ -382,16 +446,28 @@ fn oriented(mut p: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
 }
 
 fn circle(c: (f64, f64), r: f64, tol: f64) -> Vec<(f64, f64)> {
-    let n = ((std::f64::consts::PI / (1.0 - tol / r.max(tol * 2.0)).clamp(-1.0, 1.0).acos().max(0.05)).ceil() as usize).clamp(8, 128);
-    (0..n).map(|i| {
-        let a = i as f64 * std::f64::consts::TAU / n as f64;
-        (c.0 + r * a.cos(), c.1 + r * a.sin())
-    }).collect()
+    let n = ((std::f64::consts::PI
+        / (1.0 - tol / r.max(tol * 2.0))
+            .clamp(-1.0, 1.0)
+            .acos()
+            .max(0.05))
+    .ceil() as usize)
+        .clamp(8, 128);
+    (0..n)
+        .map(|i| {
+            let a = i as f64 * std::f64::consts::TAU / n as f64;
+            (c.0 + r * a.cos(), c.1 + r * a.sin())
+        })
+        .collect()
 }
 
 /// The polygons a stroke of `lines` fills (each turned the same way, so
 /// the non-zero rule unites them). In the lines' own space; `tol` there.
-pub fn stroke_polys(lines: Vec<(Vec<(f64, f64)>, bool)>, s: &StrokeStyle, tol: f64) -> Vec<Vec<(f64, f64)>> {
+pub fn stroke_polys(
+    lines: Vec<(Vec<(f64, f64)>, bool)>,
+    s: &StrokeStyle,
+    tol: f64,
+) -> Vec<Vec<(f64, f64)>> {
     let lines = dashed(lines, &s.dash, s.phase);
     let hw = s.width / 2.0;
     let mut out = Vec::new();
@@ -406,7 +482,12 @@ pub fn stroke_polys(lines: Vec<(Vec<(f64, f64)>, bool)>, s: &StrokeStyle, tol: f
                 1 => out.push(oriented(circle(pts[0], hw, tol))),
                 2 => {
                     let (x, y) = pts[0];
-                    out.push(oriented(vec![(x - hw, y - hw), (x + hw, y - hw), (x + hw, y + hw), (x - hw, y + hw)]));
+                    out.push(oriented(vec![
+                        (x - hw, y - hw),
+                        (x + hw, y - hw),
+                        (x + hw, y + hw),
+                        (x - hw, y + hw),
+                    ]));
                 }
                 _ => {}
             }
@@ -416,7 +497,9 @@ pub fn stroke_polys(lines: Vec<(Vec<(f64, f64)>, bool)>, s: &StrokeStyle, tol: f
         let segs = if closed { n } else { n - 1 };
         let dir = |i: usize| {
             let (a, b) = (pts[i % n], pts[(i + 1) % n]);
-            let l = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-12);
+            let l = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2))
+                .sqrt()
+                .max(1e-12);
             ((b.0 - a.0) / l, (b.1 - a.1) / l)
         };
         for i in 0..segs {
@@ -432,10 +515,19 @@ pub fn stroke_polys(lines: Vec<(Vec<(f64, f64)>, bool)>, s: &StrokeStyle, tol: f
                     b = (b.0 + d.0 * hw, b.1 + d.1 * hw);
                 }
             }
-            out.push(oriented(vec![(a.0 + nrm.0, a.1 + nrm.1), (b.0 + nrm.0, b.1 + nrm.1), (b.0 - nrm.0, b.1 - nrm.1), (a.0 - nrm.0, a.1 - nrm.1)]));
+            out.push(oriented(vec![
+                (a.0 + nrm.0, a.1 + nrm.1),
+                (b.0 + nrm.0, b.1 + nrm.1),
+                (b.0 - nrm.0, b.1 - nrm.1),
+                (a.0 - nrm.0, a.1 - nrm.1),
+            ]));
         }
         // the joins
-        let joints: Vec<usize> = if closed { (0..n).collect() } else { (1..n - 1).collect() };
+        let joints: Vec<usize> = if closed {
+            (0..n).collect()
+        } else {
+            (1..n - 1).collect()
+        };
         for j in joints {
             let p = pts[j];
             let (d0, d1) = (dir((j + n - 1) % n), dir(j));
@@ -536,21 +628,48 @@ impl Blend {
     }
 
     fn separable(self, b: f32, s: f32) -> f32 {
-        let hard = |b: f32, s: f32| if s <= 0.5 { b * 2.0 * s } else { let s2 = 2.0 * s - 1.0; b + s2 - b * s2 };
+        let hard = |b: f32, s: f32| {
+            if s <= 0.5 {
+                b * 2.0 * s
+            } else {
+                let s2 = 2.0 * s - 1.0;
+                b + s2 - b * s2
+            }
+        };
         match self {
             Blend::Multiply => b * s,
             Blend::Screen => b + s - b * s,
             Blend::Overlay => hard(s, b),
             Blend::Darken => b.min(s),
             Blend::Lighten => b.max(s),
-            Blend::ColorDodge => if b == 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { (b / (1.0 - s)).min(1.0) },
-            Blend::ColorBurn => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - b) / s).min(1.0) },
+            Blend::ColorDodge => {
+                if b == 0.0 {
+                    0.0
+                } else if s >= 1.0 {
+                    1.0
+                } else {
+                    (b / (1.0 - s)).min(1.0)
+                }
+            }
+            Blend::ColorBurn => {
+                if b >= 1.0 {
+                    1.0
+                } else if s <= 0.0 {
+                    0.0
+                } else {
+                    1.0 - ((1.0 - b) / s).min(1.0)
+                }
+            }
             Blend::HardLight => hard(b, s),
             Blend::SoftLight => {
                 if s <= 0.5 {
                     b - (1.0 - 2.0 * s) * b * (1.0 - b)
                 } else {
-                    let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() };
+                    let d = if b <= 0.25 {
+                        ((16.0 * b - 12.0) * b + 4.0) * b
+                    } else {
+                        b.sqrt()
+                    };
                     b + (2.0 * s - 1.0) * (d - b)
                 }
             }
@@ -597,27 +716,49 @@ impl Blend {
             Blend::Saturation => set_lum(set_sat(b, sat(s)), lum(b)),
             Blend::Color => set_lum(s, lum(b)),
             Blend::Luminosity => set_lum(b, lum(s)),
-            m => [m.separable(b[0], s[0]), m.separable(b[1], s[1]), m.separable(b[2], s[2])],
+            m => [
+                m.separable(b[0], s[0]),
+                m.separable(b[1], s[1]),
+                m.separable(b[2], s[2]),
+            ],
         }
     }
 }
 
 impl Pixmap {
     pub fn new(width: u32, height: u32) -> Pixmap {
-        Pixmap { width, height, data: vec![255; width as usize * height as usize * 4], blend: Blend::Normal }
+        Pixmap {
+            width,
+            height,
+            data: vec![255; width as usize * height as usize * 4],
+            blend: Blend::Normal,
+        }
     }
 
     pub fn clear(width: u32, height: u32) -> Pixmap {
-        Pixmap { width, height, data: vec![0; width as usize * height as usize * 4], blend: Blend::Normal }
+        Pixmap {
+            width,
+            height,
+            data: vec![0; width as usize * height as usize * 4],
+            blend: Blend::Normal,
+        }
     }
 
     pub fn bounds(&self) -> Bounds {
-        Bounds { x0: 0, y0: 0, x1: self.width as i32, y1: self.height as i32 }
+        Bounds {
+            x0: 0,
+            y0: 0,
+            x1: self.width as i32,
+            y1: self.height as i32,
+        }
     }
 
     /// `mask` painted with `paint` at `alpha` (0–1), within `clip`.
     pub fn paint(&mut self, mask: &Mask, clip: &Clip, paint: &Paint, alpha: f32) {
-        let b = mask.bounds.intersect(&clip.bounds).intersect(&self.bounds());
+        let b = mask
+            .bounds
+            .intersect(&clip.bounds)
+            .intersect(&self.bounds());
         if b.is_empty() || alpha <= 0.0 {
             return;
         }
@@ -655,7 +796,9 @@ impl Pixmap {
                     let b = [0, 1, 2].map(|k| (d[k] as f32 / 255.0 / ab).min(1.0));
                     let s = c.map(|v| v as f32 / 255.0);
                     let m = self.blend.mix(b, s);
-                    [0, 1, 2].map(|k| (((1.0 - ab) * s[k] + ab * m[k].clamp(0.0, 1.0)) * 255.0 + 0.5) as u8)
+                    [0, 1, 2].map(|k| {
+                        (((1.0 - ab) * s[k] + ab * m[k].clamp(0.0, 1.0)) * 255.0 + 0.5) as u8
+                    })
                 } else {
                     c
                 };
@@ -672,27 +815,48 @@ impl Pixmap {
 pub fn clip_by_mask(clip: &Clip, m: &Mask) -> Clip {
     let b = clip.bounds.intersect(&m.bounds);
     if b.is_empty() {
-        return Clip { bounds: Bounds { x0: 0, y0: 0, x1: 0, y1: 0 }, mask: None };
+        return Clip {
+            bounds: Bounds {
+                x0: 0,
+                y0: 0,
+                x1: 0,
+                y1: 0,
+            },
+            mask: None,
+        };
     }
     let w = (b.x1 - b.x0) as usize;
     let mut alpha = vec![0u8; w * (b.y1 - b.y0) as usize];
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let c = clip.mask.as_ref().map_or(255, |c| c.at(x, y)) as u32;
-            alpha[(y - b.y0) as usize * w + (x - b.x0) as usize] = (c * m.at(x, y) as u32 / 255) as u8;
+            alpha[(y - b.y0) as usize * w + (x - b.x0) as usize] =
+                (c * m.at(x, y) as u32 / 255) as u8;
         }
     }
-    Clip { bounds: b, mask: Some(Arc::new(Mask { bounds: b, alpha })) }
+    Clip {
+        bounds: b,
+        mask: Some(Arc::new(Mask { bounds: b, alpha })),
+    }
 }
 
 /// A clip narrowed by more polygons.
 pub fn clip_with(clip: &Clip, polys: &[Vec<(f64, f64)>], even_odd: bool) -> Clip {
     // an axis-aligned rectangle, on whole pixels near enough: the bounds alone
-    if polys.len() == 1 && clip.mask.is_none()
+    if polys.len() == 1
+        && clip.mask.is_none()
         && let Some(r) = rectangle(&polys[0])
     {
-        let b = Bounds { x0: r.0.round() as i32, y0: r.1.round() as i32, x1: r.2.round() as i32, y1: r.3.round() as i32 };
-        return Clip { bounds: clip.bounds.intersect(&b), mask: None };
+        let b = Bounds {
+            x0: r.0.round() as i32,
+            y0: r.1.round() as i32,
+            x1: r.2.round() as i32,
+            y1: r.3.round() as i32,
+        };
+        return Clip {
+            bounds: clip.bounds.intersect(&b),
+            mask: None,
+        };
     }
     let m = coverage(polys, even_odd, clip.bounds);
     let mut alpha = m.alpha;
@@ -705,8 +869,20 @@ pub fn clip_with(clip: &Clip, polys: &[Vec<(f64, f64)>], even_odd: bool) -> Clip
             }
         }
     }
-    let bounds = if m.bounds.is_empty() { Bounds { x0: 0, y0: 0, x1: 0, y1: 0 } } else { m.bounds };
-    Clip { bounds, mask: Some(Arc::new(Mask { bounds, alpha })) }
+    let bounds = if m.bounds.is_empty() {
+        Bounds {
+            x0: 0,
+            y0: 0,
+            x1: 0,
+            y1: 0,
+        }
+    } else {
+        m.bounds
+    };
+    Clip {
+        bounds,
+        mask: Some(Arc::new(Mask { bounds, alpha })),
+    }
 }
 
 fn rectangle(p: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
@@ -718,14 +894,24 @@ fn rectangle(p: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
     let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
-    let ok = (near(p[0].0, p[1].0) && near(p[1].1, p[2].1) && near(p[2].0, p[3].0) && near(p[3].1, p[0].1))
-        || (near(p[0].1, p[1].1) && near(p[1].0, p[2].0) && near(p[2].1, p[3].1) && near(p[3].0, p[0].0));
+    let ok = (near(p[0].0, p[1].0)
+        && near(p[1].1, p[2].1)
+        && near(p[2].0, p[3].0)
+        && near(p[3].1, p[0].1))
+        || (near(p[0].1, p[1].1)
+            && near(p[1].0, p[2].0)
+            && near(p[2].1, p[3].1)
+            && near(p[3].0, p[0].0));
     if !ok {
         return None;
     }
     let b = Bounds::of(p.iter().copied());
-    let (x0, y0) = p.iter().fold((f64::MAX, f64::MAX), |a, q| (a.0.min(q.0), a.1.min(q.1)));
-    let (x1, y1) = p.iter().fold((f64::MIN, f64::MIN), |a, q| (a.0.max(q.0), a.1.max(q.1)));
+    let (x0, y0) = p
+        .iter()
+        .fold((f64::MAX, f64::MAX), |a, q| (a.0.min(q.0), a.1.min(q.1)));
+    let (x1, y1) = p
+        .iter()
+        .fold((f64::MIN, f64::MIN), |a, q| (a.0.max(q.0), a.1.max(q.1)));
     let _ = b;
     Some((x0, y0, x1, y1))
 }
@@ -738,7 +924,12 @@ mod tests {
     fn a_square_with_a_hole_by_either_rule() {
         let outer = vec![(2.0, 2.0), (18.0, 2.0), (18.0, 18.0), (2.0, 18.0)];
         let inner = vec![(6.0, 6.0), (14.0, 6.0), (14.0, 14.0), (6.0, 14.0)];
-        let area = Bounds { x0: 0, y0: 0, x1: 20, y1: 20 };
+        let area = Bounds {
+            x0: 0,
+            y0: 0,
+            x1: 20,
+            y1: 20,
+        };
         let eo = coverage(&[outer.clone(), inner.clone()], true, area);
         assert_eq!((eo.at(3, 3), eo.at(10, 10)), (255, 0));
         // turned the same way: the non-zero rule fills the hole
@@ -748,13 +939,38 @@ mod tests {
 
     #[test]
     fn a_stroke_covers_its_width_and_a_dash_its_gaps_not() {
-        let s = StrokeStyle { width: 4.0, ..Default::default() };
+        let s = StrokeStyle {
+            width: 4.0,
+            ..Default::default()
+        };
         let polys = stroke_polys(vec![(vec![(0.0, 10.0), (40.0, 10.0)], false)], &s, 0.1);
-        let m = coverage(&polys, false, Bounds { x0: 0, y0: 0, x1: 50, y1: 20 });
+        let m = coverage(
+            &polys,
+            false,
+            Bounds {
+                x0: 0,
+                y0: 0,
+                x1: 50,
+                y1: 20,
+            },
+        );
         assert_eq!((m.at(20, 9), m.at(20, 13)), (255, 0));
-        let d = StrokeStyle { width: 4.0, dash: Arc::new(vec![10.0, 10.0]), ..Default::default() };
+        let d = StrokeStyle {
+            width: 4.0,
+            dash: Arc::new(vec![10.0, 10.0]),
+            ..Default::default()
+        };
         let polys = stroke_polys(vec![(vec![(0.0, 10.0), (40.0, 10.0)], false)], &d, 0.1);
-        let m = coverage(&polys, false, Bounds { x0: 0, y0: 0, x1: 50, y1: 20 });
+        let m = coverage(
+            &polys,
+            false,
+            Bounds {
+                x0: 0,
+                y0: 0,
+                x1: 50,
+                y1: 20,
+            },
+        );
         assert_eq!((m.at(5, 10), m.at(15, 10), m.at(25, 10)), (255, 0, 255));
     }
 }

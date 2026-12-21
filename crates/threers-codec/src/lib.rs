@@ -126,9 +126,9 @@ pub mod flac;
 #[cfg(feature = "gif")]
 pub mod gif;
 pub mod h264;
-pub mod hevc;
 #[cfg(feature = "decode")]
 pub mod heif;
+pub mod hevc;
 pub mod hw;
 pub mod mkv_demux;
 pub mod mp3;
@@ -147,10 +147,10 @@ pub mod pcm;
 pub mod prelude;
 pub mod rate;
 pub mod swr;
-#[cfg(all(feature = "vaapi", target_os = "linux"))]
-pub mod vaapi;
 #[cfg(all(feature = "v4l2", target_os = "linux"))]
 pub mod v4l2;
+#[cfg(all(feature = "vaapi", target_os = "linux"))]
+pub mod vaapi;
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 pub mod videotoolbox;
 // The decoder hands pictures over in `decode`'s types, so it needs `decode` too.

@@ -42,7 +42,11 @@ pub fn murmur3_32(bytes: &[u8], seed: u32) -> u32 {
 /// mangle). The specification's `uint32_to_float32`.
 pub fn hash_to_float(hash: u32) -> f32 {
     let exponent = (hash >> 23) & 0xff;
-    let bits = if exponent == 0 || exponent == 0xff { hash ^ (1 << 23) } else { hash };
+    let bits = if exponent == 0 || exponent == 0xff {
+        hash ^ (1 << 23)
+    } else {
+        hash
+    };
     f32::from_bits(bits)
 }
 
@@ -113,13 +117,24 @@ mod tests {
         // SMHasher's MurmurHash3_x86_32 at seed 0.
         assert_eq!(murmur3_32(b"", 0), 0);
         assert_eq!(murmur3_32(b"hello", 0), 0x248b_fa47);
-        assert_eq!(murmur3_32(b"The quick brown fox jumps over the lazy dog", 0), 0x2e4f_f723);
+        assert_eq!(
+            murmur3_32(b"The quick brown fox jumps over the lazy dog", 0),
+            0x2e4f_f723
+        );
         assert_eq!(murmur3_32(b"", 1), 0x514e_28b7);
     }
 
     #[test]
     fn ids_are_never_special_floats() {
-        for h in [0u32, 1, 0x007f_ffff, 0x7f80_0000, 0x7fff_ffff, 0xff80_0001, 0x8000_0000] {
+        for h in [
+            0u32,
+            1,
+            0x007f_ffff,
+            0x7f80_0000,
+            0x7fff_ffff,
+            0xff80_0001,
+            0x8000_0000,
+        ] {
             let f = hash_to_float(h);
             assert!(f.is_normal(), "{h:08x} -> {f:e} is not a normal float");
         }
@@ -137,7 +152,15 @@ mod tests {
         for k in 0..20 {
             add_sample(&mut slots, 100.0 + k as f32);
         }
-        assert_eq!(slots.iter().skip(1).step_by(2).filter(|&&w| w > 0.0).count(), CRYPTO_SLOTS);
+        assert_eq!(
+            slots
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .filter(|&&w| w > 0.0)
+                .count(),
+            CRYPTO_SLOTS
+        );
     }
 
     #[test]

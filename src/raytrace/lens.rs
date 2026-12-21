@@ -65,13 +65,20 @@ impl LensEffects {
         let mut state = 0x853c_49e6_748f_ea9bu64;
         for py in 0..height {
             for px in 0..width {
-                let (dx, dy) = ((px as f32 + 0.5 - w * 0.5) / half_diag, (py as f32 + 0.5 - h * 0.5) / half_diag);
+                let (dx, dy) = (
+                    (px as f32 + 0.5 - w * 0.5) / half_diag,
+                    (py as f32 + 0.5 - h * 0.5) / half_diag,
+                );
                 let r2 = dx * dx + dy * dy;
                 let i = ((py * width + px) * 4) as usize;
                 // Where each channel comes from: distorted, then scaled
                 // apart for the aberration.
                 let warp = (1.0 + k * r2) * if k > 0.0 { fill } else { 1.0 };
-                for (c, scale) in [(0usize, 1.0 + self.chromatic), (1, 1.0), (2, 1.0 - self.chromatic)] {
+                for (c, scale) in [
+                    (0usize, 1.0 + self.chromatic),
+                    (1, 1.0),
+                    (2, 1.0 - self.chromatic),
+                ] {
                     let m = warp * scale;
                     let sx = w * 0.5 + dx * half_diag * m - 0.5;
                     let sy = h * 0.5 + dy * half_diag * m - 0.5;
@@ -88,7 +95,9 @@ impl LensEffects {
                 if self.grain > 0.0 {
                     // Two uniforms to a Gaussian-ish: their sum, centred.
                     let mut next = || {
-                        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        state = state
+                            .wrapping_mul(6364136223846793005)
+                            .wrapping_add(1442695040888963407);
                         ((state >> 40) as f32 + 0.5) / (1u64 << 24) as f32
                     };
                     let g = (next() + next() + next() - 1.5) * 2.0 * self.grain;
@@ -118,7 +127,11 @@ mod tests {
     fn vignetting_darkens_the_corners_not_the_centre() {
         let (w, h) = (33u32, 21u32);
         let img = vec![1.0f32; (w * h * 4) as usize];
-        let out = LensEffects { vignette: 0.5, ..Default::default() }.apply(&img, w, h);
+        let out = LensEffects {
+            vignette: 0.5,
+            ..Default::default()
+        }
+        .apply(&img, w, h);
         let at = |x: u32, y: u32| out[((y * w + x) * 4) as usize];
         assert!((at(16, 10) - 1.0).abs() < 0.01);
         assert!(at(0, 0) < 0.85 && at(0, 0) > 0.5, "{}", at(0, 0));
@@ -129,19 +142,44 @@ mod tests {
         let (w, h) = (64u32, 64u32);
         // An edge three quarters of the way across, where the aberration
         // (radial, so nothing at the centre) has room to show.
-        let img: Vec<f32> = (0..w * h).flat_map(|i| if i % w >= w * 3 / 4 { [1.0, 1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] }).collect();
-        let out = LensEffects { chromatic: 0.02, ..Default::default() }.apply(&img, w, h);
+        let img: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                if i % w >= w * 3 / 4 {
+                    [1.0, 1.0, 1.0, 1.0]
+                } else {
+                    [0.0, 0.0, 0.0, 1.0]
+                }
+            })
+            .collect();
+        let out = LensEffects {
+            chromatic: 0.02,
+            ..Default::default()
+        }
+        .apply(&img, w, h);
         // Near the top of the edge, red is pulled from further out than blue.
         let row = 2u32;
-        let channel = |c: usize| (0..w).map(|x| out[((row * w + x) * 4) as usize + c]).sum::<f32>();
-        assert!((channel(0) - channel(2)).abs() > 0.1, "red and blue should differ: {} {}", channel(0), channel(2));
+        let channel = |c: usize| {
+            (0..w)
+                .map(|x| out[((row * w + x) * 4) as usize + c])
+                .sum::<f32>()
+        };
+        assert!(
+            (channel(0) - channel(2)).abs() > 0.1,
+            "red and blue should differ: {} {}",
+            channel(0),
+            channel(2)
+        );
     }
 
     #[test]
     fn barrel_distortion_keeps_the_frame_filled() {
         let (w, h) = (40u32, 30u32);
         let img = vec![1.0f32; (w * h * 4) as usize];
-        let out = LensEffects { distortion: 0.1, ..Default::default() }.apply(&img, w, h);
+        let out = LensEffects {
+            distortion: 0.1,
+            ..Default::default()
+        }
+        .apply(&img, w, h);
         assert!(out.iter().all(|v| (*v - 1.0).abs() < 1e-5));
     }
 }

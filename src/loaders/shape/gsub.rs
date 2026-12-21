@@ -233,7 +233,11 @@ impl<'a> Gsub<'a> {
         }
         let off = u16_at(self.data, self.lookup_list + 2 + 2 * usize::from(index))?;
         let lookup = self.lookup_list + usize::from(off);
-        Some((u16_at(self.data, lookup)?, lookup, usize::from(u16_at(self.data, lookup + 4)?)))
+        Some((
+            u16_at(self.data, lookup)?,
+            lookup,
+            usize::from(u16_at(self.data, lookup + 4)?),
+        ))
     }
 
     /// The `j`th subtable of the lookup at `lookup` (of type `kind`): its real
@@ -243,7 +247,10 @@ impl<'a> Gsub<'a> {
     fn subtable_of(&self, lookup: usize, kind: u16, j: usize) -> Option<(u16, usize)> {
         let s = lookup + usize::from(u16_at(self.data, lookup + 6 + 2 * j)?);
         if kind == 7 {
-            Some((u16_at(self.data, s + 2)?, s + u32_at(self.data, s + 4)? as usize))
+            Some((
+                u16_at(self.data, s + 2)?,
+                s + u32_at(self.data, s + 4)? as usize,
+            ))
         } else {
             Some((kind, s))
         }

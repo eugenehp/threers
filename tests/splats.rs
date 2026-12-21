@@ -53,7 +53,12 @@ fn covariance_is_r_s_s_r_transposed() {
     let want = [e(0, 0), e(0, 1), e(0, 2), e(1, 1), e(1, 2), e(2, 2)];
     let got = covariance(s, q);
     for k in 0..6 {
-        assert!(close(got[k], want[k], 1e-5), "{k}: {} vs {}", got[k], want[k]);
+        assert!(
+            close(got[k], want[k], 1e-5),
+            "{k}: {} vs {}",
+            got[k],
+            want[k]
+        );
     }
 }
 
@@ -87,14 +92,18 @@ fn ply_round_trips_at_every_degree() {
 /// channel-major.
 #[test]
 fn ply_reads_the_trainers_layout() {
-    let mut names = vec!["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"]
-        .into_iter()
-        .map(String::from)
-        .collect::<Vec<_>>();
+    let mut names = vec![
+        "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect::<Vec<_>>();
     names.extend((0..9).map(|k| format!("f_rest_{k}")));
     names.extend(
-        ["opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
-            .map(String::from),
+        [
+            "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3",
+        ]
+        .map(String::from),
     );
     let mut text = String::from(
         "ply\nformat binary_big_endian 1.0\ncomment made by hand\nelement camera 1\n\
@@ -109,7 +118,9 @@ fn ply_reads_the_trainers_layout() {
     bytes.extend(5i32.to_be_bytes());
     bytes.extend(6i32.to_be_bytes());
     // f_rest_k = 10 * channel + coefficient
-    let rest: Vec<f32> = (0..3).flat_map(|ch| (0..3).map(move |k| (10 * ch + k) as f32)).collect();
+    let rest: Vec<f32> = (0..3)
+        .flat_map(|ch| (0..3).map(move |k| (10 * ch + k) as f32))
+        .collect();
     let values: Vec<f32> = [1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, -1.0]
         .into_iter()
         .chain(rest)
@@ -150,7 +161,10 @@ fn malformed_plys_are_errors_not_panics() {
     let good = sample(1).to_ply().unwrap();
     let header_end = good.windows(10).position(|w| w == b"end_header").unwrap();
     for cut in [0, 3, header_end, header_end + 11, good.len() - 1] {
-        assert!(GaussianSplats::from_ply(&good[..cut]).is_err(), "cut at {cut}");
+        assert!(
+            GaussianSplats::from_ply(&good[..cut]).is_err(),
+            "cut at {cut}"
+        );
     }
     let huge = String::from_utf8_lossy(&good[..header_end + 11])
         .replace("element vertex 7", "element vertex 99999999999")
@@ -175,7 +189,9 @@ fn splat_format_round_trips_within_quantisation() {
     for i in 0..s.len() {
         assert!((back.opacities[i] - s.opacities[i]).abs() <= 0.5 / 255.0 + 1e-6);
         // A quaternion and its negation are one rotation.
-        let d: f32 = (0..4).map(|k| back.rotations[i][k] * s.rotations[i][k]).sum();
+        let d: f32 = (0..4)
+            .map(|k| back.rotations[i][k] * s.rotations[i][k])
+            .sum();
         assert!(d.abs() > 0.9995, "splat {i}: {d}");
     }
     assert!(GaussianSplats::from_splat(&bytes[..31]).is_err());
@@ -217,14 +233,23 @@ fn the_sorter_orders_back_to_front() {
         (seed >> 8) as f32 / (1 << 24) as f32 * 20.0 - 10.0
     };
     for _ in 0..5000 {
-        s.push(Vector3::new(rnd(), rnd(), rnd()), [0.1; 3], [0.0, 0.0, 0.0, 1.0], 1.0, [1.0; 3]);
+        s.push(
+            Vector3::new(rnd(), rnd(), rnd()),
+            [0.1; 3],
+            [0.0, 0.0, 0.0, 1.0],
+            1.0,
+            [1.0; 3],
+        );
     }
     let material = splat_material(&s, &SplatOptions::default()).unwrap();
     let mut sorter = SplatSorter::new(&s, &material);
     let mut cam = threers::cameras::PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0);
     for (eye, model) in [
         (Vector3::new(0.0, 0.0, 30.0), Matrix4::identity()),
-        (Vector3::new(25.0, 10.0, -5.0), Matrix4::scale(Vector3::new(2.0, 0.5, 1.0))),
+        (
+            Vector3::new(25.0, 10.0, -5.0),
+            Matrix4::scale(Vector3::new(2.0, 0.5, 1.0)),
+        ),
     ] {
         cam.position = eye;
         threers::cameras::Camera::look_at(&mut cam, Vector3::ZERO);
@@ -238,11 +263,22 @@ fn the_sorter_orders_back_to_front() {
         let order = sorter.order();
         let mut seen = order.to_vec();
         seen.sort();
-        assert!(seen.iter().enumerate().all(|(k, &i)| k as u32 == i), "not a permutation");
-        let range = order.iter().map(|&i| z(i)).fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(
+            seen.iter().enumerate().all(|(k, &i)| k as u32 == i),
+            "not a permutation"
+        );
+        let range = order
+            .iter()
+            .map(|&i| z(i))
+            .fold(0.0f32, |m, v| m.max(v.abs()));
         for w in order.windows(2) {
             // Quantised to 24 bits of the depth range.
-            assert!(z(w[0]) <= z(w[1]) + range * 1e-6, "{} before {}", z(w[0]), z(w[1]));
+            assert!(
+                z(w[0]) <= z(w[1]) + range * 1e-6,
+                "{} before {}",
+                z(w[0]),
+                z(w[1])
+            );
         }
     }
 }
@@ -295,7 +331,13 @@ fn px(img: &[u8], x: u32, y: u32) -> [u8; 4] {
     img[((y * N + x) * 4) as usize..][..4].try_into().unwrap()
 }
 
-fn one(position: Vector3, scale: [f32; 3], rotation: [f32; 4], opacity: f32, color: [f32; 3]) -> GaussianSplats {
+fn one(
+    position: Vector3,
+    scale: [f32; 3],
+    rotation: [f32; 4],
+    opacity: f32,
+    color: [f32; 3],
+) -> GaussianSplats {
     let mut s = GaussianSplats::default();
     s.push(position, scale, rotation, opacity, color);
     s
@@ -362,16 +404,33 @@ fn a_splat_draws_its_gaussian() {
     let (opacity, color) = (0.9, [1.0, 0.6, 0.2]);
     let img = render_splats(
         &mut hr,
-        &one(Vector3::ZERO, [sigma; 3], [0.0, 0.0, 0.0, 1.0], opacity, color),
+        &one(
+            Vector3::ZERO,
+            [sigma; 3],
+            [0.0, 0.0, 0.0, 1.0],
+            opacity,
+            color,
+        ),
         None,
         Vector3::new(0.0, 0.0, 5.0),
     );
     let s2 = (sigma * focal(5.0)).powi(2) + 0.3;
     let encode = |v: f32| {
         let v = v.clamp(0.0, 1.0);
-        255.0 * if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+        255.0
+            * if v <= 0.0031308 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }
     };
-    let decode = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let decode = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
     let (mut worst, mut lit) = (0.0f32, 0);
     for x in 0..N {
         // Pixel centres sit half a pixel off the splat's centre at N/2.
@@ -398,7 +457,13 @@ fn an_anisotropic_splat_turns_with_its_rotation() {
     let h = std::f32::consts::FRAC_PI_8; // 45° about z
     let img = render_splats(
         &mut hr,
-        &one(Vector3::ZERO, [0.6, 0.05, 0.05], [0.0, 0.0, h.sin(), h.cos()], 1.0, [1.0; 3]),
+        &one(
+            Vector3::ZERO,
+            [0.6, 0.05, 0.05],
+            [0.0, 0.0, h.sin(), h.cos()],
+            1.0,
+            [1.0; 3],
+        ),
         None,
         Vector3::new(0.0, 0.0, 5.0),
     );
@@ -413,7 +478,13 @@ fn an_anisotropic_splat_turns_with_its_rotation() {
 #[test]
 fn splats_are_depth_tested_against_the_scene() {
     let Some(mut hr) = renderer() else { return };
-    let splat = one(Vector3::ZERO, [0.3; 3], [0.0, 0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0]);
+    let splat = one(
+        Vector3::ZERO,
+        [0.3; 3],
+        [0.0, 0.0, 0.0, 1.0],
+        1.0,
+        [1.0, 0.0, 0.0],
+    );
     let mut wall = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(1.0, 4.0),
         Material::Basic(BasicMaterial {
@@ -423,9 +494,18 @@ fn splats_are_depth_tested_against_the_scene() {
     ));
     // Covering the left half of the screen, in front of the splat.
     wall.position = Vector3::new(-0.5, 0.0, 1.0);
-    let img = render_splats(&mut hr, &splat, Some(wall.clone()), Vector3::new(0.0, 0.0, 5.0));
+    let img = render_splats(
+        &mut hr,
+        &splat,
+        Some(wall.clone()),
+        Vector3::new(0.0, 0.0, 5.0),
+    );
     let (c, d) = (N / 2, 6);
-    assert!(px(&img, c - d, c)[0] < 10 && px(&img, c - d, c)[2] > 200, "{:?}", px(&img, c - d, c));
+    assert!(
+        px(&img, c - d, c)[0] < 10 && px(&img, c - d, c)[2] > 200,
+        "{:?}",
+        px(&img, c - d, c)
+    );
     assert!(px(&img, c + d, c)[0] > 150, "{:?}", px(&img, c + d, c));
     // Behind the splat instead: red over blue on the left.
     wall.position.z = -1.0;
@@ -440,8 +520,20 @@ fn splats_are_depth_tested_against_the_scene() {
 fn the_nearer_splat_is_drawn_over_the_farther() {
     let Some(mut hr) = renderer() else { return };
     let mut s = GaussianSplats::default();
-    s.push(Vector3::new(0.0, 0.0, 0.5), [0.4, 0.4, 0.02], [0.0, 0.0, 0.0, 1.0], 0.99, [1.0, 0.0, 0.0]);
-    s.push(Vector3::new(0.0, 0.0, -0.5), [0.4, 0.4, 0.02], [0.0, 0.0, 0.0, 1.0], 0.99, [0.0, 0.0, 1.0]);
+    s.push(
+        Vector3::new(0.0, 0.0, 0.5),
+        [0.4, 0.4, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [1.0, 0.0, 0.0],
+    );
+    s.push(
+        Vector3::new(0.0, 0.0, -0.5),
+        [0.4, 0.4, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [0.0, 0.0, 1.0],
+    );
     let c = N / 2;
     let front = render_splats(&mut hr, &s, None, Vector3::new(0.0, 0.0, 5.0));
     let p = px(&front, c, c);
@@ -456,8 +548,17 @@ fn the_nearer_splat_is_drawn_over_the_farther() {
 #[test]
 fn view_dependent_colour_follows_the_spherical_harmonics() {
     let Some(mut hr) = renderer() else { return };
-    let mut s = GaussianSplats { sh_degree: 1, ..Default::default() };
-    s.push(Vector3::ZERO, [0.3; 3], [0.0, 0.0, 0.0, 1.0], 0.99, [0.5, 0.5, 0.5]);
+    let mut s = GaussianSplats {
+        sh_degree: 1,
+        ..Default::default()
+    };
+    s.push(
+        Vector3::ZERO,
+        [0.3; 3],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [0.5, 0.5, 0.5],
+    );
     // Coefficient 1 multiplies +z (C1·z): red rises looking along +z.
     s.sh[3] = 0.6;
     let c = N / 2;
@@ -465,14 +566,20 @@ fn view_dependent_colour_follows_the_spherical_harmonics() {
         let img = render_splats(&mut hr, &s, None, Vector3::new(0.0, 0.0, eye));
         let want = s.color_towards(0, Vector3::new(0.0, 0.0, look))[0].clamp(0.0, 1.0);
         let got = px(&img, c, c)[0] as f32 / 255.0 / 0.99;
-        assert!((got - want).abs() < 0.03, "eye z {eye}: red {got}, expected {want}");
+        assert!(
+            (got - want).abs() < 0.03,
+            "eye z {eye}: red {got}, expected {want}"
+        );
     }
 }
 
 #[test]
 fn the_storage_limit_is_slot_zero() {
     let s = sample(3);
-    let opts = |bytes: u64| SplatOptions { max_storage_bytes: bytes, ..Default::default() };
+    let opts = |bytes: u64| SplatOptions {
+        max_storage_bytes: bytes,
+        ..Default::default()
+    };
     let n = s.len() as u64;
     // 16 floats a splat in slot 0; in slot 2, 16, 12 and 4 at degrees 3, 2
     // and 1 — never more, so whatever fits slot 0 keeps every band.
@@ -481,7 +588,10 @@ fn the_storage_limit_is_slot_zero() {
     assert_eq!(m.storage0.len(), 16 * n as usize);
     assert_eq!(m.storage2.len(), 16 * n as usize);
     for (degree, stride) in [(1, 4), (2, 12)] {
-        let capped = SplatOptions { max_sh_degree: degree, ..Default::default() };
+        let capped = SplatOptions {
+            max_sh_degree: degree,
+            ..Default::default()
+        };
         let m = splat_material(&s, &capped).unwrap();
         assert_eq!(splat_sh_degree(&m), degree);
         assert_eq!(m.storage2.len(), stride * n as usize);
@@ -495,8 +605,17 @@ fn the_storage_limit_is_slot_zero() {
 #[test]
 fn degree_three_colour_survives_packing() {
     let Some(mut hr) = renderer() else { return };
-    let mut s = GaussianSplats { sh_degree: 3, ..Default::default() };
-    s.push(Vector3::ZERO, [0.3; 3], [0.0, 0.0, 0.0, 1.0], 0.99, [0.5, 0.45, 0.55]);
+    let mut s = GaussianSplats {
+        sh_degree: 3,
+        ..Default::default()
+    };
+    s.push(
+        Vector3::ZERO,
+        [0.3; 3],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [0.5, 0.45, 0.55],
+    );
     let n = s.sh.len();
     s.sh = (0..n).map(|k| ((k as f32) * 1.3).sin() * 0.12).collect();
     let c = N / 2;
@@ -514,7 +633,10 @@ fn degree_three_colour_survives_packing() {
         for ch in 0..3 {
             let got = p[ch] as f32 / 255.0 / 0.99;
             let w = want[ch].clamp(0.0, 1.0);
-            assert!((got - w).abs() < 0.03, "eye {eye:?} channel {ch}: {got} vs {w}");
+            assert!(
+                (got - w).abs() < 0.03,
+                "eye {eye:?} channel {ch}: {got} vs {w}"
+            );
         }
     }
 }
@@ -531,10 +653,23 @@ fn degree_three_colour_survives_packing() {
 fn bands_at_the_ends_of_the_packing_decode_exactly() {
     let Some(mut hr) = renderer() else { return };
     for (degree, sign) in [(1, 1.0), (1, -1.0), (3, 1.0), (3, -1.0)] {
-        let mut s = GaussianSplats { sh_degree: degree, ..Default::default() };
-        s.push(Vector3::ZERO, [0.3; 3], [0.0, 0.0, 0.0, 1.0], 0.99, [0.5, 0.45, 0.55]);
+        let mut s = GaussianSplats {
+            sh_degree: degree,
+            ..Default::default()
+        };
+        s.push(
+            Vector3::ZERO,
+            [0.3; 3],
+            [0.0, 0.0, 0.0, 1.0],
+            0.99,
+            [0.5, 0.45, 0.55],
+        );
         s.sh.fill(0.15 * sign);
-        for eye in [Vector3::new(0.0, 0.0, 5.0), Vector3::new(3.0, 2.0, 3.0), Vector3::new(-4.0, -1.0, 2.0)] {
+        for eye in [
+            Vector3::new(0.0, 0.0, 5.0),
+            Vector3::new(3.0, 2.0, 3.0),
+            Vector3::new(-4.0, -1.0, 2.0),
+        ] {
             let img = render_splats(&mut hr, &s, None, eye);
             let want = s.color_towards(0, -eye);
             let p = px(&img, N / 2, N / 2);
@@ -560,7 +695,13 @@ fn sort_timing() {
         (seed >> 8) as f32 / (1 << 24) as f32 * 20.0 - 10.0
     };
     for _ in 0..1_000_000 {
-        s.push(Vector3::new(rnd(), rnd(), rnd()), [0.1; 3], [0.0, 0.0, 0.0, 1.0], 1.0, [1.0; 3]);
+        s.push(
+            Vector3::new(rnd(), rnd(), rnd()),
+            [0.1; 3],
+            [0.0, 0.0, 0.0, 1.0],
+            1.0,
+            [1.0; 3],
+        );
     }
     let material = splat_material(&s, &SplatOptions::default()).unwrap();
     let mut sorter = SplatSorter::new(&s, &material);
@@ -606,7 +747,10 @@ fn rng(seed: u32) -> impl FnMut() -> f32 {
 /// coefficients a channel (degree 4's nine) returned on the side.
 fn random_splats(n: usize, degree: u32, seed: u32) -> GaussianSplats {
     let mut r = rng(seed);
-    let mut s = GaussianSplats { sh_degree: degree, ..Default::default() };
+    let mut s = GaussianSplats {
+        sh_degree: degree,
+        ..Default::default()
+    };
     for _ in 0..n {
         let mut q = [r() - 0.5, r() - 0.5, r() - 0.5, r() - 0.5];
         if q.iter().all(|v| v.abs() < 0.05) {
@@ -681,7 +825,11 @@ fn pack_spz(s: &GaussianSplats, version: u32, file_degree: u32, extra: &[f32]) -
             out[4].extend([x, y, z].map(|v| to_u8(v * k + 127.5)));
         }
         let quantise = |v: f32| (((v * 128.0).round() + 128.0) as i32).clamp(0, 255) as u8;
-        out[5].extend(s.sh[i * n_rest * 3..][..n_rest * 3].iter().map(|&v| quantise(v)));
+        out[5].extend(
+            s.sh[i * n_rest * 3..][..n_rest * 3]
+                .iter()
+                .map(|&v| quantise(v)),
+        );
         let more = (file_dim - n_rest) * 3;
         out[5].extend(extra[i * more..][..more].iter().map(|&v| quantise(v)));
     }
@@ -705,7 +853,13 @@ fn gzip_stored(data: &[u8]) -> Vec<u8> {
 
 const NGSP: [u8; 4] = *b"NGSP";
 
-fn spz_file(s: &GaussianSplats, version: u32, file_degree: u32, flags: u8, extra: &[f32]) -> Vec<u8> {
+fn spz_file(
+    s: &GaussianSplats,
+    version: u32,
+    file_degree: u32,
+    flags: u8,
+    extra: &[f32],
+) -> Vec<u8> {
     let streams = pack_spz(s, version, file_degree, extra);
     let n = (s.len() as u32).to_le_bytes();
     if version < 4 {
@@ -727,7 +881,9 @@ fn spz_file(s: &GaussianSplats, version: u32, file_degree: u32, flags: u8, extra
     out.resize(32, 0);
     let mut frames: Vec<Vec<u8>> = streams
         .iter()
-        .map(|s| ruzstd::encoding::compress_to_vec(&s[..], ruzstd::encoding::CompressionLevel::Fastest))
+        .map(|s| {
+            ruzstd::encoding::compress_to_vec(&s[..], ruzstd::encoding::CompressionLevel::Fastest)
+        })
         .collect();
     // Extension frames follow the last stream's, inside its compressed
     // size: a skippable frame here, which a reader must leave alone.
@@ -783,11 +939,20 @@ fn spz_fixtures_hold_what_splat_transform_wrote() {
             for (p, w) in s.positions[i].iter().zip(want) {
                 assert!((p - w).abs() < 1e-3, "{name} {i}: {:?}", s.positions[i]);
             }
-            assert!((s.opacities[i] - 0.9).abs() < 0.003, "{name}: {}", s.opacities[i]);
-            for (c, w) in s.colors[i].iter().zip([(gx + 1.0) / 3.0, (gz + 1.0) / 3.0, 0.5]) {
+            assert!(
+                (s.opacities[i] - 0.9).abs() < 0.003,
+                "{name}: {}",
+                s.opacities[i]
+            );
+            for (c, w) in s.colors[i]
+                .iter()
+                .zip([(gx + 1.0) / 3.0, (gz + 1.0) / 3.0, 0.5])
+            {
                 assert!((c - w).abs() < 0.005, "{name} {i}: {:?}", s.colors[i]);
             }
-            assert!(s.scales[i].iter().all(|v| (v / 0.1).ln().abs() < 1.0 / 32.0 + 1e-4));
+            assert!(s.scales[i]
+                .iter()
+                .all(|v| (v / 0.1).ln().abs() < 1.0 / 32.0 + 1e-4));
             assert!(quat_angle(s.rotations[i], [0.0, 0.0, 0.0, 1.0]) < 1e-3);
         }
     }
@@ -808,14 +973,23 @@ fn spz_reads_every_version_the_reference_writes() {
                     assert!((a - b).abs() <= 0.5 / 4096.0 + 1e-5, "v{version} {i}");
                 }
                 for (a, b) in d.scales[i].iter().zip(s.scales[i]) {
-                    assert!((a / b).ln().abs() <= 1.0 / 32.0 + 1e-4, "v{version} {i}: {a} {b}");
+                    assert!(
+                        (a / b).ln().abs() <= 1.0 / 32.0 + 1e-4,
+                        "v{version} {i}: {a} {b}"
+                    );
                 }
                 assert!((d.opacities[i] - s.opacities[i]).abs() <= 0.5 / 255.0 + 1e-6);
                 for (a, b) in d.colors[i].iter().zip(s.colors[i]) {
-                    assert!((a - b).abs() <= SH_C0 / 0.15 * 0.5 / 255.0 + 1e-5, "v{version} {i}");
+                    assert!(
+                        (a - b).abs() <= SH_C0 / 0.15 * 0.5 / 255.0 + 1e-5,
+                        "v{version} {i}"
+                    );
                 }
                 for (a, b) in d.sh[i * 45..][..45].iter().zip(&s.sh[i * 45..][..45]) {
-                    assert!((a - b).abs() <= 0.5 / 128.0 + 1e-6, "v{version} {i}: {a} {b}");
+                    assert!(
+                        (a - b).abs() <= 0.5 / 128.0 + 1e-6,
+                        "v{version} {i}: {a} {b}"
+                    );
                 }
                 // Three bytes with `w` rebuilt from them lose precision as
                 // `w` nears zero (√(1 − |xyz|²) is steep there): judge
@@ -826,7 +1000,10 @@ fn spz_reads_every_version_the_reference_writes() {
                 assert!(quat_angle(d.rotations[i], s.rotations[i]) < 0.25);
             }
             let limit = if version >= 3 { 0.004 } else { 0.03 };
-            assert!(worst_angle < limit, "v{version}: rotations off by {worst_angle} rad");
+            assert!(
+                worst_angle < limit,
+                "v{version}: rotations off by {worst_angle} rad"
+            );
         }
     }
 }
@@ -864,7 +1041,14 @@ fn compressed_ply(s: &GaussianSplats, chunk_colours: bool) -> Vec<u8> {
     let n_rest = sh_rest_coefficients(s.sh_degree);
     let mut h = format!("ply\nformat binary_little_endian 1.0\nelement chunk {chunks}\n");
     let mut props = vec!["min_x", "min_y", "min_z", "max_x", "max_y", "max_z"];
-    props.extend(["min_scale_x", "min_scale_y", "min_scale_z", "max_scale_x", "max_scale_y", "max_scale_z"]);
+    props.extend([
+        "min_scale_x",
+        "min_scale_y",
+        "min_scale_z",
+        "max_scale_x",
+        "max_scale_y",
+        "max_scale_z",
+    ]);
     if chunk_colours {
         props.extend(["min_r", "min_g", "min_b", "max_r", "max_g", "max_b"]);
     }
@@ -872,7 +1056,12 @@ fn compressed_ply(s: &GaussianSplats, chunk_colours: bool) -> Vec<u8> {
         h += &format!("property float {p}\n");
     }
     h += &format!("element vertex {n}\n");
-    for p in ["packed_position", "packed_rotation", "packed_scale", "packed_color"] {
+    for p in [
+        "packed_position",
+        "packed_rotation",
+        "packed_scale",
+        "packed_color",
+    ] {
         h += &format!("property uint {p}\n");
     }
     if n_rest > 0 {
@@ -901,7 +1090,9 @@ fn compressed_ply(s: &GaussianSplats, chunk_colours: bool) -> Vec<u8> {
     for c in 0..chunks {
         let idx: Vec<usize> = (0..CHUNK).map(|j| (c * CHUNK + j).min(n - 1)).collect();
         let range = |f: &dyn Fn(usize) -> f32| {
-            idx.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(f(i)), hi.max(f(i))))
+            idx.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &i| {
+                (lo.min(f(i)), hi.max(f(i)))
+            })
         };
         let pos: Vec<_> = (0..3).map(|k| range(&|i| s.positions[i][k])).collect();
         let scale: Vec<_> = (0..3)
@@ -912,7 +1103,11 @@ fn compressed_ply(s: &GaussianSplats, chunk_colours: bool) -> Vec<u8> {
             .collect();
         // Colours as `f_dc · SH_C0 + 0.5`, which is what they are here.
         let colour: Vec<_> = (0..3).map(|k| range(&|i| s.colors[i][k])).collect();
-        let mut floats: Vec<f32> = pos.iter().map(|r| r.0).chain(pos.iter().map(|r| r.1)).collect();
+        let mut floats: Vec<f32> = pos
+            .iter()
+            .map(|r| r.0)
+            .chain(pos.iter().map(|r| r.1))
+            .collect();
         floats.extend(scale.iter().map(|r| r.0).chain(scale.iter().map(|r| r.1)));
         if chunk_colours {
             floats.extend(colour.iter().map(|r| r.0).chain(colour.iter().map(|r| r.1)));
@@ -921,10 +1116,16 @@ fn compressed_ply(s: &GaussianSplats, chunk_colours: bool) -> Vec<u8> {
             chunk_data.extend_from_slice(&v.to_le_bytes());
         }
         for &i in idx.iter().take(n - c * CHUNK) {
-            let p = (0..3).map(|k| normalise(s.positions[i][k], pos[k].0, pos[k].1)).collect::<Vec<_>>();
-            let position = (pack_unorm(p[0], 11) << 21) | (pack_unorm(p[1], 10) << 11) | pack_unorm(p[2], 11);
-            let t = (0..3).map(|k| normalise(s.scales[i][k].ln(), scale[k].0, scale[k].1)).collect::<Vec<_>>();
-            let sc = (pack_unorm(t[0], 11) << 21) | (pack_unorm(t[1], 10) << 11) | pack_unorm(t[2], 11);
+            let p = (0..3)
+                .map(|k| normalise(s.positions[i][k], pos[k].0, pos[k].1))
+                .collect::<Vec<_>>();
+            let position =
+                (pack_unorm(p[0], 11) << 21) | (pack_unorm(p[1], 10) << 11) | pack_unorm(p[2], 11);
+            let t = (0..3)
+                .map(|k| normalise(s.scales[i][k].ln(), scale[k].0, scale[k].1))
+                .collect::<Vec<_>>();
+            let sc =
+                (pack_unorm(t[0], 11) << 21) | (pack_unorm(t[1], 10) << 11) | pack_unorm(t[2], 11);
             let rgb: Vec<f32> = (0..3)
                 .map(|k| {
                     if chunk_colours {
@@ -949,7 +1150,8 @@ fn compressed_ply(s: &GaussianSplats, chunk_colours: bool) -> Vec<u8> {
             let mut rotation = largest as u32;
             for (k, v) in a.iter().enumerate() {
                 if k != largest {
-                    rotation = (rotation << 10) | pack_unorm(v * std::f32::consts::FRAC_1_SQRT_2 + 0.5, 10);
+                    rotation = (rotation << 10)
+                        | pack_unorm(v * std::f32::consts::FRAC_1_SQRT_2 + 0.5, 10);
                 }
             }
             for v in [position, rotation, sc, color] {
@@ -986,12 +1188,28 @@ fn compressed_ply_reads_what_supersplat_writes() {
             let steps = [2047.0, 1023.0, 2047.0];
             let spans = [20.0, 6.0, 2.0];
             for k in 0..3 {
-                assert!((d.positions[i][k] - s.positions[i][k]).abs() <= spans[k] / steps[k] * 0.5 + 1e-4);
+                assert!(
+                    (d.positions[i][k] - s.positions[i][k]).abs()
+                        <= spans[k] / steps[k] * 0.5 + 1e-4
+                );
                 let log = (d.scales[i][k] / s.scales[i][k]).ln().abs();
                 assert!(log <= 6.0 / steps[k] * 0.5 + 1e-3, "{i} scale {k}: {log}");
-                let step = if chunk_colours { 1.3 / 255.0 } else { 1.0 / 255.0 };
-                let want = if chunk_colours { s.colors[i][k] } else { s.colors[i][k].clamp(0.0, 1.0) };
-                assert!((d.colors[i][k] - want).abs() <= step * 0.5 + 1e-4, "{i}: {:?} {:?}", d.colors[i], s.colors[i]);
+                let step = if chunk_colours {
+                    1.3 / 255.0
+                } else {
+                    1.0 / 255.0
+                };
+                let want = if chunk_colours {
+                    s.colors[i][k]
+                } else {
+                    s.colors[i][k].clamp(0.0, 1.0)
+                };
+                assert!(
+                    (d.colors[i][k] - want).abs() <= step * 0.5 + 1e-4,
+                    "{i}: {:?} {:?}",
+                    d.colors[i],
+                    s.colors[i]
+                );
             }
             assert!((d.opacities[i] - s.opacities[i]).abs() <= 0.5 / 255.0 + 1e-6);
             let n = sh_rest_coefficients(degree) * 3;
@@ -1038,7 +1256,10 @@ fn damaged_spz_and_compressed_plys_are_errors_not_panics() {
     assert!(GaussianSplats::from_spz(&f).is_err(), "a huge count");
     let mut f = spz_file(&s, 4, 2, 0, &[]);
     f.push(0);
-    assert!(GaussianSplats::from_spz(&f).is_err(), "bytes past the streams");
+    assert!(
+        GaussianSplats::from_spz(&f).is_err(),
+        "bytes past the streams"
+    );
 }
 
 /// The same capture as PlayCanvas ships it twice, as a v4 `.spz` and a
@@ -1049,8 +1270,11 @@ fn damaged_spz_and_compressed_plys_are_errors_not_panics() {
 #[ignore]
 fn real_spz_and_compressed_ply_agree() {
     let dir = std::env::var("THREERS_SPLAT_DATA").expect("THREERS_SPLAT_DATA");
-    let spz = GaussianSplats::from_spz(&std::fs::read(format!("{dir}/biker.spz")).unwrap()).unwrap();
-    let ply = GaussianSplats::from_ply(&std::fs::read(format!("{dir}/biker.compressed.ply")).unwrap()).unwrap();
+    let spz =
+        GaussianSplats::from_spz(&std::fs::read(format!("{dir}/biker.spz")).unwrap()).unwrap();
+    let ply =
+        GaussianSplats::from_ply(&std::fs::read(format!("{dir}/biker.compressed.ply")).unwrap())
+            .unwrap();
     assert_eq!(spz.len(), ply.len());
     // The `.spz` is y-up, the PLY y-down: match each spz splat to the
     // nearest PLY splat after negating y and z.
@@ -1070,7 +1294,11 @@ fn real_spz_and_compressed_ply_agree() {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    for &j in grid.get(&[k[0] + dx, k[1] + dy, k[2] + dz]).into_iter().flatten() {
+                    for &j in grid
+                        .get(&[k[0] + dx, k[1] + dy, k[2] + dz])
+                        .into_iter()
+                        .flatten()
+                    {
                         let q = ply.positions[j];
                         let d = (0..3).map(|c| (p[c] - q[c]).powi(2)).sum::<f32>().sqrt();
                         if d < best.0 {
@@ -1086,9 +1314,17 @@ fn real_spz_and_compressed_ply_agree() {
         }
         let j = best.1;
         dist.push(best.0);
-        colour.push((0..3).map(|c| (spz.colors[i][c] - ply.colors[j][c]).abs()).fold(0.0, f32::max));
+        colour.push(
+            (0..3)
+                .map(|c| (spz.colors[i][c] - ply.colors[j][c]).abs())
+                .fold(0.0, f32::max),
+        );
         opacity.push((spz.opacities[i] - ply.opacities[j]).abs());
-        scale.push((0..3).map(|c| (spz.scales[i][c] / ply.scales[j][c]).ln().abs()).fold(0.0, f32::max));
+        scale.push(
+            (0..3)
+                .map(|c| (spz.scales[i][c] / ply.scales[j][c]).ln().abs())
+                .fold(0.0, f32::max),
+        );
         // y-up to y-down turns the rotation: x stays, y and z negate.
         let [qx, qy, qz, qw] = spz.rotations[i];
         angle.push(quat_angle([qx, -qy, -qz, qw], ply.rotations[j]));
@@ -1097,8 +1333,13 @@ fn real_spz_and_compressed_ply_agree() {
         v.sort_by(f32::total_cmp);
         (v[v.len() / 2], v[v.len() * 99 / 100])
     };
-    let (d, c, o, s, a) =
-        (median(&mut dist), median(&mut colour), median(&mut opacity), median(&mut scale), median(&mut angle));
+    let (d, c, o, s, a) = (
+        median(&mut dist),
+        median(&mut colour),
+        median(&mut opacity),
+        median(&mut scale),
+        median(&mut angle),
+    );
     println!("median, 99th percentile: distance {d:?}, colour {c:?}, opacity {o:?}, log scale {s:?}, angle {a:?}");
     // Measured: 0.00018, 0.0037, 0, 0.031 and 0.0023 at the 99th percentile.
     assert!(d.1 < 0.001 && c.1 < 0.006 && o.1 < 0.004 && s.1 < 0.04 && a.1 < 0.004);
@@ -1109,14 +1350,28 @@ fn real_spz_and_compressed_ply_agree() {
 /// view depth, `alpha = min(0.99, o·exp(power))`, nothing below 1/255, a
 /// pixel finished below 1e-4 transmittance, colours accumulated in float as
 /// they are stored (display space) over black. Returns display values.
-fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h: usize) -> Vec<[f32; 3]> {
+fn reference_render(
+    s: &GaussianSplats,
+    camera: &PerspectiveCamera,
+    w: usize,
+    h: usize,
+) -> Vec<[f32; 3]> {
     let view = camera.view_matrix();
     let e = view.elements;
     let fy = h as f32 / 2.0 / (camera.fov / 2.0).tan();
     let fx = fy;
     let (tanx, tany) = (w as f32 / 2.0 / fx, h as f32 / 2.0 / fy);
     let eye = camera.position;
-    struct P { depth: f32, px: f32, py: f32, conic: [f32; 3], cov2: [f32; 3], radius: i32, color: [f32; 3], opacity: f32 }
+    struct P {
+        depth: f32,
+        px: f32,
+        py: f32,
+        conic: [f32; 3],
+        cov2: [f32; 3],
+        radius: i32,
+        color: [f32; 3],
+        opacity: f32,
+    }
     let mut ps = Vec::new();
     for i in 0..s.len() {
         let [x, y, z] = s.positions[i];
@@ -1131,7 +1386,9 @@ fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h:
         }
         // `REF_CULL13`: drop centres past 1.3 times the frustum, as this
         // crate's shader did.
-        if std::env::var("REF_CULL13").is_ok() && ((t[0] / d).abs() > 1.3 * tanx || (t[1] / d).abs() > 1.3 * tany) {
+        if std::env::var("REF_CULL13").is_ok()
+            && ((t[0] / d).abs() > 1.3 * tanx || (t[1] / d).abs() > 1.3 * tany)
+        {
             continue;
         }
         let (lx, ly) = (1.3 * tanx, 1.3 * tany);
@@ -1153,7 +1410,11 @@ fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h:
                 }
             }
         }
-        let q = |u: [f32; 3], v: [f32; 3]| (0..3).map(|a| (0..3).map(|b| u[a] * cv[a][b] * v[b]).sum::<f32>()).sum::<f32>();
+        let q = |u: [f32; 3], v: [f32; 3]| {
+            (0..3)
+                .map(|a| (0..3).map(|b| u[a] * cv[a][b] * v[b]).sum::<f32>())
+                .sum::<f32>()
+        };
         let (a, b, cc) = (q(j0, j0) + 0.3, q(j0, j1), q(j1, j1) + 0.3);
         let det = a * cc - b * b;
         if det <= 0.0 {
@@ -1184,17 +1445,36 @@ fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h:
         if env("REF_LINEAR") {
             color = color.map(|v| {
                 let v = v.min(1.0);
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
             });
         }
-        ps.push(P { depth: d, px, py, conic, cov2: [a, b, cc], radius, color, opacity });
+        ps.push(P {
+            depth: d,
+            px,
+            py,
+            conic,
+            cov2: [a, b, cc],
+            radius,
+            color,
+            opacity,
+        });
     }
     ps.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     let mut col = vec![[0.0f32; 3]; w * h];
     let mut tr = vec![1.0f32; w * h];
     for p in &ps {
-        let (x0, x1) = (((p.px as i32) - p.radius).max(0), ((p.px as i32) + p.radius + 1).min(w as i32));
-        let (y0, y1) = (((p.py as i32) - p.radius).max(0), ((p.py as i32) + p.radius + 1).min(h as i32));
+        let (x0, x1) = (
+            ((p.px as i32) - p.radius).max(0),
+            ((p.px as i32) + p.radius + 1).min(w as i32),
+        );
+        let (y0, y1) = (
+            ((p.py as i32) - p.radius).max(0),
+            ((p.py as i32) + p.radius + 1).min(h as i32),
+        );
         for yy in y0..y1 {
             for xx in x0..x1 {
                 let k = yy as usize * w + xx as usize;
@@ -1202,7 +1482,8 @@ fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h:
                     continue;
                 }
                 let (dx, dy) = (p.px - xx as f32, p.py - yy as f32);
-                let power = -0.5 * (p.conic[0] * dx * dx + p.conic[2] * dy * dy) - p.conic[1] * dx * dy;
+                let power =
+                    -0.5 * (p.conic[0] * dx * dx + p.conic[2] * dy * dy) - p.conic[1] * dx * dy;
                 if power > 0.0 {
                     continue;
                 }
@@ -1215,7 +1496,11 @@ fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h:
                     let (l1, l2) = (mid + rad, (mid - rad).max(1e-4));
                     let e1 = if a >= c { [l1 - c, b] } else { [b, l1 - a] };
                     let n = (e1[0] * e1[0] + e1[1] * e1[1]).sqrt();
-                    let e1 = if n > 1e-12 { [e1[0] / n, e1[1] / n] } else { [1.0, 0.0] };
+                    let e1 = if n > 1e-12 {
+                        [e1[0] / n, e1[1] / n]
+                    } else {
+                        [1.0, 0.0]
+                    };
                     // Screen y is down here, up in the shader: flip dy.
                     let (u, v) = (dx * e1[0] - dy * e1[1], dx * -e1[1] - dy * e1[0]);
                     if u.abs() > 3.0 * l1.sqrt() || v.abs() > 3.0 * l2.sqrt() {
@@ -1242,7 +1527,11 @@ fn reference_render(s: &GaussianSplats, camera: &PerspectiveCamera, w: usize, h:
         for c in &mut col {
             *c = c.map(|v| {
                 let v = v.clamp(0.0, 1.0);
-                if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+                if v <= 0.0031308 {
+                    v * 12.92
+                } else {
+                    1.055 * v.powf(1.0 / 2.4) - 0.055
+                }
             });
         }
     }
@@ -1269,7 +1558,11 @@ fn compare_with_the_reference_rasteriser() {
             Some((w.parse().ok()?, h.parse().ok()?))
         })
         .unwrap_or((480u32, 270u32));
-    let mut d: Vec<f32> = s.positions.iter().map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt()).collect();
+    let mut d: Vec<f32> = s
+        .positions
+        .iter()
+        .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
+        .collect();
     let mid = d.len() / 2;
     let r = *d.select_nth_unstable_by(mid, f32::total_cmp).1;
     let mut camera = PerspectiveCamera::new(50.0, w as f32 / h as f32, 0.01, 1000.0);
@@ -1294,8 +1587,15 @@ fn compare_with_the_reference_rasteriser() {
     }
     let reference = reference_render(&packed, &camera, w as usize, h as usize);
     let to_byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round();
-    for format in [wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureFormat::Rgba8Unorm] {
-        let Ok(mut hr) = HeadlessRenderer::builder().size(w, h).color_format(format).build() else {
+    for format in [
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Rgba8Unorm,
+    ] {
+        let Ok(mut hr) = HeadlessRenderer::builder()
+            .size(w, h)
+            .color_format(format)
+            .build()
+        else {
             return;
         };
         let mut scene = Scene::new();
@@ -1314,15 +1614,26 @@ fn compare_with_the_reference_rasteriser() {
         }
         let n = (w * h * 3) as f64;
         let psnr = 10.0 * (255.0f64 * 255.0 / (se / n)).log10();
-        println!("{format:?}: PSNR {psnr:.2} dB against the reference, mean |diff| {:.2}", sad / n);
+        println!(
+            "{format:?}: PSNR {psnr:.2} dB against the reference, mean |diff| {:.2}",
+            sad / n
+        );
         let mut img = Vec::with_capacity((w * h * 4) as usize);
         for v in &reference {
             img.extend(v.map(to_byte).map(|b| b as u8));
             img.push(255);
         }
         std::fs::create_dir_all("out").unwrap();
-        std::fs::write("out/splats_reference.png", threers::utils::png::encode_png(w, h, &img)).ok();
-        std::fs::write(format!("out/splats_gpu_{format:?}.png"), threers::utils::png::encode_png(w, h, &px)).ok();
+        std::fs::write(
+            "out/splats_reference.png",
+            threers::utils::png::encode_png(w, h, &img),
+        )
+        .ok();
+        std::fs::write(
+            format!("out/splats_gpu_{format:?}.png"),
+            threers::utils::png::encode_png(w, h, &px),
+        )
+        .ok();
     }
 }
 
@@ -1339,21 +1650,42 @@ fn one_real_splat_against_the_cpu() {
         .filter(|&i| all.opacities[i] > 0.9 && all.colors[i].iter().all(|c| (0.3..0.7).contains(c)))
         .collect();
     picks.sort_by(|&a, &b| {
-        let m = |i: usize| all.sh[i * n..i * n + 9].iter().map(|v| v.abs()).sum::<f32>();
+        let m = |i: usize| {
+            all.sh[i * n..i * n + 9]
+                .iter()
+                .map(|v| v.abs())
+                .sum::<f32>()
+        };
         m(b).total_cmp(&m(a))
     });
     let Some(mut hr) = renderer() else { return };
     for &i in picks.iter().take(6) {
-        let mut s = GaussianSplats { sh_degree: 1, ..Default::default() };
+        let mut s = GaussianSplats {
+            sh_degree: 1,
+            ..Default::default()
+        };
         // At the origin, big enough to read, keeping its colour data.
-        s.push(Vector3::ZERO, [0.3; 3], [0.0, 0.0, 0.0, 1.0], 0.99, all.colors[i]);
+        s.push(
+            Vector3::ZERO,
+            [0.3; 3],
+            [0.0, 0.0, 0.0, 1.0],
+            0.99,
+            all.colors[i],
+        );
         s.sh.copy_from_slice(&all.sh[i * n..i * n + 9]);
-        for eye in [Vector3::new(0.0, 0.0, 5.0), Vector3::new(3.0, 2.0, 3.0), Vector3::new(-4.0, -1.0, 2.0)] {
+        for eye in [
+            Vector3::new(0.0, 0.0, 5.0),
+            Vector3::new(3.0, 2.0, 3.0),
+            Vector3::new(-4.0, -1.0, 2.0),
+        ] {
             let img = render_splats(&mut hr, &s, None, eye);
             let want = s.color_towards(0, -eye).map(|v| v.clamp(0.0, 1.0));
             let p = px(&img, N / 2, N / 2);
             let got = [0, 1, 2].map(|c| p[c] as f32 / 255.0 / 0.99);
-            println!("splat {i} eye {eye:?}: gpu {got:.3?} cpu {want:.3?} sh1 {:.2?}", &s.sh[..9]);
+            println!(
+                "splat {i} eye {eye:?}: gpu {got:.3?} cpu {want:.3?} sh1 {:.2?}",
+                &s.sh[..9]
+            );
         }
     }
 }

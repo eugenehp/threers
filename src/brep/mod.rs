@@ -62,7 +62,6 @@ pub use body::{Body, BodyReport, Defect, Face, Shell, TrimLoop};
 pub use boolean::{BooleanOp, Declined};
 pub use check::Tangle;
 pub use curve3d::Curve3d;
-pub use settings::{settings, with_settings, ChamferCorner, Settings};
 #[cfg(feature = "brep-csg")]
 pub use intersect::{march, ssi, SsiResult};
 pub use provenance::{
@@ -70,6 +69,7 @@ pub use provenance::{
     FitReport, UvReport,
 };
 pub use retessellate::{retessellate, RetessellationReport};
+pub use settings::{settings, with_settings, ChamferCorner, Settings};
 pub use stitch::{densify_to, patch_boundaries, Boundary};
 pub use surface::Surface;
 pub use table::{triangle_count, triangle_indices, triangle_vertices, SurfaceTable};

@@ -228,7 +228,10 @@ impl Series {
     /// Each category's values, for a [`ChartKind::BoxPlot`]; its
     /// [`values`](Self::values) are their medians.
     pub fn samples(name: impl Into<String>, samples: Vec<Vec<f32>>) -> Self {
-        let medians = samples.iter().map(|s| more::stats(s).map_or(f32::NAN, |b| b.median)).collect::<Vec<_>>();
+        let medians = samples
+            .iter()
+            .map(|s| more::stats(s).map_or(f32::NAN, |b| b.median))
+            .collect::<Vec<_>>();
         Self {
             samples: Some(samples),
             ..Self::new(name, medians)
@@ -456,7 +459,11 @@ impl Paint {
         match self {
             Paint::Token(t) => ui.token_style(node, &[(prop, t)]),
             Paint::Pair(l, d) => {
-                ui.appearance_style(node, Appearance::Light, &format!("{prop}: {}", css_color(l)));
+                ui.appearance_style(
+                    node,
+                    Appearance::Light,
+                    &format!("{prop}: {}", css_color(l)),
+                );
                 ui.appearance_style(node, Appearance::Dark, &format!("{prop}: {}", css_color(d)));
             }
         }
@@ -551,7 +558,9 @@ pub fn chart(
     st: &ChartStyle,
 ) -> Chart {
     match st.kind {
-        ChartKind::HorizontalBars => return horizontal_bars(ui, parent, label, categories, series, st),
+        ChartKind::HorizontalBars => {
+            return horizontal_bars(ui, parent, label, categories, series, st)
+        }
         ChartKind::Donut => return donut(ui, parent, label, categories, series, st),
         ChartKind::Heatmap => return more::heatmap(ui, parent, label, categories, series, st),
         ChartKind::Histogram => return more::histogram(ui, parent, label, series, st),
@@ -567,13 +576,17 @@ pub fn chart(
         ChartKind::Calendar => return more::calendar(ui, parent, label, categories, series, st),
         ChartKind::Rose => return more::rose(ui, parent, label, categories, series, st),
         ChartKind::Slope => return more::slope(ui, parent, label, categories, series, st),
-        ChartKind::SmallMultiples => return more::small_multiples(ui, parent, label, categories, series, st),
+        ChartKind::SmallMultiples => {
+            return more::small_multiples(ui, parent, label, categories, series, st)
+        }
         ChartKind::Violin => return more::violin(ui, parent, label, categories, series, st),
         ChartKind::Beeswarm => return more::beeswarm(ui, parent, label, categories, series, st),
         ChartKind::Ridgeline => return more::ridgeline(ui, parent, label, categories, series, st),
         ChartKind::Bump => return more::bump(ui, parent, label, categories, series, st),
         ChartKind::Marimekko => return more::marimekko(ui, parent, label, categories, series, st),
-        ChartKind::Candlestick => return more::candlestick(ui, parent, label, categories, series, st),
+        ChartKind::Candlestick => {
+            return more::candlestick(ui, parent, label, categories, series, st)
+        }
         _ => {}
     }
     let n = count_of(categories, series);
@@ -647,7 +660,11 @@ pub fn chart(
             (lo, hi) = (lo.min(a.min(b)), hi.max(a.max(b)));
             // (a line's band is on the scale too)
             if let Some((l, u)) = &s.band {
-                for b in [l.get(i), u.get(i)].into_iter().flatten().filter(|v| v.is_finite()) {
+                for b in [l.get(i), u.get(i)]
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| v.is_finite())
+                {
                     (lo, hi) = (lo.min(*b), hi.max(*b));
                 }
             }
@@ -663,13 +680,21 @@ pub fn chart(
         (lo, hi) = (lo.min(0.0), hi.max(0.0));
     }
     if hi - lo < 1e-6 {
-        (lo, hi) = if lo == 0.0 { (0.0, 1.0) } else { (lo - 1.0, hi + 1.0) };
+        (lo, hi) = if lo == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (lo - 1.0, hi + 1.0)
+        };
     }
 
     let labels_on = st.value_labels != ValueLabels::None;
     let h = st.height;
     let top = if !xy && labels_on { BAR_TOP } else { 8.0 };
-    let bottom = if scatter || categories.iter().any(|c| !c.is_empty()) { BOTTOM } else { 6.0 };
+    let bottom = if scatter || categories.iter().any(|c| !c.is_empty()) {
+        BOTTOM
+    } else {
+        6.0
+    };
     let count = if st.ticks == 0 {
         ((h - top - bottom) / 32.0).round().max(2.0) as usize
     } else {
@@ -683,7 +708,10 @@ pub fn chart(
     let ticks = if floating { vec![] } else { y.ticks(count) };
     let tick_text: Vec<String> = if expand {
         let pct: Vec<f32> = ticks.iter().map(|t| (t * 100.0).round()).collect();
-        tick_texts(&pct).into_iter().map(|t| format!("{t}%")).collect()
+        tick_texts(&pct)
+            .into_iter()
+            .map(|t| format!("{t}%"))
+            .collect()
     } else {
         tick_texts(&ticks)
     };
@@ -713,7 +741,10 @@ pub fn chart(
         vec![]
     };
     let right = if !ends.is_empty() {
-        ends.iter().map(|e| text_width(&e.2, 10.0)).fold(0.0, f32::max) + 8.0
+        ends.iter()
+            .map(|e| text_width(&e.2, 10.0))
+            .fold(0.0, f32::max)
+            + 8.0
     } else if xy {
         8.0
     } else {
@@ -728,7 +759,12 @@ pub fn chart(
     // Gridlines at the ticks, the values beside them.
     for (t, text) in ticks.iter().zip(&tick_text) {
         let at = y.get(*t).round();
-        let line = ui.add_box(plot, css(&format!("position: absolute; height: 1px; left: {left}px; right: {right}px; top: {at}px")));
+        let line = ui.add_box(
+            plot,
+            css(&format!(
+                "position: absolute; height: 1px; left: {left}px; right: {right}px; top: {at}px"
+            )),
+        );
         ui.token_style(line, &[("background", Token::Separator)]);
         hide(ui, line);
         let tick = ui.add_box(plot, css(&format!("position: absolute; left: 0px; font-size: 10px; text-align: right; top: {}px; width: {}px", at - 6.0, left - 6.0)));
@@ -736,7 +772,12 @@ pub fn chart(
         ui.add_text(tick, text.as_str());
         hide(ui, tick);
     }
-    let area = ui.add_box(plot, css(&format!("position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px")));
+    let area = ui.add_box(
+        plot,
+        css(&format!(
+            "position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px"
+        )),
+    );
     let area_width = width.map(|w| w - left - right);
     let pct = |f: f32| Length::Percent(f * 100.0);
 
@@ -775,7 +816,10 @@ pub fn chart(
     });
 
     // The marks, under the targets; said by them, not seen.
-    let marks = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; });
+    let marks = ui.add_box(
+        area,
+        style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; },
+    );
     hide(ui, marks);
 
     // Where each category sits across the plot.
@@ -803,13 +847,22 @@ pub fn chart(
     // The categories along the bottom: every one that has room.
     if !scatter {
         let room = area_width.unwrap_or(320.0) * pitch;
-        let widest = categories.iter().map(|c| text_width(c, 10.0)).fold(0.0, f32::max);
+        let widest = categories
+            .iter()
+            .map(|c| text_width(c, 10.0))
+            .fold(0.0, f32::max);
         let every = ((widest + 8.0) / room.max(1.0)).ceil().max(1.0) as usize;
         for (i, c) in categories.iter().enumerate() {
             if c.is_empty() || i % every != 0 {
                 continue;
             }
-            let b = ui.add_box(marks, css(&format!("position: absolute; font-size: 10px; text-align: center; top: {}px", h - bottom + 5.0)));
+            let b = ui.add_box(
+                marks,
+                css(&format!(
+                    "position: absolute; font-size: 10px; text-align: center; top: {}px",
+                    h - bottom + 5.0
+                )),
+            );
             let span = pitch * every as f32;
             ui.update_style(b, |s| {
                 s.left = pct(centres[i] - span / 2.0);
@@ -831,17 +884,31 @@ pub fn chart(
         ChartKind::Scatter => {}
         _ => {
             let slot = area_width.map(|w| w * band.bandwidth() / series.len().max(1) as f32);
-            draw_bars(ui, marks, h, series, &paints, &y, &band, st, slot, &stack, expand)
+            draw_bars(
+                ui, marks, h, series, &paints, &y, &band, st, slot, &stack, expand,
+            )
         }
     }
     // The baseline, over the bars' feet.
     if (!xy || areas || (d0 < 0.0 && d1 > 0.0)) && !floating {
-        let base = ui.add_box(plot, css(&format!("position: absolute; height: 1px; left: {left}px; right: {right}px; top: {zero}px")));
+        let base = ui.add_box(
+            plot,
+            css(&format!(
+                "position: absolute; height: 1px; left: {left}px; right: {right}px; top: {zero}px"
+            )),
+        );
         ui.token_style(base, &[("background", Token::Track)]);
         hide(ui, base);
     }
     for (_, at, text) in &ends {
-        let b = ui.add_box(plot, css(&format!("position: absolute; font-size: 10px; right: 0px; top: {}px; width: {}px", at - 6.0, right - 6.0)));
+        let b = ui.add_box(
+            plot,
+            css(&format!(
+                "position: absolute; font-size: 10px; right: 0px; top: {}px; width: {}px",
+                at - 6.0,
+                right - 6.0
+            )),
+        );
         ui.token_style(b, &[("color", Token::Text)]);
         ui.add_text(b, text.as_str());
         hide(ui, b);
@@ -850,7 +917,13 @@ pub fn chart(
     // A dot per series and a hairline, where the pointer is on a line.
     let mut dots = vec![];
     let crosshair = pointwise.then(|| {
-        let c = ui.add_box(marks, css(&format!("position: absolute; width: 1px; top: {top}px; height: {}px", h - top - bottom)));
+        let c = ui.add_box(
+            marks,
+            css(&format!(
+                "position: absolute; width: 1px; top: {top}px; height: {}px",
+                h - top - bottom
+            )),
+        );
         ui.token_style(c, &[("background", Token::Track)]);
         ui.update_style(c, |s| s.display = Display::None);
         for p in &paints {
@@ -862,7 +935,9 @@ pub fn chart(
         .map(|k| {
             (0..n)
                 .map(|i| match kind {
-                    ChartKind::StackedArea | ChartKind::Streamgraph => stack[k][i].map(|r| y.get(r.1)),
+                    ChartKind::StackedArea | ChartKind::Streamgraph => {
+                        stack[k][i].map(|r| y.get(r.1))
+                    }
                     _ => value(k, i).map(|v| y.get(v)),
                 })
                 .collect()
@@ -884,12 +959,21 @@ pub fn chart(
         // A bubble's area its size: radius by the square root, the biggest
         // 18 pixels across its middle (d3's `scaleSqrt`).
         let size_of = |k: usize, i: usize| {
-            series[k].sizes.as_ref().and_then(|s| s.get(i).copied()).filter(|v| v.is_finite() && *v > 0.0)
+            series[k]
+                .sizes
+                .as_ref()
+                .and_then(|s| s.get(i).copied())
+                .filter(|v| v.is_finite() && *v > 0.0)
         };
-        let biggest = at.iter().filter_map(|&(k, i, _, _)| size_of(k, i)).fold(0.0f32, f32::max);
+        let biggest = at
+            .iter()
+            .filter_map(|&(k, i, _, _)| size_of(k, i))
+            .fold(0.0f32, f32::max);
         let radius = |k: usize, i: usize| match size_of(k, i) {
             Some(v) if biggest > 0.0 => {
-                threers_math::ScalePow::new([0.0, biggest], [0.0, 18.0], 0.5).get(v).max(3.0)
+                threers_math::ScalePow::new([0.0, biggest], [0.0, 18.0], 0.5)
+                    .get(v)
+                    .max(3.0)
             }
             _ => 4.0,
         };
@@ -929,7 +1013,11 @@ pub fn chart(
             ui.set_semantics(
                 t,
                 Semantics::new(Role::ListItem)
-                    .label(format!("{name}: {}, {}", value_label(xv, ""), value_label(yv, &st.unit)))
+                    .label(format!(
+                        "{name}: {}, {}",
+                        value_label(xv, ""),
+                        value_label(yv, &st.unit)
+                    ))
                     .tab_index(if j == 0 { 0 } else { -1 }),
             );
             columns.push(t);
@@ -939,7 +1027,10 @@ pub fn chart(
         // A target per category, over everything: a whole step wide, the
         // plot's height, so the pointer need not find a thin mark.
         for (i, &centre) in centres.iter().enumerate() {
-            let c = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; border-radius: 4px; });
+            let c = ui.add_box(
+                area,
+                style! { position: absolute; top: 0px; bottom: 0px; border-radius: 4px; },
+            );
             ui.update_style(c, |s| {
                 s.left = pct(centre - pitch / 2.0);
                 s.width = pct(pitch);
@@ -1088,11 +1179,23 @@ fn legend(ui: &mut Ui, node: NodeId, series: &[Series], paints: &[Paint], key: K
     );
     hide(ui, legend);
     for (s, paint) in series.iter().zip(paints) {
-        let item = ui.add_box(legend, style! { display: flex; align-items: center; gap: 6px; });
+        let item = ui.add_box(
+            legend,
+            style! { display: flex; align-items: center; gap: 6px; },
+        );
         let k = match key {
-            Key::Line => ui.add_box(item, style! { width: 14px; height: 2px; border-radius: 1px; }),
-            Key::Square => ui.add_box(item, style! { width: 10px; height: 10px; border-radius: 2px; }),
-            Key::Dot => ui.add_box(item, style! { width: 8px; height: 8px; border-radius: 4px; }),
+            Key::Line => ui.add_box(
+                item,
+                style! { width: 14px; height: 2px; border-radius: 1px; },
+            ),
+            Key::Square => ui.add_box(
+                item,
+                style! { width: 10px; height: 10px; border-radius: 2px; },
+            ),
+            Key::Dot => ui.add_box(
+                item,
+                style! { width: 8px; height: 8px; border-radius: 4px; },
+            ),
         };
         paint.apply(ui, k, "background");
         let t = ui.add_box(item, style! {});
@@ -1177,7 +1280,11 @@ fn stack_of(series: &[Series], n: usize, offset: StackOffset) -> Vec<Vec<Option<
     for i in 0..n {
         let scale = if offset == StackOffset::Expand {
             let s = sum(i);
-            if s > 0.0 { 1.0 / s } else { 0.0 }
+            if s > 0.0 {
+                1.0 / s
+            } else {
+                0.0
+            }
         } else {
             1.0
         };
@@ -1206,7 +1313,14 @@ fn dot(ui: &mut Ui, parent: NodeId, paint: Paint, surface: Token) -> NodeId {
 /// The readout, filled in when shown.
 fn readout(ui: &mut Ui, parent: NodeId, top: f32) -> NodeId {
     let tip = ui.add_box(parent, style! { position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 6px 9px; border-radius: 6px; font-size: 11px; white-space: nowrap; pointer-events: none; box-shadow: 0px 2px 8px rgba(0,0,0,0.25); });
-    ui.token_style(tip, &[("background", Token::Raised), ("color", Token::Text), ("border-color", Token::Border)]);
+    ui.token_style(
+        tip,
+        &[
+            ("background", Token::Raised),
+            ("color", Token::Text),
+            ("border-color", Token::Border),
+        ],
+    );
     ui.update_style(tip, |s| {
         s.display = Display::None;
         s.top = Length::Px(top);
@@ -1316,7 +1430,12 @@ fn horizontal_bars(
         ValueLabels::All => true,
         ValueLabels::Auto => slots == 1,
     };
-    let left = (categories.iter().map(|c| text_width(c, 11.0)).fold(0.0, f32::max) + 10.0).min(160.0);
+    let left = (categories
+        .iter()
+        .map(|c| text_width(c, 11.0))
+        .fold(0.0, f32::max)
+        + 10.0)
+        .min(160.0);
     let right = if want {
         (0..series.len())
             .flat_map(|k| (0..n).filter_map(move |i| value_of(series, k, i)))
@@ -1338,20 +1457,40 @@ fn horizontal_bars(
         s.height = Length::Px(h);
         s.width = st.width.map_or(Length::Percent(100.0), Length::Px);
     });
-    let area = ui.add_box(plot, css(&format!("position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px")));
+    let area = ui.add_box(
+        plot,
+        css(&format!(
+            "position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px"
+        )),
+    );
     for (t, text) in ticks.iter().zip(tick_texts(&ticks)) {
         let at = x.get(*t);
-        let line = ui.add_box(area, css(&format!("position: absolute; width: 1px; top: {top}px; height: {}px", h - top - bottom)));
+        let line = ui.add_box(
+            area,
+            css(&format!(
+                "position: absolute; width: 1px; top: {top}px; height: {}px",
+                h - top - bottom
+            )),
+        );
         ui.update_style(line, |s| s.left = Length::Percent(at * 100.0));
         ui.token_style(line, &[("background", Token::Separator)]);
         hide(ui, line);
-        let tick = ui.add_box(area, css(&format!("position: absolute; width: 60px; font-size: 10px; text-align: center; top: {}px", h - bottom + 5.0)));
+        let tick = ui.add_box(
+            area,
+            css(&format!(
+                "position: absolute; width: 60px; font-size: 10px; text-align: center; top: {}px",
+                h - bottom + 5.0
+            )),
+        );
         ui.update_style(tick, |s| s.left = Length::PercentPlus(at * 100.0, -30.0));
         ui.token_style(tick, &[("color", Token::SecondaryText)]);
         ui.add_text(tick, text);
         hide(ui, tick);
     }
-    let marks = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; });
+    let marks = ui.add_box(
+        area,
+        style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; },
+    );
     hide(ui, marks);
 
     let rows = ScaleBand::new(n, [top, h - bottom])
@@ -1375,8 +1514,17 @@ fn horizontal_bars(
             let xv = x.get(v);
             end = end.max(xv);
             let at = y0 + k as f32 * (thick + gap);
-            let corners = if v >= 0.0 { "0px 4px 4px 0px" } else { "4px 0px 0px 4px" };
-            let bar = ui.add_box(marks, css(&format!("position: absolute; border-radius: {corners}; top: {at}px; height: {thick}px")));
+            let corners = if v >= 0.0 {
+                "0px 4px 4px 0px"
+            } else {
+                "4px 0px 0px 4px"
+            };
+            let bar = ui.add_box(
+                marks,
+                css(&format!(
+                    "position: absolute; border-radius: {corners}; top: {at}px; height: {thick}px"
+                )),
+            );
             ui.update_style(bar, |s| {
                 s.left = Length::Percent(x0.min(xv) * 100.0);
                 s.width = Length::Percent((xv - x0).abs() * 100.0);
@@ -1384,7 +1532,13 @@ fn horizontal_bars(
             });
             paint.apply(ui, bar, "background");
             if want {
-                let l = ui.add_box(marks, css(&format!("position: absolute; font-size: 10px; top: {}px", at + thick / 2.0 - 6.0)));
+                let l = ui.add_box(
+                    marks,
+                    css(&format!(
+                        "position: absolute; font-size: 10px; top: {}px",
+                        at + thick / 2.0 - 6.0
+                    )),
+                );
                 ui.update_style(l, |s| {
                     if v >= 0.0 {
                         s.left = Length::PercentPlus(xv * 100.0, 4.0);
@@ -1402,14 +1556,23 @@ fn horizontal_bars(
         ui.add_text(name, c.as_str());
         hide(ui, name);
     }
-    let base = ui.add_box(area, css(&format!("position: absolute; width: 1px; top: {top}px; height: {}px", h - top - bottom)));
+    let base = ui.add_box(
+        area,
+        css(&format!(
+            "position: absolute; width: 1px; top: {top}px; height: {}px",
+            h - top - bottom
+        )),
+    );
     ui.update_style(base, |s| s.left = Length::Percent(x0 * 100.0));
     ui.token_style(base, &[("background", Token::Track)]);
     hide(ui, base);
 
     let mut columns = vec![];
     for i in 0..n {
-        let c = ui.add_box(area, style! { position: absolute; left: -4px; right: 0px; border-radius: 4px; });
+        let c = ui.add_box(
+            area,
+            style! { position: absolute; left: -4px; right: 0px; border-radius: 4px; },
+        );
         ui.update_style(c, |s| {
             s.top = Length::Px(rows.get(i) - (rows.step() - rows.bandwidth()) / 2.0);
             s.height = Length::Px(rows.step());
@@ -1483,12 +1646,22 @@ fn donut(
     series: &[Series],
     st: &ChartStyle,
 ) -> Chart {
-    let first = series.first().cloned().unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
+    let first = series
+        .first()
+        .cloned()
+        .unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
     let n = first.values.len().max(categories.len());
     let mut parts: Vec<(String, f32)> = (0..n)
         .map(|i| {
-            let v = first.values.get(i).copied().filter(|v| v.is_finite() && *v > 0.0);
-            (categories.get(i).map_or(String::new(), |c| c.to_string()), v.unwrap_or(0.0))
+            let v = first
+                .values
+                .get(i)
+                .copied()
+                .filter(|v| v.is_finite() && *v > 0.0);
+            (
+                categories.get(i).map_or(String::new(), |c| c.to_string()),
+                v.unwrap_or(0.0),
+            )
         })
         .collect();
     // Past eight, the smallest folded into one: a ninth colour would not
@@ -1515,7 +1688,10 @@ fn donut(
         .collect();
 
     let node = frame(ui, parent, st.width, true);
-    ui.set_semantics(node, Semantics::new(Role::List).label(summary(label, &parts)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(summary(label, &parts)),
+    );
     let d = st.height;
     let (big, r) = (d / 2.0, d / 2.0 * st.hole.clamp(0.0, 0.9));
     // A pie has no middle to write in: the total goes under it.
@@ -1538,7 +1714,14 @@ fn donut(
         } else {
             sector(big, big, r, from, to)
         };
-        let s = ui.add_path(ring, super::over(d, d), vec![p], [0.0, 0.0, d, d], None, true);
+        let s = ui.add_path(
+            ring,
+            super::over(d, d),
+            vec![p],
+            [0.0, 0.0, d, d],
+            None,
+            true,
+        );
         paints[i].apply(ui, s, "color");
         hide(ui, s);
         slices.push(s);
@@ -1559,13 +1742,19 @@ fn donut(
     ui.token_style(caption, &[("color", Token::SecondaryText)]);
 
     // The key: a row per slice, the slice's target too.
-    let key = ui.add_box(node, style! { display: flex; flex-direction: column; gap: 2px; font-size: 12px; });
+    let key = ui.add_box(
+        node,
+        style! { display: flex; flex-direction: column; gap: 2px; font-size: 12px; },
+    );
     let mut columns = vec![];
     for (i, (name, v)) in parts.iter().enumerate() {
         let item = ui.add_box(key, style! { display: flex; align-items: center; gap: 8px; padding: 2px 6px; border-radius: 4px; });
         ui.set_hover_style(item, "background: rgba(128, 128, 128, 0.12)");
         ui.focus_visible_style(item, "background: rgba(128, 128, 128, 0.16)");
-        let sw = ui.add_box(item, style! { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; });
+        let sw = ui.add_box(
+            item,
+            style! { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; },
+        );
         paints[i].apply(ui, sw, "background");
         let t = ui.add_box(item, style! {});
         ui.token_style(t, &[("color", Token::Text)]);
@@ -1580,7 +1769,11 @@ fn donut(
         ui.set_semantics(
             item,
             Semantics::new(Role::ListItem)
-                .label(format!("{name}, {}, {:.0}%", value_label(*v, &st.unit), pct_of(*v)))
+                .label(format!(
+                    "{name}, {}, {:.0}%",
+                    value_label(*v, &st.unit),
+                    pct_of(*v)
+                ))
                 .tab_index(if i == 0 { 0 } else { -1 }),
         );
         columns.push(item);
@@ -1605,7 +1798,7 @@ fn donut(
         },
         tip,
         shown: Cell::new(None),
-            parts: vec![],
+        parts: vec![],
     };
     inner.show(ui, None);
     Chart {
@@ -1645,7 +1838,12 @@ fn draw_bars(
         });
         let mut slot_of = vec![];
         for _ in 0..slots {
-            let slot = ui.add_box(b, css(&format!("position: relative; flex-grow: 1; flex-basis: 0px; max-width: {widest}px")));
+            let slot = ui.add_box(
+                b,
+                css(&format!(
+                    "position: relative; flex-grow: 1; flex-basis: 0px; max-width: {widest}px"
+                )),
+            );
             slot_of.push(slot);
         }
         // Each segment between its two values, as the stack has them.
@@ -1686,9 +1884,17 @@ fn draw_bars(
                 format!("0px 0px {radius} {radius}")
             };
             let bar = if lolli {
-                ui.add_box(slot, style! { position: absolute; left: 50%; width: 2px; margin-left: -1px; })
+                ui.add_box(
+                    slot,
+                    style! { position: absolute; left: 50%; width: 2px; margin-left: -1px; },
+                )
             } else {
-                ui.add_box(slot, css(&format!("position: absolute; left: 0px; right: 0px; border-radius: {corners}")))
+                ui.add_box(
+                    slot,
+                    css(&format!(
+                        "position: absolute; left: 0px; right: 0px; border-radius: {corners}"
+                    )),
+                )
             };
             paints[k].apply(ui, bar, "background");
             if lolli {
@@ -1727,9 +1933,8 @@ fn draw_bars(
         }
         // The value at the bar's end: one series' each, a stack's total.
         // (a grouped bar's value, only where the chart's width says it fits)
-        let fits = |t: &str| {
-            slots == 1 || slot_width.is_some_and(|w| text_width(t, 10.0) <= w + 4.0)
-        };
+        let fits =
+            |t: &str| slots == 1 || slot_width.is_some_and(|w| text_width(t, 10.0) <= w + 4.0);
         let want = match st.value_labels {
             ValueLabels::None => false,
             ValueLabels::All => true,
@@ -1746,10 +1951,16 @@ fn draw_bars(
             if both && st.value_labels == ValueLabels::Auto {
                 vec![]
             } else {
-                [up, down].into_iter().filter(|v| *v != 0.0).map(|v| (0, v)).collect()
+                [up, down]
+                    .into_iter()
+                    .filter(|v| *v != 0.0)
+                    .map(|v| (0, v))
+                    .collect()
             }
         } else {
-            (0..slots).filter_map(|k| value(k, i).map(|v| (k, v))).collect()
+            (0..slots)
+                .filter_map(|k| value(k, i).map(|v| (k, v)))
+                .collect()
         };
         for (k, v) in labelled {
             let text = value_label(v, "");
@@ -1824,7 +2035,10 @@ fn draw_lines(
                 run.clear();
             };
             for (i, &centre) in centres.iter().enumerate().take(s.values.len()) {
-                match (lows.get(i).filter(|v| v.is_finite()), highs.get(i).filter(|v| v.is_finite())) {
+                match (
+                    lows.get(i).filter(|v| v.is_finite()),
+                    highs.get(i).filter(|v| v.is_finite()),
+                ) {
                     (Some(l), Some(u)) => {
                         let x = centre * w;
                         run.push(((x, y.get(*l)), (x, y.get(*u))));
@@ -2032,7 +2246,10 @@ impl Inner {
 
     /// The radar's axis nearest `(x, y)` by angle, within its ring.
     fn axis_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
-        let Place::Radial { ring, size, radius, .. } = &self.place else {
+        let Place::Radial {
+            ring, size, radius, ..
+        } = &self.place
+        else {
             return None;
         };
         let r = ui.rect(*ring);
@@ -2058,12 +2275,20 @@ impl Inner {
         {
             let total: f32 = values.iter().sum();
             for (k, &s) in slices.iter().enumerate() {
-                let o = if index.is_none_or(|i| i == k) { 1.0 } else { 0.3 };
+                let o = if index.is_none_or(|i| i == k) {
+                    1.0
+                } else {
+                    0.3
+                };
                 ui.update_style(s, |st| st.opacity = o);
             }
             let (big, small) = match index {
                 Some(i) => {
-                    let share = if total > 0.0 { values[i] / total * 100.0 } else { 0.0 };
+                    let share = if total > 0.0 {
+                        values[i] / total * 100.0
+                    } else {
+                        0.0
+                    };
                     (
                         value_label(values[i], &self.unit),
                         format!("{} · {share:.0}%", self.categories[i]),
@@ -2082,7 +2307,11 @@ impl Inner {
         }
         if let Place::Groups { members, .. } = &self.place {
             for (k, marks) in members.iter().enumerate() {
-                let o = if index.is_none_or(|i| i == k) { 1.0 } else { 0.25 };
+                let o = if index.is_none_or(|i| i == k) {
+                    1.0
+                } else {
+                    0.25
+                };
                 for &m in marks {
                     ui.update_style(m, |s| s.opacity = o);
                 }
@@ -2092,7 +2321,9 @@ impl Inner {
         let Some(i) = index else {
             ui.update_style(tip, |s| s.display = Display::None);
             let hidden: Vec<NodeId> = match &self.place {
-                Place::Across { crosshair, dots, .. } => crosshair.iter().chain(dots).copied().collect(),
+                Place::Across {
+                    crosshair, dots, ..
+                } => crosshair.iter().chain(dots).copied().collect(),
                 Place::Radial { dots, .. } => dots.clone(),
                 _ => vec![],
             };
@@ -2118,15 +2349,26 @@ impl Inner {
                     ui.token_style(b, &[("color", Token::SecondaryText)]);
                     ui.add_text(b, head);
                 }
-                let row = ui.add_box(tip, style! { display: flex; align-items: center; gap: 6px; });
+                let row = ui.add_box(
+                    tip,
+                    style! { display: flex; align-items: center; gap: 6px; },
+                );
                 if self.series.len() > 1 {
-                    let key = ui.add_box(row, style! { width: 8px; height: 8px; border-radius: 4px; });
+                    let key =
+                        ui.add_box(row, style! { width: 8px; height: 8px; border-radius: 4px; });
                     self.paints[k].apply(ui, key, "background");
                 }
-                let x = self.series[k].x.as_ref().and_then(|x| x.get(j).copied()).unwrap_or(0.0);
+                let x = self.series[k]
+                    .x
+                    .as_ref()
+                    .and_then(|x| x.get(j).copied())
+                    .unwrap_or(0.0);
                 let v = self.series[k].values.get(j).copied().unwrap_or(0.0);
                 let val = ui.add_box(row, style! { font-weight: 600; });
-                ui.add_text(val, format!("{}, {}", value_label(x, ""), value_label(v, &self.unit)));
+                ui.add_text(
+                    val,
+                    format!("{}, {}", value_label(x, ""), value_label(v, &self.unit)),
+                );
                 if let Some(size) = self.series[k].sizes.as_ref().and_then(|s| s.get(j)) {
                     let b = ui.add_box(row, style! {});
                     ui.token_style(b, &[("color", Token::SecondaryText)]);
@@ -2141,9 +2383,15 @@ impl Inner {
                     ui.add_text(b, note.head.as_str());
                 }
                 for (key, value, what) in &note.rows {
-                    let row = ui.add_box(tip, style! { display: flex; align-items: center; gap: 6px; });
+                    let row = ui.add_box(
+                        tip,
+                        style! { display: flex; align-items: center; gap: 6px; },
+                    );
                     if let Some(p) = key {
-                        let k = ui.add_box(row, style! { width: 10px; height: 2px; border-radius: 1px; });
+                        let k = ui.add_box(
+                            row,
+                            style! { width: 10px; height: 2px; border-radius: 1px; },
+                        );
                         p.apply(ui, k, "background");
                     }
                     let v = ui.add_box(row, style! { font-weight: 600; });
@@ -2283,9 +2531,15 @@ impl Inner {
         for k in rows {
             let v = value_of(&self.series, k, i);
             total += v.unwrap_or(0.0);
-            let row = ui.add_box(tip, style! { display: flex; align-items: center; gap: 6px; });
+            let row = ui.add_box(
+                tip,
+                style! { display: flex; align-items: center; gap: 6px; },
+            );
             if self.series.len() > 1 {
-                let key = ui.add_box(row, style! { width: 10px; height: 2px; border-radius: 1px; });
+                let key = ui.add_box(
+                    row,
+                    style! { width: 10px; height: 2px; border-radius: 1px; },
+                );
                 self.paints[k].apply(ui, key, "background");
             }
             let shown = v.map_or("–".to_string(), |v| value_label(v, &self.unit));
@@ -2302,7 +2556,10 @@ impl Inner {
             {
                 let b = ui.add_box(row, style! {});
                 ui.token_style(b, &[("color", Token::SecondaryText)]);
-                ui.add_text(b, format!("{} – {}", value_label(l, ""), value_label(u, &self.unit)));
+                ui.add_text(
+                    b,
+                    format!("{} – {}", value_label(l, ""), value_label(u, &self.unit)),
+                );
             }
         }
         if stacked && self.series.len() > 1 {
@@ -2363,7 +2620,11 @@ mod tests {
     fn numbers_read_as_an_axis_and_a_label_say_them() {
         assert_eq!(tick_label(1500.0, 1, 1), "1.5K");
         assert_eq!(tick_label(-20.0, 0, 0), "−20");
-        assert_eq!(tick_label(-0.001, 1, 0), "0.0", "no sign on what rounds to 0");
+        assert_eq!(
+            tick_label(-0.001, 1, 0),
+            "0.0",
+            "no sign on what rounds to 0"
+        );
         assert_eq!(tick_label(2_000_000.0, 0, 2), "2M");
         assert_eq!(value_label(12_900.0, ""), "12.9K");
         assert_eq!(value_label(8_800.0, ""), "8800");
@@ -2382,13 +2643,23 @@ mod tests {
             animate: false,
             ..Default::default()
         };
-        let c = chart(&mut ui, root, "Steps", &["Mon", "Tue"], &[Series::new("Steps", [4.0, 8.0])], &st);
+        let c = chart(
+            &mut ui,
+            root,
+            "Steps",
+            &["Mon", "Tue"],
+            &[Series::new("Steps", [4.0, 8.0])],
+            &st,
+        );
         ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
         // 80 pixels from 0 to 8 (ticks at 0, 2 … 8).
         let b = bars(&ui, c.node);
         let h: Vec<f32> = b.iter().map(|&n| ui.rect(n).height).collect();
         assert_eq!(h, [40.0, 80.0]);
-        let feet: Vec<f32> = b.iter().map(|&n| ui.rect(n).y + ui.rect(n).height).collect();
+        let feet: Vec<f32> = b
+            .iter()
+            .map(|&n| ui.rect(n).y + ui.rect(n).height)
+            .collect();
         assert_eq!(feet[0], feet[1], "one baseline");
         // At most 32 pixels wide, whatever the band.
         assert!(b.iter().all(|&n| ui.rect(n).width <= 32.0));
@@ -2419,11 +2690,17 @@ mod tests {
         // Only the ends of the stack are rounded: services on top, costs below.
         assert_eq!(b.len(), 2);
         let (services, costs) = (b[0], b[1]);
-        assert!(costs.y > services.y + services.height, "{services:?} {costs:?}");
+        assert!(
+            costs.y > services.y + services.height,
+            "{services:?} {costs:?}"
+        );
         // Gains and losses in the readout, and their net.
         c.show(&mut ui, Some(0));
         let t = text(&ui, c.readout());
-        assert!(t.contains("40 Sales") && t.contains("−30 Costs") && t.contains("20 Total"), "{t}");
+        assert!(
+            t.contains("40 Sales") && t.contains("−30 Costs") && t.contains("20 Total"),
+            "{t}"
+        );
     }
 
     #[test]
@@ -2434,7 +2711,14 @@ mod tests {
             kind: ChartKind::Lines,
             ..Default::default()
         };
-        let c = chart(&mut ui, root, "Rain", &[], &[Series::new("Rain", [1.0, 2.0, f32::NAN, 3.0, 2.0])], &st);
+        let c = chart(
+            &mut ui,
+            root,
+            "Rain",
+            &[],
+            &[Series::new("Rain", [1.0, 2.0, f32::NAN, 3.0, 2.0])],
+            &st,
+        );
         let strokes: Vec<_> = all(&ui, c.node)
             .into_iter()
             .filter_map(|n| match ui.kind(n) {
@@ -2462,14 +2746,24 @@ mod tests {
             root,
             "Temperature",
             &["Mon", "Tue", "Wed"],
-            &[Series::new("High", [20.0, 24.0, 22.0]), Series::new("Low", [11.0, 13.0, 12.5])],
+            &[
+                Series::new("High", [20.0, 24.0, 22.0]),
+                Series::new("Low", [11.0, 13.0, 12.5]),
+            ],
             &st,
         );
         c.interact(&mut input);
         ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
         assert_eq!(c.shown(), None);
         let r = ui.rect(c.column(1).unwrap());
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + r.width / 2.0, y: r.y + 40.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + r.width / 2.0,
+                y: r.y + 40.0,
+            },
+        );
         assert_eq!(c.shown(), Some(1));
         assert_eq!(text(&ui, c.readout()), "Tue 24° High 13° Low");
         ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
@@ -2510,7 +2804,14 @@ mod tests {
             height: 100.0,
             ..Default::default()
         };
-        let c = chart(&mut ui, root, "Parts", &names, &[Series::new("Parts", values)], &st);
+        let c = chart(
+            &mut ui,
+            root,
+            "Parts",
+            &names,
+            &[Series::new("Parts", values)],
+            &st,
+        );
         c.interact(&mut input);
         ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
         // Seven largest in their order, then the rest: 1 + 2 + 3.
@@ -2526,14 +2827,35 @@ mod tests {
         assert_eq!(text(&ui, c.readout()), "200 Total");
         // Just right of the top, on the ring: the first slice.
         let r = ui.rect(ui.children(c.node)[0]);
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 55.0, y: r.y + 5.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 55.0,
+                y: r.y + 5.0,
+            },
+        );
         assert_eq!(c.shown(), Some(0));
         assert_eq!(text(&ui, c.readout()), "50 a · 25%");
         // Its hole is nothing.
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 50.0, y: r.y + 50.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 50.0,
+                y: r.y + 50.0,
+            },
+        );
         assert_eq!(c.shown(), None);
         // Just left of the top: the last.
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 45.0, y: r.y + 5.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 45.0,
+                y: r.y + 5.0,
+            },
+        );
         assert_eq!(c.shown(), Some(7));
     }
 
@@ -2546,7 +2868,14 @@ mod tests {
             width: Some(300.0),
             ..Default::default()
         };
-        let c = chart(&mut ui, root, "Langs", &["Rust", "Go"], &[Series::new("Share", [40.0, 20.0])], &st);
+        let c = chart(
+            &mut ui,
+            root,
+            "Langs",
+            &["Rust", "Go"],
+            &[Series::new("Share", [40.0, 20.0])],
+            &st,
+        );
         ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
         let b = bars(&ui, c.node);
         let w: Vec<f32> = b.iter().map(|&n| ui.rect(n).width).collect();
@@ -2568,7 +2897,10 @@ mod tests {
             root,
             "Mix",
             &["2024", "2025"],
-            &[Series::new("Gas", [3.0, 2.0]), Series::new("Wind", [1.0, f32::NAN])],
+            &[
+                Series::new("Gas", [3.0, 2.0]),
+                Series::new("Wind", [1.0, f32::NAN]),
+            ],
             &st,
         );
         a.show(&mut ui, Some(0));
@@ -2584,7 +2916,10 @@ mod tests {
             root,
             "Fit",
             &[],
-            &[Series::points("A", &[(3.0, 1.0), (1.0, 2.0)]), Series::points("B", &[(2.0, 5.0)])],
+            &[
+                Series::points("A", &[(3.0, 1.0), (1.0, 2.0)]),
+                Series::points("B", &[(2.0, 5.0)]),
+            ],
             &st,
         );
         ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
@@ -2614,7 +2949,14 @@ mod tests {
             kind: ChartKind::Histogram,
             ..Default::default()
         };
-        let h = chart(&mut ui, root, "Spread", &[], &[Series::new("v", values)], &st);
+        let h = chart(
+            &mut ui,
+            root,
+            "Spread",
+            &[],
+            &[Series::new("v", values)],
+            &st,
+        );
         // Sturges: 5 bins over 0 to 15, rounded to steps of 2 from 0 to 16.
         let items: Vec<_> = ui
             .accessibility_tree()
@@ -2631,7 +2973,14 @@ mod tests {
             kind: ChartKind::Waterfall,
             ..Default::default()
         };
-        let w = chart(&mut ui, root, "Bridge", &["In", "Out"], &[Series::new("Δ", [10.0, -4.0])], &st);
+        let w = chart(
+            &mut ui,
+            root,
+            "Bridge",
+            &["In", "Out"],
+            &[Series::new("Δ", [10.0, -4.0])],
+            &st,
+        );
         w.show(&mut ui, Some(1));
         assert_eq!(text(&ui, w.readout()), "Out −4 6 Total");
         w.show(&mut ui, Some(2));
@@ -2655,9 +3004,14 @@ mod tests {
             &[Series::new("x", [-5.0, 0.0, 5.0])],
             &st,
         );
-        let fills: Vec<Rgba> = (0..3).map(|i| ui.style(c.column(i).unwrap()).background.unwrap()).collect();
+        let fills: Vec<Rgba> = (0..3)
+            .map(|i| ui.style(c.column(i).unwrap()).background.unwrap())
+            .collect();
         // Red below, grey at zero, blue above.
-        assert!(fills[0][0] > fills[0][2] && fills[2][2] > fills[2][0], "{fills:?}");
+        assert!(
+            fills[0][0] > fills[0][2] && fills[2][2] > fills[2][0],
+            "{fills:?}"
+        );
         assert!((fills[1][0] - fills[1][2]).abs() < 0.05, "{:?}", fills[1]);
         c.show(&mut ui, Some(2));
         assert_eq!(text(&ui, c.readout()), "c 5");
@@ -2691,7 +3045,10 @@ mod tests {
         let smooth = [(0.0, 0.0), (10.0, 5.0), (20.0, 0.0)];
         let p = pieces(&smooth, Curve::Smooth);
         let back = backward(smooth[0], &p);
-        assert!(back.starts_with(" C") && back.ends_with("0.00 0.00"), "{back}");
+        assert!(
+            back.starts_with(" C") && back.ends_with("0.00 0.00"),
+            "{back}"
+        );
         assert_eq!(back.matches('C').count(), 2);
     }
 
@@ -2705,14 +3062,26 @@ mod tests {
             height: 100.0,
             ..Default::default()
         };
-        let t = chart(&mut ui, root, "Disk", &["a", "b", "c"], &[Series::new("GB", [3.0, 1.0, 0.0])], &st);
+        let t = chart(
+            &mut ui,
+            root,
+            "Disk",
+            &["a", "b", "c"],
+            &[Series::new("GB", [3.0, 1.0, 0.0])],
+            &st,
+        );
         ui.layout(400.0, 400.0, &mut FixedWidthText(7.0));
         let area = |i: usize| {
             let r = ui.rect(t.column(i).unwrap());
             (r.width + 2.0) * (r.height + 2.0)
         };
         // Three to one, and nothing is no tile.
-        assert!((area(0) / area(1) - 3.0).abs() < 0.05, "{} {}", area(0), area(1));
+        assert!(
+            (area(0) / area(1) - 3.0).abs() < 0.05,
+            "{} {}",
+            area(0),
+            area(1)
+        );
         assert!(t.column(2).is_none());
         t.show(&mut ui, Some(1));
         assert_eq!(text(&ui, t.readout()), "b 1 25%");
@@ -2743,14 +3112,35 @@ mod tests {
             height: 100.0,
             ..Default::default()
         };
-        let c = chart(&mut ui, root, "Share", &["a", "b"], &[Series::new("v", [1.0, 1.0])], &st);
+        let c = chart(
+            &mut ui,
+            root,
+            "Share",
+            &["a", "b"],
+            &[Series::new("v", [1.0, 1.0])],
+            &st,
+        );
         c.interact(&mut input);
         ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
         let r = ui.rect(ui.children(c.node)[0]);
         // Right of the middle, near it: the first half.
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 52.0, y: r.y + 50.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 52.0,
+                y: r.y + 50.0,
+            },
+        );
         assert_eq!(c.shown(), Some(0));
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 48.0, y: r.y + 50.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 48.0,
+                y: r.y + 50.0,
+            },
+        );
         assert_eq!(c.shown(), Some(1));
     }
 
@@ -2771,7 +3161,10 @@ mod tests {
             &kind(ChartKind::Funnel),
         );
         f.show(&mut ui, Some(2));
-        assert_eq!(text(&ui, f.readout()), "Paid 100 25% Cart → Paid 10% Visit → Paid");
+        assert_eq!(
+            text(&ui, f.readout()),
+            "Paid 100 25% Cart → Paid 10% Visit → Paid"
+        );
         let b = chart(
             &mut ui,
             root,
@@ -2830,18 +3223,37 @@ mod tests {
         ui.layout(500.0, 400.0, &mut FixedWidthText(7.0));
         let r = ui.rect(ui.children(c.node)[0]);
         // Right of the middle: the second axis (clockwise from the top).
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 160.0, y: r.y + 104.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 160.0,
+                y: r.y + 104.0,
+            },
+        );
         assert_eq!(c.shown(), Some(1));
         assert_eq!(text(&ui, c.readout()), "Camera 9");
         // Below: the third.
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 98.0, y: r.y + 160.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 98.0,
+                y: r.y + 160.0,
+            },
+        );
         assert_eq!(c.shown(), Some(2));
     }
 
     #[test]
     fn waffles_count_a_hundred_and_calendars_find_weekdays() {
         assert_eq!(more::shares(&[1.0, 1.0, 1.0], 100), vec![34, 33, 33]);
-        assert_eq!(more::shares(&[12.0, 16.0, 5.0, 4.0, 3.0], 100).iter().sum::<usize>(), 100);
+        assert_eq!(
+            more::shares(&[12.0, 16.0, 5.0, 4.0, 3.0], 100)
+                .iter()
+                .sum::<usize>(),
+            100
+        );
         let mut ui = Ui::new();
         let root = ui.root();
         let w = chart(
@@ -2880,7 +3292,10 @@ mod tests {
             root,
             "Share",
             &["2015", "2025"],
-            &[Series::new("Alpha", [34.0, 22.0]), Series::new("Beta", [21.0, 31.0])],
+            &[
+                Series::new("Alpha", [34.0, 22.0]),
+                Series::new("Beta", [21.0, 31.0]),
+            ],
             &ChartStyle {
                 kind: ChartKind::Slope,
                 ..Default::default()
@@ -2893,7 +3308,10 @@ mod tests {
             root,
             "Regions",
             &["a", "b"],
-            &[Series::new("EU", [1.0, 2.0]), Series::new("US", [10.0, 20.0])],
+            &[
+                Series::new("EU", [1.0, 2.0]),
+                Series::new("US", [10.0, 20.0]),
+            ],
             &ChartStyle {
                 kind: ChartKind::SmallMultiples,
                 ..Default::default()
@@ -2902,7 +3320,10 @@ mod tests {
         assert_eq!(m.parts().len(), 2);
         m.show(&mut ui, Some(1));
         // The same category on both; the readout on the first only.
-        assert_eq!(m.parts().iter().map(|p| p.shown()).collect::<Vec<_>>(), [Some(1), Some(1)]);
+        assert_eq!(
+            m.parts().iter().map(|p| p.shown()).collect::<Vec<_>>(),
+            [Some(1), Some(1)]
+        );
         ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
         assert!(ui.rect(m.parts()[0].readout()).width > 0.0);
         assert_eq!(ui.rect(m.parts()[1].readout()).width, 0.0);
@@ -2940,7 +3361,14 @@ mod tests {
         ui.layout(500.0, 400.0, &mut FixedWidthText(7.0));
         let r = ui.rect(ui.children(c.node)[0]);
         // Below the middle: the third wedge.
-        input.dispatch(&mut ui, &mut (), Event::PointerMove { x: r.x + 100.0, y: r.y + 150.0 });
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            Event::PointerMove {
+                x: r.x + 100.0,
+                y: r.y + 150.0,
+            },
+        );
         assert_eq!(c.shown(), Some(2));
         assert_eq!(text(&ui, c.readout()), "Mar 9");
     }

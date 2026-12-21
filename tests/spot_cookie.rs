@@ -196,7 +196,11 @@ fn filters_from_afar(backend: &str, mut render: impl FnMut(&mut Scene) -> Vec<u8
     let s = 1024u32;
     let data: Vec<u8> = (0..s * s)
         .flat_map(|i| {
-            let v = if (i % s + i / s).is_multiple_of(2) { 255 } else { 0 };
+            let v = if (i % s + i / s).is_multiple_of(2) {
+                255
+            } else {
+                0
+            };
             [v, v, v, 255]
         })
         .collect();
@@ -222,7 +226,10 @@ fn filters_from_afar(backend: &str, mut render: impl FnMut(&mut Scene) -> Vec<u8
     let sd = (ratios.iter().map(|r| (r - mean) * (r - mean)).sum::<f64>() / n).sqrt();
     eprintln!("{backend}: checker cookie from afar: mean {mean:.3}, spread {sd:.3} over {n} px");
     assert!(n > 1000.0);
-    assert!((mean - 0.5).abs() < 0.08, "{backend}: the checker averages to {mean:.3}, not a half");
+    assert!(
+        (mean - 0.5).abs() < 0.08,
+        "{backend}: the checker averages to {mean:.3}, not a half"
+    );
     assert!(sd < 0.08, "{backend}: the checker aliases (spread {sd:.3})");
 }
 
@@ -252,7 +259,9 @@ fn tints(backend: &str, mut render: impl FnMut(&mut Scene) -> Vec<u8>) {
             let Some(want) = expected(x, y) else { continue };
             let i = ((y * N + x) * 4) as usize;
             // The bare frame's brightest channel: white light on a white floor.
-            let base = linear(bare[i]).max(linear(bare[i + 1])).max(linear(bare[i + 2]));
+            let base = linear(bare[i])
+                .max(linear(bare[i + 1]))
+                .max(linear(bare[i + 2]));
             if base < 0.02 || base > 0.95 {
                 continue;
             }
@@ -266,7 +275,10 @@ fn tints(backend: &str, mut render: impl FnMut(&mut Scene) -> Vec<u8>) {
     }
     eprintln!("{backend}: cookie quadrants seen {seen:?}, worst channel error {worst:.3}");
     for (q, n) in seen.iter().enumerate() {
-        assert!(*n > 200, "{backend}: quadrant {q} barely in view ({n} px) — the fixture is off");
+        assert!(
+            *n > 200,
+            "{backend}: quadrant {q} barely in view ({n} px) — the fixture is off"
+        );
     }
     assert!(
         worst < 0.08,
@@ -308,7 +320,10 @@ fn leaves_rect_lights_alone(backend: &str, mut render: impl FnMut(&mut Scene) ->
     let plain = render(&mut build(false));
     let cookied = render(&mut build(true));
     let lit = plain.chunks(4).filter(|p| p[0] > 20).count();
-    assert!(lit > 2000, "{backend}: the rect light barely lights the floor ({lit} px)");
+    assert!(
+        lit > 2000,
+        "{backend}: the rect light barely lights the floor ({lit} px)"
+    );
     let worst = plain
         .iter()
         .zip(&cookied)
@@ -346,7 +361,11 @@ fn the_path_tracer_projects_the_same_cookie() {
             .flat_map(|p| {
                 let enc = |c: f32| {
                     let c = (c * 0.25).clamp(0.0, 1.0) as f64;
-                    let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+                    let s = if c <= 0.0031308 {
+                        c * 12.92
+                    } else {
+                        1.055 * c.powf(1.0 / 2.4) - 0.055
+                    };
                     (s * 255.0).round() as u8
                 };
                 [enc(p[0]), enc(p[1]), enc(p[2]), 255]
@@ -355,12 +374,16 @@ fn the_path_tracer_projects_the_same_cookie() {
     };
     let mut cpu = RaytraceRenderer::new(N, N);
     cpu.set_settings(settings.clone());
-    tints("path tracer (cpu)", |s| to_bytes(cpu.render_to_hdr(s, &camera())));
+    tints("path tracer (cpu)", |s| {
+        to_bytes(cpu.render_to_hdr(s, &camera()))
+    });
     match threers::raytrace::gpu::GpuBackend::headless() {
         Ok(backend) => {
             let mut gpu = RaytraceRenderer::with_backend(N, N, Box::new(backend));
             gpu.set_settings(settings);
-            tints("path tracer (gpu)", |s| to_bytes(gpu.render_to_hdr(s, &camera())));
+            tints("path tracer (gpu)", |s| {
+                to_bytes(gpu.render_to_hdr(s, &camera()))
+            });
         }
         Err(e) => eprintln!("skipping the GPU backend: {e:?}"),
     }
@@ -381,18 +404,30 @@ fn fur_and_sand_are_tinted_by_the_cookie() {
     let half_black = {
         let s = 16u32;
         let data: Vec<u8> = (0..s * s)
-            .flat_map(|i| if i % s < s / 2 { [0, 0, 0, 255] } else { [255, 255, 255, 255] })
+            .flat_map(|i| {
+                if i % s < s / 2 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255, 255, 255, 255]
+                }
+            })
             .collect();
         Arc::new(Texture::new(s, s, TextureFormat::Rgba8Unorm, data))
     };
     type Make = Box<dyn Fn() -> Object3D>;
     let objects: [(&str, Make); 2] = [
-        ("fur", Box::new(|| {
-            let mut o = fur_object(PlaneGeometry::new(8.0, 8.0), &FurMaterial::default());
-            o.rotate_x(-std::f32::consts::FRAC_PI_2);
-            o
-        })),
-        ("sand", Box::new(|| SandBed::new(Heightfield::new([0.0, 0.0], [10.0, 10.0], 64, 0.0)).object())),
+        (
+            "fur",
+            Box::new(|| {
+                let mut o = fur_object(PlaneGeometry::new(8.0, 8.0), &FurMaterial::default());
+                o.rotate_x(-std::f32::consts::FRAC_PI_2);
+                o
+            }),
+        ),
+        (
+            "sand",
+            Box::new(|| SandBed::new(Heightfield::new([0.0, 0.0], [10.0, 10.0], 64, 0.0)).object()),
+        ),
     ];
     for (name, make) in &objects {
         let frame = |map: Option<Arc<Texture>>, hr: &mut HeadlessRenderer| {
@@ -416,7 +451,11 @@ fn fur_and_sand_are_tinted_by_the_cookie() {
         let sum = |px: &[u8], left: bool| -> f64 {
             let mut t = 0.0;
             for y in N / 4..3 * N / 4 {
-                let xs = if left { N / 4..N / 2 - 8 } else { N / 2 + 8..3 * N / 4 };
+                let xs = if left {
+                    N / 4..N / 2 - 8
+                } else {
+                    N / 2 + 8..3 * N / 4
+                };
                 for x in xs {
                     let i = ((y * N + x) * 4) as usize;
                     t += linear(px[i]) + linear(px[i + 1]) + linear(px[i + 2]);
@@ -424,11 +463,23 @@ fn fur_and_sand_are_tinted_by_the_cookie() {
             }
             t
         };
-        let (left, right) = (sum(&cut, true) / sum(&bare, true), sum(&cut, false) / sum(&bare, false));
+        let (left, right) = (
+            sum(&cut, true) / sum(&bare, true),
+            sum(&cut, false) / sum(&bare, false),
+        );
         eprintln!("{name}: left keeps {left:.3}, right {right:.3}");
-        assert!(sum(&bare, true) > 10.0, "{name}: the light does not reach it");
-        assert!(left < 0.1, "{name}: the cookie's black half lets {left:.3} through");
-        assert!(right > 0.9, "{name}: the cookie's white half keeps only {right:.3}");
+        assert!(
+            sum(&bare, true) > 10.0,
+            "{name}: the light does not reach it"
+        );
+        assert!(
+            left < 0.1,
+            "{name}: the cookie's black half lets {left:.3} through"
+        );
+        assert!(
+            right > 0.9,
+            "{name}: the cookie's white half keeps only {right:.3}"
+        );
     }
 }
 
@@ -441,7 +492,13 @@ fn glass_takes_the_cookie(backend: &str, mut render: impl FnMut(&mut Scene) -> V
     let half_black = {
         let s = 16u32;
         let data: Vec<u8> = (0..s * s)
-            .flat_map(|i| if i % s < s / 2 { [0, 0, 0, 255] } else { [255, 255, 255, 255] })
+            .flat_map(|i| {
+                if i % s < s / 2 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255, 255, 255, 255]
+                }
+            })
             .collect();
         Arc::new(Texture::new(s, s, TextureFormat::Rgba8Unorm, data))
     };
@@ -459,7 +516,10 @@ fn glass_takes_the_cookie(backend: &str, mut render: impl FnMut(&mut Scene) -> V
             .with_roughness(0.45)
             .with_transmission(1.0, 1.5, 0.1)
             .with_transparency(TransparencyMode::Refract);
-        s.add(Object3D::mesh(Mesh::new(PlaneGeometry::new(4.0, 4.0), Material::Physical(glass))));
+        s.add(Object3D::mesh(Mesh::new(
+            PlaneGeometry::new(4.0, 4.0),
+            Material::Physical(glass),
+        )));
         render(&mut s)
     };
     let bare = frame(None, &mut render);
@@ -467,7 +527,11 @@ fn glass_takes_the_cookie(backend: &str, mut render: impl FnMut(&mut Scene) -> V
     let sum = |px: &[u8], left: bool| -> f64 {
         let mut t = 0.0;
         for y in N / 2 - 20..N / 2 + 20 {
-            let xs = if left { N / 2 - 30..N / 2 - 6 } else { N / 2 + 6..N / 2 + 30 };
+            let xs = if left {
+                N / 2 - 30..N / 2 - 6
+            } else {
+                N / 2 + 6..N / 2 + 30
+            };
             for x in xs {
                 let i = ((y * N + x) * 4) as usize;
                 t += linear(px[i]) + linear(px[i + 1]) + linear(px[i + 2]);
@@ -475,11 +539,23 @@ fn glass_takes_the_cookie(backend: &str, mut render: impl FnMut(&mut Scene) -> V
         }
         t
     };
-    let (left, right) = (sum(&cut, true) / sum(&bare, true), sum(&cut, false) / sum(&bare, false));
+    let (left, right) = (
+        sum(&cut, true) / sum(&bare, true),
+        sum(&cut, false) / sum(&bare, false),
+    );
     eprintln!("{backend}: glass highlight keeps {left:.3} under black, {right:.3} under white");
-    assert!(sum(&bare, true) > 5.0, "{backend}: no highlight on the glass");
-    assert!(left < 0.15, "{backend}: the cookie's black half lights the glass ({left:.3})");
-    assert!(right > 0.85, "{backend}: the white half dims the glass ({right:.3})");
+    assert!(
+        sum(&bare, true) > 5.0,
+        "{backend}: no highlight on the glass"
+    );
+    assert!(
+        left < 0.15,
+        "{backend}: the cookie's black half lights the glass ({left:.3})"
+    );
+    assert!(
+        right > 0.85,
+        "{backend}: the white half dims the glass ({right:.3})"
+    );
 }
 
 #[test]
@@ -495,7 +571,9 @@ fn refracting_glass_is_lit_through_the_cookie() {
 #[test]
 fn refracting_glass_is_lit_through_the_cookie_on_metal() {
     let Some(mut r) = metal() else { return };
-    glass_takes_the_cookie("metal", |s| r.render_to_rgba(s, &camera_at_light()).unwrap());
+    glass_takes_the_cookie("metal", |s| {
+        r.render_to_rgba(s, &camera_at_light()).unwrap()
+    });
 }
 
 fn camera_at_light() -> PerspectiveCamera {

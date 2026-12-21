@@ -1647,7 +1647,11 @@ fn god_rays_shine_past_the_occluder() {
     );
 
     let behind = r.frame(&mut scene, &front(), rays([0.5, 0.0, 10.0], 0.0));
-    assert_eq!(differ(&plain, &behind), 0, "a light behind the camera shone");
+    assert_eq!(
+        differ(&plain, &behind),
+        0,
+        "a light behind the camera shone"
+    );
     let away = r.frame(&mut scene, &front(), rays([5.0, 0.0, 0.0], 0.0));
     assert_eq!(differ(&plain, &away), 0, "a light far off screen shone");
 }
@@ -1677,8 +1681,14 @@ fn god_rays_from_sources_follow_the_lamp() {
     // The lamp spans x 36..44, y 28..36.
     let near = px(&lit, 40, 22)[0];
     let far = px(&lit, 4, 4)[0];
-    assert!(px(&plain, 40, 22)[0] < 3 && near > 15, "beside the lamp: {near}");
-    assert!(near > far * 2, "no falloff from the lamp: {near} near, {far} far");
+    assert!(
+        px(&plain, 40, 22)[0] < 3 && near > 15,
+        "beside the lamp: {near}"
+    );
+    assert!(
+        near > far * 2,
+        "no falloff from the lamp: {near} near, {far} far"
+    );
     assert!(
         px(&lit, 40, 22)[0] > px(&lit, 24, 22)[0],
         "the shafts are not centred on the lamp"
@@ -1730,7 +1740,11 @@ fn lens_flare_mirrors_and_streaks_what_is_bright() {
     let mut high = LensFlarePass::new();
     high.threshold = 50.0;
     let high = r.frame(&mut scene, &front(), vec![Box::new(high)]);
-    assert_eq!(differ(&plain, &high), 0, "a light under the threshold flared");
+    assert_eq!(
+        differ(&plain, &high),
+        0,
+        "a light under the threshold flared"
+    );
 }
 
 /// The lens-distortion shader: neutral settings change nothing; barrel
@@ -1772,10 +1786,18 @@ fn ink_edges_trace_the_silhouette() {
     };
     let (mut scene, _) = square(Color::new(0.5, 0.5, 0.5));
     let plain = r.frame(&mut scene, &front(), vec![Box::new(ShaderPass::copy())]);
-    let ink = r.frame(&mut scene, &front(), vec![Box::new(InkEdgesPass::new(0, 0))]);
+    let ink = r.frame(
+        &mut scene,
+        &front(),
+        vec![Box::new(InkEdgesPass::new(0, 0))],
+    );
     let edge = (14..18).map(|x| px(&ink, x, 32)[0]).min().unwrap();
     assert!(edge < 20, "no line at the left edge: {edge}");
-    assert_eq!(px(&ink, 24, 32), px(&plain, 24, 32), "ink inside the square");
+    assert_eq!(
+        px(&ink, 24, 32),
+        px(&plain, 24, 32),
+        "ink inside the square"
+    );
     assert_eq!(px(&ink, 4, 4), px(&plain, 4, 4), "ink on the background");
 
     let mut paper = InkEdgesPass::new(0, 0);
@@ -1798,8 +1820,16 @@ fn ink_edges_trace_the_silhouette() {
     let mut camera = PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0);
     camera.position = Vector3::new(0.0, 1.0, 3.0);
     camera.look_at(Vector3::new(0.0, 0.6, -10.0));
-    let plain = r.frame(&mut floor_scene, &camera, vec![Box::new(ShaderPass::copy())]);
-    let ink = r.frame(&mut floor_scene, &camera, vec![Box::new(InkEdgesPass::new(0, 0))]);
+    let plain = r.frame(
+        &mut floor_scene,
+        &camera,
+        vec![Box::new(ShaderPass::copy())],
+    );
+    let ink = r.frame(
+        &mut floor_scene,
+        &camera,
+        vec![Box::new(InkEdgesPass::new(0, 0))],
+    );
     let lined: Vec<(u32, u32)> = (32..H)
         .flat_map(|y| (0..W).map(move |x| (x, y)))
         .filter(|&(x, y)| px(&ink, x, y)[0].abs_diff(px(&plain, x, y)[0]) > 2)
@@ -1929,8 +1959,22 @@ fn cas_sharpens_an_edge_and_leaves_flat_colour() {
         Vector3::new(-0.25, 0.0, 0.0),
     );
     let plain = r.frame(&mut scene, &front(), vec![Box::new(ShaderPass::copy())]);
-    let soft = r.frame(&mut scene, &front(), vec![shader_with(ShaderKind::Cas, &[("sharpness", ParamValue::Float(0.0))])]);
-    let hard = r.frame(&mut scene, &front(), vec![shader_with(ShaderKind::Cas, &[("sharpness", ParamValue::Float(1.0))])]);
+    let soft = r.frame(
+        &mut scene,
+        &front(),
+        vec![shader_with(
+            ShaderKind::Cas,
+            &[("sharpness", ParamValue::Float(0.0))],
+        )],
+    );
+    let hard = r.frame(
+        &mut scene,
+        &front(),
+        vec![shader_with(
+            ShaderKind::Cas,
+            &[("sharpness", ParamValue::Float(1.0))],
+        )],
+    );
     // The patch spans x 8..40: its right edge is at 40.
     assert_eq!(px(&hard, 24, 32), px(&plain, 24, 32), "flat colour moved");
     assert_eq!(px(&hard, 52, 32), px(&plain, 52, 32), "flat colour moved");
@@ -1959,11 +2003,20 @@ fn dither_posterize_and_hatching_quantise() {
         &front(),
         vec![shader_with(
             ShaderKind::Dither,
-            &[("levels", ParamValue::Float(2.0)), ("mono", ParamValue::Bool(true))],
+            &[
+                ("levels", ParamValue::Float(2.0)),
+                ("mono", ParamValue::Bool(true)),
+            ],
         )],
     );
-    let bg: Vec<u8> = (0..16).flat_map(|y| (0..16).map(move |x| (x, y))).map(|(x, y)| px(&dots, x, y)[0]).collect();
-    assert!(bg.iter().all(|&v| !(3..=252).contains(&v)), "not 1-bit: {bg:?}");
+    let bg: Vec<u8> = (0..16)
+        .flat_map(|y| (0..16).map(move |x| (x, y)))
+        .map(|(x, y)| px(&dots, x, y)[0])
+        .collect();
+    assert!(
+        bg.iter().all(|&v| !(3..=252).contains(&v)),
+        "not 1-bit: {bg:?}"
+    );
     // 0.2 linear is 0.48 encoded: about half the dots white.
     let white = bg.iter().filter(|&&v| v > 252).count() as f32 / bg.len() as f32;
     assert!((0.35..0.6).contains(&white), "white share {white}");
@@ -1972,14 +2025,21 @@ fn dither_posterize_and_hatching_quantise() {
     let poster = r.frame(
         &mut scene,
         &front(),
-        vec![shader_with(ShaderKind::Posterize, &[("levels", ParamValue::Float(2.0))])],
+        vec![shader_with(
+            ShaderKind::Posterize,
+            &[("levels", ParamValue::Float(2.0))],
+        )],
     );
     assert!(
         poster.iter().all(|&v| !(3..=252).contains(&v)),
         "two levels left a third"
     );
 
-    let hatch = r.frame(&mut scene, &front(), vec![shader_with(ShaderKind::Hatching, &[])]);
+    let hatch = r.frame(
+        &mut scene,
+        &front(),
+        vec![shader_with(ShaderKind::Hatching, &[])],
+    );
     assert!(px(&hatch, 24, 32)[0] > 252, "white paper took lines");
     let row: Vec<u8> = (0..16).map(|x| px(&hatch, x, 8)[0]).collect();
     assert!(
@@ -1996,9 +2056,23 @@ fn lens_drops_refract_where_they_are() {
     };
     let (mut scene, _) = square(Color::new(0.2, 0.3, 0.5));
     let plain = r.frame(&mut scene, &front(), vec![Box::new(ShaderPass::copy())]);
-    let dry = r.frame(&mut scene, &front(), vec![shader_with(ShaderKind::LensDrops, &[("amount", ParamValue::Float(0.0))])]);
+    let dry = r.frame(
+        &mut scene,
+        &front(),
+        vec![shader_with(
+            ShaderKind::LensDrops,
+            &[("amount", ParamValue::Float(0.0))],
+        )],
+    );
     assert_eq!(differ(&plain, &dry), 0, "no drops changed the frame");
-    let wet = r.frame(&mut scene, &front(), vec![shader_with(ShaderKind::LensDrops, &[("amount", ParamValue::Float(1.0))])]);
+    let wet = r.frame(
+        &mut scene,
+        &front(),
+        vec![shader_with(
+            ShaderKind::LensDrops,
+            &[("amount", ParamValue::Float(1.0))],
+        )],
+    );
     assert!(differ(&plain, &wet) > 50, "drops changed nothing");
 }
 
@@ -2072,8 +2146,16 @@ fn contact_shadows_fall_away_from_the_light() {
         "no shadow left of the square: {:?}",
         px(&shadowed, 14, 32)
     );
-    assert_eq!(px(&shadowed, 36, 32), px(&plain, 36, 32), "shadow on the lit side");
-    assert_eq!(px(&shadowed, 24, 32), px(&plain, 24, 32), "the square shadowed itself");
+    assert_eq!(
+        px(&shadowed, 36, 32),
+        px(&plain, 36, 32),
+        "shadow on the lit side"
+    );
+    assert_eq!(
+        px(&shadowed, 24, 32),
+        px(&plain, 24, 32),
+        "the square shadowed itself"
+    );
 }
 
 /// SsgiPass: a white floor beside a red wall takes red from it, and the
@@ -2102,7 +2184,10 @@ fn ssgi_bounces_colour_off_a_wall() {
     let lit = r.frame(&mut scene, &camera, gi(2.0));
     let tint = |b: &[u8], x: u32, y: u32| px(b, x, y)[0] as i32 - px(b, x, y)[1] as i32;
     // The wall's foot is about row 40; the floor just below it.
-    let near = (44..50).map(|y| tint(&lit, 32, y) - tint(&plain, 32, y)).max().unwrap();
+    let near = (44..50)
+        .map(|y| tint(&lit, 32, y) - tint(&plain, 32, y))
+        .max()
+        .unwrap();
     let far = tint(&lit, 32, 63) - tint(&plain, 32, 63);
     assert!(near > 8, "no red on the floor beside the wall: {near}");
     assert!(far < near, "the far floor took as much: {far} vs {near}");
@@ -2136,11 +2221,21 @@ fn temporal_aa_smooths_still_edges_without_ghosts() {
                 Some(1.0 / 60.0),
             );
         }
-        readback::texture_bytes(&r.gpu.device, &r.gpu.queue, &screen.render_target().color_texture)
+        readback::texture_bytes(
+            &r.gpu.device,
+            &r.gpu.queue,
+            &screen.render_target().color_texture,
+        )
     };
     let (mut scene, id) = square(Color::BLACK);
     scene.arena.get_mut(id).unwrap().rotate_z(0.4);
-    let between = |b: &[u8]| b.as_chunks::<4>().0.iter().filter(|p| p[0] > 20 && p[0] < 235).count();
+    let between = |b: &[u8]| {
+        b.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 20 && p[0] < 235)
+            .count()
+    };
     let raw = run(&mut r, &mut scene, id, false, false);
     let smooth = run(&mut r, &mut scene, id, false, true);
     assert!(
@@ -2156,7 +2251,10 @@ fn temporal_aa_smooths_still_edges_without_ghosts() {
     // edge blur.
     let ghost = (20..33).map(|x| px(&moved, x, 32)[0]).max().unwrap();
     assert!(ghost < 40, "a ghost where the square was: {ghost}");
-    assert!(px(&moved, 46, 32)[0] > 200, "the square is not where it ended");
+    assert!(
+        px(&moved, 46, 32)[0] > 200,
+        "the square is not where it ended"
+    );
 }
 
 /// OilPaintPass keeps flat colour and the square's edge; PixelSortPass
@@ -2171,7 +2269,10 @@ fn oil_paint_and_pixel_sort() {
     let oil = r.frame(&mut scene, &front(), vec![Box::new(OilPaintPass::new())]);
     assert_eq!(px(&oil, 24, 32), px(&plain, 24, 32), "flat white moved");
     assert_eq!(px(&oil, 6, 32), px(&plain, 6, 32), "flat grey moved");
-    assert!(px(&oil, 13, 32)[0] < 160 && px(&oil, 19, 32)[0] > 200, "the edge washed out");
+    assert!(
+        px(&oil, 13, 32)[0] < 160 && px(&oil, 19, 32)[0] > 200,
+        "the edge washed out"
+    );
 
     let mut stripes = Scene::new();
     stripes.background = Color::BLACK;
@@ -2201,9 +2302,19 @@ fn auto_exposure_meters_to_middle_grey() {
     for g in [0.02f32, 0.9] {
         let (mut scene, _) = square(Color::new(g, g, g));
         // The square takes a quarter of the frame; make it the same grey.
-        let id = scene.arena.nodes.iter().find(|(_, o)| matches!(o.kind, crate::core::ObjectKind::Mesh(_))).map(|(i, _)| i).unwrap();
+        let id = scene
+            .arena
+            .nodes
+            .iter()
+            .find(|(_, o)| matches!(o.kind, crate::core::ObjectKind::Mesh(_)))
+            .map(|(i, _)| i)
+            .unwrap();
         scene.arena.get_mut(id).unwrap().visible = false;
-        let out = r.frame(&mut scene, &front(), vec![Box::new(AutoExposurePass::new())]);
+        let out = r.frame(
+            &mut scene,
+            &front(),
+            vec![Box::new(AutoExposurePass::new())],
+        );
         let v = px(&out, 6, 6)[0];
         // 0.18, stored linear.
         assert!((40..=52).contains(&v), "grey {g} metered to {v}");
@@ -2230,10 +2341,20 @@ fn local_tone_map_compresses_regions() {
         vec![Box::new(p)]
     };
     let same = r.frame(&mut scene, &front(), tm(1.0));
-    assert!(differ(&plain, &same) < 10, "compression 1 changed {} pixels", differ(&plain, &same));
+    assert!(
+        differ(&plain, &same) < 10,
+        "compression 1 changed {} pixels",
+        differ(&plain, &same)
+    );
     let flat = r.frame(&mut scene, &front(), tm(0.0));
-    assert!(px(&flat, 4, 32)[0] > px(&plain, 4, 32)[0] + 10, "the dark half did not lift");
-    assert!(px(&flat, 60, 32)[0] + 30 < px(&plain, 60, 32)[0], "the bright half did not come down");
+    assert!(
+        px(&flat, 4, 32)[0] > px(&plain, 4, 32)[0] + 10,
+        "the dark half did not lift"
+    );
+    assert!(
+        px(&flat, 60, 32)[0] + 30 < px(&plain, 60, 32)[0],
+        "the bright half did not come down"
+    );
 }
 
 /// SubsurfacePass blurs only what it is given: across the seam of a red
@@ -2248,7 +2369,10 @@ fn subsurface_scatters_inside_the_listed_meshes() {
     scene.background = Color::BLACK;
     let mut ids = Vec::new();
     for (x, c) in [(-0.25f32, Color::new(1.0, 0.0, 0.0)), (0.25, Color::WHITE)] {
-        let mut q = Object3D::mesh(Mesh::new(PlaneGeometry::new(0.5, 1.0), BasicMaterial::new(c).into()));
+        let mut q = Object3D::mesh(Mesh::new(
+            PlaneGeometry::new(0.5, 1.0),
+            BasicMaterial::new(c).into(),
+        ));
         q.position = Vector3::new(x, 0.0, 0.0);
         ids.push(scene.add(q));
     }
@@ -2262,7 +2386,11 @@ fn subsurface_scatters_inside_the_listed_meshes() {
         "the white side took no red: {seam:?}"
     );
     assert_eq!(px(&soft, 4, 4), px(&plain, 4, 4), "the background changed");
-    let none = r.frame(&mut scene, &front(), vec![Box::new(SubsurfacePass::new(0, 0, Vec::new()))]);
+    let none = r.frame(
+        &mut scene,
+        &front(),
+        vec![Box::new(SubsurfacePass::new(0, 0, Vec::new()))],
+    );
     assert_eq!(differ(&plain, &none), 0, "nothing listed changed the frame");
 }
 
@@ -2277,7 +2405,10 @@ fn halation_and_lens_dirt() {
     let mut scene = patch(Color::BLACK, Color::new(4.0, 4.0, 4.0), 0.25, Vector3::ZERO);
     let glow = r.frame(&mut scene, &front(), vec![Box::new(HalationPass::new())]);
     let ring = px(&glow, 32, 22);
-    assert!(ring[0] > ring[1] + 5 && ring[0] > 10, "no red ring: {ring:?}");
+    assert!(
+        ring[0] > ring[1] + 5 && ring[0] > 10,
+        "no red ring: {ring:?}"
+    );
     let (mut dim, _) = square(Color::BLACK);
     let mut h = HalationPass::new();
     h.threshold = 2.0;
@@ -2305,7 +2436,10 @@ fn halation_and_lens_dirt() {
 /// Mean absolute difference of two frames' red channels, in bytes.
 fn mean_diff(a: &[u8], b: &[u8]) -> f32 {
     let n = a.len() / 4;
-    (0..n).map(|i| a[i * 4].abs_diff(b[i * 4]) as f32).sum::<f32>() / n as f32
+    (0..n)
+        .map(|i| a[i * 4].abs_diff(b[i * 4]) as f32)
+        .sum::<f32>()
+        / n as f32
 }
 
 /// `count` frames of a composer, `step(i, scene)` before each; the last
@@ -2350,7 +2484,14 @@ fn temporal_upscale_rebuilds_detail() {
     // temporal result is antialiased, so a single aliased frame is not it.
     let mut native = EffectComposer::with_size(W, H);
     native.add_pass(TemporalAaPass::new(0, 0));
-    let truth = frames(&mut r, &mut native, &mut scene, &front(), 48, &mut |_, _| {});
+    let truth = frames(
+        &mut r,
+        &mut native,
+        &mut scene,
+        &front(),
+        48,
+        &mut |_, _| {},
+    );
     let mut run = |r: &mut Rig, count: usize| {
         let mut c = EffectComposer::with_size(W, H);
         c.add_pass(TemporalUpscalePass::new(0, 0, 0.5));
@@ -2372,7 +2513,10 @@ fn temporal_upscale_rebuilds_detail() {
     });
     let ghost = (18..32).map(|x| px(&moved, x, 32)[0]).max().unwrap();
     assert!(ghost < 50, "a ghost where the square was: {ghost}");
-    assert!(px(&moved, 46, 32)[0] > 190, "the square is not where it ended");
+    assert!(
+        px(&moved, 46, 32)[0] > 190,
+        "the square is not where it ended"
+    );
 }
 
 /// The extent of a lit blob along a direction from (32, 32): the furthest
@@ -2401,7 +2545,12 @@ fn bokeh_takes_the_shape_of_the_aperture() {
     let Some(mut r) = rig("bokeh shapes") else {
         return;
     };
-    let mut scene = patch(Color::BLACK, Color::new(20.0, 20.0, 20.0), 0.2, Vector3::ZERO);
+    let mut scene = patch(
+        Color::BLACK,
+        Color::new(20.0, 20.0, 20.0),
+        0.2,
+        Vector3::ZERO,
+    );
     let shot = |r: &mut Rig, scene: &mut Scene, blades: u32, squeeze: f32| {
         let mut p = DepthOfFieldPass::new(0, 0, 1.0);
         p.blur = 16.0;
@@ -2413,7 +2562,10 @@ fn bokeh_takes_the_shape_of_the_aperture() {
     let d = std::f32::consts::FRAC_1_SQRT_2;
     let round = shot(&mut r, &mut scene, 0, 1.0);
     let (ax, dg) = (reach(&round, 1.0, 0.0, 30), reach(&round, d, d, 30));
-    assert!(ax > 8.0 && dg / ax > 0.85, "round bokeh: axis {ax}, diagonal {dg}");
+    assert!(
+        ax > 8.0 && dg / ax > 0.85,
+        "round bokeh: axis {ax}, diagonal {dg}"
+    );
     let diamond = shot(&mut r, &mut scene, 4, 1.0);
     let (ax4, dg4) = (reach(&diamond, 1.0, 0.0, 30), reach(&diamond, d, d, 30));
     assert!(dg4 / ax4 < 0.85, "four blades: axis {ax4}, diagonal {dg4}");
@@ -2429,7 +2581,12 @@ fn starburst_spikes_along_the_blades() {
     let Some(mut r) = rig("starburst") else {
         return;
     };
-    let mut scene = patch(Color::BLACK, Color::new(30.0, 30.0, 30.0), 0.06, Vector3::ZERO);
+    let mut scene = patch(
+        Color::BLACK,
+        Color::new(30.0, 30.0, 30.0),
+        0.06,
+        Vector3::ZERO,
+    );
     let plain = r.frame(&mut scene, &front(), vec![Box::new(ShaderPass::copy())]);
     let mut p = StarburstPass::new();
     p.set("rotation", ParamValue::Float(0.0));
@@ -2481,7 +2638,10 @@ fn scopes_paint_exposure() {
         grey[1] > grey[0] + 60 && grey[1] > grey[2] + 60,
         "middle grey is not green: {grey:?}"
     );
-    assert!(white[0] > 200 && white[1] < 30, "clipped white is not red: {white:?}");
+    assert!(
+        white[0] > 200 && white[1] < 30,
+        "clipped white is not red: {white:?}"
+    );
     let zebra = r.frame(&mut scene, &front(), scopes(2, false));
     let stripes: Vec<u8> = (40..60).map(|x| px(&zebra, x, 20)[0]).collect();
     assert!(
@@ -2512,9 +2672,15 @@ fn watercolor_and_cel_shading() {
     );
     let wc = r.frame(&mut scene, &front(), vec![Box::new(WatercolorPass::new())]);
     let (inside, outside) = (px(&wc, 32, 32)[0], px(&wc, 4, 4)[0]);
-    assert!(inside as i32 + 80 < outside as i32, "the square washed out: {inside} on {outside}");
+    assert!(
+        inside as i32 + 80 < outside as i32,
+        "the square washed out: {inside} on {outside}"
+    );
     let edge = (15..19).map(|x| px(&wc, x, 32)[0]).min().unwrap();
-    assert!(edge <= inside, "no pooling at the edge: {edge} against {inside}");
+    assert!(
+        edge <= inside,
+        "no pooling at the edge: {edge} against {inside}"
+    );
 
     let mut greys = Scene::new();
     greys.background = Color::BLACK;
@@ -2535,7 +2701,11 @@ fn watercolor_and_cel_shading() {
     tones.dedup_by(|a, b| a.abs_diff(*b) < 6);
     assert!(tones.len() <= 3, "more than three tones: {tones:?}");
     // The middle stripe ends at x ≈ 41.6: inked, its last pixels darken.
-    let inked = r.frame(&mut greys, &front(), vec![Box::new(CelShadingPass::new(0, 0))]);
+    let inked = r.frame(
+        &mut greys,
+        &front(),
+        vec![Box::new(CelShadingPass::new(0, 0))],
+    );
     let darkened = (36..42)
         .filter(|&x| (px(&inked, x, 32)[0] as i32) < px(&banded, x, 32)[0] as i32 - 30)
         .count();
@@ -2564,14 +2734,29 @@ fn third_set_shaders_do_what_they_say() {
     };
     // Print: CMYK in register with no grain is the frame; out of register
     // the square's edge fringes.
-    let reg = run(ShaderKind::Print, &[("misregistration", f(0.0)), ("grain", f(0.0))]);
-    assert!(mean_diff(&plain, &reg) < 2.0, "CMYK in register moved the frame");
-    let mis = run(ShaderKind::Print, &[("misregistration", f(4.0)), ("grain", f(0.0))]);
+    let reg = run(
+        ShaderKind::Print,
+        &[("misregistration", f(0.0)), ("grain", f(0.0))],
+    );
+    assert!(
+        mean_diff(&plain, &reg) < 2.0,
+        "CMYK in register moved the frame"
+    );
+    let mis = run(
+        ShaderKind::Print,
+        &[("misregistration", f(4.0)), ("grain", f(0.0))],
+    );
     assert!(differ(&plain, &mis) > 20, "misregistration changed nothing");
     // Thermal reads luminance: the grey (0.2) is warmer than the red
     // square (0.8 × 0.2126 = 0.17), and a hotter gain warms both.
-    let thermal = run(ShaderKind::Vision, &[("mode", ParamValue::Int(1)), ("gain", f(1.0))]);
-    let hotter = run(ShaderKind::Vision, &[("mode", ParamValue::Int(1)), ("gain", f(8.0))]);
+    let thermal = run(
+        ShaderKind::Vision,
+        &[("mode", ParamValue::Int(1)), ("gain", f(1.0))],
+    );
+    let hotter = run(
+        ShaderKind::Vision,
+        &[("mode", ParamValue::Int(1)), ("gain", f(8.0))],
+    );
     let sum = |p: [u8; 4]| p[0] as u32 + p[1] as u32 + p[2] as u32;
     let (red, grey) = (px(&thermal, 32, 32), px(&thermal, 4, 4));
     assert!(sum(grey) > sum(red), "thermal: grey {grey:?}, red {red:?}");
@@ -2579,7 +2764,10 @@ fn third_set_shaders_do_what_they_say() {
     // Night vision is green.
     let night = run(ShaderKind::Vision, &[("noise", f(0.0))]);
     let g = px(&night, 32, 32);
-    assert!(g[1] > g[0] + 20 && g[1] > g[2] + 20, "night vision is not green: {g:?}");
+    assert!(
+        g[1] > g[0] + 20 && g[1] > g[2] + 20,
+        "night vision is not green: {g:?}"
+    );
     // VHS with nothing set is the frame up to the colour round trip.
     let vhs = run(
         ShaderKind::Vhs,
@@ -2594,7 +2782,11 @@ fn third_set_shaders_do_what_they_say() {
     let zoom = run(ShaderKind::ZoomBlur, &[("strength", f(0.3))]);
     assert_eq!(px(&zoom, 32, 32), px(&plain, 32, 32), "the centre moved");
     // Just outside the square, the path to the centre crosses into it.
-    assert_ne!(px(&zoom, 12, 32), px(&plain, 12, 32), "the edge did not blur");
+    assert_ne!(
+        px(&zoom, 12, 32),
+        px(&plain, 12, 32),
+        "the edge did not blur"
+    );
     // Letterbox at 2.39 on a square frame: bars top and bottom.
     let bars = run(ShaderKind::Letterbox, &[]);
     assert!(px(&bars, 4, 2)[1] < 3 && px(&bars, 4, 62)[1] < 3, "no bars");
@@ -2602,7 +2794,10 @@ fn third_set_shaders_do_what_they_say() {
     // Light leak: off is the frame; a finished burn is white.
     let off = run(ShaderKind::LightLeak, &[("amount", f(0.0))]);
     assert_eq!(differ(&plain, &off), 0, "an empty leak changed the frame");
-    let burnt = run(ShaderKind::LightLeak, &[("amount", f(0.0)), ("burn", f(1.0))]);
+    let burnt = run(
+        ShaderKind::LightLeak,
+        &[("amount", f(0.0)), ("burn", f(1.0))],
+    );
     assert!(px(&burnt, 32, 32)[1] > 240, "the burn did not finish");
     // Lens frost: none is the frame; a lot whitens the corner.
     let clear = run(ShaderKind::LensFrost, &[("amount", f(0.0))]);
@@ -2659,10 +2854,17 @@ fn rolling_shutter_leans_what_pans() {
         )
     };
     let still = shot(&mut r, 0.0);
-    assert_eq!(edge(&still, 18), edge(&still, 45), "a still camera leaned the edge");
+    assert_eq!(
+        edge(&still, 18),
+        edge(&still, 45),
+        "a still camera leaned the edge"
+    );
     let pan = shot(&mut r, 0.25);
     let (top, bottom) = (edge(&pan, 18) as i32, edge(&pan, 45) as i32);
-    assert!((top - bottom).abs() >= 4, "no lean: top {top}, bottom {bottom}");
+    assert!(
+        (top - bottom).abs() >= 4,
+        "no lean: top {top}, bottom {bottom}"
+    );
 }
 
 /// UnderwaterPass: absorption 0 and no caustics leave the frame; with water,
@@ -2709,27 +2911,45 @@ fn fourth_set_shaders_do_what_they_say() {
 
     // Panini at distance 0 is rectilinear; at 1 the centre stays and the
     // square's edge moves; a 180° fisheye leaves the corners black.
-    let rect = run(&mut scene, ShaderKind::Panini, &[("distance", f(0.0)), ("fill", f(0.0))]);
+    let rect = run(
+        &mut scene,
+        ShaderKind::Panini,
+        &[("distance", f(0.0)), ("fill", f(0.0))],
+    );
     assert_eq!(differ(&plain, &rect), 0, "Panini 0 is not rectilinear");
     let pan = run(&mut scene, ShaderKind::Panini, &[]);
     // (24, 32) is well inside the square, near the centre.
-    assert_eq!(px(&pan, 24, 32), px(&plain, 24, 32), "Panini moved the centre");
+    assert_eq!(
+        px(&pan, 24, 32),
+        px(&plain, 24, 32),
+        "Panini moved the centre"
+    );
     assert!(differ(&plain, &pan) > 20, "Panini moved nothing");
     let fish = run(&mut scene, ShaderKind::Panini, &[("mode", i(1))]);
     assert!(px(&fish, 0, 0)[0] < 3, "the fisheye's corner is not black");
-    assert_eq!(px(&fish, 24, 32), px(&plain, 24, 32), "the fisheye moved the centre");
+    assert_eq!(
+        px(&fish, 24, 32),
+        px(&plain, 24, 32),
+        "the fisheye moved the centre"
+    );
 
     // Lens vignette: none is the frame; full darkens the corner only.
     let none = run(&mut scene, ShaderKind::LensVignette, &[("amount", f(0.0))]);
     assert_eq!(differ(&plain, &none), 0, "no vignette changed the frame");
     let vig = run(&mut scene, ShaderKind::LensVignette, &[("fov", f(90.0))]);
-    assert!(px(&vig, 1, 1)[0] + 5 < px(&plain, 1, 1)[0], "the corner did not darken");
+    assert!(
+        px(&vig, 1, 1)[0] + 5 < px(&plain, 1, 1)[0],
+        "the corner did not darken"
+    );
     assert_eq!(px(&vig, 32, 32), px(&plain, 32, 32), "the centre darkened");
 
     // One-bit palette: black and white only.
     let bits = run(&mut scene, ShaderKind::Palette, &[("palette", i(3))]);
     assert!(
-        bits.as_chunks::<4>().0.iter().all(|p| p[0] < 3 || p[0] > 252),
+        bits.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] < 3 || p[0] > 252),
         "a one-bit palette left a grey"
     );
     // Game Boy: at most its four greens.
@@ -2737,19 +2957,41 @@ fn fourth_set_shaders_do_what_they_say() {
     let mut seen: Vec<[u8; 4]> = gb.as_chunks::<4>().0.to_vec();
     seen.sort();
     seen.dedup();
-    assert!(seen.len() <= 4, "more than four Game Boy colours: {}", seen.len());
-    assert!(seen.iter().all(|p| p[1] > p[0] && p[1] > p[2]), "not green: {seen:?}");
+    assert!(
+        seen.len() <= 4,
+        "more than four Game Boy colours: {}",
+        seen.len()
+    );
+    assert!(
+        seen.iter().all(|p| p[1] > p[0] && p[1] > p[2]),
+        "not green: {seen:?}"
+    );
 
     // Stained glass leads its cells in dark lines over flat grey.
     let glass = run(&mut scene, ShaderKind::Mosaic, &[("cell", f(12.0))]);
     let row: Vec<u8> = (0..16).map(|x| px(&glass, x, 8)[0]).collect();
     assert!(row.iter().any(|&v| v < 30), "no leading: {row:?}");
     // Pointillism: dots on paper, paper showing between.
-    let dots = run(&mut scene, ShaderKind::Mosaic, &[("mode", i(1)), ("cell", f(12.0))]);
-    assert!(dots.as_chunks::<4>().0.iter().any(|p| p[0] > 200 && p[0] < 252), "no paper between the dots");
+    let dots = run(
+        &mut scene,
+        ShaderKind::Mosaic,
+        &[("mode", i(1)), ("cell", f(12.0))],
+    );
+    assert!(
+        dots.as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] > 200 && p[0] < 252),
+        "no paper between the dots"
+    );
 
     // Selective colour: a red patch kept at hue 0 and greyed at 120.
-    let mut red = patch(Color::new(0.2, 0.2, 0.2), Color::new(0.8, 0.05, 0.05), 1.0, Vector3::ZERO);
+    let mut red = patch(
+        Color::new(0.2, 0.2, 0.2),
+        Color::new(0.8, 0.05, 0.05),
+        1.0,
+        Vector3::ZERO,
+    );
     let kept = run(&mut red, ShaderKind::SelectiveColor, &[("hue", f(0.0))]);
     let k = px(&kept, 32, 32);
     assert!(k[0] > k[1] + 80, "red not kept: {k:?}");
@@ -2759,23 +3001,51 @@ fn fourth_set_shaders_do_what_they_say() {
 
     // Chroma key: the green patch replaced by the blue background, the grey
     // kept.
-    let mut green = patch(Color::new(0.2, 0.2, 0.2), Color::new(0.0, 0.43, 0.05), 1.0, Vector3::ZERO);
+    let mut green = patch(
+        Color::new(0.2, 0.2, 0.2),
+        Color::new(0.0, 0.43, 0.05),
+        1.0,
+        Vector3::ZERO,
+    );
     let green_plain = r.frame(&mut green, &front(), vec![Box::new(ShaderPass::copy())]);
     let keyed = r.frame(
         &mut green,
         &front(),
-        vec![shader_with(ShaderKind::ChromaKey, &[("background", ParamValue::Color([0.0, 0.0, 1.0]))])],
+        vec![shader_with(
+            ShaderKind::ChromaKey,
+            &[("background", ParamValue::Color([0.0, 0.0, 1.0]))],
+        )],
     );
     let b = px(&keyed, 32, 32);
-    assert!(b[2] > 200 && b[1] < 40, "the green was not keyed out: {b:?}");
-    assert_eq!(px(&keyed, 4, 4), px(&green_plain, 4, 4), "the grey was keyed");
+    assert!(
+        b[2] > 200 && b[1] < 40,
+        "the green was not keyed out: {b:?}"
+    );
+    assert_eq!(
+        px(&keyed, 4, 4),
+        px(&green_plain, 4, 4),
+        "the grey was keyed"
+    );
 
     // ASCII: characters in cells over the grey; black stays black.
-    let text = r.frame(&mut scene, &front(), vec![shader_with(ShaderKind::Ascii, &[])]);
-    let lit = text.as_chunks::<4>().0.iter().filter(|p| p[1] > 100).count();
+    let text = r.frame(
+        &mut scene,
+        &front(),
+        vec![shader_with(ShaderKind::Ascii, &[])],
+    );
+    let lit = text
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[1] > 100)
+        .count();
     assert!(lit > 50, "no characters drawn: {lit} lit pixels");
     let (mut black, _) = square(Color::BLACK);
-    let blank = r.frame(&mut black, &front(), vec![shader_with(ShaderKind::Ascii, &[])]);
+    let blank = r.frame(
+        &mut black,
+        &front(),
+        vec![shader_with(ShaderKind::Ascii, &[])],
+    );
     assert!(px(&blank, 4, 4)[1] < 3, "characters on black");
 }
 
@@ -2801,17 +3071,31 @@ fn datamosh_smears_motion() {
         for i in 0..6 {
             camera.position.x = 0.04 * i as f32;
             camera.look_at(Vector3::new(camera.position.x, 0.0, 0.0));
-            c.render_frame(&mut r.renderer, &mut [&mut scene], &[&camera], &Screen::Target(screen.clone()), Some(1.0 / 60.0));
+            c.render_frame(
+                &mut r.renderer,
+                &mut [&mut scene],
+                &[&camera],
+                &Screen::Target(screen.clone()),
+                Some(1.0 / 60.0),
+            );
         }
         let mut plain = EffectComposer::with_size(W, H);
         plain.add_pass(RenderPass::new());
         plain.add_pass(ShaderPass::copy());
         let truth = frames(r, &mut plain, &mut scene, &camera, 1, &mut |_, _| {});
-        let got = readback::texture_bytes(&r.gpu.device, &r.gpu.queue, &screen.render_target().color_texture);
+        let got = readback::texture_bytes(
+            &r.gpu.device,
+            &r.gpu.queue,
+            &screen.render_target().color_texture,
+        );
         (got, truth)
     };
     let (keyed, truth) = shot(&mut r, 1);
-    assert_eq!(differ(&keyed, &truth), 0, "key frames every frame are not the frame");
+    assert_eq!(
+        differ(&keyed, &truth),
+        0,
+        "key frames every frame are not the frame"
+    );
     let (moshed, truth) = shot(&mut r, 0);
     assert!(differ(&moshed, &truth) > 20, "nothing smeared");
 }
@@ -2843,7 +3127,10 @@ fn precipitation_hides_behind_the_scene() {
     };
     let (open, behind) = (changed(40, 56), changed(18, 30));
     assert!(open > 0.02, "no snow on the open background: {open}");
-    assert!(behind < open, "as much snow over the square as in the open: {behind} vs {open}");
+    assert!(
+        behind < open,
+        "as much snow over the square as in the open: {behind} vs {open}"
+    );
 }
 
 /// PencilSketchPass: the paper stays light, the dark square fills with
@@ -2853,15 +3140,26 @@ fn pencil_sketch_shades_the_dark() {
     let Some(mut r) = rig("pencil") else {
         return;
     };
-    let mut scene = patch(Color::new(0.9, 0.9, 0.9), Color::new(0.05, 0.05, 0.05), 1.0, Vector3::ZERO);
-    let sketch = r.frame(&mut scene, &front(), vec![Box::new(PencilSketchPass::new())]);
-    let mean = |x0: u32, x1: u32| {
-        (x0..x1).map(|x| px(&sketch, x, 32)[0] as u32).sum::<u32>() / (x1 - x0)
-    };
+    let mut scene = patch(
+        Color::new(0.9, 0.9, 0.9),
+        Color::new(0.05, 0.05, 0.05),
+        1.0,
+        Vector3::ZERO,
+    );
+    let sketch = r.frame(
+        &mut scene,
+        &front(),
+        vec![Box::new(PencilSketchPass::new())],
+    );
+    let mean =
+        |x0: u32, x1: u32| (x0..x1).map(|x| px(&sketch, x, 32)[0] as u32).sum::<u32>() / (x1 - x0);
     // The square spans x 8..56; paper either side of it.
     let (paper, square) = ((mean(0, 4) + mean(60, 64)) / 2, mean(22, 42));
     assert!(paper > 180, "the paper is not light: {paper}");
-    assert!(square + 60 < paper, "the dark square is not shaded: {square} on {paper}");
+    assert!(
+        square + 60 < paper,
+        "the dark square is not shaded: {square} on {paper}"
+    );
 }
 
 /// StereoPass: with no separation an achromatic frame is unchanged; with
@@ -2911,7 +3209,10 @@ fn frame_interpolation_lands_half_way() {
             return out;
         }
         let render = c.passes_mut()[0].state();
-        c.passes_mut()[0].set_state(PassState { enabled: false, ..render });
+        c.passes_mut()[0].set_state(PassState {
+            enabled: false,
+            ..render
+        });
         c.passes_mut()[1].set("hold", ParamValue::Bool(true));
         frames(r, &mut c, &mut scene, &front(), 1, &mut |_, _| {})
     };

@@ -39,7 +39,10 @@ fn medallion(size: u32) -> Arc<Texture> {
     let mut data = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let (u, v) = (x as f32 / size as f32 * 2.0 - 1.0, y as f32 / size as f32 * 2.0 - 1.0);
+            let (u, v) = (
+                x as f32 / size as f32 * 2.0 - 1.0,
+                y as f32 / size as f32 * 2.0 - 1.0,
+            );
             let r = (u * u + v * v).sqrt();
             let a = v.atan2(u);
             let band = |r0: f32, w: f32| (1.0 - ((r - r0).abs() / w)).clamp(0.0, 1.0);
@@ -85,7 +88,10 @@ fn main() {
     camera.position = Vector3::new(0.0, 2.4, 1.4);
     camera.look_at(Vector3::ZERO);
 
-    let spp = std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(64);
+    let spp = std::env::var("SPP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(64);
     let mut halves = Vec::new();
     for edge in [0.0f32, 0.004] {
         let mut r = RaytraceRenderer::new(W, H);
@@ -99,7 +105,10 @@ fn main() {
         let t = std::time::Instant::now();
         halves.push(r.render_to_rgba(&mut scene(), &camera));
         let tris = r.traced_scene().map_or(0, |s| s.tris.len());
-        println!("displacement_edge {edge}: {tris} triangles, {:.1} s", t.elapsed().as_secs_f32());
+        println!(
+            "displacement_edge {edge}: {tris} triangles, {:.1} s",
+            t.elapsed().as_secs_f32()
+        );
     }
     let mut sheet = vec![0u8; (W * 2 * H * 4) as usize];
     for y in 0..H as usize {

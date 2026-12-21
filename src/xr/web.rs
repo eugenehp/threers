@@ -437,7 +437,15 @@ impl XrSession {
         framebuffer_scale: f32,
         features: &[String],
     ) -> Result<XrSession, JsValue> {
-        Self::request_with_overlay(mode, canvas, reference_space, framebuffer_scale, features, None).await
+        Self::request_with_overlay(
+            mode,
+            canvas,
+            reference_space,
+            framebuffer_scale,
+            features,
+            None,
+        )
+        .await
     }
 
     /// [`request`](Self::request), with `overlay` (an element of the page)
@@ -453,8 +461,16 @@ impl XrSession {
     ) -> Result<XrSession, JsValue> {
         let xr = xr_system().ok_or("WebXR is not available here")?;
         let optional = Array::new();
-        let ar: &[&str] = if mode == "immersive-ar" { &["hit-test", "anchors"] } else { &[] };
-        let overlaid: &[&str] = if overlay.is_some() { &["dom-overlay"] } else { &[] };
+        let ar: &[&str] = if mode == "immersive-ar" {
+            &["hit-test", "anchors"]
+        } else {
+            &[]
+        };
+        let overlaid: &[&str] = if overlay.is_some() {
+            &["dom-overlay"]
+        } else {
+            &[]
+        };
         for f in features
             .iter()
             .map(String::as_str)
@@ -875,10 +891,20 @@ impl XrSession {
     /// `hit-test` (asked for in AR).
     pub async fn start_hit_test(&self) -> Result<(), JsValue> {
         let session: JsValue = self.inner.borrow().session.clone().into();
-        let viewer = JsFuture::from(Promise::from(call(&session, "requestReferenceSpace", &["viewer".into()])?)).await?;
+        let viewer = JsFuture::from(Promise::from(call(
+            &session,
+            "requestReferenceSpace",
+            &["viewer".into()],
+        )?))
+        .await?;
         let init = Object::new();
         set(&init, "space", viewer);
-        let source = JsFuture::from(Promise::from(call(&session, "requestHitTestSource", &[init.into()])?)).await?;
+        let source = JsFuture::from(Promise::from(call(
+            &session,
+            "requestHitTestSource",
+            &[init.into()],
+        )?))
+        .await?;
         self.inner.borrow_mut().hits_from_view = Some(source);
         Ok(())
     }
@@ -890,7 +916,12 @@ impl XrSession {
         let session: JsValue = self.inner.borrow().session.clone().into();
         let init = Object::new();
         set(&init, "profile", profile);
-        let source = JsFuture::from(Promise::from(call(&session, "requestHitTestSourceForTransientInput", &[init.into()])?)).await?;
+        let source = JsFuture::from(Promise::from(call(
+            &session,
+            "requestHitTestSourceForTransientInput",
+            &[init.into()],
+        )?))
+        .await?;
         self.inner.borrow_mut().hits_from_taps = Some(source);
         Ok(())
     }
@@ -900,22 +931,40 @@ impl XrSession {
     /// [`start_hit_test`](Self::start_hit_test), or with nothing found).
     pub fn hits(&self) -> Vec<[f32; 16]> {
         let s = self.inner.borrow();
-        let (Some(frame), Some(source)) = (&s.frame, &s.hits_from_view) else { return vec![] };
-        let Ok(results) = call(frame, "getHitTestResults", std::slice::from_ref(source)) else { return vec![] };
-        Array::from(&results).iter().filter_map(|r| pose_in(&r, &s.space)).collect()
+        let (Some(frame), Some(source)) = (&s.frame, &s.hits_from_view) else {
+            return vec![];
+        };
+        let Ok(results) = call(frame, "getHitTestResults", std::slice::from_ref(source)) else {
+            return vec![];
+        };
+        Array::from(&results)
+            .iter()
+            .filter_map(|r| pose_in(&r, &s.space))
+            .collect()
     }
 
     /// This frame's hits from taps and pinches: each input's slot (while it
     /// is one of the [`inputs`](Self::inputs)) and its hits, nearest first.
     pub fn tap_hits(&self) -> Vec<(Option<usize>, Vec<[f32; 16]>)> {
         let s = self.inner.borrow();
-        let (Some(frame), Some(source)) = (&s.frame, &s.hits_from_taps) else { return vec![] };
-        let Ok(all) = call(frame, "getHitTestResultsForTransientInput", std::slice::from_ref(source)) else { return vec![] };
+        let (Some(frame), Some(source)) = (&s.frame, &s.hits_from_taps) else {
+            return vec![];
+        };
+        let Ok(all) = call(
+            frame,
+            "getHitTestResultsForTransientInput",
+            std::slice::from_ref(source),
+        ) else {
+            return vec![];
+        };
         Array::from(&all)
             .iter()
             .map(|one| {
                 let slot = s.slots.slot_of(&get(&one, "inputSource"));
-                let hits = Array::from(&get(&one, "results")).iter().filter_map(|r| pose_in(&r, &s.space)).collect();
+                let hits = Array::from(&get(&one, "results"))
+                    .iter()
+                    .filter_map(|r| pose_in(&r, &s.space))
+                    .collect();
                 (slot, hits)
             })
             .collect()
@@ -943,7 +992,11 @@ impl XrSession {
         for (k, v) in [("x", turn.x), ("y", turn.y), ("z", turn.z), ("w", turn.w)] {
             set(&q, k, v);
         }
-        let make: Function = get(&web_sys::window().ok_or("no window")?.into(), "XRRigidTransform").dyn_into()?;
+        let make: Function = get(
+            &web_sys::window().ok_or("no window")?.into(),
+            "XRRigidTransform",
+        )
+        .dyn_into()?;
         let transform = Reflect::construct(&make, &Array::of2(&p, &q))?;
         let made = Promise::from(call(&frame, "createAnchor", &[transform, space])?);
         let weak = Rc::downgrade(&self.inner);
@@ -969,13 +1022,17 @@ impl XrSession {
     /// browser is still making it, or has lost it).
     pub fn anchors(&self) -> Vec<(u32, Option<[f32; 16]>)> {
         let s = self.inner.borrow();
-        let Some(frame) = &s.frame else { return s.anchors.iter().map(|a| (a.0, None)).collect() };
+        let Some(frame) = &s.frame else {
+            return s.anchors.iter().map(|a| (a.0, None)).collect();
+        };
         s.anchors
             .iter()
             .map(|(id, a)| {
                 let pose = a.as_ref().and_then(|a| {
                     let space = get(a, "anchorSpace");
-                    frame.get_pose(&space, &s.space).and_then(|p| to16(&p.transform().matrix()))
+                    frame
+                        .get_pose(&space, &s.space)
+                        .and_then(|p| to16(&p.transform().matrix()))
                 });
                 (*id, pose)
             })
@@ -995,7 +1052,9 @@ impl XrSession {
     /// A buzz on the controller in `slot`: `intensity` 0 to 1 for `ms`
     /// milliseconds. Whether it has something to buzz with.
     pub fn pulse(&self, slot: usize, intensity: f32, ms: f32) -> bool {
-        let Some(src) = self.source(slot) else { return false };
+        let Some(src) = self.source(slot) else {
+            return false;
+        };
         let pad = get(&src, "gamepad");
         if pad.is_undefined() || pad.is_null() {
             return false;
@@ -1003,7 +1062,10 @@ impl XrSession {
         let strength = f64::from(intensity.clamp(0.0, 1.0));
         let actuators = get(&pad, "hapticActuators");
         let first = Reflect::get_u32(&actuators, 0).unwrap_or(JsValue::UNDEFINED);
-        if !first.is_undefined() && !first.is_null() && call(&first, "pulse", &[strength.into(), f64::from(ms).into()]).is_ok() {
+        if !first.is_undefined()
+            && !first.is_null()
+            && call(&first, "pulse", &[strength.into(), f64::from(ms).into()]).is_ok()
+        {
             return true;
         }
         let rumble = get(&pad, "vibrationActuator");
@@ -1014,14 +1076,21 @@ impl XrSession {
         set(&effect, "duration", f64::from(ms));
         set(&effect, "strongMagnitude", strength);
         set(&effect, "weakMagnitude", strength);
-        call(&rumble, "playEffect", &["dual-rumble".into(), effect.into()]).is_ok()
+        call(
+            &rumble,
+            "playEffect",
+            &["dual-rumble".into(), effect.into()],
+        )
+        .is_ok()
     }
 
     /// `"visible"`, `"visible-blurred"` (the system draws over the app, a
     /// menu: it is shown but has no input) or `"hidden"`.
     pub fn visibility(&self) -> String {
         let session: JsValue = self.inner.borrow().session.clone().into();
-        get(&session, "visibilityState").as_string().unwrap_or_else(|| "visible".into())
+        get(&session, "visibilityState")
+            .as_string()
+            .unwrap_or_else(|| "visible".into())
     }
 
     /// Whether the user recentred the view since the last call: what was
@@ -1037,7 +1106,11 @@ impl XrSession {
         if rates.is_undefined() || rates.is_null() {
             return vec![];
         }
-        Array::from(&rates).iter().filter_map(|r| r.as_f64()).map(|r| r as f32).collect()
+        Array::from(&rates)
+            .iter()
+            .filter_map(|r| r.as_f64())
+            .map(|r| r as f32)
+            .collect()
     }
 
     /// Asks the device for `hz` frames a second (one of
@@ -1051,7 +1124,11 @@ impl XrSession {
     /// fixed foveation, where the device does it.
     pub fn set_foveation(&self, level: f32) {
         let layer: JsValue = self.inner.borrow().layer.clone().into();
-        let _ = Reflect::set(&layer, &"fixedFoveation".into(), &f64::from(level.clamp(0.0, 1.0)).into());
+        let _ = Reflect::set(
+            &layer,
+            &"fixedFoveation".into(),
+            &f64::from(level.clamp(0.0, 1.0)).into(),
+        );
     }
 }
 

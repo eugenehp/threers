@@ -15,13 +15,22 @@ fn shown(ui: &Ui, view: &ModelView) -> ((u32, u32), [u8; 3]) {
     let NodeKind::Image { image } = ui.kind(view.node) else {
         panic!("an image node");
     };
-    ((image.width, image.height), [image.rgba[0], image.rgba[1], image.rgba[2]])
+    (
+        (image.width, image.height),
+        [image.rgba[0], image.rgba[1], image.rgba[2]],
+    )
 }
 
 fn draw(ui: &mut Ui, view: &mut ModelView, hex: u32) -> Result<(), String> {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(hex);
-    view.render(ui, &mut scene, &Orbit::default(), Vector3::new(0.0, 0.0, 0.0), 1.0)
+    view.render(
+        ui,
+        &mut scene,
+        &Orbit::default(),
+        Vector3::new(0.0, 0.0, 0.0),
+        1.0,
+    )
 }
 
 fn setup() -> (Ui, ModelView) {

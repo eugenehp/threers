@@ -2499,20 +2499,42 @@ fn metal_lights_the_atlas_cortex_as_wgpu_does() {
         s.background = Color::from_hex(0x000000);
         s.environment = Some(threers::extras::RoomEnvironment::pmrem(64));
         s.environment_intensity = 0.5;
-        s.add_light(HemisphereLight::new(Color::from_hex(0xdfeaff), Color::from_hex(0x28303f), 0.25));
-        for (hex, at, intensity) in [(0xffffff, [1.0f32, 1.3, 2.0], 1.2), (0xbcd0ff, [-2.0, 0.3, -1.5], 0.32), (0xffffff, [0.0, -1.5, -1.0], 0.34)] {
+        s.add_light(HemisphereLight::new(
+            Color::from_hex(0xdfeaff),
+            Color::from_hex(0x28303f),
+            0.25,
+        ));
+        for (hex, at, intensity) in [
+            (0xffffff, [1.0f32, 1.3, 2.0], 1.2),
+            (0xbcd0ff, [-2.0, 0.3, -1.5], 0.32),
+            (0xffffff, [0.0, -1.5, -1.0], 0.34),
+        ] {
             let at = Vector3::new(at[0], at[1], at[2]);
-            s.add(Object3D::light(DirectionalLight::new(Color::from_hex(hex), intensity).with_direction(-at.normalize())));
+            s.add(Object3D::light(
+                DirectionalLight::new(Color::from_hex(hex), intensity)
+                    .with_direction(-at.normalize()),
+            ));
         }
         let mut g = SphereGeometry::new(14.0, 48, 32);
         let n = g.get_attribute("position").map_or(0, |a| a.array.len() / 3);
-        g.set_attribute("color", threers::core::BufferAttribute::new([0.55f32, 0.55, 0.55, 1.0].repeat(n), 4));
-        let mat = StandardMaterial::new(Color::WHITE).with_roughness(0.82).with_metalness(0.02);
+        g.set_attribute(
+            "color",
+            threers::core::BufferAttribute::new([0.55f32, 0.55, 0.55, 1.0].repeat(n), 4),
+        );
+        let mat = StandardMaterial::new(Color::WHITE)
+            .with_roughness(0.82)
+            .with_metalness(0.02);
         s.add(Object3D::mesh(Mesh::new(g, mat.into())));
         s
     };
     let mean = |px: &[u8]| {
-        let lit: Vec<f64> = px.as_chunks::<4>().0.iter().filter(|p| p[0] > 8).map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 3.0).collect();
+        let lit: Vec<f64> = px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 8)
+            .map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 3.0)
+            .collect();
         lit.iter().sum::<f64>() / lit.len().max(1) as f64
     };
     let Some(mut w) = threers::HeadlessRenderer::builder().size(N, N).build().ok() else {
@@ -2527,12 +2549,17 @@ fn metal_lights_the_atlas_cortex_as_wgpu_does() {
         }
         Err(e) => panic!("metal renderer: {e:?}"),
     };
-    w.renderer().set_tone_mapping(threers::ToneMapping::AcesFilmic, 0.88);
-    m.renderer_mut().set_tone_mapping(threers::ToneMapping::AcesFilmic, 0.88);
+    w.renderer()
+        .set_tone_mapping(threers::ToneMapping::AcesFilmic, 0.88);
+    m.renderer_mut()
+        .set_tone_mapping(threers::ToneMapping::AcesFilmic, 0.88);
     let reference = mean(&w.render_to_rgba(&mut build(), &camera()));
     let got = mean(&m.render_to_rgba(&mut build(), &camera()).expect("metal"));
     eprintln!("the atlas cortex: wgpu {reference:.1}, Metal {got:.1} (mean of its pixels, 0..255)");
-    assert!((got - reference).abs() < 4.0, "Metal lights the atlas's cortex {got:.1} where wgpu lights it {reference:.1}");
+    assert!(
+        (got - reference).abs() < 4.0,
+        "Metal lights the atlas's cortex {got:.1} where wgpu lights it {reference:.1}"
+    );
 }
 
 /// A scene a geometry-nodes modifier built — a mesh with two materials
@@ -2545,7 +2572,10 @@ fn metal_draws_a_geometry_nodes_modifier_as_wgpu_does() {
     fn built() -> Scene {
         let mut s = Scene::new();
         s.background = Color::from_hex(0x000000);
-        let base = Object3D::mesh(Mesh::new(PlaneGeometry::new(1.0, 1.0), BasicMaterial::new(Color::from_hex(0x2040ff)).into()));
+        let base = Object3D::mesh(Mesh::new(
+            PlaneGeometry::new(1.0, 1.0),
+            BasicMaterial::new(Color::from_hex(0x2040ff)).into(),
+        ));
         let id = s.add(base);
         let tree = NodeTree::from_json(
             r#"{"materials": ["paint", "red"], "nodes": [
@@ -2563,8 +2593,14 @@ fn metal_draws_a_geometry_nodes_modifier_as_wgpu_does() {
         )
         .expect("the tree");
         let mut m = GeometryNodesModifier::new(tree);
-        m.materials.insert("paint".into(), std::sync::Arc::new(BasicMaterial::new(Color::from_hex(0xffffff)).into()));
-        m.materials.insert("red".into(), std::sync::Arc::new(BasicMaterial::new(Color::from_hex(0xff2010)).into()));
+        m.materials.insert(
+            "paint".into(),
+            std::sync::Arc::new(BasicMaterial::new(Color::from_hex(0xffffff)).into()),
+        );
+        m.materials.insert(
+            "red".into(),
+            std::sync::Arc::new(BasicMaterial::new(Color::from_hex(0xff2010)).into()),
+        );
         m.apply(&mut s, id).expect("the modifier");
         s
     }
@@ -2581,13 +2617,30 @@ fn metal_draws_a_geometry_nodes_modifier_as_wgpu_does() {
         }
         Err(e) => panic!("metal renderer: {e:?}"),
     };
-    let got = m.render_to_rgba(&mut built(), &camera()).expect("metal render");
+    let got = m
+        .render_to_rgba(&mut built(), &camera())
+        .expect("metal render");
     // Something was drawn, in more than one colour: the two materials and
     // the instances' own.
-    assert!(saturation(&reference) > 0.05, "the wgpu render is grey: {}", saturation(&reference));
-    assert!(saturation(&got) > 0.05, "the Metal render is grey: {}", saturation(&got));
-    eprintln!("saturation: wgpu {:.3}, metal {:.3}", saturation(&reference), saturation(&got));
+    assert!(
+        saturation(&reference) > 0.05,
+        "the wgpu render is grey: {}",
+        saturation(&reference)
+    );
+    assert!(
+        saturation(&got) > 0.05,
+        "the Metal render is grey: {}",
+        saturation(&got)
+    );
+    eprintln!(
+        "saturation: wgpu {:.3}, metal {:.3}",
+        saturation(&reference),
+        saturation(&got)
+    );
     let d = rms(&tiles(&reference), &tiles(&got));
     eprintln!("modifier scene, metal vs wgpu: {d:.4} rms");
-    assert!(d < 0.05, "Metal and wgpu disagree by {d:.4} rms on a modifier-built scene");
+    assert!(
+        d < 0.05,
+        "Metal and wgpu disagree by {d:.4} rms on a modifier-built scene"
+    );
 }

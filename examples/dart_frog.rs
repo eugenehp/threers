@@ -134,7 +134,9 @@ fn quality() -> Quality {
 // ---------------------------------------------------------------- noise
 
 fn hash3(x: i32, y: i32, z: i32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
     h ^ (h >> 15)
@@ -153,8 +155,16 @@ fn noise(p: Vector3) -> f32 {
     let c = |dx: i32, dy: i32, dz: i32| rand3(ix + dx, iy + dy, iz + dz, 0) * 2.0 - 1.0;
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
     lerp(
-        lerp(lerp(c(0, 0, 0), c(1, 0, 0), u), lerp(c(0, 1, 0), c(1, 1, 0), u), v),
-        lerp(lerp(c(0, 0, 1), c(1, 0, 1), u), lerp(c(0, 1, 1), c(1, 1, 1), u), v),
+        lerp(
+            lerp(c(0, 0, 0), c(1, 0, 0), u),
+            lerp(c(0, 1, 0), c(1, 1, 0), u),
+            v,
+        ),
+        lerp(
+            lerp(c(0, 0, 1), c(1, 0, 1), u),
+            lerp(c(0, 1, 1), c(1, 1, 1), u),
+            v,
+        ),
         w,
     )
 }
@@ -177,7 +187,15 @@ fn pnoise(x: f32, y: f32, period: i32) -> f32 {
     let (ix, iy) = (fx as i32, fy as i32);
     let s = |t: f32| t * t * (3.0 - 2.0 * t);
     let (u, v) = (s(x - fx), s(y - fy));
-    let c = |dx: i32, dy: i32| rand3((ix + dx).rem_euclid(period), (iy + dy).rem_euclid(period), period, 0) * 2.0 - 1.0;
+    let c = |dx: i32, dy: i32| {
+        rand3(
+            (ix + dx).rem_euclid(period),
+            (iy + dy).rem_euclid(period),
+            period,
+            0,
+        ) * 2.0
+            - 1.0
+    };
     let a = c(0, 0) + (c(1, 0) - c(0, 0)) * u;
     let b = c(0, 1) + (c(1, 1) - c(0, 1)) * u;
     a + (b - a) * v
@@ -202,7 +220,10 @@ fn pworley(x: f32, y: f32, period: i32) -> f32 {
         for dx in -1..=1 {
             let (cx, cy) = (ix + dx, iy + dy);
             let (wx, wy) = (cx.rem_euclid(period), cy.rem_euclid(period));
-            let q = (cx as f32 + rand3(wx, wy, 0, 1), cy as f32 + rand3(wx, wy, 0, 2));
+            let q = (
+                cx as f32 + rand3(wx, wy, 0, 1),
+                cy as f32 + rand3(wx, wy, 0, 2),
+            );
             best = best.min((q.0 - x).powi(2) + (q.1 - y).powi(2));
         }
     }
@@ -216,7 +237,11 @@ fn bake(size: u32, srgb: bool, f: impl Fn(f32, f32) -> [f32; 4] + Sync) -> Arc<T
     let enc = |c: f32| {
         let c = c.clamp(0.0, 1.0);
         let c = if srgb {
-            if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+            if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            }
         } else {
             c
         };
@@ -225,12 +250,29 @@ fn bake(size: u32, srgb: bool, f: impl Fn(f32, f32) -> [f32; 4] + Sync) -> Arc<T
     let mut data = vec![0u8; (size * size * 4) as usize];
     for (y, row) in data.chunks_mut((size * 4) as usize).enumerate() {
         for x in 0..size as usize {
-            let (u, v) = ((x as f32 + 0.5) / size as f32, 1.0 - (y as f32 + 0.5) / size as f32);
+            let (u, v) = (
+                (x as f32 + 0.5) / size as f32,
+                1.0 - (y as f32 + 0.5) / size as f32,
+            );
             let c = f(u, v);
-            row[x * 4..x * 4 + 4].copy_from_slice(&[enc(c[0]), enc(c[1]), enc(c[2]), (c[3].clamp(0.0, 1.0) * 255.0).round() as u8]);
+            row[x * 4..x * 4 + 4].copy_from_slice(&[
+                enc(c[0]),
+                enc(c[1]),
+                enc(c[2]),
+                (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+            ]);
         }
     }
-    let mut t = Texture::new(size, size, if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm }, data);
+    let mut t = Texture::new(
+        size,
+        size,
+        if srgb {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        },
+        data,
+    );
     t.wrap_s = threers::textures::TextureWrap::Repeat;
     t.wrap_t = threers::textures::TextureWrap::Repeat;
     Arc::new(t)
@@ -243,7 +285,12 @@ fn normal_map(size: u32, strength: f32, h: impl Fn(f32, f32) -> f32 + Sync) -> A
     bake(size, false, |u, v| {
         let du = (h(u + e, v) - h(u - e, v)) / (2.0 * e);
         let dv = (h(u, v + e) - h(u, v - e)) / (2.0 * e);
-        let n = Vector3::new(-du * strength * e * size as f32 / 64.0, -dv * strength * e * size as f32 / 64.0, 1.0).normalize();
+        let n = Vector3::new(
+            -du * strength * e * size as f32 / 64.0,
+            -dv * strength * e * size as f32 / 64.0,
+            1.0,
+        )
+        .normalize();
         [n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0]
     })
 }
@@ -337,7 +384,11 @@ fn frog_parts(p: Vector3) -> FrogParts {
     // A squat trunk tipped up toward the head, which the front legs prop up.
     let tilt = |p: Vector3, c: Vector3, a: f32| {
         let d = p - c;
-        Vector3::new(d.x * a.cos() + d.y * a.sin(), -d.x * a.sin() + d.y * a.cos(), d.z)
+        Vector3::new(
+            d.x * a.cos() + d.y * a.sin(),
+            -d.x * a.sin() + d.y * a.cos(),
+            d.z,
+        )
     };
     let trunk = d3::ellipsoid(tilt(p, v(-0.12, 0.36, 0.0), 0.28), v(0.55, 0.32, 0.4));
     let head = d3::ellipsoid(p - v(0.5, 0.54, 0.0), v(0.36, 0.23, 0.37));
@@ -345,25 +396,53 @@ fn frog_parts(p: Vector3) -> FrogParts {
     let mut body = sdf::smooth_union(sdf::smooth_union(trunk, head, 0.2), snout, 0.12);
     // Sockets the eyes sit in, high on the sides of the head.
     let (ex, ey, ez, er) = EYE;
-    body = sdf::smooth_union(body, d3::sphere(q - v(ex - 0.02, ey - 0.03, ez - 0.03), er * 1.05), 0.07);
+    body = sdf::smooth_union(
+        body,
+        d3::sphere(q - v(ex - 0.02, ey - 0.03, ez - 0.03), er * 1.05),
+        0.07,
+    );
     // Front legs, nearly straight: shoulder, elbow, wrist; four fingers with
     // round pads, spread forward.
     let mut limbs = d3::tapered_capsule(q, v(0.36, 0.36, 0.27), v(0.46, 0.17, 0.44), 0.085, 0.065);
-    limbs = sdf::smooth_union(limbs, d3::tapered_capsule(q, v(0.46, 0.17, 0.44), v(0.62, 0.035, 0.47), 0.065, 0.05), 0.05);
+    limbs = sdf::smooth_union(
+        limbs,
+        d3::tapered_capsule(q, v(0.46, 0.17, 0.44), v(0.62, 0.035, 0.47), 0.065, 0.05),
+        0.05,
+    );
     for k in 0..4 {
         let a = -0.9 + 0.55 * k as f32;
         let tip = v(0.62 + 0.17 * a.cos(), 0.03, 0.47 + 0.17 * a.sin());
-        limbs = sdf::smooth_union(limbs, d3::capsule(q, v(0.62, 0.035, 0.47), tip, 0.02), 0.025);
+        limbs = sdf::smooth_union(
+            limbs,
+            d3::capsule(q, v(0.62, 0.035, 0.47), tip, 0.02),
+            0.025,
+        );
         limbs = sdf::smooth_union(limbs, d3::sphere(q - tip, 0.036), 0.015);
     }
     // Hind legs, folded: thigh forward and out, shin back, a long foot.
-    limbs = sdf::smooth_union(limbs, d3::tapered_capsule(q, v(-0.5, 0.26, 0.3), v(-0.12, 0.2, 0.64), 0.13, 0.085), 0.06);
-    limbs = sdf::smooth_union(limbs, d3::tapered_capsule(q, v(-0.12, 0.2, 0.64), v(-0.58, 0.09, 0.6), 0.085, 0.05), 0.05);
-    limbs = sdf::smooth_union(limbs, d3::tapered_capsule(q, v(-0.58, 0.09, 0.6), v(-0.36, 0.03, 0.82), 0.05, 0.035), 0.04);
+    limbs = sdf::smooth_union(
+        limbs,
+        d3::tapered_capsule(q, v(-0.5, 0.26, 0.3), v(-0.12, 0.2, 0.64), 0.13, 0.085),
+        0.06,
+    );
+    limbs = sdf::smooth_union(
+        limbs,
+        d3::tapered_capsule(q, v(-0.12, 0.2, 0.64), v(-0.58, 0.09, 0.6), 0.085, 0.05),
+        0.05,
+    );
+    limbs = sdf::smooth_union(
+        limbs,
+        d3::tapered_capsule(q, v(-0.58, 0.09, 0.6), v(-0.36, 0.03, 0.82), 0.05, 0.035),
+        0.04,
+    );
     for k in 0..5 {
         let a = -0.25 + 0.36 * k as f32;
         let tip = v(-0.36 + 0.26 * a.cos(), 0.03, 0.82 + 0.26 * a.sin());
-        limbs = sdf::smooth_union(limbs, d3::capsule(q, v(-0.36, 0.03, 0.82), tip, 0.018), 0.025);
+        limbs = sdf::smooth_union(
+            limbs,
+            d3::capsule(q, v(-0.36, 0.03, 0.82), tip, 0.018),
+            0.025,
+        );
         limbs = sdf::smooth_union(limbs, d3::sphere(q - tip, 0.034), 0.015);
     }
     FrogParts { body, limbs }
@@ -399,7 +478,11 @@ fn frog_color(p: Vector3) -> Vector3 {
 
 fn frog_geometry(cell: f32) -> BufferGeometry {
     let field = |p: Vector3| frog_sdf(p);
-    let nets = field.to_surface_nets(cell, Vector3::new(-1.0, -0.05, -1.15), Vector3::new(1.05, 0.95, 1.15));
+    let nets = field.to_surface_nets(
+        cell,
+        Vector3::new(-1.0, -0.05, -1.15),
+        Vector3::new(1.05, 0.95, 1.15),
+    );
     let mut g = nets.to_geometry();
     let colors: Vec<f32> = g
         .get_attribute("position")
@@ -454,14 +537,21 @@ fn branch_sdf(p: Vector3) -> f32 {
         + 0.02 * fbm(Vector3::new(p.x * 3.0, angle * 2.0, 1.0), 3);
     let d = radial - r - ridges;
     // A knot.
-    let knot = d3::ellipsoid(p - Vector3::new(-1.6, -0.12, -0.33), Vector3::new(0.18, 0.14, 0.14));
+    let knot = d3::ellipsoid(
+        p - Vector3::new(-1.6, -0.12, -0.33),
+        Vector3::new(0.18, 0.14, 0.14),
+    );
     sdf::smooth_union(d, knot, 0.1).max(p.x.abs() - 4.5)
 }
 
 fn branch_geometry(cell: f32) -> BufferGeometry {
     let field = |p: Vector3| branch_sdf(p);
     let mut g = field
-        .to_surface_nets(cell, Vector3::new(-4.6, -1.0, -0.55), Vector3::new(4.6, 0.12, 0.55))
+        .to_surface_nets(
+            cell,
+            Vector3::new(-4.6, -1.0, -0.55),
+            Vector3::new(4.6, 0.12, 0.55),
+        )
         .to_geometry();
     // Bark brown, with moss on top: the more a point faces up, the greener,
     // broken up by noise.
@@ -495,7 +585,11 @@ fn leaf_geometry() -> BufferGeometry {
     for j in 0..=nv {
         let t = j as f32 / nv as f32;
         // Wide near the base, to a point: a broad lance.
-        let half = 0.21 * (std::f32::consts::PI * t.powf(0.75)).sin().max(0.0).powf(0.8);
+        let half = 0.21
+            * (std::f32::consts::PI * t.powf(0.75))
+                .sin()
+                .max(0.0)
+                .powf(0.8);
         let droop = 0.25 * t * t;
         for i in 0..=nu {
             let s = i as f32 / nu as f32 * 2.0 - 1.0;
@@ -526,7 +620,8 @@ fn leaf_veins(u: f32, v: f32) -> f32 {
     let across = (u - 0.5).abs() * 2.0;
     let midrib = (1.0 - across * 30.0).clamp(0.0, 1.0);
     let phase = v * 14.0 - across * 3.0;
-    let vein = (1.0 - (phase - phase.round()).abs() * 14.0).clamp(0.0, 1.0) * (1.0 - across).powf(0.5);
+    let vein =
+        (1.0 - (phase - phase.round()).abs() * 14.0).clamp(0.0, 1.0) * (1.0 - across).powf(0.5);
     let fine = (pfbm(u * 40.0, v * 60.0, 40, 2) * 3.0).abs().min(1.0);
     (midrib + 0.6 * vein + 0.12 * (1.0 - fine)).min(1.0)
 }
@@ -559,21 +654,34 @@ fn leaf_maps(size: u32) -> SkinMaps {
 fn display(hdr: &[f32]) -> Vec<u8> {
     let enc = |c: f32| {
         let c = (c / (1.0 + c)).clamp(0.0, 1.0);
-        let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        let s = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
         (s * 255.0).round() as u8
     };
-    hdr.chunks(4).flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), 255]).collect()
+    hdr.chunks(4)
+        .flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), 255])
+        .collect()
 }
-
 
 // ---------------------------------------------------------------- the shot
 
 /// The frog's place on the branch at rest, in the branch's space, and which
 /// way it faces (about +Y).
-const FROG_AT: Vector3 = Vector3 { x: 0.1, y: -0.02, z: 0.0 };
+const FROG_AT: Vector3 = Vector3 {
+    x: 0.1,
+    y: -0.02,
+    z: 0.0,
+};
 const HEADING: f32 = 0.2;
 /// The branch's root, which it bends about: its far left end.
-const PIVOT: Vector3 = Vector3 { x: -4.4, y: -0.35, z: 0.0 };
+const PIVOT: Vector3 = Vector3 {
+    x: -4.4,
+    y: -0.35,
+    z: 0.0,
+};
 
 /// One leaf of the plants: where its plant stands, its turn about the stem,
 /// its lean out, its size, and how fast it sways.
@@ -588,8 +696,14 @@ struct Leaf {
 impl Leaf {
     fn matrix(&self, pitch: f32, roll: f32) -> Matrix4 {
         let q = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), self.around)
-            .multiply(Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), -self.lean + pitch))
-            .multiply(Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), roll));
+            .multiply(Quaternion::from_axis_angle(
+                Vector3::new(1.0, 0.0, 0.0),
+                -self.lean + pitch,
+            ))
+            .multiply(Quaternion::from_axis_angle(
+                Vector3::new(0.0, 0.0, 1.0),
+                roll,
+            ));
         Matrix4::compose(self.base, q, Vector3::new(self.size, self.size, self.size))
     }
 }
@@ -620,7 +734,12 @@ fn build(q: &Quality) -> Shot {
     )));
     sky.name = "sky".into();
     s.add(sky);
-    let mut key = Object3D::light(Light::RectArea(RectAreaLight::new(Color::from_hex(0xfff4e6), 9.0, 3.0, 2.0)));
+    let mut key = Object3D::light(Light::RectArea(RectAreaLight::new(
+        Color::from_hex(0xfff4e6),
+        9.0,
+        3.0,
+        2.0,
+    )));
     key.position = Vector3::new(1.5, 4.0, 2.0);
     key.look_at(Vector3::new(0.2, 0.4, 0.0));
     key.name = "key".into();
@@ -650,7 +769,9 @@ fn build(q: &Quality) -> Shot {
     };
     let branch_g = branch_geometry(q.branch_cell);
     let bark = bark_maps(q.texture);
-    let mut bark_mat = StandardMaterial::new(Color::WHITE).with_roughness(1.0).with_metalness(0.0);
+    let mut bark_mat = StandardMaterial::new(Color::WHITE)
+        .with_roughness(1.0)
+        .with_metalness(0.0);
     bark_mat.map = Some(bark.color);
     bark_mat.normal_map = Some(bark.normal);
     bark_mat.roughness_map = Some(bark.roughness);
@@ -661,7 +782,10 @@ fn build(q: &Quality) -> Shot {
     child(&mut s, branch);
 
     let mut moss = Vec::new();
-    for (count, seed, color, height) in [(2600usize, 11u64, 0x3f6a1c, 0.07f32), (900, 23, 0x6d8a22, 0.04)] {
+    for (count, seed, color, height) in [
+        (2600usize, 11u64, 0x3f6a1c, 0.07f32),
+        (900, 23, 0x6d8a22, 0.04),
+    ] {
         let at = scatter_matrices(
             &branch_g,
             Matrix4::identity(),
@@ -679,7 +803,10 @@ fn build(q: &Quality) -> Shot {
         );
         let mut im = InstancedMesh::new(
             ConeGeometry::new(0.012, height, 5, 1, false, 0.0, std::f32::consts::TAU),
-            StandardMaterial::new(Color::from_hex(color)).with_roughness(0.9).with_metalness(0.0).into(),
+            StandardMaterial::new(Color::from_hex(color))
+                .with_roughness(0.9)
+                .with_metalness(0.0)
+                .into(),
             at.len(),
         );
         for (i, m) in at.iter().enumerate() {
@@ -716,10 +843,15 @@ fn build(q: &Quality) -> Shot {
     frog.cast_shadow = true;
     frog.receive_shadow = true;
     let frog = child(&mut s, frog);
-    let eye_mat = PhysicalMaterial::new(Color::new(0.008, 0.008, 0.01)).with_roughness(0.05).with_clearcoat(1.0, 0.02);
+    let eye_mat = PhysicalMaterial::new(Color::new(0.008, 0.008, 0.01))
+        .with_roughness(0.05)
+        .with_clearcoat(1.0, 0.02);
     let (ex, ey, ez, er) = EYE;
     let eyes = [ez, -ez].map(|z| {
-        let mut e = Object3D::mesh(Mesh::new(SphereGeometry::new(er, 48, 24), Material::Physical(eye_mat.clone())));
+        let mut e = Object3D::mesh(Mesh::new(
+            SphereGeometry::new(er, 48, 24),
+            Material::Physical(eye_mat.clone()),
+        ));
         e.position = Vector3::new(ex, ey, z);
         e.name = "eyes".into();
         let id = s.arena.insert(e);
@@ -790,7 +922,10 @@ fn build(q: &Quality) -> Shot {
         let r = |c: u32| rand3(i as i32, 7, 3, c);
         // Spread over what the lens sees behind the frog, a few in clumps.
         let (x, y) = (-11.0 + 20.0 * r(1), -1.5 + 6.0 * r(2).powf(0.8));
-        im.set_matrix_at(i, Matrix4::translation(Vector3::new(x, y, -9.0 - 5.0 * r(3))));
+        im.set_matrix_at(
+            i,
+            Matrix4::translation(Vector3::new(x, y, -9.0 - 5.0 * r(3))),
+        );
     }
     im.colors = (0..specks)
         .map(|i| {
@@ -803,7 +938,17 @@ fn build(q: &Quality) -> Shot {
     canopy.cast_shadow = false;
     s.add(canopy);
 
-    Shot { scene: s, pivot, frog, eyes, frog_base, breath, moss, plants, leaves }
+    Shot {
+        scene: s,
+        pivot,
+        frog,
+        eyes,
+        frog_base,
+        breath,
+        moss,
+        plants,
+        leaves,
+    }
 }
 
 // ---------------------------------------------------------------- the motion
@@ -843,7 +988,10 @@ impl Spring {
 
 /// Wind at `p` and time `t`: gusts that move through the scene.
 fn wind(p: Vector3, t: f32) -> f32 {
-    0.7 * fbm(Vector3::new(t * 0.45 + p.x * 0.12, p.z * 0.15, 3.0 + p.y * 0.1), 3) + 0.25 * (t * 1.3 + p.x * 0.7).sin()
+    0.7 * fbm(
+        Vector3::new(t * 0.45 + p.x * 0.12, p.z * 0.15, 3.0 + p.y * 0.1),
+        3,
+    ) + 0.25 * (t * 1.3 + p.x * 0.7).sin()
 }
 
 /// What the simulation carries from one step to the next.
@@ -879,7 +1027,11 @@ impl Sim {
             landed: false,
             took_off: false,
             leaves: vec![[Spring::default(); 2]; shot.leaves.len()],
-            moss: shot.moss.iter().map(|(_, m)| vec![[Spring::default(); 2]; m.len()]).collect(),
+            moss: shot
+                .moss
+                .iter()
+                .map(|(_, m)| vec![[Spring::default(); 2]; m.len()])
+                .collect(),
         }
     }
 
@@ -902,7 +1054,11 @@ impl Sim {
                 self.squash.v -= 3.0;
             }
             // The crouch before the hop draws the squash down by hand.
-            let crouch = if t > CROUCH && t < TAKE_OFF { -0.12 * smooth(CROUCH, TAKE_OFF, t) } else { 0.0 };
+            let crouch = if t > CROUCH && t < TAKE_OFF {
+                -0.12 * smooth(CROUCH, TAKE_OFF, t)
+            } else {
+                0.0
+            };
             if crouch != 0.0 {
                 self.squash.x = crouch;
                 self.squash.v = 0.0;
@@ -911,7 +1067,10 @@ impl Sim {
             }
             self.branch_accel = self.branch.step(2.2, 0.07, 0.0, dt);
             for (l, s) in shot.leaves.iter().zip(self.leaves.iter_mut()) {
-                let w = wind(l.base + Vector3::new(l.around.cos(), 0.0, l.around.sin()), t);
+                let w = wind(
+                    l.base + Vector3::new(l.around.cos(), 0.0, l.around.sin()),
+                    t,
+                );
                 s[0].step(l.hz, 0.12, 2.2 * w, dt);
                 s[1].step(l.hz * 1.3, 0.12, 1.4 * w * (l.around * 3.0).sin(), dt);
             }
@@ -943,14 +1102,21 @@ impl Sim {
         } else {
             FROG_AT + dir * HOP
         };
-        let blink = BLINKS.iter().map(|b| (1.0 - ((t - b) / 0.08).abs()).max(0.0)).fold(0.0, f32::max);
+        let blink = BLINKS
+            .iter()
+            .map(|b| (1.0 - ((t - b) / 0.08).abs()).max(0.0))
+            .fold(0.0, f32::max);
         Pose {
             branch_angle: self.branch.x,
             frog_at,
             heading: HEADING + 0.3 * smooth(LOOK.0, LOOK.1, t),
             squash: self.squash.x,
             // The throat pumps at about 2.4 Hz, held while in the air.
-            throat: if flying { 0.0 } else { 0.5 + 0.5 * (t * std::f32::consts::TAU * 2.4).sin() },
+            throat: if flying {
+                0.0
+            } else {
+                0.5 + 0.5 * (t * std::f32::consts::TAU * 2.4).sin()
+            },
             flank: (t * std::f32::consts::TAU * 0.7).sin(),
             blink,
         }
@@ -961,7 +1127,8 @@ impl Sim {
         let pose = self.pose();
         let s = &mut shot.scene;
         if let Some(o) = s.arena.get_mut(shot.pivot) {
-            o.quaternion = Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), pose.branch_angle);
+            o.quaternion =
+                Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), pose.branch_angle);
         }
         // Breathing: the throat and flanks move out along their normals.
         let base = &shot.frog_base;
@@ -995,11 +1162,16 @@ impl Sim {
             if let Some(ObjectKind::InstancedMesh(im)) = s.arena.get_mut(*id).map(|o| &mut o.kind) {
                 for (i, (m, sp)) in base.iter().zip(springs).enumerate() {
                     let sway = Quaternion::from_euler_xyz(sp[0].x * 0.6, 0.0, sp[1].x * 0.6);
-                    im.set_matrix_at(i, m.multiply(&Matrix4::compose(Vector3::ZERO, sway, Vector3::ONE)));
+                    im.set_matrix_at(
+                        i,
+                        m.multiply(&Matrix4::compose(Vector3::ZERO, sway, Vector3::ONE)),
+                    );
                 }
             }
         }
-        if let Some(ObjectKind::InstancedMesh(im)) = s.arena.get_mut(shot.plants).map(|o| &mut o.kind) {
+        if let Some(ObjectKind::InstancedMesh(im)) =
+            s.arena.get_mut(shot.plants).map(|o| &mut o.kind)
+        {
             for (i, (l, sp)) in shot.leaves.iter().zip(&self.leaves).enumerate() {
                 im.set_matrix_at(i, l.matrix(0.05 * sp[0].x, 0.04 * sp[1].x));
             }
@@ -1009,7 +1181,11 @@ impl Sim {
     /// The near eye, in the world: what the camera keeps in focus.
     fn eye(&self) -> Vector3 {
         let pose = self.pose();
-        let pivot = Matrix4::compose(PIVOT, Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), pose.branch_angle), Vector3::ONE);
+        let pivot = Matrix4::compose(
+            PIVOT,
+            Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), pose.branch_angle),
+            Vector3::ONE,
+        );
         let k = pose.squash;
         let frog = Matrix4::compose(
             pose.frog_at - PIVOT,
@@ -1052,7 +1228,11 @@ fn path_tracer(q: &Quality, spp: u32, focus: f32, passes: bool) -> RaytraceRende
         denoise: true,
         clamp_indirect: 2.0,
         light_aovs: passes,
-        light_groups: if passes { vec!["key".into(), "rim".into(), "sky".into()] } else { Vec::new() },
+        light_groups: if passes {
+            vec!["key".into(), "rim".into(), "sky".into()]
+        } else {
+            Vec::new()
+        },
         cryptomatte: passes,
         utility_passes: passes,
         ..Default::default()
@@ -1083,10 +1263,16 @@ fn contact_sheet(q: &Quality, frames: &[Vec<u8>]) -> (u32, u32, Vec<u8>) {
 fn main() {
     std::fs::create_dir_all("out").unwrap();
     let q = quality();
-    println!("quality {}: {}×{}, {} samples a pixel", q.name, q.width, q.height, q.spp);
+    println!(
+        "quality {}: {}×{}, {} samples a pixel",
+        q.name, q.width, q.height, q.spp
+    );
     let t0 = std::time::Instant::now();
     let mut shot = build(&q);
-    println!("generated the assets in {:.1} s", t0.elapsed().as_secs_f32());
+    println!(
+        "generated the assets in {:.1} s",
+        t0.elapsed().as_secs_f32()
+    );
 
     // ---- the stills: the frog sitting, mid-breath.
     let still = 0.6f32;
@@ -1095,29 +1281,55 @@ fn main() {
     sim.apply(&mut shot);
     let eye = sim.eye();
     let cam = camera(&q, eye, 0.0, q.seconds);
-    let mut raster = threers::HeadlessRenderer::builder().size(q.width, q.height).build().ok();
+    let mut raster = threers::HeadlessRenderer::builder()
+        .size(q.width, q.height)
+        .build()
+        .ok();
     if let Some(hr) = &mut raster {
         let px = hr.render_to_rgba(&mut shot.scene, &cam);
-        std::fs::write("out/dart_frog_raster.png", encode_png(q.width, q.height, &px)).unwrap();
+        std::fs::write(
+            "out/dart_frog_raster.png",
+            encode_png(q.width, q.height, &px),
+        )
+        .unwrap();
         println!("wrote out/dart_frog_raster.png");
     }
     let mut r = path_tracer(&q, q.spp, eye.distance_to(cam.position), true);
     let t = std::time::Instant::now();
     r.render(&mut shot.scene, &cam).expect("render");
-    println!("path traced in {:.1} s on the {} backend", t.elapsed().as_secs_f32(), r.backend_name());
+    println!(
+        "path traced in {:.1} s on the {} backend",
+        t.elapsed().as_secs_f32(),
+        r.backend_name()
+    );
     let beauty = r.resolve_hdr();
-    std::fs::write("out/dart_frog.png", encode_png(q.width, q.height, &display(&beauty))).unwrap();
+    std::fs::write(
+        "out/dart_frog.png",
+        encode_png(q.width, q.height, &display(&beauty)),
+    )
+    .unwrap();
     let exr = r.encode_exr().unwrap();
     std::fs::write("out/dart_frog.exr", &exr).unwrap();
 
     // The grade: a touch warmer and deeper overall; the frog, keyed out by its
     // Cryptomatte ID, lifted and saturated over it.
     let plate = Plate::from_exr(&exr, "").unwrap();
-    let rest = plate.grade(&Grade { gain: [1.02, 0.98, 0.9], gamma: [0.95; 3], ..Default::default() });
+    let rest = plate.grade(&Grade {
+        gain: [1.02, 0.98, 0.9],
+        gamma: [0.95; 3],
+        ..Default::default()
+    });
     let frog_matte = cryptomatte_matte(&exr, "CryptoObject", crypto_id("frog")).unwrap();
-    let frog = plate.saturation(1.25).grade(&Grade { gain: [1.12, 1.05, 1.05], ..Default::default() });
+    let frog = plate.saturation(1.25).grade(&Grade {
+        gain: [1.12, 1.05, 1.05],
+        ..Default::default()
+    });
     let graded = frog.keymix(&rest, &frog_matte);
-    std::fs::write("out/dart_frog_graded.png", encode_png(q.width, q.height, &display(&graded.rgba))).unwrap();
+    std::fs::write(
+        "out/dart_frog_graded.png",
+        encode_png(q.width, q.height, &display(&graded.rgba)),
+    )
+    .unwrap();
     println!("wrote out/dart_frog.png, out/dart_frog_graded.png and out/dart_frog.exr");
 
     // ---- the animation.
@@ -1148,7 +1360,10 @@ fn main() {
                 r.set_settings(s);
                 r.render_to_rgba(&mut shot.scene, &cam)
             }
-            None => raster.as_mut().unwrap().render_to_rgba(&mut shot.scene, &cam),
+            None => raster
+                .as_mut()
+                .unwrap()
+                .render_to_rgba(&mut shot.scene, &cam),
         };
         if i.is_multiple_of(keep_every) && kept.len() < 6 {
             kept.push(px.clone());
@@ -1158,9 +1373,14 @@ fn main() {
     #[cfg(feature = "native-codec")]
     {
         use threers::codec::hevc::Yuv420Frame;
-        let mp4 = threers::codec::h264::encode_mp4_streaming(q.width, q.height, q.fps, frames, None, |i| {
-            Yuv420Frame::from_rgba(q.width, q.height, &render(i))
-        });
+        let mp4 = threers::codec::h264::encode_mp4_streaming(
+            q.width,
+            q.height,
+            q.fps,
+            frames,
+            None,
+            |i| Yuv420Frame::from_rgba(q.width, q.height, &render(i)),
+        );
         std::fs::write("out/dart_frog.mp4", mp4).unwrap();
         println!("wrote out/dart_frog.mp4: {frames} frames at {} fps", q.fps);
     }
@@ -1168,7 +1388,10 @@ fn main() {
     for i in 0..frames {
         render(i);
     }
-    println!("rendered {frames} frames ({mode}) in {:.1} s", t.elapsed().as_secs_f32());
+    println!(
+        "rendered {frames} frames ({mode}) in {:.1} s",
+        t.elapsed().as_secs_f32()
+    );
     let (sw, sh, sheet) = contact_sheet(&q, &kept);
     std::fs::write("out/dart_frog_frames.png", encode_png(sw, sh, &sheet)).unwrap();
     println!("wrote out/dart_frog_frames.png");

@@ -233,7 +233,11 @@ impl<'a> Elastic<'a> {
     /// the `None` ones free — `[Some(0.0), None, None]` is a roller that
     /// holds x and lets y and z slide, which is how a symmetry plane is
     /// modelled.
-    pub fn displace(mut self, region: impl Fn(V3) -> bool + Send + Sync + 'a, d: [Option<f64>; 3]) -> Self {
+    pub fn displace(
+        mut self,
+        region: impl Fn(V3) -> bool + Send + Sync + 'a,
+        d: [Option<f64>; 3],
+    ) -> Self {
         self.supports.push((Box::new(region), d));
         self
     }
@@ -395,7 +399,9 @@ impl<'a> Elastic<'a> {
                     if faces.is_empty() {
                         return Err(FemError::EmptyRegion("pressure"));
                     }
-                    add_traction(&mut f, &faces, &|fi| scale(space.face_normal_area(fi).0, -*p));
+                    add_traction(&mut f, &faces, &|fi| {
+                        scale(space.face_normal_area(fi).0, -*p)
+                    });
                 }
                 Load::Point(at, force) => {
                     let n = nearest(&space.nodes[..space.corner_count], *at);
@@ -436,7 +442,13 @@ impl<'a> Elastic<'a> {
                 "no supports: a free body has no unique static solution",
             ));
         }
-        let (u, reaction) = solve_constrained(&sys.k, &sys.f, &sys.fixed, &sys.space.dof_coords(3), self.solver)?;
+        let (u, reaction) = solve_constrained(
+            &sys.k,
+            &sys.f,
+            &sys.fixed,
+            &sys.space.dof_coords(3),
+            self.solver,
+        )?;
         let space = &sys.space;
         let r = self.order.reference();
         let npe = self.order.nodes();
@@ -546,7 +558,10 @@ impl ElasticSolution {
     }
 
     pub fn max_displacement(&self) -> f64 {
-        self.displacement.iter().map(|d| norm(*d)).fold(0.0, f64::max)
+        self.displacement
+            .iter()
+            .map(|d| norm(*d))
+            .fold(0.0, f64::max)
     }
 
     /// Displacement magnitude per node.

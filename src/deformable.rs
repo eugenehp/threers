@@ -53,7 +53,11 @@ impl Capsule {
     pub fn closest(&self, p: Vector3) -> Vector3 {
         let ab = self.b - self.a;
         let l2 = ab.dot(ab);
-        let t = if l2 < 1e-12 { 0.0 } else { ((p - self.a).dot(ab) / l2).clamp(0.0, 1.0) };
+        let t = if l2 < 1e-12 {
+            0.0
+        } else {
+            ((p - self.a).dot(ab) / l2).clamp(0.0, 1.0)
+        };
         self.a + ab * t
     }
 }
@@ -100,10 +104,17 @@ pub struct Deformable {
 impl Deformable {
     /// The lattice of the cubes (`dims` grid points from `origin`, `cell`
     /// apart) whose middles are `inside`.
-    pub fn from_inside(origin: Vector3, cell: f32, dims: [usize; 3], inside: impl Fn(Vector3) -> bool) -> Self {
+    pub fn from_inside(
+        origin: Vector3,
+        cell: f32,
+        dims: [usize; 3],
+        inside: impl Fn(Vector3) -> bool,
+    ) -> Self {
         let dims = dims.map(|d| d.max(2));
         let gi = |i: usize, j: usize, k: usize| (k * dims[1] + j) * dims[0] + i;
-        let point = |i: usize, j: usize, k: usize| origin + Vector3::new(i as f32, j as f32, k as f32) * cell;
+        let point = |i: usize, j: usize, k: usize| {
+            origin + Vector3::new(i as f32, j as f32, k as f32) * cell
+        };
         let mut node_at = vec![u32::MAX; dims[0] * dims[1] * dims[2]];
         let mut rest = Vec::new();
         let mut tets = Vec::new();
@@ -125,7 +136,14 @@ impl Deformable {
                         *slot = node_at[g];
                     }
                     // six tetrahedra round the diagonal 0 → 7, one a path along the axes
-                    for perm in [[1, 2, 4], [1, 4, 2], [2, 1, 4], [2, 4, 1], [4, 1, 2], [4, 2, 1]] {
+                    for perm in [
+                        [1, 2, 4],
+                        [1, 4, 2],
+                        [2, 1, 4],
+                        [2, 4, 1],
+                        [4, 1, 2],
+                        [4, 2, 1],
+                    ] {
                         let (a, b) = (perm[0], perm[0] | perm[1]);
                         tets.push([corner[0], corner[a], corner[b], corner[7]]);
                     }
@@ -144,8 +162,21 @@ impl Deformable {
                 }
             }
         }
-        let edge_len = edges.iter().map(|e| rest[e[0] as usize].distance_to(rest[e[1] as usize])).collect();
-        let tet_vol = tets.iter().map(|t| volume(rest[t[0] as usize], rest[t[1] as usize], rest[t[2] as usize], rest[t[3] as usize])).collect();
+        let edge_len = edges
+            .iter()
+            .map(|e| rest[e[0] as usize].distance_to(rest[e[1] as usize]))
+            .collect();
+        let tet_vol = tets
+            .iter()
+            .map(|t| {
+                volume(
+                    rest[t[0] as usize],
+                    rest[t[1] as usize],
+                    rest[t[2] as usize],
+                    rest[t[3] as usize],
+                )
+            })
+            .collect();
         let n = rest.len();
         Self {
             origin,
@@ -190,7 +221,11 @@ impl Deformable {
 
     /// The node nearest `p`.
     pub fn nearest(&self, p: Vector3) -> Option<usize> {
-        (0..self.x.len()).min_by(|&a, &b| self.x[a].distance_to(p).total_cmp(&self.x[b].distance_to(p)))
+        (0..self.x.len()).min_by(|&a, &b| {
+            self.x[a]
+                .distance_to(p)
+                .total_cmp(&self.x[b].distance_to(p))
+        })
     }
 
     /// Fixes a node where it rests.
@@ -252,8 +287,12 @@ impl Deformable {
         for k in (ck - r).max(0)..=(ck + r).min(self.dims[2] as i64 - 1) {
             for j in (cj - r).max(0)..=(cj + r).min(self.dims[1] as i64 - 1) {
                 for i in (ci - r).max(0)..=(ci + r).min(self.dims[0] as i64 - 1) {
-                    if self.node_at[(k as usize * self.dims[1] + j as usize) * self.dims[0] + i as usize] != u32::MAX {
-                        let q = self.origin + Vector3::new(i as f32, j as f32, k as f32) * self.cell;
+                    if self.node_at
+                        [(k as usize * self.dims[1] + j as usize) * self.dims[0] + i as usize]
+                        != u32::MAX
+                    {
+                        let q =
+                            self.origin + Vector3::new(i as f32, j as f32, k as f32) * self.cell;
                         if q.distance_to(p) <= reach + self.cell {
                             return true;
                         }
@@ -271,20 +310,42 @@ impl Deformable {
 
     /// How far it has moved: the largest node displacement from rest.
     pub fn max_displacement(&self) -> f32 {
-        (0..self.x.len()).map(|i| self.x[i].distance_to(self.rest[i])).fold(0.0, f32::max)
+        (0..self.x.len())
+            .map(|i| self.x[i].distance_to(self.rest[i]))
+            .fold(0.0, f32::max)
     }
 
     /// Its volume now over its volume at rest.
     pub fn volume_ratio(&self) -> f32 {
-        let now: f32 = self.tets.iter().map(|t| volume(self.x[t[0] as usize], self.x[t[1] as usize], self.x[t[2] as usize], self.x[t[3] as usize])).sum();
+        let now: f32 = self
+            .tets
+            .iter()
+            .map(|t| {
+                volume(
+                    self.x[t[0] as usize],
+                    self.x[t[1] as usize],
+                    self.x[t[2] as usize],
+                    self.x[t[3] as usize],
+                )
+            })
+            .sum();
         let rest: f32 = self.tet_vol.iter().sum();
-        if rest.abs() < 1e-12 { 1.0 } else { now / rest }
+        if rest.abs() < 1e-12 {
+            1.0
+        } else {
+            now / rest
+        }
     }
 
     /// Advances `dt` in substeps: gravity, the constraints, the capsules
     /// pushed in (`tools`), and the container (`keep_in` returns where a node
     /// outside should be).
-    pub fn step(&mut self, dt: f32, tools: &[Capsule], keep_in: Option<&dyn Fn(Vector3) -> Option<Vector3>>) {
+    pub fn step(
+        &mut self,
+        dt: f32,
+        tools: &[Capsule],
+        keep_in: Option<&dyn Fn(Vector3) -> Option<Vector3>>,
+    ) {
         if dt <= 0.0 || self.x.is_empty() {
             return;
         }
@@ -352,8 +413,16 @@ impl Deformable {
                     continue;
                 }
                 let back = self.prev[i] - q;
-                let d = if back.length() > 1e-6 { back } else { self.x[i] - q };
-                let n = if d.length() > 1e-6 { d.normalize() } else { (c.a - c.b).normalize() };
+                let d = if back.length() > 1e-6 {
+                    back
+                } else {
+                    self.x[i] - q
+                };
+                let n = if d.length() > 1e-6 {
+                    d.normalize()
+                } else {
+                    (c.a - c.b).normalize()
+                };
                 self.x[i] = q + n * r;
             }
         }
@@ -409,9 +478,20 @@ impl Deformable {
     pub fn embed(&self, p: Vector3) -> Embedding {
         let g = (p - self.origin) * (1.0 / self.cell);
         let clamp = |x: f32, n: usize| x.floor().clamp(0.0, (n - 2) as f32) as usize;
-        let (i, j, k) = (clamp(g.x, self.dims[0]), clamp(g.y, self.dims[1]), clamp(g.z, self.dims[2]));
-        let f = [(g.x - i as f32).clamp(0.0, 1.0), (g.y - j as f32).clamp(0.0, 1.0), (g.z - k as f32).clamp(0.0, 1.0)];
-        let mut e = Embedding { nodes: [u32::MAX; 8], weights: [0.0; 8] };
+        let (i, j, k) = (
+            clamp(g.x, self.dims[0]),
+            clamp(g.y, self.dims[1]),
+            clamp(g.z, self.dims[2]),
+        );
+        let f = [
+            (g.x - i as f32).clamp(0.0, 1.0),
+            (g.y - j as f32).clamp(0.0, 1.0),
+            (g.z - k as f32).clamp(0.0, 1.0),
+        ];
+        let mut e = Embedding {
+            nodes: [u32::MAX; 8],
+            weights: [0.0; 8],
+        };
         let mut total = 0.0;
         for c in 0..8 {
             let (a, b, d) = (c & 1, (c >> 1) & 1, (c >> 2) & 1);
@@ -419,7 +499,9 @@ impl Deformable {
             if node == u32::MAX {
                 continue;
             }
-            let w = (if a == 1 { f[0] } else { 1.0 - f[0] }) * (if b == 1 { f[1] } else { 1.0 - f[1] }) * (if d == 1 { f[2] } else { 1.0 - f[2] });
+            let w = (if a == 1 { f[0] } else { 1.0 - f[0] })
+                * (if b == 1 { f[1] } else { 1.0 - f[1] })
+                * (if d == 1 { f[2] } else { 1.0 - f[2] });
             e.nodes[c] = node;
             e.weights[c] = w;
             total += w;
@@ -431,7 +513,11 @@ impl Deformable {
             return e;
         }
         // no node at its cube's corners (a point off the lattice): the nearest node
-        if let Some(n) = (0..self.rest.len()).min_by(|&a, &b| self.rest[a].distance_to(p).total_cmp(&self.rest[b].distance_to(p))) {
+        if let Some(n) = (0..self.rest.len()).min_by(|&a, &b| {
+            self.rest[a]
+                .distance_to(p)
+                .total_cmp(&self.rest[b].distance_to(p))
+        }) {
             e.nodes = [u32::MAX; 8];
             e.weights = [0.0; 8];
             e.nodes[0] = n as u32;
@@ -467,7 +553,9 @@ mod tests {
     }
 
     fn block() -> Deformable {
-        Deformable::from_inside(v(-12.0, -12.0, -12.0), 2.0, [13, 13, 13], |p| p.x.abs() < 10.0 && p.y.abs() < 10.0 && p.z.abs() < 10.0)
+        Deformable::from_inside(v(-12.0, -12.0, -12.0), 2.0, [13, 13, 13], |p| {
+            p.x.abs() < 10.0 && p.y.abs() < 10.0 && p.z.abs() < 10.0
+        })
     }
 
     #[test]
@@ -491,7 +579,11 @@ mod tests {
         let low = b.positions().iter().map(|p| p.z).fold(f32::MAX, f32::min);
         assert!(low < -10.05, "no sag: {low}");
         assert!(low > -16.0, "fell apart: {low}");
-        assert!((b.volume_ratio() - 1.0).abs() < 0.05, "volume {}", b.volume_ratio());
+        assert!(
+            (b.volume_ratio() - 1.0).abs() < 0.05,
+            "volume {}",
+            b.volume_ratio()
+        );
     }
 
     #[test]
@@ -503,11 +595,17 @@ mod tests {
         // pressed down from above, to 4 mm below the top
         for f in 0..60 {
             let tip = 13.0 - 7.0 * (f as f32 / 59.0);
-            let probe = Capsule { a: v(0.0, 0.0, tip), b: v(0.0, 0.0, 40.0), radius: 2.0 };
+            let probe = Capsule {
+                a: v(0.0, 0.0, tip),
+                b: v(0.0, 0.0, 40.0),
+                radius: 2.0,
+            };
             b.step(1.0 / 60.0, &[probe], None);
         }
         // the node that was under it is pushed down ahead of the tip
-        let near = (0..b.node_count()).find(|&i| (b.rest_position(i) - v(0.0, 0.0, 10.0)).length() < 0.1).unwrap();
+        let near = (0..b.node_count())
+            .find(|&i| (b.rest_position(i) - v(0.0, 0.0, 10.0)).length() < 0.1)
+            .unwrap();
         assert!(b.position(near).z < 6.0, "{:?}", b.position(near));
         for _ in 0..120 {
             b.step(1.0 / 60.0, &[], None);
@@ -521,10 +619,12 @@ mod tests {
         b.edge_compliance = 1e-6;
         b.anchor = 0.05;
         // the top half settles 2 mm down, the bottom stays
-        let goals = (0..b.node_count()).map(|i| {
-            let r = b.rest_position(i);
-            r - v(0.0, 0.0, 2.0 * ((r.z + 10.0) / 20.0).clamp(0.0, 1.0))
-        }).collect();
+        let goals = (0..b.node_count())
+            .map(|i| {
+                let r = b.rest_position(i);
+                r - v(0.0, 0.0, 2.0 * ((r.z + 10.0) / 20.0).clamp(0.0, 1.0))
+            })
+            .collect();
         b.set_goals(goals);
         for _ in 0..120 {
             b.step(1.0 / 60.0, &[], None);
@@ -572,6 +672,9 @@ mod tests {
         }
         let near = b.displacement(&b.embed(v(9.0, 9.0, 9.0)));
         let far = b.displacement(&b.embed(v(-9.0, -9.0, 9.0)));
-        assert!(near.length() > 1.0 && near.length() > 2.0 * far.length(), "{near:?} {far:?}");
+        assert!(
+            near.length() > 1.0 && near.length() > 2.0 * far.length(),
+            "{near:?} {far:?}"
+        );
     }
 }

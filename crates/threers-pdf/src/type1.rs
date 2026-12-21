@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::object::{Lexer, Tok, find};
+use crate::object::{find, Lexer, Tok};
 use crate::raster::{Path, Seg};
 
 pub struct Type1 {
@@ -23,7 +23,10 @@ fn decrypt(data: &[u8], key: u16, skip: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for &c in data {
         out.push(c ^ (r >> 8) as u8);
-        r = (c as u16).wrapping_add(r).wrapping_mul(52845).wrapping_add(22719);
+        r = (c as u16)
+            .wrapping_add(r)
+            .wrapping_mul(52845)
+            .wrapping_add(22719);
     }
     out.drain(..skip.min(out.len()));
     out
@@ -50,7 +53,9 @@ impl Type1 {
     /// to look for `eexec`.
     pub fn new(data: &[u8], clear: usize) -> Option<Type1> {
         let data = unwrap_pfb(data);
-        let at = find(&data, b"eexec").map(|e| e + 5).or((clear > 0 && clear < data.len()).then_some(clear))?;
+        let at = find(&data, b"eexec")
+            .map(|e| e + 5)
+            .or((clear > 0 && clear < data.len()).then_some(clear))?;
         let head = &data[..at];
         let mut body = &data[at..];
         while let Some((&c, rest)) = body.split_first() {
@@ -81,7 +86,13 @@ impl Type1 {
             body.to_vec()
         };
         let private = decrypt(&bin, 55665, 4);
-        let mut t = Type1 { matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0], encoding: HashMap::new(), standard: false, subrs: Vec::new(), glyphs: HashMap::new() };
+        let mut t = Type1 {
+            matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
+            encoding: HashMap::new(),
+            standard: false,
+            subrs: Vec::new(),
+            glyphs: HashMap::new(),
+        };
         t.read_clear(head);
         t.read_private(&private);
         (!t.glyphs.is_empty()).then_some(t)
@@ -118,7 +129,11 @@ impl Type1 {
                 let t = l.next();
                 match &t {
                     Tok::End => break,
-                    Tok::Word(b"def") | Tok::Word(b"readonly") if prev.iter().any(|p| matches!(p, Tok::Word(b"put"))) => break,
+                    Tok::Word(b"def") | Tok::Word(b"readonly")
+                        if prev.iter().any(|p| matches!(p, Tok::Word(b"put"))) =>
+                    {
+                        break
+                    }
                     Tok::Word(b"put") => {
                         if let [.., Tok::Word(b"dup"), Tok::Int(c), Tok::Name(n)] = prev.as_slice()
                             && (0..256).contains(c)
@@ -143,7 +158,13 @@ impl Type1 {
                 _ => None,
             })
             .unwrap_or(4);
-        let cs = |b: &[u8]| if len_iv < 0 { b.to_vec() } else { decrypt(b, 4330, len_iv as usize) };
+        let cs = |b: &[u8]| {
+            if len_iv < 0 {
+                b.to_vec()
+            } else {
+                decrypt(b, 4330, len_iv as usize)
+            }
+        };
         // a binary token: `n RD <n bytes>` (or `-|`)
         let binary = |l: &mut Lexer| -> Option<Vec<u8>> {
             let Tok::Int(n) = l.next() else { return None };
@@ -167,7 +188,11 @@ impl Type1 {
                                 *slot = cs(&b);
                             }
                         }
-                        Tok::Word(b"array") | Tok::Word(b"NP") | Tok::Word(b"|") | Tok::Word(b"noaccess") | Tok::Word(b"put") => {}
+                        Tok::Word(b"array")
+                        | Tok::Word(b"NP")
+                        | Tok::Word(b"|")
+                        | Tok::Word(b"noaccess")
+                        | Tok::Word(b"put") => {}
                         _ => break,
                     }
                 }
@@ -192,7 +217,20 @@ impl Type1 {
     /// Glyph `name`'s outline (font units) and advance.
     pub fn glyph(&self, name: &str) -> Option<(Path, f64)> {
         let code = self.glyphs.get(name)?;
-        let mut m = Machine { t: self, path: Path::default(), x: 0.0, y: 0.0, stack: Vec::new(), ps: Vec::new(), flex: None, width: 0.0, sbx: 0.0, depth: 0, done: false, open: false };
+        let mut m = Machine {
+            t: self,
+            path: Path::default(),
+            x: 0.0,
+            y: 0.0,
+            stack: Vec::new(),
+            ps: Vec::new(),
+            flex: None,
+            width: 0.0,
+            sbx: 0.0,
+            depth: 0,
+            done: false,
+            open: false,
+        };
         m.run(code);
         Some((m.path, m.width))
     }
@@ -348,8 +386,12 @@ impl Machine<'_> {
                                     if let Some(f) = self.flex.take()
                                         && f.len() >= 7
                                     {
-                                        self.path.segs.push(Seg::Cubic(f[1].0, f[1].1, f[2].0, f[2].1, f[3].0, f[3].1));
-                                        self.path.segs.push(Seg::Cubic(f[4].0, f[4].1, f[5].0, f[5].1, f[6].0, f[6].1));
+                                        self.path.segs.push(Seg::Cubic(
+                                            f[1].0, f[1].1, f[2].0, f[2].1, f[3].0, f[3].1,
+                                        ));
+                                        self.path.segs.push(Seg::Cubic(
+                                            f[4].0, f[4].1, f[5].0, f[5].1, f[6].0, f[6].1,
+                                        ));
                                         (self.x, self.y) = f[6];
                                     }
                                     self.ps = vec![self.y, self.x];
@@ -376,9 +418,13 @@ impl Machine<'_> {
                         }
                         6 => {
                             // seac: a base glyph and an accent, from the Standard Encoding
-                            let (asb, adx, ady, bchar, achar) = (a(0), a(1), a(2), a(3) as usize, a(4) as usize);
+                            let (asb, adx, ady, bchar, achar) =
+                                (a(0), a(1), a(2), a(3) as usize, a(4) as usize);
                             let names = crate::encoding::names(crate::encoding::Base::Standard);
-                            let (base, accent) = (names.get(bchar).cloned().flatten(), names.get(achar).cloned().flatten());
+                            let (base, accent) = (
+                                names.get(bchar).cloned().flatten(),
+                                names.get(achar).cloned().flatten(),
+                            );
                             let base_sbx = self.sbx;
                             if let Some((p, w)) = base.and_then(|n| self.t.glyph(&n)) {
                                 self.path.segs.extend(p.segs);
@@ -386,7 +432,10 @@ impl Machine<'_> {
                             }
                             if let Some((p, _)) = accent.and_then(|n| self.t.glyph(&n)) {
                                 // (as FreeType places it: the composite's side bearing added)
-                                self.path.segs.extend(p.transformed(&[1.0, 0.0, 0.0, 1.0, adx - asb + base_sbx, ady]).segs);
+                                self.path.segs.extend(
+                                    p.transformed(&[1.0, 0.0, 0.0, 1.0, adx - asb + base_sbx, ady])
+                                        .segs,
+                                );
                             }
                             self.open = false;
                             self.done = true;
@@ -411,7 +460,10 @@ mod tests {
             .iter()
             .map(|&p| {
                 let c = p ^ (r >> 8) as u8;
-                r = (c as u16).wrapping_add(r).wrapping_mul(52845).wrapping_add(22719);
+                r = (c as u16)
+                    .wrapping_add(r)
+                    .wrapping_mul(52845)
+                    .wrapping_add(22719);
                 c
             })
             .collect()

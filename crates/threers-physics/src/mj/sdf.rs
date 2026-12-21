@@ -33,11 +33,19 @@ fn octree(m: &Model, g: usize) -> &Octree {
 
 /// `mju_max`, `mju_min`, `mju_clip`, `mju_isBad`: comparisons as MuJoCo writes them.
 fn mx(a: f64, b: f64) -> f64 {
-    if a > b { a } else { b }
+    if a > b {
+        a
+    } else {
+        b
+    }
 }
 
 fn mn(a: f64, b: f64) -> f64 {
-    if a < b { a } else { b }
+    if a < b {
+        a
+    } else {
+        b
+    }
 }
 
 fn clip(x: f64, lo: f64, hi: f64) -> f64 {
@@ -100,7 +108,9 @@ fn find_oct_leaf_from(o: &Octree, start_node: usize, p: V3) -> usize {
             return node;
         }
         let c = &o.aabb[node];
-        let idx = (p[0] >= c[0]) as usize | ((p[1] >= c[1]) as usize) << 1 | ((p[2] >= c[2]) as usize) << 2;
+        let idx = (p[0] >= c[0]) as usize
+            | ((p[1] >= c[1]) as usize) << 1
+            | ((p[2] >= c[2]) as usize) << 2;
         node = ch[idx] as usize;
     }
     panic!("octree node not found");
@@ -109,7 +119,13 @@ fn find_oct_leaf_from(o: &Octree, start_node: usize, p: V3) -> usize {
 /// `oct_distGradFrom`: the octree's signed distance at `p` and, when asked
 /// and the distance is within `max_dist`, its gradient — the trilinear
 /// cell's inside the octree, forward differences outside.
-fn oct_dist_grad_from(o: &Octree, grad: Option<&mut V3>, p: V3, max_dist: f64, start_node: usize) -> f64 {
+fn oct_dist_grad_from(
+    o: &Octree,
+    grad: Option<&mut V3>,
+    p: V3,
+    max_dist: f64,
+    start_node: usize,
+) -> f64 {
     let mut point = p;
     let box_dist = box_projection(&mut point, &o.aabb[0]);
     let node = find_oct_leaf_from(o, if box_dist > 0.0 { 0 } else { start_node }, point);
@@ -401,7 +417,11 @@ const POLISH_IMPROVE_EPS: f64 = 1e-9;
 /// `contactTol`: the distance under which two contacts are one, as the
 /// convex colliders filter theirs.
 fn contact_tol(r1: f64, r2: f64) -> f64 {
-    let r = if r1 > 0.0 && r2 > 0.0 { mn(r1, r2) } else { mx(r1, r2) };
+    let r = if r1 > 0.0 && r2 > 0.0 {
+        mn(r1, r2)
+    } else {
+        mx(r1, r2)
+    };
     mx(MINVAL, 1e-3 * r)
 }
 
@@ -445,7 +465,12 @@ struct SeedBuf {
 
 impl SeedBuf {
     fn new(cap: usize) -> Self {
-        SeedBuf { data: Vec::new(), cap, worst: 0, worst_dist: -MAXVAL }
+        SeedBuf {
+            data: Vec::new(),
+            cap,
+            worst: 0,
+            worst_dist: -MAXVAL,
+        }
     }
 
     /// `pushSeed`.
@@ -550,9 +575,22 @@ impl SdfGeom<'_> {
 
     /// `sdfGeomDistGradFrom`: distance and, within `max_dist`, gradient
     /// (left as it was beyond).
-    fn dist_grad_from(&self, m: &Model, grad: &mut V3, p: V3, max_dist: f64, start_node: usize) -> f64 {
+    fn dist_grad_from(
+        &self,
+        m: &Model,
+        grad: &mut V3,
+        p: V3,
+        max_dist: f64,
+        start_node: usize,
+    ) -> f64 {
         if self.free_grad() {
-            return oct_dist_grad_from(self.octree().expect("an sdf geom's mesh has its octree"), Some(grad), p, max_dist, start_node);
+            return oct_dist_grad_from(
+                self.octree().expect("an sdf geom's mesh has its octree"),
+                Some(grad),
+                p,
+                max_dist,
+                start_node,
+            );
         }
         let dist = self.dist(m, p);
         if !is_bad(dist) && dist <= max_dist {
@@ -618,7 +656,9 @@ impl BoxCull {
         }
         let cd = self.map([b[0], b[1], b[2]]);
         for i in 0..3 {
-            let hd = self.rot[3 * i].abs() * b[3] + self.rot[3 * i + 1].abs() * b[4] + self.rot[3 * i + 2].abs() * b[5];
+            let hd = self.rot[3 * i].abs() * b[3]
+                + self.rot[3 * i + 1].abs() * b[4]
+                + self.rot[3 * i + 2].abs() * b[5];
             if cd[i] + hd < self.dmin[i] || cd[i] - hd > self.dmax[i] {
                 return false;
             }
@@ -728,7 +768,13 @@ fn project_to_surface_from(
 
 /// `queryTargetDistGrad`: the target's signed distance and unit outward
 /// gradient at `p_dst`, when within `max_dist`.
-fn query_target_dist_grad(m: &Model, dst: &SdfGeom, p_dst: V3, max_dist: f64, r_ref: f64) -> Option<(f64, V3)> {
+fn query_target_dist_grad(
+    m: &Model,
+    dst: &SdfGeom,
+    p_dst: V3,
+    max_dist: f64,
+    r_ref: f64,
+) -> Option<(f64, V3)> {
     if dst.bvh_target() {
         // A mesh without an octree may be an open sheet: no deeper than
         // a quarter of the reference radius behind it.
@@ -753,7 +799,14 @@ fn query_target_dist_grad(m: &Model, dst: &SdfGeom, p_dst: V3, max_dist: f64, r_
 
 /// `setSeedContact`: the contact — at the midpoint, its normal from geom
 /// 1 to geom 2 — of a point of the target's frame at `dist` along `g_dst`.
-fn set_seed_contact(sc: &mut SdfSeed, dst: &SdfGeom, p_dst: V3, g_dst: V3, dist: f64, is_side2: bool) {
+fn set_seed_contact(
+    sc: &mut SdfSeed,
+    dst: &SdfGeom,
+    p_dst: V3,
+    g_dst: V3,
+    dist: f64,
+    is_side2: bool,
+) {
     let (n_dst, shift) = if !is_side2 {
         (scl(g_dst, -1.0), 0.5 * dist)
     } else {
@@ -787,7 +840,11 @@ fn eval_seed_against_target(
     let mut x_src = x_src_in;
     let mut n_src = n_src_in;
     let mut p_dst = cull.map(x_src);
-    let pad_cand = if n_polish > 0 { mn(0.15 * h_local, 0.015 * r_ref) } else { 0.0 };
+    let pad_cand = if n_polish > 0 {
+        mn(0.15 * h_local, 0.015 * r_ref)
+    } else {
+        0.0
+    };
     let qm = margin + pad_cand;
     if cull.active {
         let pad = mx(0.0, qm);
@@ -796,7 +853,11 @@ fn eval_seed_against_target(
         }
     }
     let is_bvh_dst = dst.bvh_target();
-    let max_dist = if is_bvh_dst { mx(mx(0.0, qm), 0.25 * r_ref) } else { qm };
+    let max_dist = if is_bvh_dst {
+        mx(mx(0.0, qm), 0.25 * r_ref)
+    } else {
+        qm
+    };
     let Some((mut dist, mut g_dst)) = query_target_dist_grad(m, dst, p_dst, max_dist, r_ref) else {
         return;
     };
@@ -808,7 +869,13 @@ fn eval_seed_against_target(
         let free_grad = !src.plugin;
         let mut gs = [0.0; 3];
         let phi_s = if free_grad {
-            oct_dist_grad_from(src.octree().unwrap(), Some(&mut gs), x_src, MAXVAL, src_oct_hint)
+            oct_dist_grad_from(
+                src.octree().unwrap(),
+                Some(&mut gs),
+                x_src,
+                MAXVAL,
+                src_oct_hint,
+            )
         } else {
             src.dist(m, x_src)
         };
@@ -816,7 +883,11 @@ fn eval_seed_against_target(
             return;
         }
         if phi_s.abs() > 1e-4 * r_ref {
-            let max_step = if h_local > MINVAL { 0.5 * h_local } else { 0.05 * r_ref };
+            let max_step = if h_local > MINVAL {
+                0.5 * h_local
+            } else {
+                0.05 * r_ref
+            };
             let Some(mut gs) = project_to_surface_from(
                 m,
                 src,
@@ -835,7 +906,11 @@ fn eval_seed_against_target(
                 n_src = gs;
             }
             p_dst = cull.map(x_src);
-            let eff_qm = if buf.data.len() >= buf.cap && buf.worst_dist < qm { buf.worst_dist } else { qm };
+            let eff_qm = if buf.data.len() >= buf.cap && buf.worst_dist < qm {
+                buf.worst_dist
+            } else {
+                qm
+            };
             let qmax = if is_bvh_dst { max_dist } else { eff_qm };
             match query_target_dist_grad(m, dst, p_dst, qmax, r_ref) {
                 Some((d2, g2)) if d2 < eff_qm => {
@@ -928,7 +1003,9 @@ fn seed_primitive_against_sdf(
     let sz = m.geoms[src.g].size;
     let h_est = 0.25 * r_ref;
     let mut eval = |x: V3, n: V3| {
-        eval_seed_against_target(m, src, dst, cull, x, n, h_est, r_ref, margin, n_polish, is_side2, 0, buf);
+        eval_seed_against_target(
+            m, src, dst, cull, x, n, h_est, r_ref, margin, n_polish, is_side2, 0, buf,
+        );
     };
     match src.ty {
         GeomType::Sphere | GeomType::Ellipsoid => {
@@ -943,7 +1020,11 @@ fn seed_primitive_against_sdf(
                 let rxy = mx(0.0, 1.0 - z * z).sqrt();
                 let dir = [rxy * (ga * i as f64).cos(), rxy * (ga * i as f64).sin(), z];
                 let x = [rx * dir[0], ry * dir[1], rz * dir[2]];
-                let mut n = [dir[0] / mx(rx, MINVAL), dir[1] / mx(ry, MINVAL), dir[2] / mx(rz, MINVAL)];
+                let mut n = [
+                    dir[0] / mx(rx, MINVAL),
+                    dir[1] / mx(ry, MINVAL),
+                    dir[2] / mx(rz, MINVAL),
+                ];
                 normalize(&mut n);
                 eval(x, n);
             }
@@ -989,7 +1070,11 @@ fn seed_primitive_against_sdf(
                 for k in 0..nring {
                     let th = 2.0 * pi * k as f64 / nring as f64;
                     let (c, s) = (th.cos(), th.sin());
-                    let n = if cap { [s45 * c, s45 * s, sgn * s45] } else { [0.0, 0.0, sgn] };
+                    let n = if cap {
+                        [s45 * c, s45 * s, sgn * s45]
+                    } else {
+                        [0.0, 0.0, sgn]
+                    };
                     let x = [
                         if cap { r * n[0] } else { r * c },
                         if cap { r * n[1] } else { r * s },
@@ -1020,7 +1105,12 @@ fn seed_geom_against_target(
 ) {
     let h_target = r_ref / 12.0;
     let max_pad = if n_polish > 0 { 0.015 * r_ref } else { 0.0 };
-    let aabb_pad = mx(0.0, margin) + if src.ty == GeomType::Mesh { 0.0 } else { max_pad };
+    let aabb_pad = mx(0.0, margin)
+        + if src.ty == GeomType::Mesh {
+            0.0
+        } else {
+            max_pad
+        };
     let cull = init_box_cull(src.pos, src.mat, dst, aabb_pad);
 
     // A triangle mesh: down its hierarchy, one seed a triangle.
@@ -1051,7 +1141,9 @@ fn seed_geom_against_target(
                 let pad = mx(0.0, margin);
                 for (v, pt) in pts.iter().enumerate() {
                     let p_dst = cull.map(*pt);
-                    if cull.active && (0..3).any(|k| (p_dst[k] - dst.aabb[k]).abs() > dst.aabb[3 + k] + pad) {
+                    if cull.active
+                        && (0..3).any(|k| (p_dst[k] - dst.aabb[k]).abs() > dst.aabb[3 + k] + pad)
+                    {
                         continue;
                     }
                     let dist = dst.dist(m, p_dst);
@@ -1061,7 +1153,9 @@ fn seed_geom_against_target(
                     }
                 }
                 if let Some(v) = best_v {
-                    eval_seed_against_target(m, src, dst, &cull, pts[v], fnrm, 0.0, r_ref, margin, 0, is_side2, 0, buf);
+                    eval_seed_against_target(
+                        m, src, dst, &cull, pts[v], fnrm, 0.0, r_ref, margin, 0, is_side2, 0, buf,
+                    );
                 }
                 continue;
             }
@@ -1109,7 +1203,10 @@ fn seed_geom_against_target(
                         && let Some((x_src, n_src)) = oct_node_zero_sample(b, cf)
                     {
                         let h_node = 2.0 * mx(b[3], mx(b[4], b[5]));
-                        eval_seed_against_target(m, src, dst, &cull, x_src, n_src, h_node, r_ref, margin, n_polish, is_side2, u, buf);
+                        eval_seed_against_target(
+                            m, src, dst, &cull, x_src, n_src, h_node, r_ref, margin, n_polish,
+                            is_side2, u, buf,
+                        );
                     }
                     continue;
                 }
@@ -1140,7 +1237,10 @@ fn seed_geom_against_target(
             if bvh.nodeid[u] >= 0 || (c0 < 0 && c1 < 0) || 2.0 * max_h <= h_target {
                 if let Some((x_src, n_src)) = bvh_subtree_sample(mesh, u) {
                     let h_eff = mx(2.0 * max_h, 0.5 * h_target);
-                    eval_seed_against_target(m, src, dst, &cull, x_src, n_src, h_eff, r_ref, margin, n_polish, is_side2, 0, buf);
+                    eval_seed_against_target(
+                        m, src, dst, &cull, x_src, n_src, h_eff, r_ref, margin, n_polish, is_side2,
+                        0, buf,
+                    );
                 }
                 continue;
             }
@@ -1167,15 +1267,32 @@ fn seed_geom_against_target(
 /// target's gradient, by a step from the curvature the last step saw;
 /// each step is projected back onto the surface and kept if it is deeper.
 #[allow(clippy::too_many_arguments)]
-fn polish_seed(m: &Model, src: &SdfGeom, dst: &SdfGeom, is_side2: bool, r_ref: f64, margin: f64, n_polish: usize, sc: &mut SdfSeed) {
+fn polish_seed(
+    m: &Model,
+    src: &SdfGeom,
+    dst: &SdfGeom,
+    is_side2: bool,
+    r_ref: f64,
+    margin: f64,
+    n_polish: usize,
+    sc: &mut SdfSeed,
+) {
     if n_polish == 0 || src.ty == GeomType::Mesh {
         return;
     }
-    let h_s = if sc.h_local > MINVAL { sc.h_local } else { 0.08 * r_ref };
+    let h_s = if sc.h_local > MINVAL {
+        sc.h_local
+    } else {
+        0.08 * r_ref
+    };
     let tr_rad = 4.0 * h_s;
     let tr_rad2 = tr_rad * tr_rad;
     let is_bvh_dst = dst.bvh_target();
-    let max_dist = if is_bvh_dst { mx(mx(margin + tr_rad, 0.0), 0.25 * r_ref) } else { MAXVAL };
+    let max_dist = if is_bvh_dst {
+        mx(mx(margin + tr_rad, 0.0), 0.25 * r_ref)
+    } else {
+        MAXVAL
+    };
     let face_lim = if is_bvh_dst { -0.25 } else { 0.25 };
     let cull = init_box_cull(src.pos, src.mat, dst, 0.0);
 
@@ -1203,7 +1320,11 @@ fn polish_seed(m: &Model, src: &SdfGeom, dst: &SdfGeom, is_side2: bool, r_ref: f
         let dir_src = [t_src[0] / t_norm, t_src[1] / t_norm, t_src[2] / t_norm];
         let mut alpha = if have_prev && prev_step > POLISH_IMPROVE_EPS * r_ref {
             let curv = (dot(g_dst_src, prev_dir) - prev_slope) / prev_step;
-            if curv > 1e-6 / r_ref { t_norm / curv } else { mn(tr_rad, 1.5 * prev_step) }
+            if curv > 1e-6 / r_ref {
+                t_norm / curv
+            } else {
+                mn(tr_rad, 1.5 * prev_step)
+            }
         } else {
             mn(0.4 * h_s, r_ref * t_norm)
         };
@@ -1221,7 +1342,18 @@ fn polish_seed(m: &Model, src: &SdfGeom, dst: &SdfGeom, is_side2: bool, r_ref: f
             if d0_2 > tr_rad2 {
                 xc = add_scl(x_src0, dx0, tr_rad / d0_2.sqrt());
             }
-            let Some(mut nsc) = project_to_surface_from(m, src, &mut xc, None, r_ref, 0.5 * h_s, 2, 2e-4 * r_ref, 0, src_free_grad) else {
+            let Some(mut nsc) = project_to_surface_from(
+                m,
+                src,
+                &mut xc,
+                None,
+                r_ref,
+                0.5 * h_s,
+                2,
+                2e-4 * r_ref,
+                0,
+                src_free_grad,
+            ) else {
                 continue;
             };
             dx0 = sub(xc, x_src0);
@@ -1340,7 +1472,12 @@ fn point_box_dist2(p: V3, b: &[f64; 6]) -> f64 {
 /// triangles, through their hierarchy, and the outward normal there —
 /// the triangles meeting at the closest point, weighted by their angle at
 /// it (Bærentzen–Aanæs).
-fn mesh_closest_signed_point(mesh: &super::mesh::MeshData, p: V3, max_dist: f64, r_ref: f64) -> Option<(f64, V3)> {
+fn mesh_closest_signed_point(
+    mesh: &super::mesh::MeshData,
+    p: V3,
+    max_dist: f64,
+    r_ref: f64,
+) -> Option<(f64, V3)> {
     let bvh = &mesh.bvh;
     if bvh.nodeid.is_empty() {
         return None;
@@ -1411,8 +1548,16 @@ fn mesh_closest_signed_point(mesh: &super::mesh::MeshData, p: V3, max_dist: f64,
             continue;
         }
         let [c0, c1] = bvh.child[u];
-        let d0 = if c0 >= 0 { point_box_dist2(p, &bvh.aabb[c0 as usize]) } else { MAXVAL };
-        let d1 = if c1 >= 0 { point_box_dist2(p, &bvh.aabb[c1 as usize]) } else { MAXVAL };
+        let d0 = if c0 >= 0 {
+            point_box_dist2(p, &bvh.aabb[c0 as usize])
+        } else {
+            MAXVAL
+        };
+        let d1 = if c1 >= 0 {
+            point_box_dist2(p, &bvh.aabb[c1 as usize])
+        } else {
+            MAXVAL
+        };
         // The farther child first, so the nearer is taken first.
         let (far_c, near_c) = if d0 <= d1 { (c1, c0) } else { (c0, c1) };
         let (far_d, near_d) = if d0 <= d1 { (d1, d0) } else { (d0, d1) };
@@ -1508,7 +1653,12 @@ fn reduce_seeds_fps(seeds: &[SdfSeed], r_merge: f64, k_max: usize) -> Vec<usize>
 
 /// `selectPolishCandidates`: the seeds to polish — those inside the
 /// margin first (moved to the front of `raw`), then a few of the near ones.
-fn select_polish_candidates(raw: &mut [SdfSeed], margin: f64, r_merge: f64, k_max: usize) -> Vec<SdfSeed> {
+fn select_polish_candidates(
+    raw: &mut [SdfSeed],
+    margin: f64,
+    r_merge: f64,
+    k_max: usize,
+) -> Vec<SdfSeed> {
     let nraw = raw.len();
     let mut nraw_act = 0;
     for i in 0..nraw {
@@ -1537,12 +1687,27 @@ fn select_polish_candidates(raw: &mut [SdfSeed], margin: f64, r_merge: f64, k_ma
 
 /// `reduceAndEmit`: the seeds thinned to `k_max`, and those within the
 /// margin and apart on the surface made contacts.
-fn reduce_and_emit(seeds: &[SdfSeed], margin: f64, tol: f64, r_merge: f64, k_max: usize) -> Vec<SdfContact> {
-    reduce_and_emit_elem(seeds, margin, tol, r_merge, k_max).into_iter().map(|(c, _)| c).collect()
+fn reduce_and_emit(
+    seeds: &[SdfSeed],
+    margin: f64,
+    tol: f64,
+    r_merge: f64,
+    k_max: usize,
+) -> Vec<SdfContact> {
+    reduce_and_emit_elem(seeds, margin, tol, r_merge, k_max)
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect()
 }
 
 /// `reduceAndEmit` with each contact's flex element.
-fn reduce_and_emit_elem(seeds: &[SdfSeed], margin: f64, tol: f64, r_merge: f64, k_max: usize) -> Vec<(SdfContact, usize)> {
+fn reduce_and_emit_elem(
+    seeds: &[SdfSeed],
+    margin: f64,
+    tol: f64,
+    r_merge: f64,
+    k_max: usize,
+) -> Vec<(SdfContact, usize)> {
     let k_max = k_max.min(MAXCONPAIR);
     let mut seen: Vec<V3> = Vec::new();
     let mut out = Vec::new();
@@ -1564,7 +1729,14 @@ fn reduce_and_emit_elem(seeds: &[SdfSeed], margin: f64, tol: f64, r_merge: f64, 
             continue;
         }
         seen.push(surf);
-        out.push((SdfContact { dist: sc.dist, pos: sc.pos, normal: nrm }, sc.elem));
+        out.push((
+            SdfContact {
+                dist: sc.dist,
+                pos: sc.pos,
+                normal: nrm,
+            },
+            sc.elem,
+        ));
     }
     out
 }
@@ -1577,7 +1749,11 @@ fn min_tangent_half_width(sg: &SdfGeom, n_world: V3) -> f64 {
     }
     let n = mat_t_vec(sg.mat, n_world);
     let h = [sg.aabb[3], sg.aabb[4], sg.aabb[5]];
-    let mut wmin = if sg.rbound > MINVAL { sg.rbound } else { MAXVAL };
+    let mut wmin = if sg.rbound > MINVAL {
+        sg.rbound
+    } else {
+        MAXVAL
+    };
     for k in 0..3 {
         let (i1, i2) = ((k + 1) % 3, (k + 2) % 3);
         let len = (n[i1] * n[i1] + n[i2] * n[i2]).sqrt();
@@ -1644,7 +1820,11 @@ pub fn collide_sdf_pair(m: &Model, d: &Data, g1: usize, g2: usize, margin: f64) 
     let cand = select_polish_candidates(&mut raw, margin, r_merge, MAXCONPAIR);
     let mut active = Vec::new();
     for mut sc in cand {
-        let (src, dst) = if sc.side != 0 { (&sg2, &sg1) } else { (&sg1, &sg2) };
+        let (src, dst) = if sc.side != 0 {
+            (&sg2, &sg1)
+        } else {
+            (&sg1, &sg2)
+        };
         polish_seed(m, src, dst, sc.side != 0, r_ref, margin, n_polish, &mut sc);
         if !is_bad(sc.dist) && sc.dist < margin {
             active.push(sc);
@@ -1763,7 +1943,15 @@ fn eval_flex_elem(
 /// `polishFlexSeed`: the seed walked down `sg`'s field on its element's
 /// face, each step projected back onto the triangle and kept only when
 /// it goes deeper.
-fn polish_flex_seed(m: &Model, sg: &SdfGeom, f: &super::flex::Flex, vertxpos: &[V3], n_polish: usize, r_ref: f64, sc: &mut SdfSeed) {
+fn polish_flex_seed(
+    m: &Model,
+    sg: &SdfGeom,
+    f: &super::flex::Flex,
+    vertxpos: &[V3],
+    n_polish: usize,
+    r_ref: f64,
+    sc: &mut SdfSeed,
+) {
     let dim = f.dim;
     let edata = &f.elem[sc.elem * (dim + 1)..(sc.elem + 1) * (dim + 1)];
     let face = TET_FACES[sc.side];
@@ -1902,7 +2090,17 @@ pub fn flex_sdf(m: &Model, d: &Data, g: usize, fi: usize, margin: f64) -> Vec<(S
                 continue;
             }
             if f.bvh.nodeid[u] >= 0 {
-                eval_flex_elem(m, &sg, f, vertxpos, f.bvh.nodeid[u] as usize, r_ref, margin, n_polish, &mut buf);
+                eval_flex_elem(
+                    m,
+                    &sg,
+                    f,
+                    vertxpos,
+                    f.bvh.nodeid[u] as usize,
+                    r_ref,
+                    margin,
+                    n_polish,
+                    &mut buf,
+                );
                 continue;
             }
             let [c0, c1] = f.bvh.child[u];

@@ -27,7 +27,8 @@ use super::tree::{LayoutCache, NodeId, NodeKind, Rect, Ui};
 /// move by a fraction would land them off. `(0, 0)` for the same box.
 fn moved_by(a: Rect, b: Rect, ratio: f32, whole: bool) -> Option<(f32, f32)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let same_size = a.width.to_bits() == b.width.to_bits() && a.height.to_bits() == b.height.to_bits();
+    let same_size =
+        a.width.to_bits() == b.width.to_bits() && a.height.to_bits() == b.height.to_bits();
     let whole = |d: f32| !whole || (d * ratio).fract() == 0.0;
     (same_size && whole(dx) && whole(dy) && a.x + dx == b.x && a.y + dy == b.y).then_some((dx, dy))
 }
@@ -240,7 +241,9 @@ impl Ctx<'_> {
         if self.shared.len() <= id.0 {
             self.shared.resize(self.ui.nodes.len().max(id.0 + 1), None);
         }
-        self.shared[id.0].get_or_insert_with(|| std::rc::Rc::new(self.ui.nodes[id.0].style.clone())).clone()
+        self.shared[id.0]
+            .get_or_insert_with(|| std::rc::Rc::new(self.ui.nodes[id.0].style.clone()))
+            .clone()
     }
 
     /// Whether `id` is a replaced element (an image): sized by its content
@@ -321,9 +324,15 @@ impl Ctx<'_> {
             let h = self.text.measure(&t, &style).1;
             // Its own line breaks: as tall as its lines, as wide as the
             // widest (each wrapped too, under `pre-wrap`).
-            if let Some(lines) = self.kept_lines(id.0, &t, &style, width.map(|w| (w - fx).max(0.0))) {
-                let shown = style.line_clamp.map_or(lines.len(), |n| lines.len().min(n as usize));
-                let widest = lines.iter().map(|l| self.text.measure(l.trim_end(), &style).0).fold(0.0, f32::max);
+            if let Some(lines) = self.kept_lines(id.0, &t, &style, width.map(|w| (w - fx).max(0.0)))
+            {
+                let shown = style
+                    .line_clamp
+                    .map_or(lines.len(), |n| lines.len().min(n as usize));
+                let widest = lines
+                    .iter()
+                    .map(|l| self.text.measure(l.trim_end(), &style).0)
+                    .fold(0.0, f32::max);
                 let widest = (widest * 64.0).ceil() / 64.0;
                 return (width.unwrap_or(widest + fx), shown.max(1) as f32 * h + fy);
             }
@@ -468,7 +477,8 @@ impl Ctx<'_> {
         }
         let w = self.min_content_width_now(id);
         if self.min_widths.len() <= id.0 {
-            self.min_widths.resize(self.ui.nodes.len().max(id.0 + 1), None);
+            self.min_widths
+                .resize(self.ui.nodes.len().max(id.0 + 1), None);
         }
         self.min_widths[id.0] = Some(w);
         w
@@ -484,9 +494,13 @@ impl Ctx<'_> {
             let t = t.clone();
             if style.vertical {
                 self.text.measure(&t, &style).1 + fx
-            } else if let Some(lines) = self.kept_lines(id.0, &t, &style, style.wrap.then_some(0.0)) {
+            } else if let Some(lines) = self.kept_lines(id.0, &t, &style, style.wrap.then_some(0.0))
+            {
                 // Its widest line, or under `pre-wrap` its widest word.
-                let widest = lines.iter().map(|l| self.text.measure(l.trim_end(), &style).0).fold(0.0, f32::max);
+                let widest = lines
+                    .iter()
+                    .map(|l| self.text.measure(l.trim_end(), &style).0)
+                    .fold(0.0, f32::max);
                 (widest * 64.0).ceil() / 64.0 + fx
             } else if style.wrap {
                 let mut widest = 0.0f32;
@@ -574,7 +588,13 @@ impl Ctx<'_> {
     /// ([`keep_newlines`](Style::keep_newlines)), each wrapped to `width`
     /// as well when it wraps and a width is given. `None` for a text that
     /// does not keep them, or has none to keep: laid out as before.
-    fn kept_lines(&mut self, node: usize, text: &str, style: &Style, width: Option<f32>) -> Option<Vec<String>> {
+    fn kept_lines(
+        &mut self,
+        node: usize,
+        text: &str,
+        style: &Style,
+        width: Option<f32>,
+    ) -> Option<Vec<String>> {
         if !style.keep_newlines || !text.contains('\n') {
             return None;
         }
@@ -601,7 +621,9 @@ impl Ctx<'_> {
         let mut key = wrap_key(text, style, width, natural, self.ui.layout_units);
         // in runs: what of them its width is made of (not their colours),
         // and the whole they're runs of
-        if let (Some(runs), NodeKind::Text(whole)) = (&self.ui.nodes[node].runs, &self.ui.nodes[node].kind) {
+        if let (Some(runs), NodeKind::Text(whole)) =
+            (&self.ui.nodes[node].runs, &self.ui.nodes[node].kind)
+        {
             let mut eat = |v: u64| key = (key ^ v).wrapping_mul(0x0100_0000_01b3);
             eat(1);
             for r in runs.iter() {
@@ -826,8 +848,7 @@ impl Ctx<'_> {
             let NodeKind::Text(t) = &n.kind else { continue };
             // Right to left, a line's start is its right end: measured, so
             // paint can put it there.
-            let aligned = n.style.text_align != crate::style::TextAlign::Start
-                || n.rtl;
+            let aligned = n.style.text_align != crate::style::TextAlign::Start || n.rtl;
             let layout = if n.rtl {
                 crate::environment::LayoutDirection::RightToLeft
             } else {
@@ -935,7 +956,14 @@ impl Ctx<'_> {
             .cache
             .as_ref()
             .filter(|c| !node.dirty && c.layout_units == self.ui.layout_units)
-            .and_then(|c| moved_by(c.rect, rect, self.ui.pixel_ratio.max(1.0), self.ui.layout_units));
+            .and_then(|c| {
+                moved_by(
+                    c.rect,
+                    rect,
+                    self.ui.pixel_ratio.max(1.0),
+                    self.ui.layout_units,
+                )
+            });
         if let Some((dx, dy)) = moved {
             let mut cache = self.ui.nodes[id.0].cache.take().expect("checked");
             cache.rect = rect;
@@ -946,7 +974,8 @@ impl Ctx<'_> {
                 let n = &mut self.ui.nodes[*i];
                 if (dx, dy) != (0.0, 0.0) {
                     let inside_fixed = n.parent.is_some_and(|p| fixed.contains(&p.0));
-                    let stays = n.style.position == crate::style::Position::Fixed || n.style.display == crate::style::Display::None;
+                    let stays = n.style.position == crate::style::Position::Fixed
+                        || n.style.display == crate::style::Display::None;
                     if stays || inside_fixed {
                         fixed.push(*i);
                     } else {
@@ -1001,7 +1030,8 @@ impl Ctx<'_> {
             NodeKind::Text(t) => {
                 let t = t.clone();
                 let width = (rect.width - frame(&style, true)).max(0.0);
-                self.kept_lines(id.0, &t, &style, Some(width)).map(|lines| self.clamp_lines(&style, lines, width))
+                self.kept_lines(id.0, &t, &style, Some(width))
+                    .map(|lines| self.clamp_lines(&style, lines, width))
             }
             _ => None,
         };
@@ -1086,7 +1116,10 @@ impl Ctx<'_> {
             let children = self.ui.nodes[id.0].children.clone();
             let bottom = children
                 .iter()
-                .filter(|c| self.style(**c).display != Display::None && self.style(**c).position != Position::Fixed)
+                .filter(|c| {
+                    self.style(**c).display != Display::None
+                        && self.style(**c).position != Position::Fixed
+                })
                 .map(|c| {
                     let r = self.ui.nodes[c.0].rect;
                     r.y + r.height + self.style(*c).margin.bottom
@@ -1570,25 +1603,40 @@ impl Ctx<'_> {
             .iter()
             .map(|i| {
                 let a = self.shared(i.id).margin_auto;
-                if row { (a[3], a[1]) } else { (a[0], a[2]) }
+                if row {
+                    (a[3], a[1])
+                } else {
+                    (a[0], a[2])
+                }
             })
             .collect();
-        let autos = main_autos.iter().map(|&(a, b)| a as usize + b as usize).sum::<usize>();
-        let per_auto = if autos > 0 && leftover > 0.0 { leftover / autos as f32 } else { 0.0 };
-        let (mut pos, between) = if autos > 0 { (0.0, 0.0) } else { match style.justify_content {
-            JustifyContent::FlexStart => (0.0, 0.0),
-            JustifyContent::Center => (leftover / 2.0, 0.0),
-            JustifyContent::FlexEnd => (leftover, 0.0),
-            JustifyContent::SpaceBetween if n > 1 => (0.0, leftover.max(0.0) / (n - 1) as f32),
-            JustifyContent::SpaceBetween => (0.0, 0.0),
-            JustifyContent::SpaceAround if leftover > 0.0 && n > 0 => {
-                (leftover / n as f32 / 2.0, leftover / n as f32)
+        let autos = main_autos
+            .iter()
+            .map(|&(a, b)| a as usize + b as usize)
+            .sum::<usize>();
+        let per_auto = if autos > 0 && leftover > 0.0 {
+            leftover / autos as f32
+        } else {
+            0.0
+        };
+        let (mut pos, between) = if autos > 0 {
+            (0.0, 0.0)
+        } else {
+            match style.justify_content {
+                JustifyContent::FlexStart => (0.0, 0.0),
+                JustifyContent::Center => (leftover / 2.0, 0.0),
+                JustifyContent::FlexEnd => (leftover, 0.0),
+                JustifyContent::SpaceBetween if n > 1 => (0.0, leftover.max(0.0) / (n - 1) as f32),
+                JustifyContent::SpaceBetween => (0.0, 0.0),
+                JustifyContent::SpaceAround if leftover > 0.0 && n > 0 => {
+                    (leftover / n as f32 / 2.0, leftover / n as f32)
+                }
+                JustifyContent::SpaceEvenly if leftover > 0.0 => {
+                    (leftover / (n + 1) as f32, leftover / (n + 1) as f32)
+                }
+                JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => (0.0, 0.0),
             }
-            JustifyContent::SpaceEvenly if leftover > 0.0 => {
-                (leftover / (n + 1) as f32, leftover / (n + 1) as f32)
-            }
-            JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => (0.0, 0.0),
-        } };
+        };
         // Baseline-aligned items of a row: their baselines on the lowest
         // one's (each item's own, from its top).
         let baseline_of = |ctx: &Self, item: &FlexItem, cross: f32| {
@@ -1691,7 +1739,11 @@ impl Ctx<'_> {
                 r.y += cs.top.resolve(Some(content.height)).unwrap_or(0.0);
             }
             self.place(item.id, r);
-            pos += item.main + item.margin_main.1 + gap + between + if main_autos[k].1 { per_auto } else { 0.0 };
+            pos += item.main
+                + item.margin_main.1
+                + gap
+                + between
+                + if main_autos[k].1 { per_auto } else { 0.0 };
         }
     }
 
@@ -1715,11 +1767,20 @@ impl Ctx<'_> {
             })
             .collect();
         let (vw, vh) = self.ui.viewport;
-        let window = Rect { x: 0.0, y: 0.0, width: vw, height: vh };
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: vw,
+            height: vh,
+        };
         for c in children {
             let cs = self.shared(c);
             // a fixed box's containing block is the window
-            let pad = if cs.position == Position::Fixed { window } else { pad };
+            let pad = if cs.position == Position::Fixed {
+                window
+            } else {
+                pad
+            };
             let left = cs.left.resolve(Some(pad.width));
             let right = cs.right.resolve(Some(pad.width));
             let top = cs.top.resolve(Some(pad.height));

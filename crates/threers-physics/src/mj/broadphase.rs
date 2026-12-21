@@ -147,14 +147,23 @@ fn sap_frame(m: &Model, d: &Data) -> Option<(Frame, usize)> {
     }
     let e2 = cross(e0, e1);
     Some((
-        Some([e0[0], e0[1], e0[2], e1[0], e1[1], e1[2], e2[0], e2[1], e2[2]]),
+        Some([
+            e0[0], e0[1], e0[2], e1[0], e1[1], e1[2], e2[0], e2[1], e2[2],
+        ]),
         0,
     ))
 }
 
 /// `makeAAMM`: the box of one body (its geoms `geoms`) or flex in the
 /// sweep's frame, its lower corner then its upper.
-fn aamm(m: &Model, d: &Data, sweeps: &[Sweep], bf: usize, geoms: std::ops::Range<usize>, frame: &Frame) -> [f64; 6] {
+fn aamm(
+    m: &Model,
+    d: &Data,
+    sweeps: &[Sweep],
+    bf: usize,
+    geoms: std::ops::Range<usize>,
+    frame: &Frame,
+) -> [f64; 6] {
     let mut lo = [0.0; 3];
     let mut hi = [0.0; 3];
     let wide = m.opt.override_contacts.then_some(m.opt.o_margin / 2.0);
@@ -182,8 +191,9 @@ fn aamm(m: &Model, d: &Data, sweeps: &[Sweep], bf: usize, geoms: std::ops::Range
                 };
                 let axes = [0, 1, 2].map(|k| project(frame, [xmat[k], xmat[3 + k], xmat[6 + k]]));
                 for j in 0..3 {
-                    let mut half =
-                        axes[0][j].abs() * size[0] + axes[1][j].abs() * size[1] + axes[2][j].abs() * size[2];
+                    let mut half = axes[0][j].abs() * size[0]
+                        + axes[1][j].abs() * size[1]
+                        + axes[2][j].abs() * size[2];
                     if let Some(s) = sweep {
                         half += norm(s.dw) * r;
                     }
@@ -258,9 +268,12 @@ pub(super) fn pairs(
         bf < nb
             && ((bf == 0 && !geoms(0).is_empty())
                 || (m.bodies[m.bodies[bf].weldid].dofnum == 0
-                    && geoms(bf).any(|g| m.geoms[g].ty == GeomType::Plane && geom_collidable(&m.geoms[g]))))
+                    && geoms(bf)
+                        .any(|g| m.geoms[g].ty == GeomType::Plane && geom_collidable(&m.geoms[g]))))
     };
-    let all: Vec<usize> = (0..nb + m.flexes.len()).filter(|&i| collidable(i)).collect();
+    let all: Vec<usize> = (0..nb + m.flexes.len())
+        .filter(|&i| collidable(i))
+        .collect();
     let (fixed, swept): (Vec<usize>, Vec<usize>) = all.iter().partition(|&&i| always(i));
     let mut out = Vec::new();
     for (i, &a) in fixed.iter().enumerate() {
@@ -274,7 +287,16 @@ pub(super) fn pairs(
     {
         let boxes: Vec<[f64; 6]> = swept
             .iter()
-            .map(|&i| aamm(m, d, sweeps, i, if i < nb { geoms(i) } else { 0..0 }, &frame))
+            .map(|&i| {
+                aamm(
+                    m,
+                    d,
+                    sweeps,
+                    i,
+                    if i < nb { geoms(i) } else { 0..0 },
+                    &frame,
+                )
+            })
             .collect();
         // `mj_SAP`: the swept axis in single precision, the others exact.
         let [y, z] = [[1, 2], [0, 2], [0, 1]][x];
@@ -441,12 +463,25 @@ pub(super) fn tree_pairs(
     let most = |geoms: std::ops::Range<usize>| {
         geoms.fold(0.0f64, |x, g| {
             let g = &m.geoms[g];
-            x.max(if m.opt.override_contacts { g.gap } else { g.margin + g.gap })
+            x.max(if m.opt.override_contacts {
+                g.gap
+            } else {
+                g.margin + g.gap
+            })
         })
     };
-    let wide = if m.opt.override_contacts { m.opt.o_margin } else { 0.0 };
+    let wide = if m.opt.override_contacts {
+        m.opt.o_margin
+    } else {
+        0.0
+    };
     let mid_margin = wide + most(geoms1) + most(geoms2);
-    let body_same = |b: usize| b == 0 || m.body_sameframe.get(b).is_some_and(|s| matches!(*s, SAMEFRAME_BODY | SAMEFRAME_BODYROT));
+    let body_same = |b: usize| {
+        b == 0
+            || m.body_sameframe
+                .get(b)
+                .is_some_and(|s| matches!(*s, SAMEFRAME_BODY | SAMEFRAME_BODYROT))
+    };
     let same = |g: usize, b: usize| match m.geom_sameframe.get(g) {
         Some(&(SAMEFRAME_INERTIA | SAMEFRAME_INERTIAROT)) => true,
         Some(&(SAMEFRAME_BODY | SAMEFRAME_BODYROT)) => body_same(b),
@@ -467,15 +502,24 @@ pub(super) fn tree_pairs(
             if apart(a, b.contype, b.conaffinity) {
                 continue;
             }
-            let margin = if m.opt.override_contacts { m.opt.o_margin } else { a.margin + b.margin };
+            let margin = if m.opt.override_contacts {
+                m.opt.o_margin
+            } else {
+                a.margin + b.margin
+            };
             let bound = margin + (a.gap + b.gap);
             if !super::collision::sphere_filter(m, d, &[], g1, g2, bound) {
                 continue;
             }
             let round = |p: &Geom, s: &Geom| {
-                matches!(p.ty, GeomType::Plane) && matches!(s.ty, GeomType::Sphere) && s.rbound > 0.0
+                matches!(p.ty, GeomType::Plane)
+                    && matches!(s.ty, GeomType::Sphere)
+                    && s.rbound > 0.0
             };
-            let spheres = a.ty == GeomType::Sphere && b.ty == GeomType::Sphere && a.rbound > 0.0 && b.rbound > 0.0;
+            let spheres = a.ty == GeomType::Sphere
+                && b.ty == GeomType::Sphere
+                && a.rbound > 0.0
+                && b.rbound > 0.0;
             let turn = frame.as_ref().filter(|_| same(g1, b1) && same(g2, b2));
             if (bound >= 0.0 && (spheres || round(a, b) || round(b, a)))
                 || leaf_overlap(
@@ -492,7 +536,11 @@ pub(super) fn tree_pairs(
             continue;
         }
         let cannot = |t: &super::sdf_build::Bvh, n: usize, b: usize| {
-            apart(&m.geoms[t.nodeid[n] as usize], m.bodies[b].contype, m.bodies[b].conaffinity)
+            apart(
+                &m.geoms[t.nodeid[n] as usize],
+                m.bodies[b].contype,
+                m.bodies[b].conaffinity,
+            )
         };
         if (leaf1 && cannot(t1, n1, b2)) || (leaf2 && cannot(t2, n2, b1)) {
             continue;
@@ -500,17 +548,28 @@ pub(super) fn tree_pairs(
         let (a1, a2) = (&t1.aabb[n1], &t2.aabb[n2]);
         if !all(infinite(a1)) && !all(infinite(a2)) {
             let f = frame.get_or_insert_with(|| {
-                ObbFrame::new((d.xipos[b1], &d.ximat[b1]), Some((d.xipos[b2], &d.ximat[b2])))
+                ObbFrame::new(
+                    (d.xipos[b1], &d.ximat[b1]),
+                    Some((d.xipos[b2], &d.ximat[b2])),
+                )
             });
             if !f.overlap(a1, a2, mid_margin) {
                 continue;
             }
         }
         let surface = |a: &[f64; 6]| a[3] * a[4] + a[4] * a[5] + a[5] * a[3];
-        let first = if leaf1 != leaf2 { leaf2 } else { surface(a1) > surface(a2) };
+        let first = if leaf1 != leaf2 {
+            leaf2
+        } else {
+            surface(a1) > surface(a2)
+        };
         for c in if first { c1 } else { c2 } {
             if c != -1 {
-                stack.push(if first { (c as usize, n2) } else { (n1, c as usize) });
+                stack.push(if first {
+                    (c as usize, n2)
+                } else {
+                    (n1, c as usize)
+                });
             }
         }
     }

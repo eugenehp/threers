@@ -22,7 +22,14 @@ pub struct ViewOffset {
 impl ViewOffset {
     /// `[fullWidth, fullHeight, offsetX, offsetY, width, height]`.
     pub fn from_slice(a: &[f64]) -> Self {
-        Self { full_width: a[0], full_height: a[1], offset_x: a[2], offset_y: a[3], width: a[4], height: a[5] }
+        Self {
+            full_width: a[0],
+            full_height: a[1],
+            offset_x: a[2],
+            offset_y: a[3],
+            width: a[4],
+            height: a[5],
+        }
     }
 }
 
@@ -99,12 +106,23 @@ pub fn effective_fov(fov: f64, zoom: f64) -> f64 {
 /// The wasm camera's horizontal lens shift for a film offset: the offset as a
 /// fraction of the film gauge (0 without a gauge).
 pub fn lens_shift(film_gauge: f64, film_offset: f64) -> f64 {
-    if film_gauge != 0.0 && !film_gauge.is_nan() { film_offset / film_gauge } else { 0.0 }
+    if film_gauge != 0.0 && !film_gauge.is_nan() {
+        film_offset / film_gauge
+    } else {
+        0.0
+    }
 }
 
 /// `OrthographicCamera.updateProjectionMatrix`'s frustum `[left, right, top,
 /// bottom]` after zoom and view offset.
-pub fn orthographic_frustum(left: f64, right: f64, top: f64, bottom: f64, zoom: f64, view: Option<ViewOffset>) -> [f64; 4] {
+pub fn orthographic_frustum(
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+    zoom: f64,
+    view: Option<ViewOffset>,
+) -> [f64; 4] {
     let dx = (right - left) / (2.0 * zoom);
     let dy = (top - bottom) / (2.0 * zoom);
     let cx = (right + left) / 2.0;
@@ -137,7 +155,14 @@ pub fn with_inverse(m: Mat4) -> [f64; 32] {
 /// `StereoCamera.update`: the eyes' positions (left then right), the point
 /// both look at and their aspect, from the master camera's eye, forward and
 /// up. A forward parallel to up separates the eyes along +x.
-pub fn stereo_eyes(eye: [f64; 3], forward: [f64; 3], up: [f64; 3], eye_sep: f64, aspect: f64, stereo_aspect: f64) -> [f64; 10] {
+pub fn stereo_eyes(
+    eye: [f64; 3],
+    forward: [f64; 3],
+    up: [f64; 3],
+    eye_sep: f64,
+    aspect: f64,
+    stereo_aspect: f64,
+) -> [f64; 10] {
     let mut right = [
         forward[1] * up[2] - forward[2] * up[1],
         forward[2] * up[0] - forward[0] * up[2],
@@ -152,7 +177,11 @@ pub fn stereo_eyes(eye: [f64; 3], forward: [f64; 3], up: [f64; 3], eye_sep: f64,
     }
     let half = eye_sep * 0.5;
     let at = |sign: f64, i: usize| eye[i] + right[i] * half * sign;
-    let aspect = if aspect == 0.0 || aspect.is_nan() { 1.0 } else { aspect };
+    let aspect = if aspect == 0.0 || aspect.is_nan() {
+        1.0
+    } else {
+        aspect
+    };
     [
         at(-1.0, 0),
         at(-1.0, 1),
@@ -191,7 +220,10 @@ pub fn cube_face_targets(p: [f64; 3]) -> [f64; 18] {
 
 /// `WebGLRenderTarget.setSize`'s allocation: whole pixels, at least one.
 pub fn render_target_size(width: f64, height: f64) -> [f64; 2] {
-    [to_int32(width).max(1) as f64, to_int32(height).max(1) as f64]
+    [
+        to_int32(width).max(1) as f64,
+        to_int32(height).max(1) as f64,
+    ]
 }
 
 /// JS `x | 0`.
@@ -212,7 +244,10 @@ fn to_uint32(x: f64) -> u32 {
 
 /// The drawing buffer of a CSS size at a pixel ratio: `floor(size × ratio)`.
 pub fn drawing_buffer_size(width: f64, height: f64, pixel_ratio: f64) -> [f64; 2] {
-    [(width * pixel_ratio).floor(), (height * pixel_ratio).floor()]
+    [
+        (width * pixel_ratio).floor(),
+        (height * pixel_ratio).floor(),
+    ]
 }
 
 /// `uploadBudget`'s setter: no limit for a missing or non-finite value, else
@@ -263,11 +298,21 @@ pub const DEFAULT_SCENE_BACKGROUND: u32 = 0x111111;
 /// `[hex, alpha, fromClearColor]` to set, or `None` to leave it. A set clear
 /// colour applies; a scene showing an earlier clear colour goes back to the
 /// default, at its own background alpha.
-pub fn clear_background(clear_set: bool, clear_hex: u32, clear_alpha: f64, from_clear: bool, scene_alpha: Option<f64>) -> Option<[f64; 3]> {
+pub fn clear_background(
+    clear_set: bool,
+    clear_hex: u32,
+    clear_alpha: f64,
+    from_clear: bool,
+    scene_alpha: Option<f64>,
+) -> Option<[f64; 3]> {
     if clear_set {
         Some([clear_hex as f64, clear_alpha, 1.0])
     } else if from_clear {
-        Some([DEFAULT_SCENE_BACKGROUND as f64, scene_alpha.unwrap_or(1.0), 0.0])
+        Some([
+            DEFAULT_SCENE_BACKGROUND as f64,
+            scene_alpha.unwrap_or(1.0),
+            0.0,
+        ])
     } else {
         None
     }
@@ -284,14 +329,22 @@ pub fn clear_color_hex(hex: f64) -> Option<u32> {
 pub fn clear_color_rgb_hex(r: f64, g: f64, b: f64) -> u32 {
     let byte = |v: f64| {
         let x = (v * 255.0 + 0.5).floor();
-        if x.is_nan() { 0 } else { x.clamp(0.0, 255.0) as u32 }
+        if x.is_nan() {
+            0
+        } else {
+            x.clamp(0.0, 255.0) as u32
+        }
     };
     (byte(r) << 16) | (byte(g) << 8) | byte(b)
 }
 
 /// `setClearColor`'s alpha: a finite number, else 1.
 pub fn clear_alpha(alpha: f64) -> f64 {
-    if alpha.is_finite() { alpha } else { 1.0 }
+    if alpha.is_finite() {
+        alpha
+    } else {
+        1.0
+    }
 }
 
 /// What `scene.environment = env` binds on the wasm scene: the method name.
@@ -325,12 +378,24 @@ mod tests {
     fn close(a: &[f64], b: &[f64]) {
         assert_eq!(a.len(), b.len());
         for (i, (x, y)) in a.iter().zip(b).enumerate() {
-            assert!((x - y).abs() <= 1e-12 * y.abs().max(1.0), "[{i}] {x} vs {y}");
+            assert!(
+                (x - y).abs() <= 1e-12 * y.abs().max(1.0),
+                "[{i}] {x} vs {y}"
+            );
         }
     }
 
     fn persp(fov: f64, aspect: f64, near: f64, far: f64) -> Perspective {
-        Perspective { fov, aspect, near, far, zoom: 1.0, film_gauge: 35.0, film_offset: 0.0, view: None }
+        Perspective {
+            fov,
+            aspect,
+            near,
+            far,
+            zoom: 1.0,
+            film_gauge: 35.0,
+            film_offset: 0.0,
+            view: None,
+        }
     }
 
     // Expected values from three.js r165 (`PerspectiveCamera` /
@@ -338,7 +403,11 @@ mod tests {
 
     #[test]
     fn perspective_with_zoom_and_film_offset_matches_three() {
-        let p = Perspective { zoom: 2.0, film_offset: 3.0, ..persp(60.0, 1.5, 0.5, 300.0) };
+        let p = Perspective {
+            zoom: 2.0,
+            film_offset: 3.0,
+            ..persp(60.0, 1.5, 0.5, 300.0)
+        };
         #[rustfmt::skip]
         close(&p.projection(), &[
             2.3094010767585034, 0.0, 0.0, 0.0, 0.0, 3.464101615137755, 0.0, 0.0,
@@ -349,15 +418,27 @@ mod tests {
     #[test]
     fn perspective_view_offset_matches_three() {
         let view = ViewOffset::from_slice(&[1920.0, 1080.0, 480.0, 270.0, 960.0, 540.0]);
-        let p = Perspective { view: Some(view), ..persp(45.0, 1920.0 / 1080.0, 0.1, 100.0) };
+        let p = Perspective {
+            view: Some(view),
+            ..persp(45.0, 1920.0 / 1080.0, 0.1, 100.0)
+        };
         #[rustfmt::skip]
         close(&p.projection(), &[
             2.7159902576697323, 0.0, 0.0, 0.0, 0.0, 4.828427124746191, 0.0, 0.0,
             0.0, 0.0, -1.002002002002002, -1.0, 0.0, 0.0, -0.20020020020020018, 0.0,
         ]);
-        close(&[effective_fov(45.0, 1.0), focal_length(45.0, p.film_height())], &[45.0, 23.764914754610157]);
+        close(
+            &[
+                effective_fov(45.0, 1.0),
+                focal_length(45.0, p.film_height()),
+            ],
+            &[45.0, 23.764914754610157],
+        );
         close(&[p.film_width(), p.film_height()], &[35.0, 19.6875]);
-        close(&[fov_from_focal_length(50.0, p.film_height())], &[22.275333337289535]);
+        close(
+            &[fov_from_focal_length(50.0, p.film_height())],
+            &[22.275333337289535],
+        );
     }
 
     #[test]
@@ -380,13 +461,28 @@ mod tests {
     #[test]
     fn inverse_undoes_the_projection() {
         let m = with_inverse(persp(50.0, 1.0, 0.1, 2000.0).projection());
-        let id = super::super::math::m4_multiply(&m[..16].try_into().unwrap(), &m[16..].try_into().unwrap());
-        close(&id, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let id = super::super::math::m4_multiply(
+            &m[..16].try_into().unwrap(),
+            &m[16..].try_into().unwrap(),
+        );
+        close(
+            &id,
+            &[
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
+        );
     }
 
     #[test]
     fn stereo_eyes_straddle_the_camera() {
-        let e = stereo_eyes([0.0, 1.0, 5.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], 0.064, 2.0, 1.0);
+        let e = stereo_eyes(
+            [0.0, 1.0, 5.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            0.064,
+            2.0,
+            1.0,
+        );
         close(&e, &[-0.032, 1.0, 5.0, 0.032, 1.0, 5.0, 0.0, 1.0, 4.0, 1.0]);
         // looking straight up: the eyes still separate, along x
         let e = stereo_eyes([0.0; 3], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0], 2.0, 0.0, 1.0);
@@ -410,7 +506,10 @@ mod tests {
         assert_eq!(clear_color_hex(-1.0), Some(0xffff_ffff));
         assert_eq!(clear_color_hex(f64::NAN), None);
         assert_eq!(clear_color_rgb_hex(1.0, 0.5, f64::NAN), 0xff8000);
-        assert_eq!(clear_background(false, 0, 1.0, true, None), Some([DEFAULT_SCENE_BACKGROUND as f64, 1.0, 0.0]));
+        assert_eq!(
+            clear_background(false, 0, 1.0, true, None),
+            Some([DEFAULT_SCENE_BACKGROUND as f64, 1.0, 0.0])
+        );
         assert_eq!(clear_background(false, 0, 1.0, false, None), None);
         assert_eq!(environment_method(false, true), "setEnvironmentMap");
         assert_eq!(pmrem_equirect_plan(None, Some(64.0)), [512.0, 64.0, 128.0]);

@@ -176,12 +176,8 @@ impl MetalHeadlessRenderer {
         let postfx = PostFxChain::new(&device).ok();
         let mut renderer = MetalRenderer::with_device(device.clone())?;
         let (export_w, export_h) = (config.width.max(1), config.height.max(1));
-        let (render_w, render_h) = render_dimensions(
-            export_w,
-            export_h,
-            config.supersample,
-            config.render_scale,
-        );
+        let (render_w, render_h) =
+            render_dimensions(export_w, export_h, config.supersample, config.render_scale);
         let target = MetalRenderTarget::new(
             &device,
             render_w,
@@ -199,7 +195,11 @@ impl MetalHeadlessRenderer {
              (ss {}, scale {}), postfx {}",
             config.supersample.max(1),
             config.render_scale.max(1),
-            if postfx.is_some() { "ready" } else { "UNAVAILABLE" }
+            if postfx.is_some() {
+                "ready"
+            } else {
+                "UNAVAILABLE"
+            }
         );
         Ok(Self {
             device,
@@ -231,9 +231,7 @@ impl MetalHeadlessRenderer {
             || self.config.supersample > 1
             || self.config.render_scale > 1
             || self.ssao_cfg.is_some_and(|s| s.strength > 0.0)
-            || self
-                .bloom_cfg
-                .is_some_and(|(s, _, _)| s > 0.0)
+            || self.bloom_cfg.is_some_and(|(s, _, _)| s > 0.0)
     }
 
     fn staging_buffer(&mut self) -> Result<Owned, MetalError> {
@@ -331,7 +329,9 @@ impl MetalHeadlessRenderer {
         let (rw, rh) = self.target.size();
         let format = self.config.color_format;
         let (ew, eh) = (self.export_w, self.export_h);
-        let Some(postfx) = self.postfx.as_mut() else { return Ok(()) };
+        let Some(postfx) = self.postfx.as_mut() else {
+            return Ok(());
+        };
         // Supersampling already resolves rw×rh down to rw/ss × rh/ss, so the
         // upscale must be judged against that, not the raw target size.
         // Comparing (rw, rh) meant a supersampled render also queued an upscale
@@ -518,7 +518,11 @@ impl MetalHeadlessRenderer {
     /// waiting for either: [`finish_queued_into`](Self::finish_queued_into)
     /// collects the pixels if they are wanted. A frame still queued from an
     /// earlier call is dropped unread.
-    pub fn render_queued(&mut self, scene: &mut Scene, camera: &dyn Camera) -> Result<(), MetalError> {
+    pub fn render_queued(
+        &mut self,
+        scene: &mut Scene,
+        camera: &dyn Camera,
+    ) -> Result<(), MetalError> {
         if let Some(old) = self.pending.take() {
             // The queue runs in order: the next frame's copy into this
             // staging buffer lands after the one in flight.
@@ -557,12 +561,24 @@ impl MetalHeadlessRenderer {
     /// # Safety
     /// `texture` must be a live `MTLTexture` and `command_buffer` a live,
     /// uncommitted `MTLCommandBuffer`, both on this renderer's device.
-    pub unsafe fn copy_into(&mut self, texture: super::objc::Id, command_buffer: super::objc::Id) -> Result<(), MetalError> {
+    pub unsafe fn copy_into(
+        &mut self,
+        texture: super::objc::Id,
+        command_buffer: super::objc::Id,
+    ) -> Result<(), MetalError> {
         let _pool = AutoreleasePool::new();
         // the queue runs in order: an event signalled after the frame is
         // the frame done; their buffer waits for it on the GPU, so neither
         // side's CPU stalls
-        let event = self.copy_event.get_or_insert_with(|| unsafe { Owned::from_retained(msg0(self.device.device_id(), sel!("newSharedEvent"))) }.expect("MTLSharedEvent")).id();
+        let event = self
+            .copy_event
+            .get_or_insert_with(|| {
+                unsafe {
+                    Owned::from_retained(msg0(self.device.device_id(), sel!("newSharedEvent")))
+                }
+                .expect("MTLSharedEvent")
+            })
+            .id();
         self.copy_count += 1;
         let n = self.copy_count;
         let signal = self.device.command_buffer();
@@ -575,7 +591,8 @@ impl MetalHeadlessRenderer {
             let format = self.config.color_format;
             let depth = self.target.resolved_depth_texture();
             if let Some(postfx) = self.postfx.as_mut()
-                && let Some(out) = postfx.encode_on(&self.device, signal, source, depth, rw, rh, format)?
+                && let Some(out) =
+                    postfx.encode_on(&self.device, signal, source, depth, rw, rh, format)?
             {
                 source = out;
             }
@@ -583,7 +600,8 @@ impl MetalHeadlessRenderer {
         unsafe {
             let _: () = super::objc::msg2(signal, sel!("encodeSignalEvent:value:"), event, n);
             let _: () = msg0(signal, sel!("commit"));
-            let _: () = super::objc::msg2(command_buffer, sel!("encodeWaitForEvent:value:"), event, n);
+            let _: () =
+                super::objc::msg2(command_buffer, sel!("encodeWaitForEvent:value:"), event, n);
             let blit: super::objc::Id = msg0(command_buffer, sel!("blitCommandEncoder"));
             // into its first level: it may carry mips (made from it after)
             let (w, h) = (self.export_w as NSUInteger, self.export_h as NSUInteger);
@@ -683,7 +701,11 @@ impl MetalHeadlessRenderer {
     /// drawn with the projection a sub-pixel off (a Halton (2, 3) sequence of
     /// eight), its inputs left for the post chain's temporal scaler.
     #[cfg(feature = "metalfx")]
-    fn render_temporal(&mut self, scene: &mut Scene, camera: &dyn Camera) -> Result<(), MetalError> {
+    fn render_temporal(
+        &mut self,
+        scene: &mut Scene,
+        camera: &dyn Camera,
+    ) -> Result<(), MetalError> {
         let (rw, rh) = self.target.size();
         self.temporal_index = (self.temporal_index + 1) % 8;
         let halton = |mut i: u32, b: u32| {
@@ -696,7 +718,10 @@ impl MetalHeadlessRenderer {
             r
         };
         // Render pixels, `+y` down.
-        let jitter = (halton(self.temporal_index + 1, 2) - 0.5, halton(self.temporal_index + 1, 3) - 0.5);
+        let jitter = (
+            halton(self.temporal_index + 1, 2) - 0.5,
+            halton(self.temporal_index + 1, 3) - 0.5,
+        );
         let mut view = super::RenderView::from_camera(camera);
         let unjittered = view.projection_matrix.multiply(&view.view_matrix);
         let e = &mut view.projection_matrix.elements;
@@ -713,7 +738,9 @@ impl MetalHeadlessRenderer {
         // vector made from it.
         let stored = self.renderer.store_depth();
         self.renderer.set_store_depth(true);
-        let drawn = self.renderer.render_views(scene, &[view], &self.target.attachments());
+        let drawn = self
+            .renderer
+            .render_views(scene, &[view], &self.target.attachments());
         self.renderer.set_store_depth(stored);
         self.last_stats = drawn?;
         let frame = super::postfx::TemporalFrame {
@@ -765,7 +792,8 @@ impl MetalHeadlessRenderer {
                 return Err(MetalError::NoCommandQueue);
             }
             if let Some(postfx) = self.postfx.as_mut()
-                && let Some(out) = postfx.encode_on(&self.device, cmd, source, depth, rw, rh, format)?
+                && let Some(out) =
+                    postfx.encode_on(&self.device, cmd, source, depth, rw, rh, format)?
             {
                 source = out;
             }
@@ -825,7 +853,8 @@ impl MetalHeadlessRenderer {
     /// [`MetalRenderer::clear`]; the counterpart of
     /// [`HeadlessRenderer::clear`](crate::HeadlessRenderer::clear).
     pub fn clear(&mut self, color: crate::math::Color, alpha: f32) -> Result<(), MetalError> {
-        self.renderer.clear(&self.target.attachments(), color, alpha)
+        self.renderer
+            .clear(&self.target.attachments(), color, alpha)
     }
 
     /// Read the target back as it stands — no render, no post-processing —
@@ -906,7 +935,12 @@ impl MetalHeadlessRenderer {
     }
 }
 
-fn render_dimensions(export_w: u32, export_h: u32, supersample: u32, render_scale: u32) -> (u32, u32) {
+fn render_dimensions(
+    export_w: u32,
+    export_h: u32,
+    supersample: u32,
+    render_scale: u32,
+) -> (u32, u32) {
     let ss = supersample.max(1);
     let rs = render_scale.max(1);
     (
@@ -962,16 +996,33 @@ mod draw_texture_tests {
     /// replaces it whole: the window's path for a scene with SSAO.
     #[test]
     fn a_frame_drawn_offscreen_is_shown_by_a_renderer_on_the_same_device() {
-        let Ok(device) = MetalDevice::new() else { return };
+        let Ok(device) = MetalDevice::new() else {
+            return;
+        };
         let camera = PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0);
         let mut red = Scene::new();
         red.background = Color::new(1.0, 0.0, 0.0);
         let mut blue = Scene::new();
         blue.background = Color::new(0.0, 0.0, 1.0);
-        let mut offscreen = MetalHeadlessRenderer::builder().size(32, 32).msaa(4).build_on(&device).unwrap();
-        let mut window = MetalHeadlessRenderer::builder().size(32, 32).msaa(1).build_on(&device).unwrap();
+        let mut offscreen = MetalHeadlessRenderer::builder()
+            .size(32, 32)
+            .msaa(4)
+            .build_on(&device)
+            .unwrap();
+        let mut window = MetalHeadlessRenderer::builder()
+            .size(32, 32)
+            .msaa(1)
+            .build_on(&device)
+            .unwrap();
         // an SSAO pass on, so the post-processed texture is the one shown
-        offscreen.set_ssao(Some(SsaoSettings { strength: 1.0, radius: 0.5, near: 0.1, far: 100.0, tan_half_fov: 0.47, aspect: 1.0 }));
+        offscreen.set_ssao(Some(SsaoSettings {
+            strength: 1.0,
+            radius: 0.5,
+            near: 0.1,
+            far: 100.0,
+            tan_half_fov: 0.47,
+            aspect: 1.0,
+        }));
         let texture = offscreen.render_to_texture(&mut red, &camera).unwrap();
         window.render(&mut blue, &camera).unwrap();
         let pass = window.target().attachments();

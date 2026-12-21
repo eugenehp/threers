@@ -15,7 +15,12 @@ struct Bits {
 
 impl Bits {
     fn new(w: usize) -> Bits {
-        Bits { w, out: Vec::new(), row: vec![0xFF; w.div_ceil(8)], x: 0 }
+        Bits {
+            w,
+            out: Vec::new(),
+            row: vec![0xFF; w.div_ceil(8)],
+            x: 0,
+        }
     }
 
     fn set(&mut self, black: bool) {
@@ -35,7 +40,10 @@ impl Bits {
 impl hayro_ccitt::Decoder for Bits {
     fn push_row(&mut self, changes: &[u32]) {
         for pair in changes.chunks(2) {
-            let (a, b) = (pair[0] as usize, pair.get(1).map_or(self.w, |&b| b as usize).min(self.w));
+            let (a, b) = (
+                pair[0] as usize,
+                pair.get(1).map_or(self.w, |&b| b as usize).min(self.w),
+            );
             for x in a..b {
                 self.row[x / 8] &= !(0x80 >> (x % 8));
             }
@@ -97,11 +105,16 @@ pub fn ccitt(data: &[u8], p: &Dict, w: usize, h: usize) -> Result<Vec<u8>, Strin
 /// A JBIG2 page (embedded, with its globals' bytes) as 1-bit samples.
 pub fn jbig2(data: &[u8], globals: Option<&[u8]>) -> Result<(usize, usize, Vec<u8>), String> {
     let settings = hayro_jbig2::DecodeSettings::default();
-    let globals = globals.map(|g| hayro_jbig2::Globals::new(g, &settings)).transpose().map_err(|e| format!("JBIG2 globals: {e:?}"))?;
-    let page = hayro_jbig2::Page::new_embedded(data, globals.as_ref(), &settings).map_err(|e| format!("JBIG2: {e:?}"))?;
+    let globals = globals
+        .map(|g| hayro_jbig2::Globals::new(g, &settings))
+        .transpose()
+        .map_err(|e| format!("JBIG2 globals: {e:?}"))?;
+    let page = hayro_jbig2::Page::new_embedded(data, globals.as_ref(), &settings)
+        .map_err(|e| format!("JBIG2: {e:?}"))?;
     let (w, h) = (page.width() as usize, page.height() as usize);
     let mut bits = Bits::new(w);
-    page.decode(&mut bits).map_err(|e| format!("JBIG2: {e:?}"))?;
+    page.decode(&mut bits)
+        .map_err(|e| format!("JBIG2: {e:?}"))?;
     Ok((w, h, bits.out))
 }
 
@@ -109,10 +122,13 @@ pub fn jbig2(data: &[u8], globals: Option<&[u8]>) -> Result<(usize, usize, Vec<u
 /// where it has one), and whether it has one; 8 bits each.
 pub fn jpx(data: &[u8]) -> Result<(usize, usize, usize, bool, Vec<u8>), String> {
     let settings = hayro_jpeg2000::DecodeSettings::default();
-    let img = hayro_jpeg2000::Image::new(data, &settings).map_err(|e| format!("JPEG 2000: {e:?}"))?;
+    let img =
+        hayro_jpeg2000::Image::new(data, &settings).map_err(|e| format!("JPEG 2000: {e:?}"))?;
     let (w, h, alpha) = (img.width() as usize, img.height() as usize, img.has_alpha());
     let mut ctx = hayro_jpeg2000::DecoderContext::default();
-    let decoded = img.decode(&mut ctx).map_err(|e| format!("JPEG 2000: {e:?}"))?;
+    let decoded = img
+        .decode(&mut ctx)
+        .map_err(|e| format!("JPEG 2000: {e:?}"))?;
     let px = decoded.data_u8();
     let n = px.len().checked_div(w * h).unwrap_or(0);
     if n == 0 {
@@ -129,9 +145,12 @@ mod tests {
     fn a_ccitt_row_of_white_and_black_is_read() {
         // Group 4, 8 columns: one row "vertical 0" against an all-white
         // reference line, so all white; then EOFB
-        let p = Dict(vec![("K".into(), Obj::Int(-1)), ("Columns".into(), Obj::Int(8)), ("Rows".into(), Obj::Int(1))]);
+        let p = Dict(vec![
+            ("K".into(), Obj::Int(-1)),
+            ("Columns".into(), Obj::Int(8)),
+            ("Rows".into(), Obj::Int(1)),
+        ]);
         let out = ccitt(&[0b1000_0000, 0x00, 0x10, 0x01], &p, 8, 1).unwrap();
         assert_eq!(out[0], 0xFF, "white is 1");
     }
 }
-

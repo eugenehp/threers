@@ -17,12 +17,22 @@ pub struct Decoded {
 pub fn decode(dict: &Dict, data: &[u8], resolve: &dyn Fn(&Obj) -> Obj) -> Result<Decoded, String> {
     let filters: Vec<String> = match dict.get("Filter").or_else(|| dict.get("F")).map(resolve) {
         Some(Obj::Name(n)) => vec![n],
-        Some(Obj::Array(a)) => a.iter().filter_map(|o| resolve(o).as_name().map(str::to_owned)).collect(),
+        Some(Obj::Array(a)) => a
+            .iter()
+            .filter_map(|o| resolve(o).as_name().map(str::to_owned))
+            .collect(),
         _ => Vec::new(),
     };
-    let parms: Vec<Dict> = match dict.get("DecodeParms").or_else(|| dict.get("DP")).map(resolve) {
+    let parms: Vec<Dict> = match dict
+        .get("DecodeParms")
+        .or_else(|| dict.get("DP"))
+        .map(resolve)
+    {
         Some(Obj::Dict(d)) => vec![d],
-        Some(Obj::Array(a)) => a.iter().map(|o| resolve(o).as_dict().cloned().unwrap_or_default()).collect(),
+        Some(Obj::Array(a)) => a
+            .iter()
+            .map(|o| resolve(o).as_dict().cloned().unwrap_or_default())
+            .collect(),
         _ => Vec::new(),
     };
     let mut out = data.to_vec();
@@ -31,7 +41,13 @@ pub fn decode(dict: &Dict, data: &[u8], resolve: &dyn Fn(&Obj) -> Obj) -> Result
         let p = Dict(p.0.into_iter().map(|(k, v)| (k, resolve(&v))).collect());
         out = match f.as_str() {
             "FlateDecode" | "Fl" => predict(&inflate(&out), &p)?,
-            "LZWDecode" | "LZW" => predict(&lzw(&out, p.get("EarlyChange").and_then(Obj::as_i64).unwrap_or(1) != 0), &p)?,
+            "LZWDecode" | "LZW" => predict(
+                &lzw(
+                    &out,
+                    p.get("EarlyChange").and_then(Obj::as_i64).unwrap_or(1) != 0,
+                ),
+                &p,
+            )?,
             "ASCIIHexDecode" | "AHx" => ascii_hex(&out),
             "ASCII85Decode" | "A85" => ascii85(&out),
             "RunLengthDecode" | "RL" => run_length(&out),
@@ -42,12 +58,18 @@ pub fn decode(dict: &Dict, data: &[u8], resolve: &dyn Fn(&Obj) -> Obj) -> Result
                     "CCF" => "CCITTFaxDecode",
                     n => n,
                 };
-                return Ok(Decoded { data: out, codec: Some((name.to_owned(), p)) });
+                return Ok(Decoded {
+                    data: out,
+                    codec: Some((name.to_owned(), p)),
+                });
             }
             other => return Err(format!("the {other} filter")),
         };
     }
-    Ok(Decoded { data: out, codec: None })
+    Ok(Decoded {
+        data: out,
+        codec: None,
+    })
 }
 
 /// zlib (or bare deflate), as much as there is of it.
@@ -70,8 +92,16 @@ fn predict(b: &[u8], p: &Dict) -> Result<Vec<u8>, String> {
     if pred <= 1 {
         return Ok(b.to_vec());
     }
-    let colors = p.get("Colors").and_then(Obj::as_i64).unwrap_or(1).clamp(1, 32) as usize;
-    let bpc = p.get("BitsPerComponent").and_then(Obj::as_i64).unwrap_or(8).clamp(1, 16) as usize;
+    let colors = p
+        .get("Colors")
+        .and_then(Obj::as_i64)
+        .unwrap_or(1)
+        .clamp(1, 32) as usize;
+    let bpc = p
+        .get("BitsPerComponent")
+        .and_then(Obj::as_i64)
+        .unwrap_or(8)
+        .clamp(1, 16) as usize;
     let cols = p.get("Columns").and_then(Obj::as_i64).unwrap_or(1).max(1) as usize;
     let bpp = (colors * bpc).div_ceil(8);
     let row = (colors * bpc * cols).div_ceil(8);
@@ -104,7 +134,11 @@ fn predict(b: &[u8], p: &Dict) -> Result<Vec<u8>, String> {
                 3 => cur[i].wrapping_add(((a as u16 + up as u16) / 2) as u8),
                 4 => {
                     let p = a as i16 + up as i16 - c as i16;
-                    let (pa, pb, pc) = ((p - a as i16).abs(), (p - up as i16).abs(), (p - c as i16).abs());
+                    let (pa, pb, pc) = (
+                        (p - a as i16).abs(),
+                        (p - up as i16).abs(),
+                        (p - c as i16).abs(),
+                    );
                     let pr = if pa <= pb && pa <= pc {
                         a
                     } else if pb <= pc {
@@ -211,7 +245,9 @@ fn ascii85(b: &[u8]) -> Vec<u8> {
                 group[n] = (c - b'!') as u32;
                 n += 1;
                 if n == 5 {
-                    let v = group.iter().fold(0u32, |a, &d| a.wrapping_mul(85).wrapping_add(d));
+                    let v = group
+                        .iter()
+                        .fold(0u32, |a, &d| a.wrapping_mul(85).wrapping_add(d));
                     out.extend_from_slice(&v.to_be_bytes());
                     n = 0;
                 }
@@ -223,7 +259,9 @@ fn ascii85(b: &[u8]) -> Vec<u8> {
         for g in group.iter_mut().skip(n) {
             *g = 84;
         }
-        let v = group.iter().fold(0u32, |a, &d| a.wrapping_mul(85).wrapping_add(d));
+        let v = group
+            .iter()
+            .fold(0u32, |a, &d| a.wrapping_mul(85).wrapping_add(d));
         out.extend_from_slice(&v.to_be_bytes()[..n - 1]);
     }
     out
@@ -261,12 +299,18 @@ mod tests {
     fn the_text_filters_undo_their_encodings() {
         assert_eq!(ascii_hex(b"48 65 6c6C6f>"), b"Hello");
         assert_eq!(ascii85(b"87cURD]i,\"Ebo80~>"), b"Hello World!");
-        assert_eq!(run_length(&[2, b'a', b'b', b'c', 254, b'x', 128]), b"abcxxx");
+        assert_eq!(
+            run_length(&[2, b'a', b'b', b'c', 254, b'x', 128]),
+            b"abcxxx"
+        );
     }
 
     #[test]
     fn png_rows_are_predicted_from_those_above() {
-        let p = Dict(vec![("Predictor".into(), Obj::Int(12)), ("Columns".into(), Obj::Int(3))]);
+        let p = Dict(vec![
+            ("Predictor".into(), Obj::Int(12)),
+            ("Columns".into(), Obj::Int(3)),
+        ]);
         // row 1: none; row 2: up
         let out = predict(&[0, 1, 2, 3, 2, 1, 1, 1], &p).unwrap();
         assert_eq!(out, [1, 2, 3, 2, 3, 4]);

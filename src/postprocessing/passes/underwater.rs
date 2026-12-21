@@ -89,7 +89,12 @@ impl Pass for UnderwaterPass {
             .input(read)
             .hw_depth(&depth)
             .camera(cam)
-            .p2([p.f("absorption"), p.f("caustics"), self.time, p.f("causticScale")])
+            .p2([
+                p.f("absorption"),
+                p.f("caustics"),
+                self.time,
+                p.f("causticScale"),
+            ])
             .p3([c[0], c[1], c[2], 0.0]);
         finish(ctx, &self.state, fx, write);
     }

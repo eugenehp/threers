@@ -51,28 +51,54 @@ impl Slots {
         self.take()
     }
     fn box2(&mut self) -> Box2 {
-        Box2 { min: self.v2(), max: self.v2() }
+        Box2 {
+            min: self.v2(),
+            max: self.v2(),
+        }
     }
     fn box3(&mut self) -> Box3 {
-        Box3 { min: self.v3(), max: self.v3() }
+        Box3 {
+            min: self.v3(),
+            max: self.v3(),
+        }
     }
     fn sphere(&mut self) -> Sphere {
-        Sphere { center: self.v3(), radius: self.n() }
+        Sphere {
+            center: self.v3(),
+            radius: self.n(),
+        }
     }
     fn plane(&mut self) -> Plane {
-        Plane { normal: self.v3(), constant: self.n() }
+        Plane {
+            normal: self.v3(),
+            constant: self.n(),
+        }
     }
     fn ray(&mut self) -> Ray {
-        Ray { origin: self.v3(), direction: self.v3() }
+        Ray {
+            origin: self.v3(),
+            direction: self.v3(),
+        }
     }
     fn line(&mut self) -> Line3 {
-        Line3 { start: self.v3(), end: self.v3() }
+        Line3 {
+            start: self.v3(),
+            end: self.v3(),
+        }
     }
     fn tri(&mut self) -> Triangle {
-        Triangle { a: self.v3(), b: self.v3(), c: self.v3() }
+        Triangle {
+            a: self.v3(),
+            b: self.v3(),
+            c: self.v3(),
+        }
     }
     fn obb(&mut self) -> Obb {
-        Obb { center: self.v3(), half_size: self.v3(), rotation: self.m3() }
+        Obb {
+            center: self.v3(),
+            half_size: self.v3(),
+            rotation: self.m3(),
+        }
     }
     fn frustum(&mut self) -> Frustum {
         let mut f = Frustum::default();
@@ -336,7 +362,10 @@ kernels! {
 /// `Spherical.makeSafe`: the clamped `phi`.
 #[wasm_bindgen(js_name = shimSphericalMakeSafe)]
 pub fn spherical_make_safe(phi: f64) -> f64 {
-    let mut s = Spherical { phi, ..Spherical::default() };
+    let mut s = Spherical {
+        phi,
+        ..Spherical::default()
+    };
     s.make_safe();
     s.phi
 }

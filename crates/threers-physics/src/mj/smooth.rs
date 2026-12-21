@@ -105,14 +105,12 @@ fn kinematics2(m: &Model, d: &mut Data) {
         d.ximat[i] = r;
     }
     for (g, geom) in m.geoms.iter().enumerate() {
-        let (p, r) =
-            local_to_global_same(d, geom.body, geom.pos, geom.quat, m.geom_sameframe[g]);
+        let (p, r) = local_to_global_same(d, geom.body, geom.pos, geom.quat, m.geom_sameframe[g]);
         d.geom_xpos[g] = p;
         d.geom_xmat[g] = r;
     }
     for (s, site) in m.sites.iter().enumerate() {
-        let (p, r) =
-            local_to_global_same(d, site.body, site.pos, site.quat, m.site_sameframe[s]);
+        let (p, r) = local_to_global_same(d, site.body, site.pos, site.quat, m.site_sameframe[s]);
         d.site_xpos[s] = p;
         d.site_xmat[s] = r;
     }
@@ -193,7 +191,11 @@ pub fn camlight(m: &Model, d: &mut Data, fixed: bool) {
             }
             3 | 4 => {
                 let Some(t) = id1 else { continue };
-                let pos = if c.mode == 3 { d.xpos[t] } else { d.subtree_com[t] };
+                let pos = if c.mode == 3 {
+                    d.xpos[t]
+                } else {
+                    d.subtree_com[t]
+                };
                 let mut z = sub(d.cam_xpos[i], pos);
                 normalize(&mut z);
                 let mut x = cross([0.0, 0.0, 1.0], z);
@@ -231,11 +233,19 @@ fn lights(m: &Model, d: &mut Data, fixed: bool) {
         match if fixed { 0 } else { l.mode } {
             1 | 2 => {
                 d.light_xdir[i] = l.dir0;
-                d.light_xpos[i] = if l.mode == 1 { add(d.xpos[id], l.pos0) } else { add(d.subtree_com[id], l.poscom0) };
+                d.light_xpos[i] = if l.mode == 1 {
+                    add(d.xpos[id], l.pos0)
+                } else {
+                    add(d.subtree_com[id], l.poscom0)
+                };
             }
             3 | 4 => {
                 if let Some(t) = id1 {
-                    let at = if l.mode == 3 { d.xpos[t] } else { d.subtree_com[t] };
+                    let at = if l.mode == 3 {
+                        d.xpos[t]
+                    } else {
+                        d.subtree_com[t]
+                    };
                     d.light_xdir[i] = sub(at, d.light_xpos[i]);
                 }
             }
@@ -259,8 +269,9 @@ pub fn com_pos(m: &Model, d: &mut Data) {
     // Sleeping bodies keep theirs; an awake or static parent takes a
     // sleeping child's moment from it.
     let filter = super::sleep::filtering(m, d);
-    let asleep: Vec<bool> =
-        (0..n).map(|i| filter && d.body_awake[i] == super::sleep::State::Asleep).collect();
+    let asleep: Vec<bool> = (0..n)
+        .map(|i| filter && d.body_awake[i] == super::sleep::State::Asleep)
+        .collect();
     for i in 0..n {
         if !asleep[i] {
             d.subtree_com[i] = scl(d.xipos[i], m.bodies[i].mass);
@@ -272,7 +283,11 @@ pub fn com_pos(m: &Model, d: &mut Data) {
             continue;
         }
         let c = d.subtree_com[i];
-        let c = if asleep[i] { scl(c, m.bodies[i].subtreemass) } else { c };
+        let c = if asleep[i] {
+            scl(c, m.bodies[i].subtreemass)
+        } else {
+            c
+        };
         d.subtree_com[p] = add(d.subtree_com[p], c);
     }
     for i in 0..n {
@@ -654,9 +669,7 @@ pub fn apply_ft(
 ) {
     let nv = m.nv;
     let (jp, jr) = jac(m, d, point, body);
-    let at = |j: &[f64], k: usize, v: V3| {
-        j[k] * v[0] + j[nv + k] * v[1] + j[2 * nv + k] * v[2]
-    };
+    let at = |j: &[f64], k: usize, v: V3| j[k] * v[0] + j[nv + k] * v[1] + j[2 * nv + k] * v[2];
     for k in 0..nv {
         target[k] += at(&jp, k, force);
         target[k] += at(&jr, k, torque);
@@ -668,14 +681,20 @@ pub use super::tendon::tendon;
 /// The dofs of an output's moment row (`moment_colind`): its ball or free
 /// joint's, its tendon's, else those with a moment (`compressMomentRow`).
 pub fn moment_cols(m: &Model, d: &Data, out: usize) -> Vec<usize> {
-    let a = m.actuators.iter().rfind(|a| a.outadr <= out).expect("an output's actuator");
+    let a = m
+        .actuators
+        .iter()
+        .rfind(|a| a.outadr <= out)
+        .expect("an output's actuator");
     match a.trn {
         Trn::Joint(j) | Trn::JointInParent(j) => {
             let jt = &m.joints[j];
             (jt.dofadr..jt.dofadr + jt.ty.nv()).collect()
         }
         Trn::Tendon(t) => m.ten_cols[t].clone(),
-        _ => (0..m.nv).filter(|&k| d.actuator_moment[out * m.nv + k] != 0.0).collect(),
+        _ => (0..m.nv)
+            .filter(|&k| d.actuator_moment[out * m.nv + k] != 0.0)
+            .collect(),
     }
 }
 
@@ -788,7 +807,11 @@ pub fn transmission(m: &Model, d: &mut Data) {
                 let vec = sub(d.site_xpos[crank], d.site_xpos[slider]);
                 let av = dot(vec, axis);
                 let det = av * av + rod * rod - dot(vec, vec);
-                let (ok, sdet) = if det <= 0.0 { (false, 0.0) } else { (true, det.sqrt()) };
+                let (ok, sdet) = if det <= 0.0 {
+                    (false, 0.0)
+                } else {
+                    (true, det.sqrt())
+                };
                 length = if ok { av - sdet } else { av };
                 let (dlda, dldv) = if ok {
                     let mut dldv = scl(axis, 1.0 - av / sdet);

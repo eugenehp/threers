@@ -408,9 +408,10 @@ fn seeds_on(
             return;
         }
         if let Some(q) = settled(p)
-            && out.iter().all(|r| v3::dist(*r, q) > apart) {
-                out.push(q);
-            }
+            && out.iter().all(|r| v3::dist(*r, q) > apart)
+        {
+            out.push(q);
+        }
     };
     // From within before from the ends of the domain: a march that sets out
     // from a seam has two ways to say where it is.

@@ -75,22 +75,43 @@ fn quantize_positive(x: f64) -> (i32, i64) {
 }
 
 /// BuildFcmCacheSig; None where MuJoCo skips the cache.
-pub fn sig(vpos: &[V3], elems: &[usize], fdim: usize, order: usize, cellcount: [usize; 3], minmax: &[f64; 6]) -> Option<Sig> {
+pub fn sig(
+    vpos: &[V3],
+    elems: &[usize],
+    fdim: usize,
+    order: usize,
+    cellcount: [usize; 3],
+    minmax: &[f64; 6],
+) -> Option<Sig> {
     if !(1..=3).contains(&fdim) {
         return None;
     }
     let dx = minmax[3] - minmax[0];
     let dy = minmax[4] - minmax[1];
     let dz = minmax[5] - minmax[2];
-    if !dx.is_finite() || !dy.is_finite() || !dz.is_finite() || dx <= MINVAL || dy <= MINVAL || dz <= MINVAL {
+    if !dx.is_finite()
+        || !dy.is_finite()
+        || !dz.is_finite()
+        || dx <= MINVAL
+        || dy <= MINVAL
+        || dz <= MINVAL
+    {
         return None;
     }
     let max_ext = dx.max(dy).max(dz);
     let nvpe = fdim + 1;
     let ne = elems.len() / nvpe;
     let max_vid = elems.iter().copied().max()?;
-    let aspect = [quantize_positive(dx / max_ext), quantize_positive(dy / max_ext), quantize_positive(dz / max_ext)];
-    let submicron_scale = if fdim >= 2 && max_ext < 1e-6 { quantize_positive(max_ext) } else { (0, 0) };
+    let aspect = [
+        quantize_positive(dx / max_ext),
+        quantize_positive(dy / max_ext),
+        quantize_positive(dz / max_ext),
+    ];
+    let submicron_scale = if fdim >= 2 && max_ext < 1e-6 {
+        quantize_positive(max_ext)
+    } else {
+        (0, 0)
+    };
     let inv_d = [1.0 / dx, 1.0 / dy, 1.0 / dz];
     let mut out_elems = Vec::with_capacity(ne * nvpe);
     let mut coords = Vec::new();
@@ -190,8 +211,18 @@ pub fn gauss_legendre(points: &mut [f64], weights: &mut [f64], order: usize, a: 
             weights[4] = w2;
         }
         8 => {
-            const KX: [f64; 4] = [0.183434642495649805, 0.525532409916328986, 0.796666477413626740, 0.960289856497536232];
-            const KW: [f64; 4] = [0.362683783378361983, 0.313706645877887287, 0.222381034453374471, 0.101228536290376259];
+            const KX: [f64; 4] = [
+                0.183434642495649805,
+                0.525532409916328986,
+                0.796666477413626740,
+                0.960289856497536232,
+            ];
+            const KW: [f64; 4] = [
+                0.362683783378361983,
+                0.313706645877887287,
+                0.222381034453374471,
+                0.101228536290376259,
+            ];
             for i in 0..4 {
                 points[2 * i] = -dpdx * KX[i] + p0;
                 points[2 * i + 1] = dpdx * KX[i] + p0;
@@ -226,7 +257,11 @@ fn dot3(a: &V3, b: &V3) -> f64 {
 
 /// mjuu_crossvec.
 fn crossvec(b: &V3, c: &V3) -> V3 {
-    [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]]
+    [
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    ]
 }
 
 fn min3(a: f64, b: f64, c: f64) -> f64 {
@@ -239,8 +274,16 @@ fn max3(a: f64, b: f64, c: f64) -> f64 {
 
 /// TriangleIntersectsBox: separating axes of a triangle and a box.
 fn triangle_intersects_box(v0: &V3, v1: &V3, v2: &V3, bmin: &V3, bmax: &V3) -> bool {
-    let c = [0.5 * (bmin[0] + bmax[0]), 0.5 * (bmin[1] + bmax[1]), 0.5 * (bmin[2] + bmax[2])];
-    let mut e = [0.5 * (bmax[0] - bmin[0]), 0.5 * (bmax[1] - bmin[1]), 0.5 * (bmax[2] - bmin[2])];
+    let c = [
+        0.5 * (bmin[0] + bmax[0]),
+        0.5 * (bmin[1] + bmax[1]),
+        0.5 * (bmin[2] + bmax[2]),
+    ];
+    let mut e = [
+        0.5 * (bmax[0] - bmin[0]),
+        0.5 * (bmax[1] - bmin[1]),
+        0.5 * (bmax[2] - bmin[2]),
+    ];
     let eps = 1e-9 * e[0].max(e[1]).max(e[2]).max(1e-6);
     e[0] += eps;
     e[1] += eps;
@@ -319,7 +362,11 @@ fn tet_intersects_box(v: [&V3; 4], tet: Option<&Tet>, bmin: &V3, bmax: &V3) -> b
         return true;
     }
     if let Some(tet) = tet {
-        let c = [0.5 * (bmin[0] + bmax[0]), 0.5 * (bmin[1] + bmax[1]), 0.5 * (bmin[2] + bmax[2])];
+        let c = [
+            0.5 * (bmin[0] + bmax[0]),
+            0.5 * (bmin[1] + bmax[1]),
+            0.5 * (bmin[2] + bmax[2]),
+        ];
         if point_in_tet(&c, tet) {
             return true;
         }
@@ -339,7 +386,13 @@ fn eval_shifted_legendre(s: f64) -> ([f64; 5], [f64; 5]) {
     p[3] = 0.5 * x * (5.0 * x2 - 3.0);
     p[4] = 0.125 * (35.0 * x2 * x2 - 30.0 * x2 + 3.0);
     let p5 = 0.125 * x * (63.0 * x2 * x2 - 70.0 * x2 + 15.0);
-    let int_p = [s, (p[2] - p[0]) / 6.0, (p[3] - p[1]) / 10.0, (p[4] - p[2]) / 14.0, (p5 - p[3]) / 18.0];
+    let int_p = [
+        s,
+        (p[2] - p[0]) / 6.0,
+        (p[3] - p[1]) / 10.0,
+        (p[4] - p[2]) / 14.0,
+        (p5 - p[3]) / 18.0,
+    ];
     (p, int_p)
 }
 
@@ -405,7 +458,14 @@ fn legendre_moment_projector(order: usize, qpts: &[f64], qwts: &[f64]) -> [[f64;
 }
 
 /// ClipPolygonAxis: a convex polygon cut by sign * p[axis] <= sign * bound.
-fn clip_polygon_axis(in_pts: &[V3; 16], n_in: usize, axis: usize, bound: f64, sign: f64, out_pts: &mut [V3; 16]) -> usize {
+fn clip_polygon_axis(
+    in_pts: &[V3; 16],
+    n_in: usize,
+    axis: usize,
+    bound: f64,
+    sign: f64,
+    out_pts: &mut [V3; 16],
+) -> usize {
     if n_in < 3 {
         return 0;
     }
@@ -459,11 +519,23 @@ fn clip_tu(buf0: &mut [V3; 16], n: usize, buf1: &mut [V3; 16]) -> usize {
 
 /// integrate_clipped_poly: the flux of the Legendre antiderivatives
 /// through a clipped face, fanned into triangles.
-fn integrate_clipped_poly(poly: &[V3; 16], npoly: usize, on_s1_cap: bool, sign_weight: f64, nmom: usize, q: &Duffy, m: &mut Moments) {
+fn integrate_clipped_poly(
+    poly: &[V3; 16],
+    npoly: usize,
+    on_s1_cap: bool,
+    sign_weight: f64,
+    nmom: usize,
+    q: &Duffy,
+    m: &mut Moments,
+) {
     if npoly < 3 {
         return;
     }
-    let (q_pts, q_wts) = if on_s1_cap { (&q.cap_pts, &q.cap_wts) } else { (&q.pts, &q.wts) };
+    let (q_pts, q_wts) = if on_s1_cap {
+        (&q.cap_pts, &q.cap_wts)
+    } else {
+        (&q.pts, &q.wts)
+    };
     let nq = q_pts.len();
     let p0 = &poly[0];
     let mut mm = 1;
@@ -517,7 +589,14 @@ fn integrate_clipped_poly(poly: &[V3; 16], npoly: usize, on_s1_cap: bool, sign_w
 /// AccumulateClippedTetMoments: the exact shifted Legendre moments of a
 /// positively oriented tetrahedron (in the cell's unit coordinates)
 /// clipped to the unit cube, by the divergence theorem over its faces.
-fn accumulate_clipped_tet_moments(v: &[V3; 4], boundary_mask: u32, sign_weight: f64, nmom: usize, q: &Duffy, m: &mut Moments) {
+fn accumulate_clipped_tet_moments(
+    v: &[V3; 4],
+    boundary_mask: u32,
+    sign_weight: f64,
+    nmom: usize,
+    q: &Duffy,
+    m: &mut Moments,
+) {
     const CLIP_EPS: f64 = 1e-12;
     let (v0, v1, v2, v3) = (&v[0], &v[1], &v[2], &v[3]);
     let mn = |d: usize| v0[d].min(v1[d]).min(v2[d]).min(v3[d]);
@@ -587,7 +666,11 @@ fn accumulate_clipped_tet_moments(v: &[V3; 4], boundary_mask: u32, sign_weight: 
             let edge_point = |i: usize, j: usize| -> V3 {
                 let (pi, pj) = (verts[i], verts[j]);
                 let t = (1.0 - pi[0]) / (pj[0] - pi[0]);
-                [1.0, pi[1] + t * (pj[1] - pi[1]), pi[2] + t * (pj[2] - pi[2])]
+                [
+                    1.0,
+                    pi[1] + t * (pj[1] - pi[1]),
+                    pi[2] + t * (pj[2] - pi[2]),
+                ]
             };
             let mut buf0 = [[0.0; 3]; 16];
             let mut buf1 = [[0.0; 3]; 16];
@@ -637,7 +720,10 @@ fn is_closed_surface_mesh(vpos: &[V3], elems: &[usize], ne: usize, minmax: &[f64
     if ne < 4 {
         return false;
     }
-    let max_ext = (minmax[3] - minmax[0]).max(minmax[4] - minmax[1]).max(minmax[5] - minmax[2]).max(1e-6);
+    let max_ext = (minmax[3] - minmax[0])
+        .max(minmax[4] - minmax[1])
+        .max(minmax[5] - minmax[2])
+        .max(1e-6);
     let inv_tol = 1e9 / max_ext;
     let mut welded: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
     let mut weld = |vid: usize| -> usize {
@@ -649,10 +735,15 @@ fn is_closed_surface_mesh(vpos: &[V3], elems: &[usize], ne: usize, minmax: &[f64
         let next = welded.len();
         *welded.entry(q).or_insert(next)
     };
-    let mut edge_counts: std::collections::HashMap<(usize, usize), (i32, i32)> = std::collections::HashMap::new();
+    let mut edge_counts: std::collections::HashMap<(usize, usize), (i32, i32)> =
+        std::collections::HashMap::new();
     let mut n_nondegen = 0;
     for e in 0..ne {
-        let w = [weld(elems[3 * e]), weld(elems[3 * e + 1]), weld(elems[3 * e + 2])];
+        let w = [
+            weld(elems[3 * e]),
+            weld(elems[3 * e + 1]),
+            weld(elems[3 * e + 2]),
+        ];
         if w[0] == w[1] || w[1] == w[2] || w[2] == w[0] {
             continue;
         }
@@ -667,7 +758,9 @@ fn is_closed_surface_mesh(vpos: &[V3], elems: &[usize], ne: usize, minmax: &[f64
     if n_nondegen < 4 {
         return false;
     }
-    edge_counts.values().all(|c| !(c.0 < 2 || c.0 % 2 != 0 || c.1 != 0))
+    edge_counts
+        .values()
+        .all(|c| !(c.0 < 2 || c.0 % 2 != 0 || c.1 != 0))
 }
 
 /// TriCellData: a triangle's corners.
@@ -677,7 +770,11 @@ type Tri = [V3; 3];
 /// 1 when x is on it.
 fn triangle_winding(x: &V3, t: &Tri) -> f64 {
     let [ra, rb, rc] = t.map(|p| [p[0] - x[0], p[1] - x[1], p[2] - x[2]]);
-    let (la, lb, lc) = (dot3(&ra, &ra).sqrt(), dot3(&rb, &rb).sqrt(), dot3(&rc, &rc).sqrt());
+    let (la, lb, lc) = (
+        dot3(&ra, &ra).sqrt(),
+        dot3(&rb, &rb).sqrt(),
+        dot3(&rc, &rc).sqrt(),
+    );
     let labc = la * lb * lc;
     if labc < 1e-30 {
         return 1.0;
@@ -724,7 +821,8 @@ impl<'a> WindingBvh<'a> {
             nodes: Vec::new(),
         };
         for [a, b, c] in tris {
-            s.centroid.push([0, 1, 2].map(|d| (a[d] + b[d] + c[d]) / 3.0));
+            s.centroid
+                .push([0, 1, 2].map(|d| (a[d] + b[d] + c[d]) / 3.0));
             let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
             let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
             let n = crossvec(&ab, &ac);
@@ -755,7 +853,11 @@ impl<'a> WindingBvh<'a> {
             }
         }
         let count = end - begin;
-        let p = if w_sum > 1e-30 { p_sum.map(|x| x / w_sum) } else { c_mean.map(|x| x / count as f64) };
+        let p = if w_sum > 1e-30 {
+            p_sum.map(|x| x / w_sum)
+        } else {
+            c_mean.map(|x| x / count as f64)
+        };
         let mut r2_max = 0.0;
         let mut q = [[0.0; 3]; 3];
         for &t in &self.index[begin..end] {
@@ -770,9 +872,20 @@ impl<'a> WindingBvh<'a> {
                 }
             }
         }
-        self.nodes.push(WindingNode { p, r_max: r2_max.sqrt(), a, q, child: None, range: begin..end });
+        self.nodes.push(WindingNode {
+            p,
+            r_max: r2_max.sqrt(),
+            a,
+            q,
+            child: None,
+            range: begin..end,
+        });
         if count > 16 {
-            let ext = [c_max[0] - c_min[0], c_max[1] - c_min[1], c_max[2] - c_min[2]];
+            let ext = [
+                c_max[0] - c_min[0],
+                c_max[1] - c_min[1],
+                c_max[2] - c_min[2],
+            ];
             let axis = if ext[1] > ext[0] && ext[1] >= ext[2] {
                 1
             } else if ext[2] > ext[0] && ext[2] > ext[1] {
@@ -782,7 +895,9 @@ impl<'a> WindingBvh<'a> {
             };
             if ext[axis] > 1e-20 {
                 let centroid = &self.centroid;
-                super::sdf_build::nth_element(&mut self.index[begin..end], count / 2, &|i, j| centroid[i][axis] < centroid[j][axis]);
+                super::sdf_build::nth_element(&mut self.index[begin..end], count / 2, &|i, j| {
+                    centroid[i][axis] < centroid[j][axis]
+                });
                 let mid = begin + count / 2;
                 let left = self.build_node(begin, mid);
                 let right = self.build_node(mid, end);
@@ -838,7 +953,14 @@ impl<'a> WindingBvh<'a> {
 
 /// mjCFlex::ComputeCellEmpty: which cells of the grid over 'minmax' hold
 /// none of the mesh, and the FCM multipliers of those it cuts.
-pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cellcount: [usize; 3], spec_order: usize) -> Fcm {
+pub fn compute(
+    vpos: &[V3],
+    elems: &[usize],
+    fdim: usize,
+    minmax: &[f64; 6],
+    cellcount: [usize; 3],
+    spec_order: usize,
+) -> Fcm {
     let [cx, cy, cz] = cellcount;
     let ncells = cx * cy * cz;
     let mut out = Fcm::default();
@@ -875,8 +997,16 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
     };
     let cell_range = |elo: &V3, ehi: &V3| -> ([usize; 3], [usize; 3]) {
         (
-            [cell_idx_lo(elo[0], minmax[0], dx, cx), cell_idx_lo(elo[1], minmax[1], dy, cy), cell_idx_lo(elo[2], minmax[2], dz, cz)],
-            [cell_idx_hi(ehi[0], minmax[0], dx, cx), cell_idx_hi(ehi[1], minmax[1], dy, cy), cell_idx_hi(ehi[2], minmax[2], dz, cz)],
+            [
+                cell_idx_lo(elo[0], minmax[0], dx, cx),
+                cell_idx_lo(elo[1], minmax[1], dy, cy),
+                cell_idx_lo(elo[2], minmax[2], dz, cz),
+            ],
+            [
+                cell_idx_hi(ehi[0], minmax[0], dx, cx),
+                cell_idx_hi(ehi[1], minmax[1], dy, cy),
+                cell_idx_hi(ehi[2], minmax[2], dz, cz),
+            ],
         )
     };
     // a degenerate box: cells by the elements' boxes only
@@ -931,7 +1061,13 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
         cap_wts: vec![0.0; n_duffy_cap],
     };
     gauss_legendre(&mut duffy.pts, &mut duffy.wts, n_duffy, 0.0, 1.0);
-    gauss_legendre(&mut duffy.cap_pts, &mut duffy.cap_wts, n_duffy_cap, 0.0, 1.0);
+    gauss_legendre(
+        &mut duffy.cap_pts,
+        &mut duffy.cap_wts,
+        n_duffy_cap,
+        0.0,
+        1.0,
+    );
     let inv_hx = 1.0 / hx;
     let inv_hy = 1.0 / hy;
     let inv_hz = 1.0 / hz;
@@ -1029,16 +1165,21 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
         }
     };
     // finalize_binary_occupancy
-    let finalize_binary_occupancy = |any_core: bool, has_element: &[bool], has_core: &[bool], out: &mut Fcm| {
-        for c in 0..ncells {
-            let active = if any_core { has_core[c] } else { has_element[c] };
-            let empty = ncells > 1 && !active;
-            out.empty[c] = empty;
-            out.full[c] = !empty;
-            out.vol[c] = if empty { 0.0 } else { 1.0 };
-            out.alphas[c].clear();
-        }
-    };
+    let finalize_binary_occupancy =
+        |any_core: bool, has_element: &[bool], has_core: &[bool], out: &mut Fcm| {
+            for c in 0..ncells {
+                let active = if any_core {
+                    has_core[c]
+                } else {
+                    has_element[c]
+                };
+                let empty = ncells > 1 && !active;
+                out.empty[c] = empty;
+                out.full[c] = !empty;
+                out.vol[c] = if empty { 0.0 } else { 1.0 };
+                out.alphas[c].clear();
+            }
+        };
 
     // integrate_tet_collection
     let mut integrate_tet_collection = |tet_verts: &dyn Fn(usize) -> [V3; 4], out: &mut Fcm| {
@@ -1064,7 +1205,12 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
             let mut tet_id = None;
             if det.abs() > 1e-14 * vol_scale {
                 let mut td = Tet {
-                    v: [*v0, if det > 0.0 { *v1 } else { *v2 }, if det > 0.0 { *v2 } else { *v1 }, *v3],
+                    v: [
+                        *v0,
+                        if det > 0.0 { *v1 } else { *v2 },
+                        if det > 0.0 { *v2 } else { *v1 },
+                        *v3,
+                    ],
                     v0: *v0,
                     inv_m: [[0.0; 3]; 3],
                     lo: [0.0; 3],
@@ -1104,7 +1250,8 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
         // interior faces shared by two tetrahedra with opposite orientation cancel
         let max_ext = dx.max(dy).max(dz).max(1e-6);
         let inv_tol = 1e9 / max_ext;
-        let mut welded: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
+        let mut welded: std::collections::HashMap<[i64; 3], usize> =
+            std::collections::HashMap::new();
         let mut weld = |p: &V3| -> usize {
             let q = [
                 llround((p[0] - minmax[0]) * inv_tol),
@@ -1116,11 +1263,18 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
         };
         const TET_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
         // count, sign_sum, (tid0, f0), (tid1, f1)
-        let mut face_map: std::collections::HashMap<[usize; 3], (i32, i32, (usize, usize), (usize, usize))> =
-            std::collections::HashMap::new();
+        let mut face_map: std::collections::HashMap<
+            [usize; 3],
+            (i32, i32, (usize, usize), (usize, usize)),
+        > = std::collections::HashMap::new();
         for tid in 0..valid_tets.len() {
             let td = &valid_tets[tid];
-            let w = [weld(&td.v[0]), weld(&td.v[1]), weld(&td.v[2]), weld(&td.v[3])];
+            let w = [
+                weld(&td.v[0]),
+                weld(&td.v[1]),
+                weld(&td.v[2]),
+                weld(&td.v[3]),
+            ];
             for (f, tf) in TET_FACES.iter().enumerate() {
                 let (mut s0, mut s1, mut s2, mut sign) = (w[tf[0]], w[tf[1]], w[tf[2]], 1);
                 if s0 > s1 {
@@ -1135,7 +1289,9 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                     std::mem::swap(&mut s0, &mut s1);
                     sign = -sign;
                 }
-                let entry = face_map.entry([s0, s1, s2]).or_insert((0, 0, (0, 0), (0, 0)));
+                let entry = face_map
+                    .entry([s0, s1, s2])
+                    .or_insert((0, 0, (0, 0), (0, 0)));
                 if entry.0 == 0 {
                     entry.2 = (tid, f);
                 } else if entry.0 == 1 {
@@ -1158,7 +1314,11 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                 for ck in 0..cz {
                     let bmin_z = minmax[2] + ck as f64 * hz;
                     let c = ci * cy * cz + cj * cz + ck;
-                    let active = if any_core { has_core[c] } else { has_element[c] };
+                    let active = if any_core {
+                        has_core[c]
+                    } else {
+                        has_element[c]
+                    };
                     if !active {
                         if ncells > 1 {
                             out.empty[c] = true;
@@ -1185,7 +1345,13 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                             if td.boundary_mask & (1 << f) == 0 {
                                 continue;
                             }
-                            if triangle_intersects_box(&td.v[tf[0]], &td.v[tf[1]], &td.v[tf[2]], &bmin, &bmax) {
+                            if triangle_intersects_box(
+                                &td.v[tf[0]],
+                                &td.v[tf[1]],
+                                &td.v[tf[2]],
+                                &bmin,
+                                &bmax,
+                            ) {
                                 has_boundary_face = true;
                                 break 'tets;
                             }
@@ -1207,7 +1373,14 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                             lv[k][1] = (td.v[k][1] - bmin_y) * inv_hy;
                             lv[k][2] = (td.v[k][2] - bmin_z) * inv_hz;
                         }
-                        accumulate_clipped_tet_moments(&lv, td.boundary_mask, 1.0, nmom, &duffy, &mut m);
+                        accumulate_clipped_tet_moments(
+                            &lv,
+                            td.boundary_mask,
+                            1.0,
+                            nmom,
+                            &duffy,
+                            &mut m,
+                        );
                     }
                     moments_to_cell_quad(&m, c, out);
                 }
@@ -1217,18 +1390,33 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
 
     if fdim == 3 {
         integrate_tet_collection(
-            &|e: usize| [vpos[elems[4 * e]], vpos[elems[4 * e + 1]], vpos[elems[4 * e + 2]], vpos[elems[4 * e + 3]]],
+            &|e: usize| {
+                [
+                    vpos[elems[4 * e]],
+                    vpos[elems[4 * e + 1]],
+                    vpos[elems[4 * e + 2]],
+                    vpos[elems[4 * e + 3]],
+                ]
+            },
             &mut out,
         );
     } else if fdim == 2 {
-        let origin = [0.5 * (minmax[0] + minmax[3]), 0.5 * (minmax[1] + minmax[4]), 0.5 * (minmax[2] + minmax[5])];
+        let origin = [
+            0.5 * (minmax[0] + minmax[3]),
+            0.5 * (minmax[1] + minmax[4]),
+            0.5 * (minmax[2] + minmax[5]),
+        ];
         let vol_scale = hx * hy * hz;
         let mut total_det = 0.0;
         let (mut has_pos, mut has_neg) = (false, false);
         let mut is_closed = is_closed_surface_mesh(vpos, elems, ne, minmax);
         if is_closed {
             for e in 0..ne {
-                let (a, b, c) = (&vpos[elems[3 * e]], &vpos[elems[3 * e + 1]], &vpos[elems[3 * e + 2]]);
+                let (a, b, c) = (
+                    &vpos[elems[3 * e]],
+                    &vpos[elems[3 * e + 1]],
+                    &vpos[elems[3 * e + 2]],
+                );
                 let d1 = [a[0] - origin[0], a[1] - origin[1], a[2] - origin[2]];
                 let d2 = [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]];
                 let d3 = [c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]];
@@ -1250,13 +1438,22 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
         // from the centre partition its interior
         if is_closed && !(has_pos && has_neg) {
             integrate_tet_collection(
-                &|e: usize| [origin, vpos[elems[3 * e]], vpos[elems[3 * e + 1]], vpos[elems[3 * e + 2]]],
+                &|e: usize| {
+                    [
+                        origin,
+                        vpos[elems[3 * e]],
+                        vpos[elems[3 * e + 1]],
+                        vpos[elems[3 * e + 2]],
+                    ]
+                },
                 &mut out,
             );
             return out;
         }
 
-        let tris: Vec<Tri> = (0..ne).map(|e| [0, 1, 2].map(|k| vpos[elems[3 * e + k]])).collect();
+        let tris: Vec<Tri> = (0..ne)
+            .map(|e| [0, 1, 2].map(|k| vpos[elems[3 * e + k]]))
+            .collect();
         let mut cell_tris: Vec<Vec<usize>> = vec![Vec::new(); ncells];
         for (e, [v0, v1, v2]) in tris.iter().enumerate() {
             let (mut elo, mut ehi) = ([0.0; 3], [0.0; 3]);
@@ -1341,9 +1538,15 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                             for sk in 0..FCM_SUBDIV {
                                 let smin = [smin_x, smin_y, bmin_z + (sk as f64 * hz) / n];
                                 let smax = [smax_x, smax_y, bmin_z + ((sk + 1) as f64 * hz) / n];
-                                let cut = cell_tris[c]
-                                    .iter()
-                                    .any(|&t| triangle_intersects_box(&tris[t][0], &tris[t][1], &tris[t][2], &smin, &smax));
+                                let cut = cell_tris[c].iter().any(|&t| {
+                                    triangle_intersects_box(
+                                        &tris[t][0],
+                                        &tris[t][1],
+                                        &tris[t][2],
+                                        &smin,
+                                        &smax,
+                                    )
+                                });
                                 sub_cut[si][sj][sk] = cut;
                                 if !cut {
                                     sub_in[si][sj][sk] = inside_at(&[
@@ -1408,7 +1611,12 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                 // face still carries flux)
                 let positive = det > 0.0 || det.abs() <= 1e-14 * vol_scale;
                 let sign_w = if positive { orient } else { -orient };
-                let tv = [&origin, if positive { a } else { b }, if positive { b } else { a }, c];
+                let tv = [
+                    &origin,
+                    if positive { a } else { b },
+                    if positive { b } else { a },
+                    c,
+                ];
                 let (mut elo, mut ehi) = ([0.0; 3], [0.0; 3]);
                 for j in 0..3 {
                     elo[j] = min3(origin[j], a[j], b[j]).min(c[j]);
@@ -1426,9 +1634,20 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
                             }
                             let bmin_z = minmax[2] + ck as f64 * hz;
                             let lv = tv.map(|p| {
-                                [(p[0] - bmin_x) * inv_hx, (p[1] - bmin_y) * inv_hy, (p[2] - bmin_z) * inv_hz]
+                                [
+                                    (p[0] - bmin_x) * inv_hx,
+                                    (p[1] - bmin_y) * inv_hy,
+                                    (p[2] - bmin_z) * inv_hz,
+                                ]
                             });
-                            accumulate_clipped_tet_moments(&lv, 0x8, sign_w, nmom, &duffy, &mut cell_moments[cell]);
+                            accumulate_clipped_tet_moments(
+                                &lv,
+                                0x8,
+                                sign_w,
+                                nmom,
+                                &duffy,
+                                &mut cell_moments[cell],
+                            );
                         }
                     }
                 }
@@ -1471,7 +1690,10 @@ pub fn compute(vpos: &[V3], elems: &[usize], fdim: usize, minmax: &[f64; 6], cel
 
 /// NodeCellRange: the cells along one axis that touch grid node g.
 pub fn node_cell_range(g: usize, order: usize, nc: usize) -> (usize, usize) {
-    (if g == 0 { 0 } else { (g - 1) / order }, (nc - 1).min(g / order))
+    (
+        if g == 0 { 0 } else { (g - 1) / order },
+        (nc - 1).min(g / order),
+    )
 }
 
 /// MassBasis1D: the positive mass-lumping basis on [0, 1].
@@ -1558,10 +1780,15 @@ pub fn cached(
 ) -> Fcm {
     let ncells = cellcount[0] * cellcount[1] * cellcount[2];
     let ne = elems.len() / (fdim + 1);
-    let degenerate =
-        minmax[3] - minmax[0] <= MINVAL || minmax[4] - minmax[1] <= MINVAL || minmax[5] - minmax[2] <= MINVAL;
+    let degenerate = minmax[3] - minmax[0] <= MINVAL
+        || minmax[4] - minmax[1] <= MINVAL
+        || minmax[5] - minmax[2] <= MINVAL;
     // (the cache is consulted only past the early returns)
-    let s = if ncells == 0 || ne == 0 || degenerate { None } else { sig(vpos, elems, fdim, spec_order, cellcount, minmax) };
+    let s = if ncells == 0 || ne == 0 || degenerate {
+        None
+    } else {
+        sig(vpos, elems, fdim, spec_order, cellcount, minmax)
+    };
     if let Some(s) = &s {
         if let Some((_, f)) = cache.iter().find(|(k, _)| k == s) {
             return f.clone();

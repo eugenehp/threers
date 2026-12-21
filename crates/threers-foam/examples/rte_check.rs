@@ -24,18 +24,24 @@ fn mc_k(st: f64, a: f64, l: f64, n: usize, min_k: usize) -> (f64, f64) {
         loop {
             z += mu * (-(1.0 - r()).ln() / st);
             if z > l {
-                if k >= min_k { t += w; }
+                if k >= min_k {
+                    t += w;
+                }
                 break;
             }
             if z < 0.0 {
-                if k >= min_k { re += w; }
+                if k >= min_k {
+                    re += w;
+                }
                 break;
             }
             w *= a;
             k += 1;
             mu = 2.0 * r() - 1.0;
             if w < 1e-3 {
-                if r() < 0.5 { break; }
+                if r() < 0.5 {
+                    break;
+                }
                 w *= 2.0;
             }
         }
@@ -96,13 +102,19 @@ fn main() {
         for st in [10.0f32, 20.0, 40.0] {
             let p = pt_walk_port(st, 0.9999, 0.4, 2_000_000);
             let (t, _) = mc_k(st as f64, 0.9999, 0.4, 2_000_000, 1);
-            println!("σt {st}: ported walk transmits {p:.4}, MC {t:.4} ({:.2}×)", p / t);
+            println!(
+                "σt {st}: ported walk transmits {p:.4}, MC {t:.4} ({:.2}×)",
+                p / t
+            );
         }
         return;
     }
     if std::env::var("MC_ONLY").is_ok() {
         for st in [10.0, 20.0, 40.0] {
-            let a: f64 = std::env::var("ALBEDO").ok().and_then(|s| s.parse().ok()).unwrap_or(0.9906);
+            let a: f64 = std::env::var("ALBEDO")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.9906);
             let (t, r) = mc_k(st, a, 0.4, 2_000_000, 1);
             println!("MC σt {st}: transmitted {t:.4}, reflected {r:.4} (scattered at least once)");
         }
@@ -110,14 +122,51 @@ fn main() {
     }
     let l = 0.4;
     let half = 1.5;
-    let sdf = move |p: V3| (p.z().abs() - l / 2.0).max(p.x().abs() - half).max(p.y().abs() - half);
-    let n_surf: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(60_000);
-    let sites = sample_sites(sdf, V3::new(-1.8, -1.8, -0.6), V3::new(1.8, 1.8, 0.6), 20_000, n_surf, 0.04, 6);
-    let mut j = from_sdf(sdf, &sites, Medium { sigma_t: [1.0; 3], g: 0.0, eta: 1.0 });
-    println!("slab L {l}: {} cells, wall size {:.4}", j.foam.len(), j.mean_wall_size());
+    let sdf = move |p: V3| {
+        (p.z().abs() - l / 2.0)
+            .max(p.x().abs() - half)
+            .max(p.y().abs() - half)
+    };
+    let n_surf: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60_000);
+    let sites = sample_sites(
+        sdf,
+        V3::new(-1.8, -1.8, -0.6),
+        V3::new(1.8, 1.8, 0.6),
+        20_000,
+        n_surf,
+        0.04,
+        6,
+    );
+    let mut j = from_sdf(
+        sdf,
+        &sites,
+        Medium {
+            sigma_t: [1.0; 3],
+            g: 0.0,
+            eta: 1.0,
+        },
+    );
+    println!(
+        "slab L {l}: {} cells, wall size {:.4}",
+        j.foam.len(),
+        j.mean_wall_size()
+    );
     // Far light below: E = 1 at the bottom face.
-    let light = PointLight { position: V3::new(0.0, 0.0, -1000.0), intensity: [1e6; 3] };
-    let cases = [(10.0, 0.99), (20.0, 0.99), (40.0, 0.99), (20.0, 0.95), (20.0, 0.9), (20.0, 0.8)];
+    let light = PointLight {
+        position: V3::new(0.0, 0.0, -1000.0),
+        intensity: [1e6; 3],
+    };
+    let cases = [
+        (10.0, 0.99),
+        (20.0, 0.99),
+        (40.0, 0.99),
+        (20.0, 0.95),
+        (20.0, 0.9),
+        (20.0, 0.8),
+    ];
     let refs: Vec<(f64, f64)> = cases.iter().map(|&(st, a)| mc(st, a, l, 400_000)).collect();
     for model in [DiffusionModel::Classical, DiffusionModel::Grosjean] {
         j.diffusion_model = model;
@@ -135,7 +184,13 @@ fn main() {
                 }
                 let ap = j.projected_area(w as u32);
                 let m = sys.wall_g[w] * ls.phi[0][sys.row_of[wall.inner as usize] as usize];
-                if c.z() > 0.0 { top += ap * m; ta += ap; } else { bot += ap * m; ba += ap; }
+                if c.z() > 0.0 {
+                    top += ap * m;
+                    ta += ap;
+                } else {
+                    bot += ap * m;
+                    ba += ap;
+                }
             }
             let (rt, rr) = (top / ta / t, bot / ba / r);
             et += (rt.ln()).abs();
@@ -143,7 +198,11 @@ fn main() {
             println!("{model:?} σt {st:4} a {a}: transmission {:.4} vs MC {t:.4} ({rt:.2}×) | reflection {:.4} vs {r:.4} ({rr:.2}×)", top / ta, bot / ba);
         }
         let n = cases.len() as f64;
-        println!("{model:?}: mean |log ratio| transmission {:.3}, reflection {:.3}", et / n, er / n);
+        println!(
+            "{model:?}: mean |log ratio| transmission {:.3}, reflection {:.3}",
+            et / n,
+            er / n
+        );
     }
     // The dipole: exitance at the corners near the middle of each face.
     j.multiple_scattering = MultipleScattering::Dipole;
@@ -157,11 +216,20 @@ fn main() {
             if p.x().abs() > 0.4 || p.y().abs() > 0.4 {
                 continue;
             }
-            if p.z() > 0.0 { top += ls.corner_exitance[c][0]; nt += 1.0; } else { bot += ls.corner_exitance[c][0]; nb += 1.0; }
+            if p.z() > 0.0 {
+                top += ls.corner_exitance[c][0];
+                nt += 1.0;
+            } else {
+                bot += ls.corner_exitance[c][0];
+                nb += 1.0;
+            }
         }
         let rr = bot / nb / r;
         er += rr.ln().abs();
         println!("Dipole σt {st:4} a {a}: transmission {:.4} vs MC {t:.4} | reflection {:.4} vs {r:.4} ({rr:.2}×)", top / nt, bot / nb);
     }
-    println!("Dipole: mean |log ratio| reflection {:.3}", er / cases.len() as f64);
+    println!(
+        "Dipole: mean |log ratio| reflection {:.3}",
+        er / cases.len() as f64
+    );
 }

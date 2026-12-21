@@ -118,10 +118,7 @@ impl Renderer {
         });
         self.variant_bg_cache
             .retain(|((_, maps, morph, _, env), uv), _| {
-                morph.0 == 0
-                    && uv.0 == 0
-                    && *env == 0
-                    && !maps.iter().any(|(k, ..)| changed(k.0))
+                morph.0 == 0 && uv.0 == 0 && *env == 0 && !maps.iter().any(|(k, ..)| changed(k.0))
             });
     }
 

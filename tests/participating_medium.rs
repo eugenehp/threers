@@ -48,7 +48,10 @@ fn slab(density: f32, albedo: f32) -> Medium {
         density,
         albedo: Vector3::new(albedo, albedo, albedo),
         anisotropy: 0.0,
-        bounds: Some((Vector3::new(-50.0, -50.0, -0.5), Vector3::new(50.0, 50.0, 0.5))),
+        bounds: Some((
+            Vector3::new(-50.0, -50.0, -0.5),
+            Vector3::new(50.0, 50.0, 0.5),
+        )),
     }
 }
 
@@ -77,8 +80,13 @@ fn check(make: &dyn Fn() -> RaytraceRenderer, backend: &str) {
         // The rays cross the slab nearly head-on (a 10° field): length ≈ 1.
         let got = mean(&hdr, 12, 20, 12, 20).x;
         let want = (-density).exp();
-        eprintln!("{backend}: absorbing slab σ {density}: {got:.4} of the light, exp(-σ) {want:.4}");
-        assert!((got - want).abs() < 0.02, "{backend}: σ {density} lets through {got}, not {want}");
+        eprintln!(
+            "{backend}: absorbing slab σ {density}: {got:.4} of the light, exp(-σ) {want:.4}"
+        );
+        assert!(
+            (got - want).abs() < 0.02,
+            "{backend}: σ {density} lets through {got}, not {want}"
+        );
     }
 
     // 2. Shadow rays: a floor under the slab (turned to lie at z = -1, facing
@@ -93,7 +101,10 @@ fn check(make: &dyn Fn() -> RaytraceRenderer, backend: &str) {
         s.add(o);
         let mut floor = Object3D::mesh(Mesh::new(
             PlaneGeometry::new(20.0, 20.0),
-            StandardMaterial::new(Color::WHITE).with_roughness(1.0).with_metalness(0.0).into(),
+            StandardMaterial::new(Color::WHITE)
+                .with_roughness(1.0)
+                .with_metalness(0.0)
+                .into(),
         ));
         floor.position = Vector3::new(0.0, 0.0, -1.0);
         s.add(floor);
@@ -110,8 +121,15 @@ fn check(make: &dyn Fn() -> RaytraceRenderer, backend: &str) {
     };
     let (clear, hazy) = (lit(None), lit(Some(slab(0.8, 0.0))));
     let want = (-0.8f32 / std::f32::consts::FRAC_1_SQRT_2).exp();
-    eprintln!("{backend}: sunlit floor through the slab keeps {:.4}, exp(-σL/cos θ) {want:.4}", hazy / clear);
-    assert!((hazy / clear - want).abs() < 0.01, "{backend}: shadow rays through the medium: {} not {want}", hazy / clear);
+    eprintln!(
+        "{backend}: sunlit floor through the slab keeps {:.4}, exp(-σL/cos θ) {want:.4}",
+        hazy / clear
+    );
+    assert!(
+        (hazy / clear - want).abs() < 0.01,
+        "{backend}: shadow rays through the medium: {} not {want}",
+        hazy / clear
+    );
 
     // 3. A shaft: a spot straight down through haze, seen from the side
     // against black.
@@ -150,21 +168,33 @@ fn check(make: &dyn Fn() -> RaytraceRenderer, backend: &str) {
     let outside = (mean(&hdr, 1, 5, 8, 24).x + mean(&hdr, 27, 31, 8, 24).x) * 0.5;
     eprintln!("{backend}: shaft {inside:.4}, beside it {outside:.4}");
     assert!(inside > 0.01, "{backend}: no shaft ({inside})");
-    assert!(outside < 0.15 * inside, "{backend}: the air outside the cone is lit ({outside} against {inside})");
+    assert!(
+        outside < 0.15 * inside,
+        "{backend}: the air outside the cone is lit ({outside} against {inside})"
+    );
 
     // Through a cookie black on one half: one side of the shaft, seen from the
     // camera, goes dark.
     let half = {
         let side = 16u32;
         let data: Vec<u8> = (0..side * side)
-            .flat_map(|i| if i % side < side / 2 { [255, 255, 255, 255] } else { [0, 0, 0, 255] })
+            .flat_map(|i| {
+                if i % side < side / 2 {
+                    [255, 255, 255, 255]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            })
             .collect();
         Arc::new(Texture::new(side, side, TextureFormat::Rgba8Unorm, data))
     };
     let cut = shaft(Some(half));
     let (l, r) = (mean(&cut, 12, 16, 8, 24).x, mean(&cut, 16, 20, 8, 24).x);
     eprintln!("{backend}: through a half-black cookie, the shaft's halves {l:.4} and {r:.4}");
-    assert!(l.min(r) < 0.25 * l.max(r), "{backend}: the cookie does not cut the shaft ({l}, {r})");
+    assert!(
+        l.min(r) < 0.25 * l.max(r),
+        "{backend}: the cookie does not cut the shaft ({l}, {r})"
+    );
 }
 
 #[test]
@@ -172,7 +202,13 @@ fn a_medium_absorbs_shadows_and_shows_shafts() {
     check(&|| RaytraceRenderer::new(N, N), "cpu");
     if threers::raytrace::gpu::GpuBackend::headless().is_ok() {
         check(
-            &|| RaytraceRenderer::with_backend(N, N, Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap())),
+            &|| {
+                RaytraceRenderer::with_backend(
+                    N,
+                    N,
+                    Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap()),
+                )
+            },
             "gpu",
         );
     }
@@ -182,15 +218,31 @@ fn a_medium_absorbs_shadows_and_shows_shafts() {
 #[test]
 fn no_medium_is_clear_air() {
     let m = Medium::default();
-    assert_eq!(m.transmittance(Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0), 0.0), 1.0);
-    let bounded = Medium { bounds: Some((Vector3::new(1.0, -1.0, -1.0), Vector3::new(2.0, 1.0, 1.0))), ..m };
+    assert_eq!(
+        m.transmittance(Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0), 0.0),
+        1.0
+    );
+    let bounded = Medium {
+        bounds: Some((Vector3::new(1.0, -1.0, -1.0), Vector3::new(2.0, 1.0, 1.0))),
+        ..m
+    };
     // Through the box, one unit inside it.
     let t = bounded.transmittance(Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0), 10.0);
     assert!((t - (-m.density).exp()).abs() < 1e-6);
     // Beside it, none.
-    assert_eq!(bounded.transmittance(Vector3::new(0.0, 5.0, 0.0), Vector3::new(1.0, 0.0, 0.0), 10.0), 1.0);
+    assert_eq!(
+        bounded.transmittance(
+            Vector3::new(0.0, 5.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0
+        ),
+        1.0
+    );
     // Phase sampling: the mean cosine is the anisotropy.
-    let g = Medium { anisotropy: 0.6, ..m };
+    let g = Medium {
+        anisotropy: 0.6,
+        ..m
+    };
     let mut sum = 0.0;
     let n = 20000;
     for i in 0..n {
@@ -198,7 +250,11 @@ fn no_medium_is_clear_air() {
         let u2 = ((i * 7919) % n) as f32 / n as f32;
         sum += g.sample_phase(Vector3::new(0.0, 0.0, 1.0), u1, u2).z;
     }
-    assert!((sum / n as f32 - 0.6).abs() < 0.01, "mean cosine {}", sum / n as f32);
+    assert!(
+        (sum / n as f32 - 0.6).abs() < 0.01,
+        "mean cosine {}",
+        sum / n as f32
+    );
 }
 
 /// The raster renderers (wgpu, Metal) march the same medium along each
@@ -207,7 +263,11 @@ fn no_medium_is_clear_air() {
 fn raster(who: &str, render: &mut dyn FnMut(&mut Scene, &PerspectiveCamera) -> Vec<u8>) {
     let lin = |b: u8| {
         let c = b as f32 / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     };
     let mean_px = |px: &[u8], x0: u32, x1: u32, y0: u32, y1: u32| {
         let mut s = 0.0;
@@ -233,10 +293,23 @@ fn raster(who: &str, render: &mut dyn FnMut(&mut Scene, &PerspectiveCamera) -> V
         s
     };
     let clear = mean_px(&render(&mut wall(None), &front_camera()), 12, 20, 12, 20);
-    let hazy = mean_px(&render(&mut wall(Some(slab(1.0, 0.0))), &front_camera()), 12, 20, 12, 20);
+    let hazy = mean_px(
+        &render(&mut wall(Some(slab(1.0, 0.0))), &front_camera()),
+        12,
+        20,
+        12,
+        20,
+    );
     let want = (-1.0f32).exp();
-    eprintln!("{who}: absorbing slab keeps {:.4}, exp(-σ) {want:.4}", hazy / clear);
-    assert!((hazy / clear - want).abs() < 0.03, "{who}: the slab keeps {} not {want}", hazy / clear);
+    eprintln!(
+        "{who}: absorbing slab keeps {:.4}, exp(-σ) {want:.4}",
+        hazy / clear
+    );
+    assert!(
+        (hazy / clear - want).abs() < 0.03,
+        "{who}: the slab keeps {} not {want}",
+        hazy / clear
+    );
 
     // A shaft against a dark wall the spot does not reach.
     let mut shaft = |cookie: Option<Arc<Texture>>| {
@@ -271,24 +344,42 @@ fn raster(who: &str, render: &mut dyn FnMut(&mut Scene, &PerspectiveCamera) -> V
     let inside = mean_px(&px, 14, 18, 8, 24);
     let outside = (mean_px(&px, 1, 5, 8, 24) + mean_px(&px, 27, 31, 8, 24)) * 0.5;
     eprintln!("{who}: shaft {inside:.4}, beside it {outside:.4}");
-    assert!(inside > 2.0 * outside + 0.005, "{who}: no shaft ({inside} against {outside})");
+    assert!(
+        inside > 2.0 * outside + 0.005,
+        "{who}: no shaft ({inside} against {outside})"
+    );
     let half = {
         let side = 16u32;
         let data: Vec<u8> = (0..side * side)
-            .flat_map(|i| if i % side < side / 2 { [255, 255, 255, 255] } else { [0, 0, 0, 255] })
+            .flat_map(|i| {
+                if i % side < side / 2 {
+                    [255, 255, 255, 255]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            })
             .collect();
         Arc::new(Texture::new(side, side, TextureFormat::Rgba8Unorm, data))
     };
     let cut = shaft(Some(half));
-    let (l, r) = (mean_px(&cut, 12, 16, 8, 24) - outside, mean_px(&cut, 16, 20, 8, 24) - outside);
-    eprintln!("{who}: through a half-black cookie, the shaft's halves {l:.4} and {r:.4} over the wall");
-    assert!(l.min(r) < 0.3 * l.max(r), "{who}: the cookie does not cut the shaft ({l}, {r})");
+    let (l, r) = (
+        mean_px(&cut, 12, 16, 8, 24) - outside,
+        mean_px(&cut, 16, 20, 8, 24) - outside,
+    );
+    eprintln!(
+        "{who}: through a half-black cookie, the shaft's halves {l:.4} and {r:.4} over the wall"
+    );
+    assert!(
+        l.min(r) < 0.3 * l.max(r),
+        "{who}: the cookie does not cut the shaft ({l}, {r})"
+    );
 }
 
 #[test]
 fn the_raster_renderers_march_the_medium() {
     if let Ok(mut hr) = HeadlessRenderer::builder().size(N, N).build() {
-        hr.renderer().set_tone_mapping(threers::renderer::ToneMapping::None, 1.0);
+        hr.renderer()
+            .set_tone_mapping(threers::renderer::ToneMapping::None, 1.0);
         raster("wgpu", &mut |s, c| hr.render_to_rgba(s, c));
     }
     #[cfg(metal_backend)]
@@ -296,7 +387,8 @@ fn the_raster_renderers_march_the_medium() {
         use threers::metal::{MetalError, MetalHeadlessRenderer};
         match MetalHeadlessRenderer::builder().size(N, N).build() {
             Ok(mut r) => {
-                r.renderer().set_tone_mapping(threers::ToneMapping::None, 1.0);
+                r.renderer()
+                    .set_tone_mapping(threers::ToneMapping::None, 1.0);
                 raster("metal", &mut |s, c| r.render_to_rgba(s, c).unwrap());
             }
             Err(MetalError::NoDevice) => {}

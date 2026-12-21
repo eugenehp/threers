@@ -1293,9 +1293,17 @@ impl MetalFluid3d {
         let (w, h) = pass.size();
         let (w, h) = (w.max(1), h.max(1));
         if !matches!(&self.over, Some((_, ow, oh)) if (*ow, *oh) == (w, h)) {
-            self.over = Some((texture(renderer.device(), w, h, pixel_format::RGBA16_FLOAT)?, w, h));
+            self.over = Some((
+                texture(renderer.device(), w, h, pixel_format::RGBA16_FLOAT)?,
+                w,
+                h,
+            ));
         }
-        let target = self.over.as_ref().map(|(t, _, _)| t.id()).expect("made above");
+        let target = self
+            .over
+            .as_ref()
+            .map(|(t, _, _)| t.id())
+            .expect("made above");
         let device = renderer.device().clone();
         self.render(&device, camera, target, pixel_format::RGBA16_FLOAT, (w, h))?;
         renderer.blend_texture(target, pass)

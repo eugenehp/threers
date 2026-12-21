@@ -299,12 +299,16 @@ impl Column {
     /// A column of `values`, typed after the first (empty: floats).
     pub fn from_values(values: &[Value]) -> Column {
         match values.first() {
-            None | Some(Value::Float(_)) => Column::Float(values.iter().map(Value::as_float).collect()),
+            None | Some(Value::Float(_)) => {
+                Column::Float(values.iter().map(Value::as_float).collect())
+            }
             Some(Value::Int(_)) => Column::Int(values.iter().map(Value::as_int).collect()),
             Some(Value::Bool(_)) => Column::Bool(values.iter().map(Value::as_bool).collect()),
             Some(Value::Vector(_)) => Column::Vector(values.iter().map(Value::as_vector).collect()),
             Some(Value::Color(_)) => Column::Color(values.iter().map(Value::as_color).collect()),
-            Some(Value::Rotation(_)) => Column::Rotation(values.iter().map(Value::as_rotation).collect()),
+            Some(Value::Rotation(_)) => {
+                Column::Rotation(values.iter().map(Value::as_rotation).collect())
+            }
         }
     }
 
@@ -335,9 +339,12 @@ impl Column {
             match f(idx[0]) {
                 Value::Bool(_) => Value::Bool(idx.iter().any(|&i| f(i).as_bool())),
                 Value::Int(_) => Value::Int(
-                    (idx.iter().map(|&i| f(i).as_int() as f64).sum::<f64>() / idx.len() as f64).round() as i32,
+                    (idx.iter().map(|&i| f(i).as_int() as f64).sum::<f64>() / idx.len() as f64)
+                        .round() as i32,
                 ),
-                Value::Float(_) => Value::Float(idx.iter().map(|&i| f(i).as_float()).sum::<f32>() / idx.len() as f32),
+                Value::Float(_) => Value::Float(
+                    idx.iter().map(|&i| f(i).as_float()).sum::<f32>() / idx.len() as f32,
+                ),
                 Value::Vector(_) => {
                     let s = idx.iter().fold(Vector3::ZERO, |a, &i| a + f(i).as_vector());
                     Value::Vector(s * (1.0 / idx.len() as f32))
@@ -352,7 +359,9 @@ impl Column {
                     }
                     Value::Color(s.map(|x| x / idx.len() as f32))
                 }
-                Value::Rotation(_) => Value::Rotation(mean_rotation(idx.iter().map(|&i| (f(i).as_rotation(), 1.0)))),
+                Value::Rotation(_) => Value::Rotation(mean_rotation(
+                    idx.iter().map(|&i| (f(i).as_rotation(), 1.0)),
+                )),
             }
         };
         let zero = self.zero();
@@ -385,16 +394,39 @@ impl Column {
     /// Each row a weighted mix of rows of this column: floats, vectors and
     /// colours summed by weight; integers and booleans from the heaviest.
     pub fn mix_rows(&self, rows: &[Vec<(usize, f32)>]) -> Column {
-        let heaviest = |r: &Vec<(usize, f32)>| r.iter().fold((0usize, f32::MIN), |b, &(i, w)| if w > b.1 { (i, w) } else { b }).0;
+        let heaviest = |r: &Vec<(usize, f32)>| {
+            r.iter()
+                .fold(
+                    (0usize, f32::MIN),
+                    |b, &(i, w)| if w > b.1 { (i, w) } else { b },
+                )
+                .0
+        };
         match self {
-            Column::Float(v) => Column::Float(rows.iter().map(|r| r.iter().map(|&(i, w)| v[i] * w).sum()).collect()),
-            Column::Vector(v) => Column::Vector(rows.iter().map(|r| r.iter().fold(Vector3::ZERO, |a, &(i, w)| a + v[i] * w)).collect()),
-            Column::Color(v) => Column::Color(
+            Column::Float(v) => Column::Float(
                 rows.iter()
-                    .map(|r| r.iter().fold([0.0; 4], |a, &(i, w)| [0, 1, 2, 3].map(|k| a[k] + v[i][k] * w)))
+                    .map(|r| r.iter().map(|&(i, w)| v[i] * w).sum())
                     .collect(),
             ),
-            Column::Rotation(v) => Column::Rotation(rows.iter().map(|r| mean_rotation(r.iter().map(|&(i, w)| (v[i], w)))).collect()),
+            Column::Vector(v) => Column::Vector(
+                rows.iter()
+                    .map(|r| r.iter().fold(Vector3::ZERO, |a, &(i, w)| a + v[i] * w))
+                    .collect(),
+            ),
+            Column::Color(v) => Column::Color(
+                rows.iter()
+                    .map(|r| {
+                        r.iter().fold([0.0; 4], |a, &(i, w)| {
+                            [0, 1, 2, 3].map(|k| a[k] + v[i][k] * w)
+                        })
+                    })
+                    .collect(),
+            ),
+            Column::Rotation(v) => Column::Rotation(
+                rows.iter()
+                    .map(|r| mean_rotation(r.iter().map(|&(i, w)| (v[i], w))))
+                    .collect(),
+            ),
             other => other.gather(&rows.iter().map(heaviest).collect::<Vec<_>>()),
         }
     }
@@ -449,13 +481,23 @@ pub fn mean_rotation(qs: impl Iterator<Item = (Quaternion, f32)>) -> Quaternion 
     for (q, w) in qs {
         let f = *first.get_or_insert(q);
         let s = if f.dot(q) < 0.0 { -w } else { w };
-        sum = [sum[0] + q.x * s, sum[1] + q.y * s, sum[2] + q.z * s, sum[3] + q.w * s];
+        sum = [
+            sum[0] + q.x * s,
+            sum[1] + q.y * s,
+            sum[2] + q.z * s,
+            sum[3] + q.w * s,
+        ];
     }
     let len = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
     if len < 1e-12 {
         return first.unwrap_or(Quaternion::IDENTITY);
     }
-    Quaternion { x: sum[0] / len, y: sum[1] / len, z: sum[2] / len, w: sum[3] / len }
+    Quaternion {
+        x: sum[0] / len,
+        y: sum[1] / len,
+        z: sum[2] / len,
+        w: sum[3] / len,
+    }
 }
 
 /// Named attributes of one domain.
@@ -511,7 +553,12 @@ impl Mesh {
             corner_verts.extend_from_slice(f);
             face_offsets.push(corner_verts.len() as u32);
         }
-        Self { positions: positions.into(), face_offsets: face_offsets.into(), corner_verts: corner_verts.into(), ..Default::default() }
+        Self {
+            positions: positions.into(),
+            face_offsets: face_offsets.into(),
+            corner_verts: corner_verts.into(),
+            ..Default::default()
+        }
     }
 
     pub fn faces_len(&self) -> usize {
@@ -571,7 +618,9 @@ impl Mesh {
         (0..self.faces_len())
             .map(|f| {
                 let face = self.face(f);
-                let s = face.iter().fold(Vector3::ZERO, |a, &v| a + self.positions[v as usize]);
+                let s = face
+                    .iter()
+                    .fold(Vector3::ZERO, |a, &v| a + self.positions[v as usize]);
                 s * (1.0 / face.len().max(1) as f32)
             })
             .collect()
@@ -604,7 +653,15 @@ impl Mesh {
                 out[v as usize] = out[v as usize] + fn_[f] * areas[f].max(1e-12);
             }
         }
-        out.iter().map(|n| if n.length() > 0.0 { n.normalize() } else { Vector3::UP }).collect()
+        out.iter()
+            .map(|n| {
+                if n.length() > 0.0 {
+                    n.normalize()
+                } else {
+                    Vector3::UP
+                }
+            })
+            .collect()
     }
 
     /// Each face's corners grouped by face, and each point's corners: for
@@ -663,18 +720,38 @@ impl Mesh {
         if from == to {
             return col.clone();
         }
-        let faces: Vec<Vec<usize>> = (0..self.faces_len()).map(|f| self.face(f).iter().map(|&v| v as usize).collect()).collect();
+        let faces: Vec<Vec<usize>> = (0..self.faces_len())
+            .map(|f| self.face(f).iter().map(|&v| v as usize).collect())
+            .collect();
         match (from, to) {
             (Domain::Point, Domain::Face) => col.mean_of(&faces),
-            (Domain::Point, Domain::Corner) => col.gather(&self.corner_verts.iter().map(|&v| v as usize).collect::<Vec<_>>()),
-            (Domain::Point, Domain::Edge) => col.mean_of(&self.edges().iter().map(|e| vec![e[0] as usize, e[1] as usize]).collect::<Vec<_>>()),
+            (Domain::Point, Domain::Corner) => col.gather(
+                &self
+                    .corner_verts
+                    .iter()
+                    .map(|&v| v as usize)
+                    .collect::<Vec<_>>(),
+            ),
+            (Domain::Point, Domain::Edge) => col.mean_of(
+                &self
+                    .edges()
+                    .iter()
+                    .map(|e| vec![e[0] as usize, e[1] as usize])
+                    .collect::<Vec<_>>(),
+            ),
             (Domain::Face, Domain::Point) => col.mean_of(&self.point_faces()),
             (Domain::Face, Domain::Corner) => {
-                let idx: Vec<usize> = (0..self.faces_len()).flat_map(|f| self.corner_range(f).map(move |_| f)).collect();
+                let idx: Vec<usize> = (0..self.faces_len())
+                    .flat_map(|f| self.corner_range(f).map(move |_| f))
+                    .collect();
                 col.gather(&idx)
             }
             (Domain::Corner, Domain::Point) => col.mean_of(&self.point_corners()),
-            (Domain::Corner, Domain::Face) => col.mean_of(&(0..self.faces_len()).map(|f| self.corner_range(f).collect()).collect::<Vec<_>>()),
+            (Domain::Corner, Domain::Face) => col.mean_of(
+                &(0..self.faces_len())
+                    .map(|f| self.corner_range(f).collect())
+                    .collect::<Vec<_>>(),
+            ),
             // Each point the mean of its edges' values (the general arm
             // below would route Edge → Point through itself).
             (Domain::Edge, Domain::Point) => {
@@ -730,19 +807,41 @@ impl Mesh {
     /// This mesh and `other` as one, `other`'s points and corners renumbered
     /// after this one's.
     pub fn append(&mut self, other: &Mesh) {
-        let (np, nf, nc) = (self.positions.len(), self.faces_len(), self.corner_verts.len());
+        let (np, nf, nc) = (
+            self.positions.len(),
+            self.faces_len(),
+            self.corner_verts.len(),
+        );
         let off = np as u32;
-        join_attributes(&mut self.point_attributes, np, &other.point_attributes, other.positions.len());
-        join_attributes(&mut self.face_attributes, nf, &other.face_attributes, other.faces_len());
-        join_attributes(&mut self.corner_attributes, nc, &other.corner_attributes, other.corner_verts.len());
+        join_attributes(
+            &mut self.point_attributes,
+            np,
+            &other.point_attributes,
+            other.positions.len(),
+        );
+        join_attributes(
+            &mut self.face_attributes,
+            nf,
+            &other.face_attributes,
+            other.faces_len(),
+        );
+        join_attributes(
+            &mut self.corner_attributes,
+            nc,
+            &other.corner_attributes,
+            other.corner_verts.len(),
+        );
         self.positions.extend_from_slice(&other.positions);
         let base = self.corner_verts.len() as u32;
-        self.corner_verts.extend(other.corner_verts.iter().map(|v| v + off));
+        self.corner_verts
+            .extend(other.corner_verts.iter().map(|v| v + off));
         if self.face_offsets.is_empty() {
             self.face_offsets.push(0);
         }
-        self.face_offsets.extend(other.face_offsets.iter().skip(1).map(|o| o + base));
-        self.loose_edges.extend(other.loose_edges.iter().map(|e| [e[0] + off, e[1] + off]));
+        self.face_offsets
+            .extend(other.face_offsets.iter().skip(1).map(|o| o + base));
+        self.loose_edges
+            .extend(other.loose_edges.iter().map(|e| [e[0] + off, e[1] + off]));
     }
 
     /// Only the points `keep[p]` and the faces all of whose points are kept
@@ -756,7 +855,9 @@ impl Mesh {
                 kept.push(i);
             }
         }
-        let faces: Vec<usize> = (0..self.faces_len()).filter(|&f| self.face(f).iter().all(|&v| keep[v as usize])).collect();
+        let faces: Vec<usize> = (0..self.faces_len())
+            .filter(|&f| self.face(f).iter().all(|&v| keep[v as usize]))
+            .collect();
         self.subset(&kept, &remap, &faces)
     }
 
@@ -787,13 +888,26 @@ impl Mesh {
             positions: kept.iter().map(|&i| self.positions[i]).collect(),
             ..Default::default()
         };
-        out.point_attributes = self.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(kept))).collect();
-        out.face_attributes = self.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(faces))).collect();
+        out.point_attributes = self
+            .point_attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(kept)))
+            .collect();
+        out.face_attributes = self
+            .face_attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(faces)))
+            .collect();
         let corners: Vec<usize> = faces.iter().flat_map(|&f| self.corner_range(f)).collect();
-        out.corner_attributes = self.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corners))).collect();
+        out.corner_attributes = self
+            .corner_attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&corners)))
+            .collect();
         out.face_offsets.push(0);
         for &f in faces {
-            out.corner_verts.extend(self.face(f).iter().map(|&v| remap[v as usize]));
+            out.corner_verts
+                .extend(self.face(f).iter().map(|&v| remap[v as usize]));
             out.face_offsets.push(out.corner_verts.len() as u32);
         }
         out.loose_edges = self
@@ -830,13 +944,26 @@ impl Mesh {
                 }
             }
         }
-        let point_n: Vec<Vector3> = smooth_n.iter().map(|n| if n.length() > 0.0 { n.normalize() } else { Vector3::UP }).collect();
+        let point_n: Vec<Vector3> = smooth_n
+            .iter()
+            .map(|n| {
+                if n.length() > 0.0 {
+                    n.normalize()
+                } else {
+                    Vector3::UP
+                }
+            })
+            .collect();
         let mut tris = self.triangle_corners();
-        let corner_face: Vec<usize> = (0..self.faces_len()).flat_map(|f| self.corner_range(f).map(move |_| f)).collect();
-        let material: Option<Vec<u32>> = self
-            .face_attributes
-            .get("material_index")
-            .map(|c| c.values().iter().map(|v| v.as_int().max(0) as u32).collect());
+        let corner_face: Vec<usize> = (0..self.faces_len())
+            .flat_map(|f| self.corner_range(f).map(move |_| f))
+            .collect();
+        let material: Option<Vec<u32>> = self.face_attributes.get("material_index").map(|c| {
+            c.values()
+                .iter()
+                .map(|v| v.as_int().max(0) as u32)
+                .collect()
+        });
         if let Some(mat) = &material {
             tris.sort_by_key(|t| mat[corner_face[t[0]]]);
         }
@@ -859,7 +986,11 @@ impl Mesh {
             let mut start = 0usize;
             while start < tris.len() {
                 let m = mat[corner_face[tris[start][0]]];
-                let end = start + tris[start..].iter().take_while(|t| mat[corner_face[t[0]]] == m).count();
+                let end = start
+                    + tris[start..]
+                        .iter()
+                        .take_while(|t| mat[corner_face[t[0]]] == m)
+                        .count();
                 g.add_group(start as u32 * 3, (end - start) as u32 * 3, m);
                 start = end;
             }
@@ -886,11 +1017,35 @@ impl Mesh {
                 continue;
             }
             let (data, size) = match (&*name, &col) {
-                ("uv", Column::Vector(v)) => (tris.iter().flatten().flat_map(|&c| [v[c].x, v[c].y]).collect(), 2),
-                ("color", Column::Color(v)) => (tris.iter().flatten().flat_map(|&c| [v[c][0], v[c][1], v[c][2]]).collect(), 3),
-                ("color", Column::Vector(v)) => (tris.iter().flatten().flat_map(|&c| [v[c].x, v[c].y, v[c].z]).collect(), 3),
+                ("uv", Column::Vector(v)) => (
+                    tris.iter()
+                        .flatten()
+                        .flat_map(|&c| [v[c].x, v[c].y])
+                        .collect(),
+                    2,
+                ),
+                ("color", Column::Color(v)) => (
+                    tris.iter()
+                        .flatten()
+                        .flat_map(|&c| [v[c][0], v[c][1], v[c][2]])
+                        .collect(),
+                    3,
+                ),
+                ("color", Column::Vector(v)) => (
+                    tris.iter()
+                        .flatten()
+                        .flat_map(|&c| [v[c].x, v[c].y, v[c].z])
+                        .collect(),
+                    3,
+                ),
                 (_, Column::Float(v)) => (tris.iter().flatten().map(|&c| v[c]).collect(), 1),
-                (_, Column::Vector(v)) => (tris.iter().flatten().flat_map(|&c| [v[c].x, v[c].y, v[c].z]).collect(), 3),
+                (_, Column::Vector(v)) => (
+                    tris.iter()
+                        .flatten()
+                        .flat_map(|&c| [v[c].x, v[c].y, v[c].z])
+                        .collect(),
+                    3,
+                ),
                 _ => continue,
             };
             g.set_attribute(&name, BufferAttribute::new(data, size));
@@ -921,7 +1076,12 @@ pub struct Curves {
 impl Curves {
     pub fn single(points: Vec<Vector3>, cyclic: bool) -> Self {
         let n = points.len() as u32;
-        Self { positions: points.into(), curve_offsets: vec![0, n].into(), cyclic: vec![cyclic].into(), ..Default::default() }
+        Self {
+            positions: points.into(),
+            curve_offsets: vec![0, n].into(),
+            cyclic: vec![cyclic].into(),
+            ..Default::default()
+        }
     }
 
     pub fn curves_len(&self) -> usize {
@@ -934,14 +1094,25 @@ impl Curves {
 
     pub fn append(&mut self, other: &Curves) {
         let (np, nc) = (self.positions.len(), self.curves_len());
-        join_attributes(&mut self.point_attributes, np, &other.point_attributes, other.positions.len());
-        join_attributes(&mut self.curve_attributes, nc, &other.curve_attributes, other.curves_len());
+        join_attributes(
+            &mut self.point_attributes,
+            np,
+            &other.point_attributes,
+            other.positions.len(),
+        );
+        join_attributes(
+            &mut self.curve_attributes,
+            nc,
+            &other.curve_attributes,
+            other.curves_len(),
+        );
         if self.curve_offsets.is_empty() {
             self.curve_offsets.push(0);
         }
         let base = self.positions.len() as u32;
         self.positions.extend_from_slice(&other.positions);
-        self.curve_offsets.extend(other.curve_offsets.iter().skip(1).map(|o| o + base));
+        self.curve_offsets
+            .extend(other.curve_offsets.iter().skip(1).map(|o| o + base));
         self.cyclic.extend_from_slice(&other.cyclic);
     }
 
@@ -952,8 +1123,20 @@ impl Curves {
             let r = self.points(c);
             let n = r.len();
             for (k, i) in r.clone().enumerate() {
-                let prev = if k > 0 { i - 1 } else if self.cyclic[c] { r.end - 1 } else { i };
-                let next = if k + 1 < n { i + 1 } else if self.cyclic[c] { r.start } else { i };
+                let prev = if k > 0 {
+                    i - 1
+                } else if self.cyclic[c] {
+                    r.end - 1
+                } else {
+                    i
+                };
+                let next = if k + 1 < n {
+                    i + 1
+                } else if self.cyclic[c] {
+                    r.start
+                } else {
+                    i
+                };
                 let d = self.positions[next] - self.positions[prev];
                 if d.length() > 0.0 {
                     out[i] = d.normalize();
@@ -980,7 +1163,11 @@ impl PartialEq for Instances {
             && self.transforms == other.transforms
             && self.attributes == other.attributes
             && self.references.len() == other.references.len()
-            && self.references.iter().zip(&other.references).all(|(a, b)| a == b)
+            && self
+                .references
+                .iter()
+                .zip(&other.references)
+                .all(|(a, b)| a == b)
     }
 }
 
@@ -998,7 +1185,8 @@ impl Instances {
         join_attributes(&mut self.attributes, n, &other.attributes, m);
         let base = self.references.len() as u32;
         self.references.extend(other.references.iter().cloned());
-        self.reference_index.extend(other.reference_index.iter().map(|r| r + base));
+        self.reference_index
+            .extend(other.reference_index.iter().map(|r| r + base));
         self.transforms.extend_from_slice(&other.transforms);
     }
 }
@@ -1050,9 +1238,26 @@ impl Geometry {
         }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         if let Some(m) = &self.mesh {
-            (1u8, m.positions.addr(), m.positions.len(), m.face_offsets.addr(), m.face_offsets.len()).hash(&mut h);
-            (m.corner_verts.addr(), m.corner_verts.len(), m.loose_edges.addr(), m.loose_edges.len()).hash(&mut h);
-            for a in [&m.point_attributes, &m.face_attributes, &m.corner_attributes] {
+            (
+                1u8,
+                m.positions.addr(),
+                m.positions.len(),
+                m.face_offsets.addr(),
+                m.face_offsets.len(),
+            )
+                .hash(&mut h);
+            (
+                m.corner_verts.addr(),
+                m.corner_verts.len(),
+                m.loose_edges.addr(),
+                m.loose_edges.len(),
+            )
+                .hash(&mut h);
+            for a in [
+                &m.point_attributes,
+                &m.face_attributes,
+                &m.corner_attributes,
+            ] {
                 hash_attributes(a, &mut h);
                 0u8.hash(&mut h);
             }
@@ -1062,12 +1267,27 @@ impl Geometry {
             hash_attributes(&p.attributes, &mut h);
         }
         if let Some(c) = &self.curves {
-            (3u8, c.positions.addr(), c.positions.len(), c.curve_offsets.addr(), c.curve_offsets.len(), c.cyclic.addr()).hash(&mut h);
+            (
+                3u8,
+                c.positions.addr(),
+                c.positions.len(),
+                c.curve_offsets.addr(),
+                c.curve_offsets.len(),
+                c.cyclic.addr(),
+            )
+                .hash(&mut h);
             hash_attributes(&c.point_attributes, &mut h);
             hash_attributes(&c.curve_attributes, &mut h);
         }
         if let Some(i) = &self.instances {
-            (4u8, i.reference_index.addr(), i.reference_index.len(), i.transforms.addr(), i.transforms.len()).hash(&mut h);
+            (
+                4u8,
+                i.reference_index.addr(),
+                i.reference_index.len(),
+                i.transforms.addr(),
+                i.transforms.len(),
+            )
+                .hash(&mut h);
             for r in &i.references {
                 // A reference is itself shared; its own arrays as well,
                 // since a reference may be a volume.
@@ -1079,23 +1299,39 @@ impl Geometry {
     }
 
     pub fn from_mesh(mesh: Mesh) -> Self {
-        Self { mesh: Some(mesh), ..Default::default() }
+        Self {
+            mesh: Some(mesh),
+            ..Default::default()
+        }
     }
 
     pub fn from_points(points: PointCloud) -> Self {
-        Self { points: Some(points), ..Default::default() }
+        Self {
+            points: Some(points),
+            ..Default::default()
+        }
     }
 
     pub fn from_curves(curves: Curves) -> Self {
-        Self { curves: Some(curves), ..Default::default() }
+        Self {
+            curves: Some(curves),
+            ..Default::default()
+        }
     }
 
     pub fn from_instances(instances: Instances) -> Self {
-        Self { instances: Some(instances), ..Default::default() }
+        Self {
+            instances: Some(instances),
+            ..Default::default()
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.mesh.is_none() && self.points.is_none() && self.curves.is_none() && self.instances.is_none() && self.volume.is_none()
+        self.mesh.is_none()
+            && self.points.is_none()
+            && self.curves.is_none()
+            && self.instances.is_none()
+            && self.volume.is_none()
     }
 
     /// Everything placed in the world as one mesh: instances realised (each
@@ -1110,7 +1346,9 @@ impl Geometry {
 
     /// The mesh, instances realised, ready to render.
     pub fn to_buffer_geometry(&self) -> BufferGeometry {
-        self.realized_mesh().unwrap_or_default().to_buffer_geometry()
+        self.realized_mesh()
+            .unwrap_or_default()
+            .to_buffer_geometry()
     }
 
     /// The instances kept as instances, for an `InstancedMesh` each: every

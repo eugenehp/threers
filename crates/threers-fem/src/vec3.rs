@@ -51,7 +51,11 @@ pub fn dist(a: V3, b: V3) -> f64 {
 #[inline]
 pub fn normalize(a: V3) -> V3 {
     let l = norm(a);
-    if l > 0.0 { scale(a, 1.0 / l) } else { a }
+    if l > 0.0 {
+        scale(a, 1.0 / l)
+    } else {
+        a
+    }
 }
 
 #[inline]

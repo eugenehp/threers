@@ -4,8 +4,8 @@
 //! every glass.
 #![cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))]
 
-use threers::ui::binding;
 use std::f32::consts::FRAC_1_SQRT_2;
+use threers::ui::binding;
 use threers::ui::environment::{Token, Tokens};
 use threers::ui::input::{Event, Input};
 use threers::ui::native;
@@ -37,7 +37,8 @@ struct A {
 impl A {
     fn show(&mut self) {
         let body = vec![text_field("Message", binding!(|s: S| s.text)).css("width: 300px")];
-        self.view.update_with(&mut self.ui, &mut self.input, &self.s, body);
+        self.view
+            .update_with(&mut self.ui, &mut self.input, &self.s, body);
     }
 }
 
@@ -49,7 +50,15 @@ impl App for A {
         ui.token_style(view.root(), &[("color", Token::Text)]);
         let kb = VirtualKeyboard::with_config(&mut ui, &mut input, KeyboardConfig::iphone());
         kb.set_enabled(true);
-        let mut a = A { ui, input, view, s: S::default(), kb, glass: Glass::liquid(20.0), dwell: 0.0 };
+        let mut a = A {
+            ui,
+            input,
+            view,
+            s: S::default(),
+            kb,
+            glass: Glass::liquid(20.0),
+            dwell: 0.0,
+        };
         a.show();
         a
     }
@@ -58,7 +67,12 @@ impl App for A {
         p.glass = self.glass;
         if self.dwell > 0.0 {
             // in the room, a metre ahead, typed on by looking
-            (p.at, p.position, p.metres_per_pixel, p.dwell) = (PieceIn::Room, Vector3::new(0.0, 1.5, -1.0), 0.001, self.dwell);
+            (p.at, p.position, p.metres_per_pixel, p.dwell) = (
+                PieceIn::Room,
+                Vector3::new(0.0, 1.5, -1.0),
+                0.001,
+                self.dwell,
+            );
         }
         vec![p]
     }
@@ -78,7 +92,8 @@ impl App for A {
     }
     fn ui_text(&mut self, _: Place, text: String) -> bool {
         let n = text.chars().count();
-        self.input.set_focused_text(&mut self.ui, &mut self.s, text, n, n)
+        self.input
+            .set_focused_text(&mut self.ui, &mut self.s, text, n, n)
     }
 }
 
@@ -105,7 +120,12 @@ impl Shell {
     }
     fn press(&mut self, label: &str) {
         let all = self.controls();
-        let c = all.iter().find(|c| c.label == label).unwrap_or_else(|| panic!("no {label:?} in {:?}", all.iter().map(|c| &c.label).collect::<Vec<_>>()));
+        let c = all.iter().find(|c| c.label == label).unwrap_or_else(|| {
+            panic!(
+                "no {label:?} in {:?}",
+                all.iter().map(|c| &c.label).collect::<Vec<_>>()
+            )
+        });
         threers_ios::threers_ios_press_on(PIECES as u32, c.key);
         self.frame();
     }
@@ -115,48 +135,101 @@ impl Shell {
 fn the_uis_keyboard_types_on_a_piece() {
     let _turn = SHELL.lock().unwrap_or_else(|e| e.into_inner());
     for (glass, tokens, grounds) in [
-        (Glass::liquid(20.0), Tokens::glass(), [Tokens::GLASS_GROUND, [0.0, 0.0, 0.0, 1.0]]),
-        (Glass::liquid_tinted(20.0, 0.95, 0.9, 0.7), Tokens::pale_glass(), [Tokens::PALE_GLASS_GROUND, [1.0; 4]]),
-        (Glass::Bare, Tokens::glass(), [Tokens::GLASS_GROUND, [0.0, 0.0, 0.0, 1.0]]),
+        (
+            Glass::liquid(20.0),
+            Tokens::glass(),
+            [Tokens::GLASS_GROUND, [0.0, 0.0, 0.0, 1.0]],
+        ),
+        (
+            Glass::liquid_tinted(20.0, 0.95, 0.9, 0.7),
+            Tokens::pale_glass(),
+            [Tokens::PALE_GLASS_GROUND, [1.0; 4]],
+        ),
+        (
+            Glass::Bare,
+            Tokens::glass(),
+            [Tokens::GLASS_GROUND, [0.0, 0.0, 0.0, 1.0]],
+        ),
     ] {
         let mut sh = Shell(Volume::new());
         sh.0.app().glass = glass;
         sh.frame();
         assert_eq!(*sh.0.app().ui.tokens(), tokens, "{glass:?}");
         // the field: pressed, not a platform field over it, while the keyboard is on
-        let field = sh.controls().into_iter().find(|c| c.label == "Message").unwrap();
+        let field = sh
+            .controls()
+            .into_iter()
+            .find(|c| c.label == "Message")
+            .unwrap();
         assert!(!field.editable, "{glass:?}: no platform keyboard's field");
         assert!(!sh.showing());
         sh.press("Message");
         assert!(sh.showing(), "{glass:?}: it comes up");
         // typed on, through the shell, as a look and a pinch would
         for k in ["h", "i", "space", "t", "h", "e", "r", "e"] {
-            let label = if k == "space" { "space".to_owned() } else { k.to_owned() };
+            let label = if k == "space" {
+                "space".to_owned()
+            } else {
+                k.to_owned()
+            };
             let all = sh.controls();
-            let c = all.iter().find(|c| c.label.eq_ignore_ascii_case(&label)).unwrap_or_else(|| panic!("{glass:?}: no key {label:?} in {:?}", all.iter().map(|c| &c.label).collect::<Vec<_>>()));
+            let c = all
+                .iter()
+                .find(|c| c.label.eq_ignore_ascii_case(&label))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{glass:?}: no key {label:?} in {:?}",
+                        all.iter().map(|c| &c.label).collect::<Vec<_>>()
+                    )
+                });
             threers_ios::threers_ios_press_on(PIECES as u32, c.key);
             sh.frame();
         }
         assert_eq!(sh.0.app().s.text.to_lowercase(), "hi there", "{glass:?}");
         // its keys: blocks a shell raises, on the piece, not too small to look at
-        let keys: Vec<_> = sh.controls().into_iter().filter(|c| c.label.chars().count() == 1).collect();
+        let keys: Vec<_> = sh
+            .controls()
+            .into_iter()
+            .filter(|c| c.label.chars().count() == 1)
+            .collect();
         assert!(keys.len() >= 26, "{glass:?}: {} keys", keys.len());
         for k in &keys {
             let r = k.rect;
-            assert!(r.x >= -0.5 && r.y >= -0.5 && r.x + r.width <= W + 0.5 && r.y + r.height <= H + 0.5, "{glass:?}: {:?} off the piece {r:?}", k.label);
-            assert!(r.width >= 24.0 && r.height >= 24.0, "{glass:?}: {:?} is {}x{}", k.label, r.width, r.height);
+            assert!(
+                r.x >= -0.5 && r.y >= -0.5 && r.x + r.width <= W + 0.5 && r.y + r.height <= H + 0.5,
+                "{glass:?}: {:?} off the piece {r:?}",
+                k.label
+            );
+            assert!(
+                r.width >= 24.0 && r.height >= 24.0,
+                "{glass:?}: {:?} is {}x{}",
+                k.label,
+                r.width,
+                r.height
+            );
             assert!(!k.editable && k.solid.width > 0.0);
         }
         // every word on it reads, on the glass's lightest and darkest
         let ui = &sh.0.app().ui;
         for g in grounds {
             let bad = ui.contrast_issues(g, false);
-            assert!(bad.is_empty(), "{glass:?} on {:?}: {:?}", g, bad.iter().map(|i| (&i.text, i.ratio)).collect::<Vec<_>>());
+            assert!(
+                bad.is_empty(),
+                "{glass:?} on {:?}: {:?}",
+                g,
+                bad.iter().map(|i| (&i.text, i.ratio)).collect::<Vec<_>>()
+            );
         }
         // off, the field is a platform's again
         sh.0.app().kb.set_enabled(false);
         sh.frame();
-        assert!(sh.controls().into_iter().find(|c| c.label == "Message").unwrap().editable);
+        assert!(
+            sh.controls()
+                .into_iter()
+                .find(|c| c.label == "Message")
+                .unwrap()
+                .editable
+        );
     }
 }
 
@@ -180,7 +253,10 @@ fn the_keyboard_types_by_dwelling() {
     };
     let dwell_on = |sh: &mut Shell, label: &str| {
         let all = sh.controls();
-        let c = all.iter().find(|c| c.label == label).unwrap_or_else(|| panic!("no {label:?}"));
+        let c = all
+            .iter()
+            .find(|c| c.label == label)
+            .unwrap_or_else(|| panic!("no {label:?}"));
         let (x, y) = c.centre();
         look(x, y);
         sh.frame();
@@ -197,5 +273,9 @@ fn the_keyboard_types_by_dwelling() {
     for k in ["h", "e", "l", "l", "o"] {
         dwell_on(&mut sh, k);
     }
-    assert_eq!(sh.0.app().s.text, "hello", "a letter twice, looked at twice");
+    assert_eq!(
+        sh.0.app().s.text,
+        "hello",
+        "a letter twice, looked at twice"
+    );
 }

@@ -378,8 +378,9 @@ pub fn actuator_is_single_chain(m: &Model, d: &Data, ai: usize) -> bool {
         Trn::SliderCrank { crank, slider, .. } => {
             is_same_body_chain(m, m.sites[crank].body, m.sites[slider].body)
         }
-        Trn::Site { site, refsite } => refsite
-            .is_none_or(|r| is_same_body_chain(m, m.sites[site].body, m.sites[r].body)),
+        Trn::Site { site, refsite } => {
+            refsite.is_none_or(|r| is_same_body_chain(m, m.sites[site].body, m.sites[r].body))
+        }
         Trn::So3Site { site, refsite } => {
             is_same_body_chain(m, m.sites[site].body, m.sites[refsite].body)
         }

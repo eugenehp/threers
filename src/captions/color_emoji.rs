@@ -89,7 +89,8 @@ pub fn sequence_len(chars: &[char]) -> usize {
     // presentation selector and skin tone
     let element = |i: usize, joined: bool| -> Option<usize> {
         let c = at(i);
-        let pictographic = is_emoji_presentation(c) || (c as u32 >= 0xA9 && (at(i + 1) == VS16 || joined && c as u32 >= 0x2000));
+        let pictographic = is_emoji_presentation(c)
+            || (c as u32 >= 0xA9 && (at(i + 1) == VS16 || joined && c as u32 >= 0x2000));
         if !pictographic || c.is_whitespace() {
             return None;
         }
@@ -102,7 +103,9 @@ pub fn sequence_len(chars: &[char]) -> usize {
         }
         Some(j)
     };
-    let Some(mut j) = element(0, false) else { return 0 };
+    let Some(mut j) = element(0, false) else {
+        return 0;
+    };
     while tag(at(j)) {
         j += 1;
     }
@@ -112,14 +115,21 @@ pub fn sequence_len(chars: &[char]) -> usize {
             None => break,
         }
     }
-    if j >= 2 { j } else { 0 }
+    if j >= 2 {
+        j
+    } else {
+        0
+    }
 }
 
 impl std::fmt::Debug for ColorGlyphs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ColorGlyphs")
             .field("glyphs", &self.cmap.len())
-            .field("strikes", &self.strikes.iter().map(|s| s.ppem).collect::<Vec<_>>())
+            .field(
+                "strikes",
+                &self.strikes.iter().map(|s| s.ppem).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -136,25 +146,86 @@ fn be32(b: &[u8], at: usize) -> Option<u32> {
 /// Unicode 16), rather than as text.
 pub fn is_emoji_presentation(c: char) -> bool {
     const RANGES: &[(u32, u32)] = &[
-        (0x231A, 0x231B), (0x23E9, 0x23EC), (0x23F0, 0x23F0), (0x23F3, 0x23F3), (0x25FD, 0x25FE),
-        (0x2614, 0x2615), (0x2648, 0x2653), (0x267F, 0x267F), (0x2693, 0x2693), (0x26A1, 0x26A1),
-        (0x26AA, 0x26AB), (0x26BD, 0x26BE), (0x26C4, 0x26C5), (0x26CE, 0x26CE), (0x26D4, 0x26D4),
-        (0x26EA, 0x26EA), (0x26F2, 0x26F3), (0x26F5, 0x26F5), (0x26FA, 0x26FA), (0x26FD, 0x26FD),
-        (0x2705, 0x2705), (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C), (0x274E, 0x274E),
-        (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27B0, 0x27B0), (0x27BF, 0x27BF),
-        (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55),
-        (0x1F004, 0x1F004), (0x1F0CF, 0x1F0CF), (0x1F18E, 0x1F18E), (0x1F191, 0x1F19A),
-        (0x1F1E6, 0x1F1FF), (0x1F201, 0x1F201), (0x1F21A, 0x1F21A), (0x1F22F, 0x1F22F),
-        (0x1F232, 0x1F236), (0x1F238, 0x1F23A), (0x1F250, 0x1F251), (0x1F300, 0x1F320),
-        (0x1F32D, 0x1F335), (0x1F337, 0x1F37C), (0x1F37E, 0x1F393), (0x1F3A0, 0x1F3CA),
-        (0x1F3CF, 0x1F3D3), (0x1F3E0, 0x1F3F0), (0x1F3F4, 0x1F3F4), (0x1F3F8, 0x1F43E),
-        (0x1F440, 0x1F440), (0x1F442, 0x1F4FC), (0x1F4FF, 0x1F53D), (0x1F54B, 0x1F54E),
-        (0x1F550, 0x1F567), (0x1F57A, 0x1F57A), (0x1F595, 0x1F596), (0x1F5A4, 0x1F5A4),
-        (0x1F5FB, 0x1F64F), (0x1F680, 0x1F6C5), (0x1F6CC, 0x1F6CC), (0x1F6D0, 0x1F6D2),
-        (0x1F6D5, 0x1F6D7), (0x1F6DC, 0x1F6DF), (0x1F6EB, 0x1F6EC), (0x1F6F4, 0x1F6FC),
-        (0x1F7E0, 0x1F7EB), (0x1F7F0, 0x1F7F0), (0x1F90C, 0x1F93A), (0x1F93C, 0x1F945),
-        (0x1F947, 0x1F9FF), (0x1FA70, 0x1FA7C), (0x1FA80, 0x1FA89), (0x1FA8F, 0x1FAC6),
-        (0x1FACE, 0x1FADC), (0x1FADF, 0x1FAE9), (0x1FAF0, 0x1FAF8),
+        (0x231A, 0x231B),
+        (0x23E9, 0x23EC),
+        (0x23F0, 0x23F0),
+        (0x23F3, 0x23F3),
+        (0x25FD, 0x25FE),
+        (0x2614, 0x2615),
+        (0x2648, 0x2653),
+        (0x267F, 0x267F),
+        (0x2693, 0x2693),
+        (0x26A1, 0x26A1),
+        (0x26AA, 0x26AB),
+        (0x26BD, 0x26BE),
+        (0x26C4, 0x26C5),
+        (0x26CE, 0x26CE),
+        (0x26D4, 0x26D4),
+        (0x26EA, 0x26EA),
+        (0x26F2, 0x26F3),
+        (0x26F5, 0x26F5),
+        (0x26FA, 0x26FA),
+        (0x26FD, 0x26FD),
+        (0x2705, 0x2705),
+        (0x270A, 0x270B),
+        (0x2728, 0x2728),
+        (0x274C, 0x274C),
+        (0x274E, 0x274E),
+        (0x2753, 0x2755),
+        (0x2757, 0x2757),
+        (0x2795, 0x2797),
+        (0x27B0, 0x27B0),
+        (0x27BF, 0x27BF),
+        (0x2B1B, 0x2B1C),
+        (0x2B50, 0x2B50),
+        (0x2B55, 0x2B55),
+        (0x1F004, 0x1F004),
+        (0x1F0CF, 0x1F0CF),
+        (0x1F18E, 0x1F18E),
+        (0x1F191, 0x1F19A),
+        (0x1F1E6, 0x1F1FF),
+        (0x1F201, 0x1F201),
+        (0x1F21A, 0x1F21A),
+        (0x1F22F, 0x1F22F),
+        (0x1F232, 0x1F236),
+        (0x1F238, 0x1F23A),
+        (0x1F250, 0x1F251),
+        (0x1F300, 0x1F320),
+        (0x1F32D, 0x1F335),
+        (0x1F337, 0x1F37C),
+        (0x1F37E, 0x1F393),
+        (0x1F3A0, 0x1F3CA),
+        (0x1F3CF, 0x1F3D3),
+        (0x1F3E0, 0x1F3F0),
+        (0x1F3F4, 0x1F3F4),
+        (0x1F3F8, 0x1F43E),
+        (0x1F440, 0x1F440),
+        (0x1F442, 0x1F4FC),
+        (0x1F4FF, 0x1F53D),
+        (0x1F54B, 0x1F54E),
+        (0x1F550, 0x1F567),
+        (0x1F57A, 0x1F57A),
+        (0x1F595, 0x1F596),
+        (0x1F5A4, 0x1F5A4),
+        (0x1F5FB, 0x1F64F),
+        (0x1F680, 0x1F6C5),
+        (0x1F6CC, 0x1F6CC),
+        (0x1F6D0, 0x1F6D2),
+        (0x1F6D5, 0x1F6D7),
+        (0x1F6DC, 0x1F6DF),
+        (0x1F6EB, 0x1F6EC),
+        (0x1F6F4, 0x1F6FC),
+        (0x1F7E0, 0x1F7EB),
+        (0x1F7F0, 0x1F7F0),
+        (0x1F90C, 0x1F93A),
+        (0x1F93C, 0x1F945),
+        (0x1F947, 0x1F9FF),
+        (0x1FA70, 0x1FA7C),
+        (0x1FA80, 0x1FA89),
+        (0x1FA8F, 0x1FAC6),
+        (0x1FACE, 0x1FADC),
+        (0x1FADF, 0x1FAE9),
+        (0x1FAF0, 0x1FAF8),
     ];
     let c = c as u32;
     RANGES
@@ -176,15 +247,26 @@ impl ColorGlyphs {
     pub fn system() -> Option<Self> {
         let mut paths = Vec::new();
         if cfg!(target_os = "macos") {
-            paths.push(std::path::PathBuf::from("/System/Library/Fonts/Apple Color Emoji.ttc"));
-        } else if cfg!(any(target_os = "ios", target_os = "visionos", target_os = "tvos")) {
+            paths.push(std::path::PathBuf::from(
+                "/System/Library/Fonts/Apple Color Emoji.ttc",
+            ));
+        } else if cfg!(any(
+            target_os = "ios",
+            target_os = "visionos",
+            target_os = "tvos"
+        )) {
             let base = std::env::var("IPHONE_SIMULATOR_ROOT")
                 .or_else(|_| std::env::var("SIMULATOR_ROOT"))
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|_| "/".into())
                 .join("System/Library/Fonts");
             for dir in ["Core", "CoreAddition"] {
-                for name in ["AppleColorEmoji-160px.ttc", "AppleColorEmoji.ttc", "Apple Color Emoji.ttc", "AppleColorEmoji@2x.ttc"] {
+                for name in [
+                    "AppleColorEmoji-160px.ttc",
+                    "AppleColorEmoji.ttc",
+                    "Apple Color Emoji.ttc",
+                    "AppleColorEmoji@2x.ttc",
+                ] {
                     paths.push(base.join(dir).join(name));
                 }
             }
@@ -197,7 +279,11 @@ impl ColorGlyphs {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let read = |at: u64, len: usize| -> Result<Vec<u8>, String> { read_at(&file, at, len) };
         let head = read(0, 12)?;
-        let font_at = if &head[0..4] == b"ttcf" { u64::from(be32(&read(12, 4)?, 0).unwrap_or(0)) } else { 0 };
+        let font_at = if &head[0..4] == b"ttcf" {
+            u64::from(be32(&read(12, 4)?, 0).unwrap_or(0))
+        } else {
+            0
+        };
         let dir = read(font_at, 12)?;
         let n = be16(&dir, 4).ok_or("no tables")? as usize;
         let records = read(font_at + 12, n * 16)?;
@@ -205,10 +291,19 @@ impl ColorGlyphs {
         for i in 0..n {
             let r = &records[i * 16..i * 16 + 16];
             let tag = [r[0], r[1], r[2], r[3]];
-            tables.insert(tag, (u64::from(be32(r, 8).unwrap_or(0)), be32(r, 12).unwrap_or(0) as usize));
+            tables.insert(
+                tag,
+                (
+                    u64::from(be32(r, 8).unwrap_or(0)),
+                    be32(r, 12).unwrap_or(0) as usize,
+                ),
+            );
         }
         let table = |tag: &[u8; 4]| -> Result<(u64, usize), String> {
-            tables.get(tag).copied().ok_or_else(|| format!("no {} table", String::from_utf8_lossy(tag)))
+            tables
+                .get(tag)
+                .copied()
+                .ok_or_else(|| format!("no {} table", String::from_utf8_lossy(tag)))
         };
         let (sbix_at, _) = table(b"sbix")?;
         let (at, len) = table(b"head")?;
@@ -224,7 +319,9 @@ impl ColorGlyphs {
         let glyphs = be16(&read(at, len.min(8))?, 4).ok_or("bad maxp")? as usize;
         let (at, len) = table(b"hmtx")?;
         let hmtx = read(at, len.min(long_metrics * 4))?;
-        let mut advances: Vec<u16> = (0..long_metrics).map(|i| be16(&hmtx, i * 4).unwrap_or(0)).collect();
+        let mut advances: Vec<u16> = (0..long_metrics)
+            .map(|i| be16(&hmtx, i * 4).unwrap_or(0))
+            .collect();
         let last = advances.last().copied().unwrap_or(units_per_em);
         advances.resize(glyphs, last);
         let (glyf_at, loca) = match (table(b"glyf"), table(b"loca")) {
@@ -233,7 +330,9 @@ impl ColorGlyphs {
                 let loca: Vec<u32> = if long_loca {
                     (0..=glyphs).map(|g| be32(&b, g * 4).unwrap_or(0)).collect()
                 } else {
-                    (0..=glyphs).map(|g| u32::from(be16(&b, g * 2).unwrap_or(0)) * 2).collect()
+                    (0..=glyphs)
+                        .map(|g| u32::from(be16(&b, g * 2).unwrap_or(0)) * 2)
+                        .collect()
                 };
                 (glyf_at, loca)
             }
@@ -251,7 +350,9 @@ impl ColorGlyphs {
             strikes.push(Strike {
                 ppem: be16(&b, 0).unwrap_or(0),
                 at,
-                offsets: (0..=glyphs).map(|g| be32(&b, 4 + g * 4).unwrap_or(0)).collect(),
+                offsets: (0..=glyphs)
+                    .map(|g| be32(&b, 4 + g * 4).unwrap_or(0))
+                    .collect(),
             });
         }
         strikes.sort_by_key(|s| s.ppem);
@@ -277,7 +378,12 @@ impl ColorGlyphs {
     /// image, as the system draws it. `None` where only the system can
     /// (Core Text, on Apple's platforms) and it isn't here.
     pub fn sequence_glyph(&self, seq: &[char]) -> Option<u32> {
-        if !cfg!(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos")) {
+        if !cfg!(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "visionos",
+            target_os = "tvos"
+        )) {
             return None;
         }
         let s: String = seq.iter().collect();
@@ -293,10 +399,22 @@ impl ColorGlyphs {
     }
 
     // (Core Text draws sequences: Apple's platforms only)
-    #[cfg_attr(not(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "visionos",
+            target_os = "tvos"
+        )),
+        allow(dead_code)
+    )]
     fn sequence(&self, gid: u32) -> Option<String> {
         let n = gid.checked_sub(SEQUENCES)? as usize;
-        self.sequences.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned()
+        self.sequences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(n)
+            .cloned()
     }
 
     /// The advance of glyph `gid` (a codepoint, or a sequence's) at `size`.
@@ -304,7 +422,12 @@ impl ColorGlyphs {
         if let Some(c) = char::from_u32(gid) {
             return self.advance(c, size);
         }
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos"))]
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "visionos",
+            target_os = "tvos"
+        ))]
         if let Some(s) = self.sequence(gid) {
             return coretext::line(&s, size, 0.0, false).map_or(0.0, |g| g.advance);
         }
@@ -317,8 +440,16 @@ impl ColorGlyphs {
         if let Some(c) = char::from_u32(gid) {
             return self.raster(c, size, shift);
         }
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos"))]
-        if let Some(g) = self.sequence(gid).and_then(|s| coretext::line(&s, size, shift, true)) {
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "visionos",
+            target_os = "tvos"
+        ))]
+        if let Some(g) = self
+            .sequence(gid)
+            .and_then(|s| coretext::line(&s, size, shift, true))
+        {
             return g;
         }
         GlyphBitmap::default()
@@ -343,20 +474,33 @@ impl ColorGlyphs {
 
     /// How far `c` moves the pen at `size`.
     pub fn advance(&self, c: char, size: f32) -> f32 {
-        let Some(&g) = self.cmap.get(&(c as u32)) else { return 0.0 };
-        self.advances.get(g as usize).copied().unwrap_or(self.units_per_em) as f32 * size / self.units_per_em as f32
+        let Some(&g) = self.cmap.get(&(c as u32)) else {
+            return 0.0;
+        };
+        self.advances
+            .get(g as usize)
+            .copied()
+            .unwrap_or(self.units_per_em) as f32
+            * size
+            / self.units_per_em as f32
     }
 
     /// Glyph `g`'s box's lower-left (`xMin`, `yMin`), font units; zero
     /// for one with no outline.
     fn corner(&self, g: u16) -> (i16, i16) {
-        let (Some(&a), Some(&b)) = (self.loca.get(g as usize), self.loca.get(g as usize + 1)) else { return (0, 0) };
+        let (Some(&a), Some(&b)) = (self.loca.get(g as usize), self.loca.get(g as usize + 1))
+        else {
+            return (0, 0);
+        };
         if b < a + 10 {
             return (0, 0);
         }
         let file = self.file.lock().unwrap_or_else(|e| e.into_inner());
         match read_at(&file, self.glyf_at + u64::from(a), 10) {
-            Ok(h) => (be16(&h, 2).unwrap_or(0) as i16, be16(&h, 4).unwrap_or(0) as i16),
+            Ok(h) => (
+                be16(&h, 2).unwrap_or(0) as i16,
+                be16(&h, 4).unwrap_or(0) as i16,
+            ),
             Err(_) => (0, 0),
         }
     }
@@ -364,16 +508,27 @@ impl ColorGlyphs {
     /// The strike drawn from at `size`: the smallest at least as large,
     /// else the largest.
     fn strike_for(&self, size: f32) -> &Strike {
-        self.strikes.iter().find(|s| s.ppem as f32 >= size).unwrap_or_else(|| self.strikes.last().unwrap())
+        self.strikes
+            .iter()
+            .find(|s| s.ppem as f32 >= size)
+            .unwrap_or_else(|| self.strikes.last().unwrap())
     }
 
     /// Glyph `g`'s image in `strike`, decoded (kept for next time).
     fn picture(&self, strike: &Strike, g: u16, depth: u8) -> Option<Arc<Picture>> {
         let key = (g, strike.ppem);
-        if let Some(p) = self.pictures.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        if let Some(p) = self
+            .pictures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+        {
             return p.clone();
         }
-        let (a, b) = (*strike.offsets.get(g as usize)?, *strike.offsets.get(g as usize + 1)?);
+        let (a, b) = (
+            *strike.offsets.get(g as usize)?,
+            *strike.offsets.get(g as usize + 1)?,
+        );
         let p = (b > a + 8)
             .then(|| {
                 let file = self.file.lock().unwrap_or_else(|e| e.into_inner());
@@ -385,7 +540,13 @@ impl ColorGlyphs {
                 match &data[4..8] {
                     b"png " => {
                         let img = crate::utils::png::decode_png(&data[8..]).ok()?;
-                        Some(Arc::new(Picture { width: img.width, height: img.height, rgba: img.rgba, origin, ppem: strike.ppem }))
+                        Some(Arc::new(Picture {
+                            width: img.width,
+                            height: img.height,
+                            rgba: img.rgba,
+                            origin,
+                            ppem: strike.ppem,
+                        }))
                     }
                     // the same image as another glyph's
                     b"dupe" if depth < 2 => self.picture(strike, be16(&data, 8)?, depth + 1),
@@ -396,7 +557,13 @@ impl ColorGlyphs {
                         for row in rgba.chunks_exact_mut(p.width as usize * 4) {
                             row.as_chunks_mut::<4>().0.reverse();
                         }
-                        Some(Arc::new(Picture { width: p.width, height: p.height, rgba, origin: p.origin, ppem: p.ppem }))
+                        Some(Arc::new(Picture {
+                            width: p.width,
+                            height: p.height,
+                            rgba,
+                            origin: p.origin,
+                            ppem: p.ppem,
+                        }))
                     }
                     _ => None,
                 }
@@ -414,12 +581,22 @@ impl ColorGlyphs {
     /// alpha as the coverage.
     pub fn raster(&self, c: char, size: f32, shift: f32) -> GlyphBitmap {
         let advance = self.advance(c, size);
-        let blank = GlyphBitmap { advance, ..GlyphBitmap::default() };
-        let Some(&g) = self.cmap.get(&(c as u32)) else { return blank };
+        let blank = GlyphBitmap {
+            advance,
+            ..GlyphBitmap::default()
+        };
+        let Some(&g) = self.cmap.get(&(c as u32)) else {
+            return blank;
+        };
         let Some(p) = self.picture(self.strike_for(size), g, 0) else {
             // not a PNG: iOS's font keeps its images in Apple's own
             // format (`emjc`), which the system draws
-            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos"))]
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "visionos",
+                target_os = "tvos"
+            ))]
             if let Some(g) = coretext::raster(c, size, shift) {
                 return GlyphBitmap { advance, ..g };
             }
@@ -432,7 +609,10 @@ impl ColorGlyphs {
         let units = size / self.units_per_em as f32;
         let left = cx as f32 * units + p.origin.0 as f32 * k + shift;
         let top = -(cy as f32 * units + (p.origin.1 as f32 + p.height as f32) * k) + DROP * size;
-        GlyphBitmap { advance, ..resample(&p, left, top, k) }
+        GlyphBitmap {
+            advance,
+            ..resample(&p, left, top, k)
+        }
     }
 }
 
@@ -445,7 +625,12 @@ fn resample(p: &Picture, left: f32, top: f32, k: f32) -> GlyphBitmap {
     let h = ((top + p.height as f32 * k).ceil() as i32 - y0).max(1) as u32;
     let mut color = vec![0u8; (w * h * 4) as usize];
     // the source span under output pixel `o` of an axis starting at `from`
-    let span = |o: u32, start: i32, from: f32| (((start + o as i32) as f32 - from) / k, ((start + o as i32 + 1) as f32 - from) / k);
+    let span = |o: u32, start: i32, from: f32| {
+        (
+            ((start + o as i32) as f32 - from) / k,
+            ((start + o as i32 + 1) as f32 - from) / k,
+        )
+    };
     for oy in 0..h {
         let (sy0, sy1) = span(oy, y0, top);
         for ox in 0..w {
@@ -490,7 +675,12 @@ fn resample(p: &Picture, left: f32, top: f32, k: f32) -> GlyphBitmap {
 
 /// Emoji drawn by the system (Core Text): the images only it can read
 /// (iOS's), and sequences it joins into one (👨‍👩‍👧, 👍🏽, 🇯🇵).
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "visionos",
+    target_os = "tvos"
+))]
 pub(crate) mod coretext {
     use std::ffi::c_void;
     use std::sync::Arc;
@@ -504,9 +694,22 @@ pub(crate) mod coretext {
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        fn CFStringCreateWithBytes(alloc: Ref, bytes: *const u8, len: isize, encoding: u32, external: bool) -> Ref;
+        fn CFStringCreateWithBytes(
+            alloc: Ref,
+            bytes: *const u8,
+            len: isize,
+            encoding: u32,
+            external: bool,
+        ) -> Ref;
         fn CFAttributedStringCreate(alloc: Ref, s: Ref, attributes: Ref) -> Ref;
-        fn CFDictionaryCreate(alloc: Ref, keys: *const Ref, values: *const Ref, n: isize, kc: *const DictCallbacks, vc: *const DictCallbacks) -> Ref;
+        fn CFDictionaryCreate(
+            alloc: Ref,
+            keys: *const Ref,
+            values: *const Ref,
+            n: isize,
+            kc: *const DictCallbacks,
+            vc: *const DictCallbacks,
+        ) -> Ref;
         fn CFRelease(r: Ref);
         static kCFTypeDictionaryKeyCallBacks: DictCallbacks;
         static kCFTypeDictionaryValueCallBacks: DictCallbacks;
@@ -515,7 +718,15 @@ pub(crate) mod coretext {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGColorSpaceCreateDeviceRGB() -> Ref;
-        fn CGBitmapContextCreate(data: *mut c_void, w: usize, h: usize, bits: usize, row: usize, space: Ref, info: u32) -> Ref;
+        fn CGBitmapContextCreate(
+            data: *mut c_void,
+            w: usize,
+            h: usize,
+            bits: usize,
+            row: usize,
+            space: Ref,
+            info: u32,
+        ) -> Ref;
         fn CGContextScaleCTM(ctx: Ref, x: f64, y: f64);
         fn CGContextSetTextPosition(ctx: Ref, x: f64, y: f64);
     }
@@ -523,9 +734,19 @@ pub(crate) mod coretext {
     #[link(name = "CoreText", kind = "framework")]
     unsafe extern "C" {
         fn CTFontCreateWithName(name: Ref, size: f64, matrix: *const c_void) -> Ref;
-        fn CTFontGetGlyphsForCharacters(font: Ref, chars: *const u16, glyphs: *mut u16, count: isize) -> bool;
+        fn CTFontGetGlyphsForCharacters(
+            font: Ref,
+            chars: *const u16,
+            glyphs: *mut u16,
+            count: isize,
+        ) -> bool;
         fn CTLineCreateWithAttributedString(s: Ref) -> Ref;
-        fn CTLineGetTypographicBounds(line: Ref, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
+        fn CTLineGetTypographicBounds(
+            line: Ref,
+            ascent: *mut f64,
+            descent: *mut f64,
+            leading: *mut f64,
+        ) -> f64;
         fn CTLineDraw(line: Ref, ctx: Ref);
         static kCTFontAttributeName: Ref;
     }
@@ -551,7 +772,9 @@ pub(crate) mod coretext {
     fn string(s: &str) -> Option<Cf> {
         const UTF8: u32 = 0x0800_0100;
         // SAFETY: the bytes are valid UTF-8 for their length.
-        Cf::new(unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, UTF8, false) })
+        Cf::new(unsafe {
+            CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, UTF8, false)
+        })
     }
 
     /// The system's emoji font at `size`.
@@ -568,7 +791,14 @@ pub(crate) mod coretext {
         let units = c.encode_utf16(&mut units);
         let mut glyphs = [0u16; 2];
         // SAFETY: `units` and `glyphs` hold `units.len()` each.
-        unsafe { CTFontGetGlyphsForCharacters(font.0, units.as_ptr(), glyphs.as_mut_ptr(), units.len() as isize) && glyphs[0] != 0 }
+        unsafe {
+            CTFontGetGlyphsForCharacters(
+                font.0,
+                units.as_ptr(),
+                glyphs.as_mut_ptr(),
+                units.len() as isize,
+            ) && glyphs[0] != 0
+        }
     }
 
     /// `text` set as a line in `font`.
@@ -604,10 +834,15 @@ pub(crate) mod coretext {
         let line = set(text, &font(set_at)?)?;
         let (mut ascent, mut descent, mut leading) = (0.0, 0.0, 0.0);
         // SAFETY: a valid line; the bounds are written to locals.
-        let advance = (unsafe { CTLineGetTypographicBounds(line.0, &mut ascent, &mut descent, &mut leading) } * k) as f32;
+        let advance =
+            (unsafe { CTLineGetTypographicBounds(line.0, &mut ascent, &mut descent, &mut leading) }
+                * k) as f32;
         (ascent, descent) = (ascent * k, descent * k);
         if !draw {
-            return Some(GlyphBitmap { advance, ..GlyphBitmap::default() });
+            return Some(GlyphBitmap {
+                advance,
+                ..GlyphBitmap::default()
+            });
         }
         // room for ink past the line's box
         let pad = (size * 0.25).ceil() as i32;
@@ -621,7 +856,15 @@ pub(crate) mod coretext {
         // (released) at the end of this block.
         unsafe {
             let space = Cf::new(CGColorSpaceCreateDeviceRGB())?;
-            let ctx = Cf::new(CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, space.0, PREMULTIPLIED_LAST))?;
+            let ctx = Cf::new(CGBitmapContextCreate(
+                px.as_mut_ptr().cast(),
+                w,
+                h,
+                8,
+                w * 4,
+                space.0,
+                PREMULTIPLIED_LAST,
+            ))?;
             CGContextScaleCTM(ctx.0, k, k);
             CGContextSetTextPosition(ctx.0, (shift as f64 - left as f64) / k, -bottom as f64 / k);
             CTLineDraw(line.0, ctx.0);
@@ -646,12 +889,17 @@ pub(crate) mod coretext {
         let inked = |x: usize, y: usize| px[(y * w + x) * 4 + 3] != 0;
         let row = |&y: &usize| (0..w).any(|x| inked(x, y));
         let column = |&x: &usize| (0..h).any(|y| inked(x, y));
-        let (Some(y0), Some(y1), Some(x0), Some(x1)) =
-            ((0..h).find(row), (0..h).rfind(row), (0..w).find(column), (0..w).rfind(column))
-        else {
+        let (Some(y0), Some(y1), Some(x0), Some(x1)) = (
+            (0..h).find(row),
+            (0..h).rfind(row),
+            (0..w).find(column),
+            (0..w).rfind(column),
+        ) else {
             return (Vec::new(), 0, 0, 0, 0);
         };
-        let out = (y0..=y1).flat_map(|y| px[(y * w + x0) * 4..(y * w + x1 + 1) * 4].iter().copied()).collect();
+        let out = (y0..=y1)
+            .flat_map(|y| px[(y * w + x0) * 4..(y * w + x1 + 1) * 4].iter().copied())
+            .collect();
         (out, x1 + 1 - x0, y1 + 1 - y0, x0, y0)
     }
 
@@ -671,7 +919,8 @@ fn read_at(file: &std::fs::File, at: u64, len: usize) -> Result<Vec<u8>, String>
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
-        file.read_exact_at(&mut buf, at).map_err(|e| e.to_string())?;
+        file.read_exact_at(&mut buf, at)
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(not(unix))]
     {
@@ -687,24 +936,37 @@ fn read_at(file: &std::fs::File, at: u64, len: usize) -> Result<Vec<u8>, String>
 fn parse_cmap(t: &[u8]) -> HashMap<u32, u16> {
     let mut out = HashMap::new();
     let n = be16(t, 2).unwrap_or(0) as usize;
-    let subtables: Vec<usize> = (0..n).filter_map(|i| be32(t, 4 + i * 8 + 4).map(|o| o as usize)).collect();
+    let subtables: Vec<usize> = (0..n)
+        .filter_map(|i| be32(t, 4 + i * 8 + 4).map(|o| o as usize))
+        .collect();
     let format = |o: usize| be16(t, o).unwrap_or(0);
     if let Some(&o) = subtables.iter().find(|&&o| format(o) == 12) {
         let groups = be32(t, o + 12).unwrap_or(0) as usize;
         for g in 0..groups {
             let r = o + 16 + g * 12;
-            let (Some(start), Some(end), Some(gid)) = (be32(t, r), be32(t, r + 4), be32(t, r + 8)) else { break };
+            let (Some(start), Some(end), Some(gid)) = (be32(t, r), be32(t, r + 4), be32(t, r + 8))
+            else {
+                break;
+            };
             for c in start..=end.min(start + 0x10000) {
                 out.insert(c, (gid + c - start) as u16);
             }
         }
     } else if let Some(&o) = subtables.iter().find(|&&o| format(o) == 4) {
         let segs = be16(t, o + 6).unwrap_or(0) as usize / 2;
-        let (ends, starts, deltas, ranges) = (o + 14, o + 16 + segs * 2, o + 16 + segs * 4, o + 16 + segs * 6);
+        let (ends, starts, deltas, ranges) = (
+            o + 14,
+            o + 16 + segs * 2,
+            o + 16 + segs * 4,
+            o + 16 + segs * 6,
+        );
         for s in 0..segs {
-            let (Some(end), Some(start), Some(delta), Some(range)) =
-                (be16(t, ends + s * 2), be16(t, starts + s * 2), be16(t, deltas + s * 2), be16(t, ranges + s * 2))
-            else {
+            let (Some(end), Some(start), Some(delta), Some(range)) = (
+                be16(t, ends + s * 2),
+                be16(t, starts + s * 2),
+                be16(t, deltas + s * 2),
+                be16(t, ranges + s * 2),
+            ) else {
                 break;
             };
             for c in start..=end {
@@ -764,18 +1026,49 @@ mod tests {
             assert!((28.0..=44.0).contains(&adv), "{s}: {adv}");
             let b = e.raster_of(g, 32.0, 0.0);
             let color = b.color.as_ref().unwrap();
-            let ink = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200).count();
+            let ink = color
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 200)
+                .count();
             assert!(ink > 200, "{s}: {ink}");
             // (Apple's families and keycaps are grey: the rest have colour)
-            let colourful = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0].abs_diff(p[1]).max(p[1].abs_diff(p[2])) > 40).count();
-            assert!(matches!(s, "👨‍👩‍👧" | "1️⃣") || colourful > 30, "{s}: in colour ({colourful})");
+            let colourful = color
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 200 && p[0].abs_diff(p[1]).max(p[1].abs_diff(p[2])) > 40)
+                .count();
+            assert!(
+                matches!(s, "👨‍👩‍👧" | "1️⃣") || colourful > 30,
+                "{s}: in colour ({colourful})"
+            );
             if let Some(dir) = std::env::var_os("THREERS_EMOJI_OUT") {
                 let straight: Vec<u8> = color
-                    .as_chunks::<4>().0.iter()
-                    .flat_map(|p| if p[3] == 0 { [0, 0, 0, 0] } else { [(p[0] as u32 * 255 / p[3] as u32) as u8, (p[1] as u32 * 255 / p[3] as u32) as u8, (p[2] as u32 * 255 / p[3] as u32) as u8, p[3]] })
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|p| {
+                        if p[3] == 0 {
+                            [0, 0, 0, 0]
+                        } else {
+                            [
+                                (p[0] as u32 * 255 / p[3] as u32) as u8,
+                                (p[1] as u32 * 255 / p[3] as u32) as u8,
+                                (p[2] as u32 * 255 / p[3] as u32) as u8,
+                                p[3],
+                            ]
+                        }
+                    })
                     .collect();
-                let path = std::path::Path::new(&dir).join(format!("seq-{}.png", s.chars().next().unwrap() as u32));
-                std::fs::write(path, crate::utils::png::encode_png(b.width, b.height, &straight)).unwrap();
+                let path = std::path::Path::new(&dir)
+                    .join(format!("seq-{}.png", s.chars().next().unwrap() as u32));
+                std::fs::write(
+                    path,
+                    crate::utils::png::encode_png(b.width, b.height, &straight),
+                )
+                .unwrap();
             }
         }
     }
@@ -812,9 +1105,19 @@ mod tests {
         assert!(e.has('😀') && !e.has('1'), "{e:?}");
         let g = e.raster('🦊', 32.0, 0.0);
         let color = g.color.as_ref().expect("in colour");
-        assert!(g.width >= 24 && g.width <= 40 && g.height >= 24 && g.height <= 40, "{}×{}", g.width, g.height);
+        assert!(
+            g.width >= 24 && g.width <= 40 && g.height >= 24 && g.height <= 40,
+            "{}×{}",
+            g.width,
+            g.height
+        );
         // an orange fox: some pixels far more red than blue
-        let orange = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
+        let orange = color
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100)
+            .count();
         assert!(orange > 20, "{orange}");
         // around the baseline: mostly above it
         assert!(g.offset_y < -(g.height as i32) / 2, "{}", g.offset_y);
@@ -824,11 +1127,18 @@ mod tests {
     /// runtime), read as the system's is.
     #[test]
     fn a_given_emoji_font() {
-        let Some(path) = std::env::var_os("THREERS_EMOJI_FONT") else { return };
+        let Some(path) = std::env::var_os("THREERS_EMOJI_FONT") else {
+            return;
+        };
         let e = ColorGlyphs::open(std::path::Path::new(&path)).unwrap();
         let g = e.raster('🦊', 32.0, 0.0);
         let color = g.color.as_ref().expect("in colour");
-        let orange = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
+        let orange = color
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100)
+            .count();
         assert!(orange > 20, "{e:?}: {orange}");
         eprintln!("{e:?}: 🦊 {}×{} at {}", g.width, g.height, g.offset_y);
     }
@@ -840,22 +1150,44 @@ mod tests {
     fn the_system_draws_emoji_too() {
         let g = coretext::raster('🦊', 32.0, 0.0).expect("Core Text has the fox");
         let color = g.color.as_ref().unwrap();
-        let orange = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
+        let orange = color
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100)
+            .count();
         assert!(orange > 20, "{orange}");
         assert!(coretext::raster('a', 32.0, 0.0).is_none_or(|g| g.color.is_some()));
         // the rows and columns with ink, from the pen at the baseline
         let ink = |g: &GlyphBitmap| {
             let on = |x: u32, y: u32| g.coverage[(y * g.width + x) as usize] > 60;
-            let rows: Vec<i32> = (0..g.height).filter(|&y| (0..g.width).any(|x| on(x, y))).map(|y| g.offset_y + y as i32).collect();
-            let cols: Vec<i32> = (0..g.width).filter(|&x| (0..g.height).any(|y| on(x, y))).map(|x| g.offset_x + x as i32).collect();
-            [rows[0], *rows.last().unwrap(), cols[0], *cols.last().unwrap()]
+            let rows: Vec<i32> = (0..g.height)
+                .filter(|&y| (0..g.width).any(|x| on(x, y)))
+                .map(|y| g.offset_y + y as i32)
+                .collect();
+            let cols: Vec<i32> = (0..g.width)
+                .filter(|&x| (0..g.height).any(|y| on(x, y)))
+                .map(|x| g.offset_x + x as i32)
+                .collect();
+            [
+                rows[0],
+                *rows.last().unwrap(),
+                cols[0],
+                *cols.last().unwrap(),
+            ]
         };
         let e = ColorGlyphs::system().unwrap();
         for size in [32.0, 48.0, 64.0] {
             for c in ['🦊', '🚀', '⭐', '😀', '🍉', '✅', '🇺', '🫠'] {
-                let (ct, png) = (ink(&coretext::raster(c, size, 0.0).unwrap()), ink(&e.raster(c, size, 0.0)));
+                let (ct, png) = (
+                    ink(&coretext::raster(c, size, 0.0).unwrap()),
+                    ink(&e.raster(c, size, 0.0)),
+                );
                 for k in 0..4 {
-                    assert!((ct[k] - png[k]).abs() <= 1, "{c} at {size}: {ct:?} by the system, {png:?} from the PNG");
+                    assert!(
+                        (ct[k] - png[k]).abs() <= 1,
+                        "{c} at {size}: {ct:?} by the system, {png:?} from the PNG"
+                    );
                 }
             }
         }
@@ -863,7 +1195,12 @@ mod tests {
 
     /// What the system draws is cut to its ink, which is about an em and
     /// within its advance.
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos", target_os = "tvos"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "visionos",
+        target_os = "tvos"
+    ))]
     #[test]
     fn the_systems_emoji_are_an_em_and_no_more() {
         let e = ColorGlyphs::system().expect("an Apple system has emoji");
@@ -872,14 +1209,31 @@ mod tests {
                 let g = coretext::raster(c, size, 0.0).expect("drawn by the system");
                 let d = e.raster(c, size, 0.0);
                 let edge = |x: u32, y: u32| g.coverage[(y * g.width + x) as usize] != 0;
-                assert!((0..g.width).any(|x| edge(x, 0)) && (0..g.width).any(|x| edge(x, g.height - 1)));
-                assert!((0..g.height).any(|y| edge(0, y)) && (0..g.height).any(|y| edge(g.width - 1, y)));
+                assert!(
+                    (0..g.width).any(|x| edge(x, 0)) && (0..g.width).any(|x| edge(x, g.height - 1))
+                );
+                assert!(
+                    (0..g.height).any(|y| edge(0, y))
+                        && (0..g.height).any(|y| edge(g.width - 1, y))
+                );
                 for d in [&g, &d] {
                     let (w, h) = (d.width as f32, d.height as f32);
-                    assert!(w.max(h) > 0.85 * size && w.max(h) < 1.3 * size + 2.0, "{c} at {size}: {w}×{h}");
-                    assert!(d.offset_x as f32 + w <= d.advance + 2.0, "{c} at {size}: past its advance {}", d.advance);
+                    assert!(
+                        w.max(h) > 0.85 * size && w.max(h) < 1.3 * size + 2.0,
+                        "{c} at {size}: {w}×{h}"
+                    );
+                    assert!(
+                        d.offset_x as f32 + w <= d.advance + 2.0,
+                        "{c} at {size}: past its advance {}",
+                        d.advance
+                    );
                 }
-                assert!((g.advance - d.advance).abs() <= 0.15 * size, "{c} at {size}: {} and {}", g.advance, d.advance);
+                assert!(
+                    (g.advance - d.advance).abs() <= 0.15 * size,
+                    "{c} at {size}: {} and {}",
+                    g.advance,
+                    d.advance
+                );
             }
         }
         assert_eq!(coretext::trim(&[0; 16], 2, 2), (vec![], 0, 0, 0, 0));
@@ -906,9 +1260,20 @@ mod tests {
         style.outline_color = [0, 0, 0, 0];
         p.set_style(style);
         assert!(p.draw_text_at(&mut frame, w, h, 4.0, 4.0, "ab🦊"));
-        let px: Vec<&[u8; 4]> = frame.as_chunks::<4>().0.iter().filter(|p| p[3] > 200).collect();
-        let white = px.iter().filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count();
-        let orange = px.iter().filter(|p| p[0] as i32 - p[2] as i32 > 100).count();
+        let px: Vec<&[u8; 4]> = frame
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200)
+            .collect();
+        let white = px
+            .iter()
+            .filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200)
+            .count();
+        let orange = px
+            .iter()
+            .filter(|p| p[0] as i32 - p[2] as i32 > 100)
+            .count();
         assert!(white > 20 && orange > 20, "white {white}, orange {orange}");
     }
 }

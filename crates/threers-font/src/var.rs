@@ -9,14 +9,18 @@ use crate::sfnt::Reader;
 /// them. Axes not given are at their defaults (0).
 pub fn normalize(fvar: &[u8], avar: Option<&[u8]>, values: &[([u8; 4], f32)]) -> Vec<f32> {
     let r = Reader::new(fvar);
-    let (Ok(axes_at), Ok(count), Ok(size)) = (r.u16(4), r.u16(8), r.u16(10)) else { return Vec::new() };
+    let (Ok(axes_at), Ok(count), Ok(size)) = (r.u16(4), r.u16(8), r.u16(10)) else {
+        return Vec::new();
+    };
     let fixed = |at: usize| r.u32(at).map(|v| v as i32 as f32 / 65536.0).unwrap_or(0.0);
     // each in 2.14 units, rounded before `avar` maps it (as HarfBuzz)
     let mut coords: Vec<i32> = (0..count as usize)
         .map(|k| {
             let at = axes_at as usize + k * size as usize;
             let Ok(tag) = r.slice(at, 4) else { return 0 };
-            let Some(&(_, v)) = values.iter().find(|(t, _)| t == tag) else { return 0 };
+            let Some(&(_, v)) = values.iter().find(|(t, _)| t == tag) else {
+                return 0;
+            };
             let (min, def, max) = (fixed(at + 4), fixed(at + 8), fixed(at + 12));
             let v = v.clamp(min.min(def), max.max(def));
             let n = if v == def {
@@ -53,14 +57,21 @@ pub fn normalize(fvar: &[u8], avar: Option<&[u8]>, values: &[([u8; 4], f32)]) ->
                 } else if from(i - 1) == from(i) {
                     to(i - 1)
                 } else {
-                    hb_round(to(i - 1) as f32 + (to(i) - to(i - 1)) as f32 * (v - from(i - 1)) as f32 / (from(i) - from(i - 1)) as f32) as i32
+                    hb_round(
+                        to(i - 1) as f32
+                            + (to(i) - to(i - 1)) as f32 * (v - from(i - 1)) as f32
+                                / (from(i) - from(i - 1)) as f32,
+                    ) as i32
                 }
             };
             at += 2 + 4 * n;
         }
     }
 
-    coords.into_iter().map(|c| c.clamp(-16384, 16384) as f32 / 16384.0).collect()
+    coords
+        .into_iter()
+        .map(|c| c.clamp(-16384, 16384) as f32 / 16384.0)
+        .collect()
 }
 
 /// Rounded as HarfBuzz rounds (halves up, not away from zero).
@@ -74,14 +85,20 @@ pub(crate) fn delta(r: Reader, store: usize, outer: u16, inner: u16, coords: &[f
     if coords.iter().all(|c| *c == 0.0) {
         return 0.0;
     }
-    let Ok(regions) = r.u32(store + 2) else { return 0.0 };
+    let Ok(regions) = r.u32(store + 2) else {
+        return 0.0;
+    };
     let regions = store + regions as usize;
     if outer >= r.u16(store + 6).unwrap_or(0) {
         return 0.0;
     }
-    let Ok(data) = r.u32(store + 8 + 4 * outer as usize) else { return 0.0 };
+    let Ok(data) = r.u32(store + 8 + 4 * outer as usize) else {
+        return 0.0;
+    };
     let data = store + data as usize;
-    let (Ok(items), Ok(words), Ok(n)) = (r.u16(data), r.u16(data + 2), r.u16(data + 4)) else { return 0.0 };
+    let (Ok(items), Ok(words), Ok(n)) = (r.u16(data), r.u16(data + 2), r.u16(data + 4)) else {
+        return 0.0;
+    };
     if inner >= items {
         return 0.0;
     }
@@ -111,7 +128,11 @@ pub(crate) fn delta(r: Reader, store: usize, outer: u16, inner: u16, coords: &[f
         for (i, &c) in coords.iter().enumerate().take(axes) {
             let c = (c * 16384.0).round() as i32;
             let at = reg + 6 * i;
-            let (s, p, e) = (i32::from(r.i16(at).unwrap_or(0)), i32::from(r.i16(at + 2).unwrap_or(0)), i32::from(r.i16(at + 4).unwrap_or(0)));
+            let (s, p, e) = (
+                i32::from(r.i16(at).unwrap_or(0)),
+                i32::from(r.i16(at + 2).unwrap_or(0)),
+                i32::from(r.i16(at + 4).unwrap_or(0)),
+            );
             if p == 0 || c == p || s > p || p > e || (s < 0 && e > 0) {
                 continue;
             }
@@ -119,7 +140,11 @@ pub(crate) fn delta(r: Reader, store: usize, outer: u16, inner: u16, coords: &[f
                 scalar = 0.0;
                 break;
             }
-            scalar *= if c < p { (c - s) as f32 / (p - s) as f32 } else { (e - c) as f32 / (e - p) as f32 };
+            scalar *= if c < p {
+                (c - s) as f32 / (p - s) as f32
+            } else {
+                (e - c) as f32 / (e - p) as f32
+            };
         }
         total += scalar * d as f32;
     }
@@ -137,14 +162,20 @@ pub fn advance_delta(hvar: &[u8], gid: u16, coords: &[f32]) -> f32 {
     } else {
         let format = r.slice(map, 1).map(|b| b[0]).unwrap_or(0);
         let entry = r.slice(map + 1, 1).map(|b| b[0]).unwrap_or(0);
-        let (count, first) = if format == 0 { (r.u16(map + 2).unwrap_or(0) as usize, map + 4) } else { (r.u32(map + 2).unwrap_or(0) as usize, map + 6) };
+        let (count, first) = if format == 0 {
+            (r.u16(map + 2).unwrap_or(0) as usize, map + 4)
+        } else {
+            (r.u32(map + 2).unwrap_or(0) as usize, map + 6)
+        };
         if count == 0 {
             return 0.0;
         }
         let size = ((entry >> 4) & 3) as usize + 1;
         let bits = (entry & 0xF) as u32 + 1;
         let at = first + size * (gid as usize).min(count - 1);
-        let v = (0..size).fold(0u32, |v, k| v << 8 | u32::from(r.slice(at + k, 1).map(|b| b[0]).unwrap_or(0)));
+        let v = (0..size).fold(0u32, |v, k| {
+            v << 8 | u32::from(r.slice(at + k, 1).map(|b| b[0]).unwrap_or(0))
+        });
         ((v >> bits) as u16, (v & ((1 << bits) - 1)) as u16)
     };
     delta(r, store as usize, outer, inner, coords)

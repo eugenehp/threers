@@ -160,7 +160,9 @@ impl SdfNet {
 
     /// Which coordinate each feature belongs to.
     fn feature_axis(&self) -> Vec<usize> {
-        (0..3).flat_map(|c| std::iter::repeat_n(c, 1 + 2 * self.freqs)).collect()
+        (0..3)
+            .flat_map(|c| std::iter::repeat_n(c, 1 + 2 * self.freqs))
+            .collect()
     }
 
     /// `f(x)` on the CPU.
@@ -202,11 +204,22 @@ impl SdfNet {
     /// Gradient of `f` by central differences.
     pub fn gradient(&self, x: V3, h: f64) -> V3 {
         let e = |d: V3| self.eval(x + d) - self.eval(x - d);
-        V3::new(e(V3::new(h, 0.0, 0.0)), e(V3::new(0.0, h, 0.0)), e(V3::new(0.0, 0.0, h))) / (2.0 * h)
+        V3::new(
+            e(V3::new(h, 0.0, 0.0)),
+            e(V3::new(0.0, h, 0.0)),
+            e(V3::new(0.0, 0.0, h)),
+        ) / (2.0 * h)
     }
 
     fn slices(&mut self) -> [&mut Vec<f32>; 6] {
-        [&mut self.w1, &mut self.b1, &mut self.w2, &mut self.b2, &mut self.w3, &mut self.b3]
+        [
+            &mut self.w1,
+            &mut self.b1,
+            &mut self.w2,
+            &mut self.b2,
+            &mut self.w3,
+            &mut self.b3,
+        ]
     }
 }
 
@@ -217,7 +230,14 @@ struct NetNodes {
     grad: NodeId,
 }
 
-fn net_graph(g: &mut Graph, net: &SdfNet, u: usize, pe: NodeId, dpe: NodeId, axis_sel: NodeId) -> (NetNodes, Vec<NodeId>) {
+fn net_graph(
+    g: &mut Graph,
+    net: &SdfNet,
+    u: usize,
+    pe: NodeId,
+    dpe: NodeId,
+    axis_sel: NodeId,
+) -> (NetNodes, Vec<NodeId>) {
     let p = net.n_features();
     let h = net.hidden;
     let sh = |d: &[usize]| Shape::new(d, DType::F32);
@@ -270,8 +290,17 @@ pub struct GeometryResult {
 impl GeometryResult {
     /// The foam and inside test for the appearance stage: sites resampled
     /// around the zero level set, normals from the network's gradient.
-    pub fn to_jade(&self, cfg: &GeometryConfig, n_volume: usize, n_surface: usize, medium: Medium, seed: u64) -> Jade {
-        let sites = sample_band(&self.net, cfg.lo, cfg.hi, n_volume, n_surface, cfg.band, seed);
+    pub fn to_jade(
+        &self,
+        cfg: &GeometryConfig,
+        n_volume: usize,
+        n_surface: usize,
+        medium: Medium,
+        seed: u64,
+    ) -> Jade {
+        let sites = sample_band(
+            &self.net, cfg.lo, cfg.hi, n_volume, n_surface, cfg.band, seed,
+        );
         let (foam, _) = Foam::new(&sites);
         let vals = eval_many(&self.net, &foam.sites);
         let inside = vals.iter().map(|v| *v < 0.0).collect();
@@ -300,10 +329,20 @@ fn eval_many(net: &SdfNet, pts: &[V3]) -> Vec<f64> {
 
 /// Uniform sites plus sites within `band` of `net`'s zero level set, plus a
 /// shell.
-pub fn sample_band(net: &SdfNet, lo: V3, hi: V3, n_volume: usize, n_surface: usize, band: f64, seed: u64) -> Vec<V3> {
+pub fn sample_band(
+    net: &SdfNet,
+    lo: V3,
+    hi: V3,
+    n_volume: usize,
+    n_surface: usize,
+    band: f64,
+    seed: u64,
+) -> Vec<V3> {
     let mut rng = Rng::new(seed);
     let ext = hi - lo;
-    let mut pts: Vec<V3> = (0..n_volume).map(|_| lo + V3::new(rng.next_f64(), rng.next_f64(), rng.next_f64()).mul_elem(ext)).collect();
+    let mut pts: Vec<V3> = (0..n_volume)
+        .map(|_| lo + V3::new(rng.next_f64(), rng.next_f64(), rng.next_f64()).mul_elem(ext))
+        .collect();
     let mut got = 0;
     let mut rounds = 0;
     while got < n_surface && rounds < 200 {
@@ -326,7 +365,14 @@ pub fn sample_band(net: &SdfNet, lo: V3, hi: V3, n_volume: usize, n_surface: usi
         for b in 0..=k {
             let u = -1.0 + 2.0 * a as f64 / k as f64;
             let v = -1.0 + 2.0 * b as f64 / k as f64;
-            for (x, y, z) in [(1.0, u, v), (-1.0, u, v), (u, 1.0, v), (u, -1.0, v), (u, v, 1.0), (u, v, -1.0)] {
+            for (x, y, z) in [
+                (1.0, u, v),
+                (-1.0, u, v),
+                (u, 1.0, v),
+                (u, -1.0, v),
+                (u, v, 1.0),
+                (u, v, -1.0),
+            ] {
                 pts.push(c + V3::new(x, y, z).mul_elem(h));
             }
         }
@@ -350,7 +396,9 @@ impl Hull {
         let n = [0, 1, 2].map(|k| ((ext[k] / step).ceil() as usize).max(2));
         let id = |i: usize, j: usize, k: usize| (k * n[1] + j) * n[0] + i;
         let mut inside = vec![true; n[0] * n[1] * n[2]];
-        let center = |i: usize, j: usize, k: usize| lo + V3::new(i as f64 + 0.5, j as f64 + 0.5, k as f64 + 0.5) * step;
+        let center = |i: usize, j: usize, k: usize| {
+            lo + V3::new(i as f64 + 0.5, j as f64 + 0.5, k as f64 + 0.5) * step
+        };
         // Distinct poses only: every view of a pose has the same mask.
         let mut seen = std::collections::HashSet::new();
         for v in &data.views {
@@ -394,9 +442,22 @@ impl Hull {
                 for i in 0..n[0] {
                     let me = inside[id(i, j, k)];
                     let mut edge = false;
-                    for (di, dj, dk) in [(1i64, 0i64, 0i64), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                    for (di, dj, dk) in [
+                        (1i64, 0i64, 0i64),
+                        (-1, 0, 0),
+                        (0, 1, 0),
+                        (0, -1, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                    ] {
                         let (a, b, c) = (i as i64 + di, j as i64 + dj, k as i64 + dk);
-                        if a < 0 || b < 0 || c < 0 || a >= n[0] as i64 || b >= n[1] as i64 || c >= n[2] as i64 {
+                        if a < 0
+                            || b < 0
+                            || c < 0
+                            || a >= n[0] as i64
+                            || b >= n[1] as i64
+                            || c >= n[2] as i64
+                        {
                             continue;
                         }
                         if inside[id(a as usize, b as usize, c as usize)] != me {
@@ -419,14 +480,21 @@ impl Hull {
                             for dj in -1i64..=1 {
                                 for di in -1i64..=1 {
                                     let (a, b, c) = (i as i64 + di, j as i64 + dj, k as i64 + dk);
-                                    if a < 0 || b < 0 || c < 0 || a >= n[0] as i64 || b >= n[1] as i64 || c >= n[2] as i64 {
+                                    if a < 0
+                                        || b < 0
+                                        || c < 0
+                                        || a >= n[0] as i64
+                                        || b >= n[1] as i64
+                                        || c >= n[2] as i64
+                                    {
                                         continue;
                                     }
                                     let o = id(a as usize, b as usize, c as usize);
                                     if inside[o] != inside[me] {
                                         continue;
                                     }
-                                    let step_len = step * ((di * di + dj * dj + dk * dk) as f64).sqrt();
+                                    let step_len =
+                                        step * ((di * di + dj * dj + dk * dk) as f64).sqrt();
                                     let cand = dist[o] + step_len;
                                     if cand < dist[me] - 1e-12 {
                                         dist[me] = cand;
@@ -442,7 +510,11 @@ impl Hull {
                 break;
             }
         }
-        let sdf = dist.iter().zip(&inside).map(|(d, &ins)| if ins { -d } else { *d }).collect();
+        let sdf = dist
+            .iter()
+            .zip(&inside)
+            .map(|(d, &ins)| if ins { -d } else { *d })
+            .collect();
         Hull { lo, step, n, sdf }
     }
 
@@ -453,7 +525,11 @@ impl Hull {
         let cl = |v: f64, m: usize| v.clamp(0.0, (m - 1) as f64 - 1e-9);
         let (fx, fy, fz) = (cl(q[0], n[0]), cl(q[1], n[1]), cl(q[2], n[2]));
         let (i, j, k) = (fx as usize, fy as usize, fz as usize);
-        let (i1, j1, k1) = ((i + 1).min(n[0] - 1), (j + 1).min(n[1] - 1), (k + 1).min(n[2] - 1));
+        let (i1, j1, k1) = (
+            (i + 1).min(n[0] - 1),
+            (j + 1).min(n[1] - 1),
+            (k + 1).min(n[2] - 1),
+        );
         let (tx, ty, tz) = (fx - i as f64, fy - j as f64, fz - k as f64);
         let id = |i: usize, j: usize, k: usize| (k * n[1] + j) * n[0] + i;
         let s = &self.sdf;
@@ -476,13 +552,27 @@ pub fn fit_geometry(data: &Dataset, train_views: &[usize], cfg: &GeometryConfig)
     pretrain(&mut net, &hull, cfg, &mut rng);
     if cfg.log_every > 0 {
         let probe = sample_band(&net, cfg.lo, cfg.hi, 0, 2000, cfg.band, cfg.seed + 1);
-        let err: f64 = probe.iter().map(|p| (net.eval(*p) - hull.eval(*p)).abs()).sum::<f64>() / probe.len().max(1) as f64;
-        println!("geometry: pretrained on the visual hull, mean |f − hull| near the surface {err:.4}");
+        let err: f64 = probe
+            .iter()
+            .map(|p| (net.eval(*p) - hull.eval(*p)).abs())
+            .sum::<f64>()
+            / probe.len().max(1) as f64;
+        println!(
+            "geometry: pretrained on the visual hull, mean |f − hull| near the surface {err:.4}"
+        );
     }
 
     // Sites around the hull, then around the network's own zero set.
     let hull_net = |x: V3| hull.eval(x);
-    let mut sites = crate::jade::sample_sites(hull_net, cfg.lo, cfg.hi, cfg.n_volume, cfg.n_surface, cfg.band, cfg.seed + 2);
+    let mut sites = crate::jade::sample_sites(
+        hull_net,
+        cfg.lo,
+        cfg.hi,
+        cfg.n_volume,
+        cfg.n_surface,
+        cfg.band,
+        cfg.seed + 2,
+    );
     let mut foam = Foam::new(&sites).0;
     let mut log_beta = (0.02f32).ln();
     let mut log_gain = 0.0f32;
@@ -492,7 +582,8 @@ pub fn fit_geometry(data: &Dataset, train_views: &[usize], cfg: &GeometryConfig)
     let (r, k, u) = (cfg.rays_per_step, cfg.max_samples, cfg.max_cells);
     let p = net.n_features();
     let (graph, nodes) = geometry_graph(&net, r, k, u, cfg);
-    let mut compiled: CompiledGraph = Session::new(cfg.device).compile(grad_with_loss(&graph, &nodes));
+    let mut compiled: CompiledGraph =
+        Session::new(cfg.device).compile(grad_with_loss(&graph, &nodes));
     let axis = net.feature_axis();
     let mut sel = vec![0f32; p * 3];
     for (i, &a) in axis.iter().enumerate() {
@@ -501,10 +592,21 @@ pub fn fit_geometry(data: &Dataset, train_views: &[usize], cfg: &GeometryConfig)
 
     for step in 0..cfg.steps {
         if cfg.refine_at.contains(&step) {
-            sites = sample_band(&net, cfg.lo, cfg.hi, cfg.n_volume, cfg.n_surface, cfg.band, cfg.seed + 3 + step as u64);
+            sites = sample_band(
+                &net,
+                cfg.lo,
+                cfg.hi,
+                cfg.n_volume,
+                cfg.n_surface,
+                cfg.band,
+                cfg.seed + 3 + step as u64,
+            );
             foam = Foam::new(&sites).0;
             if cfg.log_every > 0 {
-                println!("geometry {step:5}: foam rebuilt around the zero level set ({} cells)", foam.len());
+                println!(
+                    "geometry {step:5}: foam rebuilt around the zero level set ({} cells)",
+                    foam.len()
+                );
             }
         }
         let vi = train_views[rng.below(train_views.len())];
@@ -527,7 +629,9 @@ pub fn fit_geometry(data: &Dataset, train_views: &[usize], cfg: &GeometryConfig)
                 target_rgb[ri * 3 + c] = px[c] * target_mask[ri];
             }
             let d = cam.ray(x as f64 + rng.next_f64(), y as f64 + rng.next_f64());
-            let Some((t0, t1)) = ray_box(cam.position, d, cfg.lo, cfg.hi) else { continue };
+            let Some((t0, t1)) = ray_box(cam.position, d, cfg.lo, cfg.hi) else {
+                continue;
+            };
             let mut si = 0;
             foam.walk(start, cam.position, d, 0.0, t1, |cell, a, b| {
                 if b <= t0 {
@@ -588,23 +692,48 @@ pub fn fit_geometry(data: &Dataset, train_views: &[usize], cfg: &GeometryConfig)
         ]);
         let loss = out[0][0];
         let grads = &out[1..];
-        let shapes = [vec![p, net.hidden], vec![1, net.hidden], vec![net.hidden, net.hidden], vec![1, net.hidden], vec![net.hidden, OUT], vec![1, OUT]];
+        let shapes = [
+            vec![p, net.hidden],
+            vec![1, net.hidden],
+            vec![net.hidden, net.hidden],
+            vec![1, net.hidden],
+            vec![net.hidden, OUT],
+            vec![1, OUT],
+        ];
         if grads.iter().all(|g| g.iter().all(|v| v.is_finite())) {
             for (q, v) in net.slices().into_iter().enumerate() {
                 opt.step(NET_NAMES[q], &shapes[q], v, &grads[q]);
             }
-            beta_opt.step("log_beta", &[1], std::slice::from_mut(&mut log_beta), &grads[6]);
-            beta_opt.step("log_gain", &[1], std::slice::from_mut(&mut log_gain), &grads[7]);
+            beta_opt.step(
+                "log_beta",
+                &[1],
+                std::slice::from_mut(&mut log_beta),
+                &grads[6],
+            );
+            beta_opt.step(
+                "log_gain",
+                &[1],
+                std::slice::from_mut(&mut log_gain),
+                &grads[7],
+            );
             log_beta = log_beta.clamp((1e-3f32).ln(), (0.2f32).ln());
         }
         opt.end_iteration();
         beta_opt.end_iteration();
         history.push(loss);
         if cfg.log_every > 0 && (step % cfg.log_every == 0 || step + 1 == cfg.steps) {
-            println!("geometry {step:5}: loss {loss:.5}  β {:.4}  cells/batch {}", log_beta.exp(), cells.len());
+            println!(
+                "geometry {step:5}: loss {loss:.5}  β {:.4}  cells/batch {}",
+                log_beta.exp(),
+                cells.len()
+            );
         }
     }
-    GeometryResult { net, log_beta, history }
+    GeometryResult {
+        net,
+        log_beta,
+        history,
+    }
 }
 
 /// Regress the network onto the hull's signed distance (clamped to a band,
@@ -632,20 +761,37 @@ fn pretrain(net: &mut SdfNet, hull: &Hull, cfg: &GeometryConfig, rng: &mut Rng) 
         selv[i * 3 + a] = 1.0;
     }
     let ext = cfg.hi - cfg.lo;
-    let shapes = [vec![p, net.hidden], vec![1, net.hidden], vec![net.hidden, net.hidden], vec![1, net.hidden], vec![net.hidden, OUT], vec![1, OUT]];
+    let shapes = [
+        vec![p, net.hidden],
+        vec![1, net.hidden],
+        vec![net.hidden, net.hidden],
+        vec![1, net.hidden],
+        vec![net.hidden, OUT],
+        vec![1, OUT],
+    ];
     for _ in 0..cfg.pretrain_steps {
         let mut pev = vec![0f32; b * p];
         let mut dpev = vec![0f32; b * p];
         let mut t = vec![0f32; b];
         for i in 0..b {
             let x = cfg.lo + V3::new(rng.next_f64(), rng.next_f64(), rng.next_f64()).mul_elem(ext);
-            net.features(x, &mut pev[i * p..(i + 1) * p], &mut dpev[i * p..(i + 1) * p]);
+            net.features(
+                x,
+                &mut pev[i * p..(i + 1) * p],
+                &mut dpev[i * p..(i + 1) * p],
+            );
             t[i] = hull.eval(x).clamp(-0.3, 0.3) as f32;
         }
         for (name, v) in NET_NAMES.iter().zip(net.slices()) {
             c.set_param(name, v);
         }
-        let out = c.run(&[("pe", &pev), ("dpe", &dpev), ("axis_sel", &selv), ("target", &t), ("d_output", &[1.0])]);
+        let out = c.run(&[
+            ("pe", &pev),
+            ("dpe", &dpev),
+            ("axis_sel", &selv),
+            ("target", &t),
+            ("d_output", &[1.0]),
+        ]);
         for (q, v) in net.slices().into_iter().enumerate() {
             opt.step(NET_NAMES[q], &shapes[q], v, &out[1 + q]);
         }
@@ -653,7 +799,13 @@ fn pretrain(net: &mut SdfNet, hull: &Hull, cfg: &GeometryConfig, rng: &mut Rng) 
     }
 }
 
-fn geometry_graph(net: &SdfNet, r: usize, k: usize, u: usize, cfg: &GeometryConfig) -> (Graph, Vec<NodeId>) {
+fn geometry_graph(
+    net: &SdfNet,
+    r: usize,
+    k: usize,
+    u: usize,
+    cfg: &GeometryConfig,
+) -> (Graph, Vec<NodeId>) {
     let p = net.n_features();
     let f32t = DType::F32;
     let mut g = Graph::new("foam_geometry");

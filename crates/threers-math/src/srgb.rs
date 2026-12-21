@@ -65,8 +65,13 @@ fn tables() -> &'static Tables {
             }
             hi
         });
-        let start = std::array::from_fn(|i| steps.partition_point(|&t| i as f32 / 4096.0 >= t) as u8);
-        Tables { decode, steps, start }
+        let start =
+            std::array::from_fn(|i| steps.partition_point(|&t| i as f32 / 4096.0 >= t) as u8);
+        Tables {
+            decode,
+            steps,
+            start,
+        }
     })
 }
 
@@ -105,7 +110,11 @@ mod tests {
         };
         let mut probes: Vec<f32> = (0..=1_000_000).map(|i| i as f32 / 1_000_000.0).collect();
         for &t in tables().steps.iter() {
-            probes.extend([t, f32::from_bits(t.to_bits() - 1), f32::from_bits(t.to_bits() + 1)]);
+            probes.extend([
+                t,
+                f32::from_bits(t.to_bits() - 1),
+                f32::from_bits(t.to_bits() + 1),
+            ]);
         }
         probes.extend([-1.0, 0.0, 1.0, 2.0, f32::NAN, f32::INFINITY]);
         for v in probes {

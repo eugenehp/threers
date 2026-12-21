@@ -101,8 +101,14 @@ both! {
 #[wasm_bindgen_test]
 fn the_binding_matches_the_rust_api() {
     use threers::wasm::WebGeometry;
-    let web = WebGeometry::geometry_nodes(TREE).unwrap().to_buffer_geometry();
-    let rust = NodeTree::from_json(TREE).unwrap().evaluate().unwrap().to_buffer_geometry();
+    let web = WebGeometry::geometry_nodes(TREE)
+        .unwrap()
+        .to_buffer_geometry();
+    let rust = NodeTree::from_json(TREE)
+        .unwrap()
+        .evaluate()
+        .unwrap()
+        .to_buffer_geometry();
     let position = rust.get_attribute("position").unwrap().array.clone();
     assert_eq!(web.get_attribute_array("position").unwrap(), position);
     assert!(WebGeometry::geometry_nodes(r#"{"nodes": [], "output": {"node": "nope"}}"#).is_err());
@@ -169,8 +175,20 @@ fn the_simulator_binding_steps() {
     let mut web = WebGeometryNodesSimulator::new(ZONES).unwrap();
     let mut rust = NodeTree::from_json(ZONES).unwrap().simulator();
     for _ in 0..2 {
-        let a = web.step(0.25).unwrap().to_buffer_geometry().get_attribute_array("position").unwrap();
-        let b = rust.step(0.25).unwrap().to_buffer_geometry().get_attribute("position").unwrap().array.clone();
+        let a = web
+            .step(0.25)
+            .unwrap()
+            .to_buffer_geometry()
+            .get_attribute_array("position")
+            .unwrap();
+        let b = rust
+            .step(0.25)
+            .unwrap()
+            .to_buffer_geometry()
+            .get_attribute("position")
+            .unwrap()
+            .array
+            .clone();
         assert_eq!(a, b);
     }
     assert_eq!(web.frame(), 2);

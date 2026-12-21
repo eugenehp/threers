@@ -25,7 +25,11 @@ use crate::size::Size;
 
 /// `data` (a TrueType font) at `variations`, with only the glyphs in `keep`
 /// (and glyph 0) drawn. See the [module docs](self).
-pub fn instance_subset(data: &[u8], variations: &[([u8; 4], f32)], keep: &[u16]) -> Result<Vec<u8>, Error> {
+pub fn instance_subset(
+    data: &[u8],
+    variations: &[([u8; 4], f32)],
+    keep: &[u16],
+) -> Result<Vec<u8>, Error> {
     instance_subset_face(data, 0, variations, Some(keep))
 }
 
@@ -71,18 +75,34 @@ pub fn instance_subset_face(
         let advance = unit(glyph.advance).clamp(0, u16::MAX as i32) as u16;
         let outline = &glyph.outline;
         if outline.tags.iter().any(|&t| t & TAG_CUBIC != 0) {
-            return Err(Error::Unsupported("cubic outlines (a CFF font) in a TrueType instance"));
+            return Err(Error::Unsupported(
+                "cubic outlines (a CFF font) in a TrueType instance",
+            ));
         }
-        let points: Vec<(i32, i32)> = outline.points.iter().map(|&(x, y)| (unit(x), unit(y))).collect();
+        let points: Vec<(i32, i32)> = outline
+            .points
+            .iter()
+            .map(|&(x, y)| (unit(x), unit(y)))
+            .collect();
         let left = points.iter().map(|p| p.0).min().unwrap_or(0);
         hmtx.extend_from_slice(&advance.to_be_bytes());
-        hmtx.extend_from_slice(&(left.clamp(i16::MIN as i32, i16::MAX as i32) as i16).to_be_bytes());
+        hmtx.extend_from_slice(
+            &(left.clamp(i16::MIN as i32, i16::MAX as i32) as i16).to_be_bytes(),
+        );
         if outline.contours.is_empty() || points.is_empty() {
             continue;
         }
         let (x0, y0) = (left, points.iter().map(|p| p.1).min().unwrap());
-        let (x1, y1) = (points.iter().map(|p| p.0).max().unwrap(), points.iter().map(|p| p.1).max().unwrap());
-        bounds = [bounds[0].min(x0), bounds[1].min(y0), bounds[2].max(x1), bounds[3].max(y1)];
+        let (x1, y1) = (
+            points.iter().map(|p| p.0).max().unwrap(),
+            points.iter().map(|p| p.1).max().unwrap(),
+        );
+        bounds = [
+            bounds[0].min(x0),
+            bounds[1].min(y0),
+            bounds[2].max(x1),
+            bounds[3].max(y1),
+        ];
         max_points = max_points.max(points.len());
         max_contours = max_contours.max(outline.contours.len());
         let i16of = |v: i32| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
@@ -94,7 +114,7 @@ pub fn instance_subset_face(
             glyf.extend_from_slice(&end.to_be_bytes());
         }
         glyf.extend_from_slice(&0u16.to_be_bytes()); // no instructions
-        // Every point a full flag and two-byte deltas: simple and always right.
+                                                     // Every point a full flag and two-byte deltas: simple and always right.
         glyf.extend(outline.tags.iter().map(|&t| t & TAG_ON));
         let mut previous = (0, 0);
         let mut ys = Vec::with_capacity(2 * points.len());
@@ -142,7 +162,10 @@ pub fn instance_subset_face(
         (*b"head", head),
         (*b"hhea", hhea),
         (*b"hmtx", hmtx),
-        (*b"loca", loca.iter().flat_map(|o| o.to_be_bytes()).collect()),
+        (
+            *b"loca",
+            loca.iter().flat_map(|o| o.to_be_bytes()).collect(),
+        ),
         (*b"maxp", maxp),
         (*b"post", post),
     ];
@@ -213,13 +236,20 @@ mod tests {
         face.set_variations(variations);
         let upem = i64::from(face.units_per_em);
         let size = Size::char_size(&face, upem * 64, upem * 64, 72, 72);
-        glyphs.iter().map(|&g| Glyph::load(&face, &size, g).unwrap()).collect()
+        glyphs
+            .iter()
+            .map(|&g| Glyph::load(&face, &size, g).unwrap())
+            .collect()
     }
 
     fn round(g: &Glyph) -> (Vec<(i64, i64)>, Vec<u8>, Vec<u16>, i64) {
         let r = |v: i64| (v + 32) >> 6;
         (
-            g.outline.points.iter().map(|&(x, y)| (r(x), r(y))).collect(),
+            g.outline
+                .points
+                .iter()
+                .map(|&(x, y)| (r(x), r(y)))
+                .collect(),
             g.outline.tags.iter().map(|t| t & TAG_ON).collect(),
             g.outline.contours.clone(),
             r(g.advance),
@@ -238,10 +268,18 @@ mod tests {
         let glyphs: Vec<u16> = (1..face.num_glyphs).step_by(97).take(40).collect();
         let bold = [(*b"wght", 700.0)];
         let small = instance_subset(&font, &bold, &glyphs).unwrap();
-        assert!(small.len() < font.len() / 4, "{} of {}", small.len(), font.len());
+        assert!(
+            small.len() < font.len() / 4,
+            "{} of {}",
+            small.len(),
+            font.len()
+        );
         let static_face = Face::new(small.clone(), 0).unwrap();
         assert!(static_face.table(b"gvar").is_none() && static_face.table(b"fvar").is_none());
-        assert_eq!(static_face.num_glyphs, face.num_glyphs, "glyphs keep their numbers");
+        assert_eq!(
+            static_face.num_glyphs, face.num_glyphs,
+            "glyphs keep their numbers"
+        );
         let want = outlines(&font, &bold, &glyphs);
         let got = outlines(&small, &[], &glyphs);
         for ((w, g), gid) in want.iter().zip(&got).zip(&glyphs) {
@@ -249,7 +287,10 @@ mod tests {
         }
         // One not kept: nothing to draw.
         let dropped = (1..face.num_glyphs).find(|g| !glyphs.contains(g)).unwrap();
-        assert!(outlines(&small, &[], &[dropped])[0].outline.points.is_empty());
+        assert!(outlines(&small, &[], &[dropped])[0]
+            .outline
+            .points
+            .is_empty());
     }
 
     /// A collection's face, taken out whole: a font of its own that draws as
@@ -279,7 +320,11 @@ mod tests {
     /// A static font cut down reads back the same, and its checksums hold.
     #[test]
     fn a_static_font_cut_down_keeps_its_glyphs_and_checksums() {
-        let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/openscad/DejaVuSans.ttf")).unwrap();
+        let font = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../src/openscad/DejaVuSans.ttf"
+        ))
+        .unwrap();
         let glyphs = [36u16, 37, 38, 72, 1000];
         let small = instance_subset(&font, &[], &glyphs).unwrap();
         assert!(small.len() < font.len() / 3);
@@ -288,7 +333,11 @@ mod tests {
         for (w, g) in want.iter().zip(&got) {
             assert_eq!(round(w), round(g));
         }
-        assert_eq!(checksum(&small), 0xB1B0_AFBA, "the whole file sums to the magic number");
+        assert_eq!(
+            checksum(&small),
+            0xB1B0_AFBA,
+            "the whole file sums to the magic number"
+        );
         let face = Face::new(small.clone(), 0).unwrap();
         assert!(face.table(b"cmap").is_some() && face.table(b"OS/2").is_some());
     }

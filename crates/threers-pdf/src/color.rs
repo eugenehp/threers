@@ -11,11 +11,23 @@ pub enum Space {
     Gray,
     Rgb,
     Cmyk,
-    Lab { white: [f64; 3], range: [f64; 4] },
-    Indexed { base: Arc<Space>, hival: usize, lookup: Arc<Vec<u8>> },
+    Lab {
+        white: [f64; 3],
+        range: [f64; 4],
+    },
+    Indexed {
+        base: Arc<Space>,
+        hival: usize,
+        lookup: Arc<Vec<u8>>,
+    },
     /// Separation (one name) or DeviceN: its components, the space they're
     /// turned into, and how.
-    Tint { n: usize, alt: Arc<Space>, f: Arc<Function>, none: bool },
+    Tint {
+        n: usize,
+        alt: Arc<Space>,
+        f: Arc<Function>,
+        none: bool,
+    },
     /// Patterns; an uncoloured one's colours in the base space.
     Pattern(Option<Arc<Space>>),
 }
@@ -35,7 +47,11 @@ impl Space {
     pub fn initial(&self) -> Vec<f64> {
         match self {
             Space::Cmyk => vec![0.0, 0.0, 0.0, 1.0],
-            Space::Lab { range, .. } => vec![0.0, range[0].max(0.0).min(range[1]), range[2].max(0.0).min(range[3])],
+            Space::Lab { range, .. } => vec![
+                0.0,
+                range[0].max(0.0).min(range[1]),
+                range[2].max(0.0).min(range[3]),
+            ],
             Space::Tint { n, .. } => vec![1.0; *n],
             s => vec![0.0; s.n()],
         }
@@ -45,7 +61,9 @@ impl Space {
     pub fn decode_default(&self, bpc: u32) -> Vec<(f64, f64)> {
         match self {
             Space::Indexed { .. } => vec![(0.0, ((1u32 << bpc) - 1) as f64)],
-            Space::Lab { range, .. } => vec![(0.0, 100.0), (range[0], range[1]), (range[2], range[3])],
+            Space::Lab { range, .. } => {
+                vec![(0.0, 100.0), (range[0], range[1]), (range[2], range[3])]
+            }
             s => vec![(0.0, 1.0); s.n()],
         }
     }
@@ -58,21 +76,37 @@ impl Space {
             Space::Rgb => [f(at(0)), f(at(1)), f(at(2))],
             Space::Cmyk => {
                 let (cc, m, y, k) = (at(0), at(1), at(2), at(3));
-                [f((1.0 - cc) * (1.0 - k)), f((1.0 - m) * (1.0 - k)), f((1.0 - y) * (1.0 - k))]
+                [
+                    f((1.0 - cc) * (1.0 - k)),
+                    f((1.0 - m) * (1.0 - k)),
+                    f((1.0 - y) * (1.0 - k)),
+                ]
             }
             Space::Lab { white, .. } => lab(at(0), at(1), at(2), white),
-            Space::Indexed { base, hival, lookup } => {
+            Space::Indexed {
+                base,
+                hival,
+                lookup,
+            } => {
                 let i = (at(0).round().max(0.0) as usize).min(*hival);
                 let n = base.n();
-                let comps: Vec<f64> = (0..n).map(|k| lookup.get(i * n + k).copied().unwrap_or(0) as f64 / 255.0).collect();
+                let comps: Vec<f64> = (0..n)
+                    .map(|k| lookup.get(i * n + k).copied().unwrap_or(0) as f64 / 255.0)
+                    .collect();
                 // (a Lab base's components span its ranges)
                 let comps = match &**base {
-                    Space::Lab { range, .. } => vec![comps[0] * 100.0, range[0] + comps[1] * (range[1] - range[0]), range[2] + comps[2] * (range[3] - range[2])],
+                    Space::Lab { range, .. } => vec![
+                        comps[0] * 100.0,
+                        range[0] + comps[1] * (range[1] - range[0]),
+                        range[2] + comps[2] * (range[3] - range[2]),
+                    ],
                     _ => comps,
                 };
                 base.rgb(&comps)
             }
-            Space::Tint { alt, f: func, none, .. } => {
+            Space::Tint {
+                alt, f: func, none, ..
+            } => {
                 if *none {
                     return [255; 3];
                 }
@@ -84,16 +118,30 @@ impl Space {
 }
 
 fn lab(l: f64, a: f64, b: f64, w: &[f64; 3]) -> [u8; 3] {
-    let g = |x: f64| if x >= 6.0 / 29.0 { x * x * x } else { 108.0 / 841.0 * (x - 4.0 / 29.0) };
+    let g = |x: f64| {
+        if x >= 6.0 / 29.0 {
+            x * x * x
+        } else {
+            108.0 / 841.0 * (x - 4.0 / 29.0)
+        }
+    };
     let m = (l + 16.0) / 116.0;
-    let (x, y, z) = (w[0] * g(m + a / 500.0), w[1] * g(m), w[2] * g(m - b / 200.0));
+    let (x, y, z) = (
+        w[0] * g(m + a / 500.0),
+        w[1] * g(m),
+        w[2] * g(m - b / 200.0),
+    );
     // (D50 white to sRGB, Bradford-adapted)
     let r = 3.1339 * x - 1.6170 * y - 0.4906 * z;
     let gg = -0.9785 * x + 1.9160 * y + 0.0333 * z;
     let bb = 0.0720 * x - 0.2290 * y + 1.4057 * z;
     let s = |v: f64| {
         let v = v.clamp(0.0, 1.0);
-        let v = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        let v = if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
         (v * 255.0 + 0.5) as u8
     };
     [s(r), s(gg), s(bb)]
@@ -119,7 +167,11 @@ pub fn space(doc: &Document, o: &Obj, named: &dyn Fn(&str) -> Option<Obj>, depth
             },
         },
         Obj::Array(a) => {
-            let kind = a.first().map(|k| doc.resolve(k)).and_then(|k| k.as_name().map(str::to_owned)).unwrap_or_default();
+            let kind = a
+                .first()
+                .map(|k| doc.resolve(k))
+                .and_then(|k| k.as_name().map(str::to_owned))
+                .unwrap_or_default();
             let arg = |i: usize| a.get(i).map(|x| doc.resolve(x)).unwrap_or(Obj::Null);
             match kind.as_str() {
                 "DeviceGray" | "CalGray" | "G" => Space::Gray,
@@ -131,8 +183,16 @@ pub fn space(doc: &Document, o: &Obj, named: &dyn Fn(&str) -> Option<Obj>, depth
                     let w = doc.numbers(&doc.get(&d, "WhitePoint"));
                     let r = doc.numbers(&doc.get(&d, "Range"));
                     Space::Lab {
-                        white: if w.len() >= 3 { [w[0], w[1], w[2]] } else { [0.9505, 1.0, 1.089] },
-                        range: if r.len() >= 4 { [r[0], r[1], r[2], r[3]] } else { [-100.0, 100.0, -100.0, 100.0] },
+                        white: if w.len() >= 3 {
+                            [w[0], w[1], w[2]]
+                        } else {
+                            [0.9505, 1.0, 1.089]
+                        },
+                        range: if r.len() >= 4 {
+                            [r[0], r[1], r[2], r[3]]
+                        } else {
+                            [-100.0, 100.0, -100.0, 100.0]
+                        },
                     }
                 }
                 "ICCBased" => {
@@ -158,7 +218,11 @@ pub fn space(doc: &Document, o: &Obj, named: &dyn Fn(&str) -> Option<Obj>, depth
                         Obj::Stream(s) => doc.stream_bytes(&s),
                         _ => Vec::new(),
                     };
-                    Space::Indexed { base: Arc::new(base), hival, lookup: Arc::new(lookup) }
+                    Space::Indexed {
+                        base: Arc::new(base),
+                        hival,
+                        lookup: Arc::new(lookup),
+                    }
                 }
                 "Separation" | "DeviceN" => {
                     let names = arg(1);
@@ -168,14 +232,29 @@ pub fn space(doc: &Document, o: &Obj, named: &dyn Fn(&str) -> Option<Obj>, depth
                     };
                     let none = match &names {
                         Obj::Name(x) => x == "None",
-                        Obj::Array(v) => !v.is_empty() && v.iter().all(|x| doc.resolve(x).as_name() == Some("None")),
+                        Obj::Array(v) => {
+                            !v.is_empty()
+                                && v.iter().all(|x| doc.resolve(x).as_name() == Some("None"))
+                        }
                         _ => false,
                     };
                     let alt = space(doc, &arg(2), named, depth + 1);
-                    let f = function(doc, &arg(3)).unwrap_or(Function::Exp { c0: vec![0.0; alt.n()], c1: vec![1.0; alt.n()], n: 1.0, domain: [0.0, 1.0] });
-                    Space::Tint { n, alt: Arc::new(alt), f: Arc::new(f), none }
+                    let f = function(doc, &arg(3)).unwrap_or(Function::Exp {
+                        c0: vec![0.0; alt.n()],
+                        c1: vec![1.0; alt.n()],
+                        n: 1.0,
+                        domain: [0.0, 1.0],
+                    });
+                    Space::Tint {
+                        n,
+                        alt: Arc::new(alt),
+                        f: Arc::new(f),
+                        none,
+                    }
                 }
-                "Pattern" => Space::Pattern(a.get(1).map(|b| Arc::new(space(doc, b, named, depth + 1)))),
+                "Pattern" => {
+                    Space::Pattern(a.get(1).map(|b| Arc::new(space(doc, b, named, depth + 1))))
+                }
                 _ => Space::Gray,
             }
         }
@@ -185,10 +264,32 @@ pub fn space(doc: &Document, o: &Obj, named: &dyn Fn(&str) -> Option<Obj>, depth
 
 #[derive(Clone, Debug)]
 pub enum Function {
-    Sampled { size: Vec<usize>, domain: Vec<f64>, range: Vec<f64>, encode: Vec<f64>, decode: Vec<f64>, samples: Vec<f64>, outs: usize },
-    Exp { c0: Vec<f64>, c1: Vec<f64>, n: f64, domain: [f64; 2] },
-    Stitch { fns: Vec<Function>, bounds: Vec<f64>, encode: Vec<f64>, domain: [f64; 2] },
-    Calc { ops: Vec<Ps>, range: Vec<f64>, domain: Vec<f64> },
+    Sampled {
+        size: Vec<usize>,
+        domain: Vec<f64>,
+        range: Vec<f64>,
+        encode: Vec<f64>,
+        decode: Vec<f64>,
+        samples: Vec<f64>,
+        outs: usize,
+    },
+    Exp {
+        c0: Vec<f64>,
+        c1: Vec<f64>,
+        n: f64,
+        domain: [f64; 2],
+    },
+    Stitch {
+        fns: Vec<Function>,
+        bounds: Vec<f64>,
+        encode: Vec<f64>,
+        domain: [f64; 2],
+    },
+    Calc {
+        ops: Vec<Ps>,
+        range: Vec<f64>,
+        domain: Vec<f64>,
+    },
     /// One function an output.
     Each(Vec<Function>),
 }
@@ -205,10 +306,17 @@ pub fn function(doc: &Document, o: &Obj) -> Option<Function> {
     match doc.get(&d, "FunctionType").as_i64()? {
         0 => {
             let Obj::Stream(s) = &o else { return None };
-            let size: Vec<usize> = nums("Size").into_iter().map(|v| v.max(1.0) as usize).collect();
+            let size: Vec<usize> = nums("Size")
+                .into_iter()
+                .map(|v| v.max(1.0) as usize)
+                .collect();
             let range = nums("Range");
             let outs = range.len() / 2;
-            let bps = doc.get(&d, "BitsPerSample").as_i64().unwrap_or(8).clamp(1, 32) as u32;
+            let bps = doc
+                .get(&d, "BitsPerSample")
+                .as_i64()
+                .unwrap_or(8)
+                .clamp(1, 32) as u32;
             let data = doc.stream_bytes(s);
             let total: usize = size.iter().product::<usize>().min(1 << 22) * outs;
             let mut samples = Vec::with_capacity(total);
@@ -230,20 +338,48 @@ pub fn function(doc: &Document, o: &Obj) -> Option<Function> {
             if decode.len() < outs * 2 {
                 decode = range.clone();
             }
-            Some(Function::Sampled { size, domain, range, encode, decode, samples, outs })
+            Some(Function::Sampled {
+                size,
+                domain,
+                range,
+                encode,
+                decode,
+                samples,
+                outs,
+            })
         }
         2 => {
-            let c0 = Some(nums("C0")).filter(|v| !v.is_empty()).unwrap_or(vec![0.0]);
-            let c1 = Some(nums("C1")).filter(|v| !v.is_empty()).unwrap_or(vec![1.0]);
+            let c0 = Some(nums("C0"))
+                .filter(|v| !v.is_empty())
+                .unwrap_or(vec![0.0]);
+            let c1 = Some(nums("C1"))
+                .filter(|v| !v.is_empty())
+                .unwrap_or(vec![1.0]);
             let n = doc.get(&d, "N").as_f64().unwrap_or(1.0);
-            Some(Function::Exp { c0, c1, n, domain: [domain.first().copied().unwrap_or(0.0), domain.get(1).copied().unwrap_or(1.0)] })
+            Some(Function::Exp {
+                c0,
+                c1,
+                n,
+                domain: [
+                    domain.first().copied().unwrap_or(0.0),
+                    domain.get(1).copied().unwrap_or(1.0),
+                ],
+            })
         }
         3 => {
             let fns: Vec<Function> = match doc.get(&d, "Functions") {
                 Obj::Array(a) => a.iter().filter_map(|f| function(doc, f)).collect(),
                 _ => return None,
             };
-            Some(Function::Stitch { fns, bounds: nums("Bounds"), encode: nums("Encode"), domain: [domain.first().copied().unwrap_or(0.0), domain.get(1).copied().unwrap_or(1.0)] })
+            Some(Function::Stitch {
+                fns,
+                bounds: nums("Bounds"),
+                encode: nums("Encode"),
+                domain: [
+                    domain.first().copied().unwrap_or(0.0),
+                    domain.get(1).copied().unwrap_or(1.0),
+                ],
+            })
         }
         4 => {
             let Obj::Stream(s) = &o else { return None };
@@ -252,43 +388,99 @@ pub fn function(doc: &Document, o: &Obj) -> Option<Function> {
             // (the outer braces)
             while !matches!(l.next(), Tok::Word(b"{") | Tok::End) {}
             let ops = ps_block(&mut l, 0);
-            Some(Function::Calc { ops, range: nums("Range"), domain })
+            Some(Function::Calc {
+                ops,
+                range: nums("Range"),
+                domain,
+            })
         }
         _ => None,
     }
 }
 
 fn lerp(x: f64, a: f64, b: f64, c: f64, d: f64) -> f64 {
-    if (b - a).abs() < 1e-12 { c } else { c + (x - a) * (d - c) / (b - a) }
+    if (b - a).abs() < 1e-12 {
+        c
+    } else {
+        c + (x - a) * (d - c) / (b - a)
+    }
 }
 
 impl Function {
     pub fn eval(&self, input: &[f64]) -> Vec<f64> {
         match self {
             Function::Exp { c0, c1, n, domain } => {
-                let x = input.first().copied().unwrap_or(0.0).clamp(domain[0], domain[1]);
+                let x = input
+                    .first()
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(domain[0], domain[1]);
                 let xn = if *n == 1.0 { x } else { x.max(0.0).powf(*n) };
-                (0..c0.len().max(c1.len())).map(|i| {
-                    let (a, b) = (c0.get(i).copied().unwrap_or(0.0), c1.get(i).copied().unwrap_or(1.0));
-                    a + xn * (b - a)
-                }).collect()
+                (0..c0.len().max(c1.len()))
+                    .map(|i| {
+                        let (a, b) = (
+                            c0.get(i).copied().unwrap_or(0.0),
+                            c1.get(i).copied().unwrap_or(1.0),
+                        );
+                        a + xn * (b - a)
+                    })
+                    .collect()
             }
-            Function::Stitch { fns, bounds, encode, domain } => {
-                let x = input.first().copied().unwrap_or(0.0).clamp(domain[0], domain[1]);
-                let k = bounds.iter().take_while(|&&b| x >= b).count().min(fns.len().saturating_sub(1));
+            Function::Stitch {
+                fns,
+                bounds,
+                encode,
+                domain,
+            } => {
+                let x = input
+                    .first()
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(domain[0], domain[1]);
+                let k = bounds
+                    .iter()
+                    .take_while(|&&b| x >= b)
+                    .count()
+                    .min(fns.len().saturating_sub(1));
                 let lo = if k == 0 { domain[0] } else { bounds[k - 1] };
-                let hi = if k < bounds.len() { bounds[k] } else { domain[1] };
-                let (e0, e1) = (encode.get(2 * k).copied().unwrap_or(0.0), encode.get(2 * k + 1).copied().unwrap_or(1.0));
-                fns.get(k).map(|f| f.eval(&[lerp(x, lo, hi, e0, e1)])).unwrap_or_default()
+                let hi = if k < bounds.len() {
+                    bounds[k]
+                } else {
+                    domain[1]
+                };
+                let (e0, e1) = (
+                    encode.get(2 * k).copied().unwrap_or(0.0),
+                    encode.get(2 * k + 1).copied().unwrap_or(1.0),
+                );
+                fns.get(k)
+                    .map(|f| f.eval(&[lerp(x, lo, hi, e0, e1)]))
+                    .unwrap_or_default()
             }
-            Function::Sampled { size, domain, range, encode, decode, samples, outs } => {
+            Function::Sampled {
+                size,
+                domain,
+                range,
+                encode,
+                decode,
+                samples,
+                outs,
+            } => {
                 let m = size.len();
                 // each input's place in the samples
                 let mut idx = Vec::with_capacity(m);
                 for i in 0..m {
                     let x = input.get(i).copied().unwrap_or(0.0);
-                    let (d0, d1) = (domain.get(2 * i).copied().unwrap_or(0.0), domain.get(2 * i + 1).copied().unwrap_or(1.0));
-                    let e = lerp(x.clamp(d0.min(d1), d0.max(d1)), d0, d1, encode[2 * i], encode[2 * i + 1]);
+                    let (d0, d1) = (
+                        domain.get(2 * i).copied().unwrap_or(0.0),
+                        domain.get(2 * i + 1).copied().unwrap_or(1.0),
+                    );
+                    let e = lerp(
+                        x.clamp(d0.min(d1), d0.max(d1)),
+                        d0,
+                        d1,
+                        encode[2 * i],
+                        encode[2 * i + 1],
+                    );
                     idx.push(e.clamp(0.0, (size[i] - 1) as f64));
                 }
                 let at = |pos: &[usize], o: usize| {
@@ -300,30 +492,46 @@ impl Function {
                     }
                     samples.get(off * outs + o).copied().unwrap_or(0.0)
                 };
-                (0..*outs).map(|o| {
-                    let v = if m == 1 {
-                        let (i0, t) = (idx[0].floor() as usize, idx[0].fract());
-                        let i1 = (i0 + 1).min(size[0] - 1);
-                        at(&[i0], o) * (1.0 - t) + at(&[i1], o) * t
-                    } else {
-                        let pos: Vec<usize> = idx.iter().map(|v| v.round() as usize).collect();
-                        at(&pos, o)
-                    };
-                    let r = lerp(v, 0.0, 1.0, decode[2 * o], decode[2 * o + 1]);
-                    r.clamp(range[2 * o].min(range[2 * o + 1]), range[2 * o].max(range[2 * o + 1]))
-                }).collect()
+                (0..*outs)
+                    .map(|o| {
+                        let v = if m == 1 {
+                            let (i0, t) = (idx[0].floor() as usize, idx[0].fract());
+                            let i1 = (i0 + 1).min(size[0] - 1);
+                            at(&[i0], o) * (1.0 - t) + at(&[i1], o) * t
+                        } else {
+                            let pos: Vec<usize> = idx.iter().map(|v| v.round() as usize).collect();
+                            at(&pos, o)
+                        };
+                        let r = lerp(v, 0.0, 1.0, decode[2 * o], decode[2 * o + 1]);
+                        r.clamp(
+                            range[2 * o].min(range[2 * o + 1]),
+                            range[2 * o].max(range[2 * o + 1]),
+                        )
+                    })
+                    .collect()
             }
             Function::Calc { ops, range, domain } => {
-                let mut st: Vec<f64> = input.iter().enumerate().map(|(i, &x)| match (domain.get(2 * i), domain.get(2 * i + 1)) {
-                    (Some(&a), Some(&b)) => x.clamp(a.min(b), a.max(b)),
-                    _ => x,
-                }).collect();
+                let mut st: Vec<f64> = input
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &x)| match (domain.get(2 * i), domain.get(2 * i + 1)) {
+                        (Some(&a), Some(&b)) => x.clamp(a.min(b), a.max(b)),
+                        _ => x,
+                    })
+                    .collect();
                 run_ps(ops, &mut st, 0);
                 let n = range.len() / 2;
                 let start = st.len().saturating_sub(n);
-                st[start..].iter().enumerate().map(|(i, &v)| v.clamp(range[2 * i], range[2 * i + 1])).collect()
+                st[start..]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| v.clamp(range[2 * i], range[2 * i + 1]))
+                    .collect()
             }
-            Function::Each(fs) => fs.iter().flat_map(|f| f.eval(input).into_iter().take(1)).collect(),
+            Function::Each(fs) => fs
+                .iter()
+                .flat_map(|f| f.eval(input).into_iter().take(1))
+                .collect(),
         }
     }
 }
@@ -451,11 +659,21 @@ fn run_ps(ops: &[Ps], st: &mut Vec<f64>, depth: u32) {
                     "xor" => Some((pop() as i64 ^ pop() as i64) as f64),
                     "not" => {
                         let x = pop();
-                        Some(if x == 0.0 { 1.0 } else if x == 1.0 { 0.0 } else { !(x as i64) as f64 })
+                        Some(if x == 0.0 {
+                            1.0
+                        } else if x == 1.0 {
+                            0.0
+                        } else {
+                            !(x as i64) as f64
+                        })
                     }
                     "bitshift" => {
                         let (s, x) = (pop() as i64, pop() as i64);
-                        Some(if s >= 0 { (x << s.min(62)) as f64 } else { (x >> (-s).min(62)) as f64 })
+                        Some(if s >= 0 {
+                            (x << s.min(62)) as f64
+                        } else {
+                            (x >> (-s).min(62)) as f64
+                        })
                     }
                     "true" => Some(1.0),
                     "false" => Some(0.0),
@@ -480,7 +698,11 @@ fn run_ps(ops: &[Ps], st: &mut Vec<f64>, depth: u32) {
                     }
                     "index" => {
                         let n = pop().max(0.0) as usize;
-                        Some(if n < st.len() { st[st.len() - 1 - n] } else { 0.0 })
+                        Some(if n < st.len() {
+                            st[st.len() - 1 - n]
+                        } else {
+                            0.0
+                        })
                     }
                     "roll" => {
                         let (j, n) = (pop() as i64, pop().max(0.0) as usize);
@@ -513,16 +735,35 @@ mod tests {
         let mut l = Lexer::new(code, 0);
         l.next();
         let ops = ps_block(&mut l, 0);
-        let f = Function::Calc { ops, range: vec![0.0, 1.0, 0.0, 1.0], domain: vec![0.0, 1.0, 0.0, 1.0] };
+        let f = Function::Calc {
+            ops,
+            range: vec![0.0, 1.0, 0.0, 1.0],
+            domain: vec![0.0, 1.0, 0.0, 1.0],
+        };
         // min(0.2, 0.8) / 2 = 0.1 < 0.25
         assert_eq!(f.eval(&[0.2, 0.8]), vec![0.1, 1.0]);
     }
 
     #[test]
     fn a_stitched_function_picks_its_piece() {
-        let lo = Function::Exp { c0: vec![0.0], c1: vec![1.0], n: 1.0, domain: [0.0, 1.0] };
-        let hi = Function::Exp { c0: vec![1.0], c1: vec![0.0], n: 1.0, domain: [0.0, 1.0] };
-        let f = Function::Stitch { fns: vec![lo, hi], bounds: vec![0.5], encode: vec![0.0, 1.0, 0.0, 1.0], domain: [0.0, 1.0] };
+        let lo = Function::Exp {
+            c0: vec![0.0],
+            c1: vec![1.0],
+            n: 1.0,
+            domain: [0.0, 1.0],
+        };
+        let hi = Function::Exp {
+            c0: vec![1.0],
+            c1: vec![0.0],
+            n: 1.0,
+            domain: [0.0, 1.0],
+        };
+        let f = Function::Stitch {
+            fns: vec![lo, hi],
+            bounds: vec![0.5],
+            encode: vec![0.0, 1.0, 0.0, 1.0],
+            domain: [0.0, 1.0],
+        };
         assert!((f.eval(&[0.25])[0] - 0.5).abs() < 1e-9);
         assert!((f.eval(&[0.75])[0] - 0.5).abs() < 1e-9);
         assert!((f.eval(&[1.0])[0]).abs() < 1e-9);

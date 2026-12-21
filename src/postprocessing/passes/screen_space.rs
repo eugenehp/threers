@@ -9,8 +9,8 @@ use super::basic::out;
 use crate::core::ObjectId;
 use crate::core::ObjectKind;
 use crate::materials::{BasicMaterial, Material, NormalMaterial, ShaderMaterial};
-use crate::math::Matrix4;
 use crate::math::Color;
+use crate::math::Matrix4;
 use crate::postprocessing::context::{kinds, Dest, Fx, PassContext, SceneDraw, Visibility};
 use crate::postprocessing::params::{assign_bool, assign_f32, ParamInfo, ParamKind, ParamValue};
 use crate::postprocessing::pass::{pass_common, Pass, PassState};
@@ -656,9 +656,10 @@ impl VelocityPrepass {
         for (&id, model) in &now {
             let last = self.previous_models.get(&id).copied().unwrap_or(*model);
             let back = last.multiply(&model.invert()).elements;
-            let material = self.materials.entry(id).or_insert_with(|| {
-                Arc::new(Material::Shader(ShaderMaterial::new(VELOCITY_WGSL)))
-            });
+            let material = self
+                .materials
+                .entry(id)
+                .or_insert_with(|| Arc::new(Material::Shader(ShaderMaterial::new(VELOCITY_WGSL))));
             if let Material::Shader(m) = &**material {
                 m.set_data(&[
                     col(&back, 0),
@@ -744,7 +745,12 @@ impl MotionBlurPass {
         };
         // Tiles as wide as the longest blur, in pixels.
         let tile = ((self.max_blur * w.max(h) as f32 * 0.5).ceil() as u32).clamp(1, 64);
-        let p2 = [self.intensity, self.samples as f32, self.max_blur, tile as f32];
+        let p2 = [
+            self.intensity,
+            self.samples as f32,
+            self.max_blur,
+            tile as f32,
+        ];
         let p3 = [perspective, 0.0, 0.0, 0.0];
         let (tw, th) = (w.div_ceil(tile), h.div_ceil(tile));
         let tiles = ctx.target(&mut self.tile_rt, tw, th);

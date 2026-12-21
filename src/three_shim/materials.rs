@@ -77,12 +77,20 @@ impl Value {
 
     /// `v ?? def`, as a number (`Number(v)`).
     pub fn number_or(&self, def: f64) -> f64 {
-        if self.is_nullish() { def } else { self.to_number() }
+        if self.is_nullish() {
+            def
+        } else {
+            self.to_number()
+        }
     }
 
     /// `v ?? def`, as a flag (`!!v`).
     pub fn flag_or(&self, def: bool) -> bool {
-        if self.is_nullish() { def } else { self.truthy() }
+        if self.is_nullish() {
+            def
+        } else {
+            self.truthy()
+        }
     }
 }
 
@@ -94,7 +102,9 @@ pub trait Options {
 /// A list of pairs, for tests and for building options in Rust.
 impl Options for [(&str, Value)] {
     fn get(&self, key: &str) -> Value {
-        self.iter().find(|(k, _)| *k == key).map_or(Value::Missing, |(_, v)| v.clone())
+        self.iter()
+            .find(|(k, _)| *k == key)
+            .map_or(Value::Missing, |(_, v)| v.clone())
     }
 }
 
@@ -159,7 +169,11 @@ impl BaseOptions {
     /// `opts` over the defaults. `alpha_test` and `transparent` fall back to
     /// what the material already holds (a subclass may have set them before
     /// `_initMaterialBase`), then to three.js's defaults.
-    pub fn resolve(o: &(impl Options + ?Sized), alpha_test: Option<f64>, transparent: Option<bool>) -> Self {
+    pub fn resolve(
+        o: &(impl Options + ?Sized),
+        alpha_test: Option<f64>,
+        transparent: Option<bool>,
+    ) -> Self {
         let d = BaseOptions::default();
         let alpha_test = match o.get("alphaTest") {
             v if v.is_nullish() => alpha_test.unwrap_or(0.0),
@@ -169,12 +183,18 @@ impl BaseOptions {
             side: o.get("side").number_or(d.side),
             // `Number(x) || 0`
             alpha_test: if alpha_test.is_nan() { 0.0 } else { alpha_test },
-            transparent: o.get("transparent").flag_or(transparent.unwrap_or(d.transparent)),
+            transparent: o
+                .get("transparent")
+                .flag_or(transparent.unwrap_or(d.transparent)),
             clip_intersection: o.get("clipIntersection").flag_or(d.clip_intersection),
             clip_shadows: o.get("clipShadows").flag_or(d.clip_shadows),
             polygon_offset: o.get("polygonOffset") == Value::Bool(true),
-            polygon_offset_factor: o.get("polygonOffsetFactor").number_or(d.polygon_offset_factor),
-            polygon_offset_units: o.get("polygonOffsetUnits").number_or(d.polygon_offset_units),
+            polygon_offset_factor: o
+                .get("polygonOffsetFactor")
+                .number_or(d.polygon_offset_factor),
+            polygon_offset_units: o
+                .get("polygonOffsetUnits")
+                .number_or(d.polygon_offset_units),
             depth_test: o.get("depthTest").flag_or(d.depth_test),
             depth_write: o.get("depthWrite").flag_or(d.depth_write),
             depth_func: o.get("depthFunc").number_or(d.depth_func),
@@ -195,28 +215,59 @@ pub fn next_version(version: f64) -> f64 {
 
 /// The fields `Material.copy` takes from its source, where it has them.
 pub const COPY_KEYS: [&str; 11] = [
-    "opacity", "transparent", "side", "visible", "alphaTest", "blending", "depthTest", "depthWrite",
-    "colorWrite", "toneMapped", "wireframe",
+    "opacity",
+    "transparent",
+    "side",
+    "visible",
+    "alphaTest",
+    "blending",
+    "depthTest",
+    "depthWrite",
+    "colorWrite",
+    "toneMapped",
+    "wireframe",
 ];
 
 /// MeshPhysicalMaterial's own scalars, in three.js's names and order: what
 /// `setPhysical` takes, with `iridescenceThicknessRange` as two.
 pub const PHYSICAL_KEYS: [&str; 15] = [
-    "clearcoat", "clearcoatRoughness", "ior", "specularIntensity", "sheen", "sheenRoughness",
-    "iridescence", "iridescenceIOR", "iridescenceThicknessRange", "anisotropy", "anisotropyRotation",
-    "transmission", "thickness", "attenuationDistance", "dispersion",
+    "clearcoat",
+    "clearcoatRoughness",
+    "ior",
+    "specularIntensity",
+    "sheen",
+    "sheenRoughness",
+    "iridescence",
+    "iridescenceIOR",
+    "iridescenceThicknessRange",
+    "anisotropy",
+    "anisotropyRotation",
+    "transmission",
+    "thickness",
+    "attenuationDistance",
+    "dispersion",
 ];
 
 /// MeshPhysicalMaterial's own map slots.
 pub const PHYSICAL_MAP_KEYS: [&str; 12] = [
-    "specularIntensityMap", "specularColorMap", "clearcoatMap", "clearcoatRoughnessMap",
-    "clearcoatNormalMap", "iridescenceMap", "iridescenceThicknessMap", "sheenColorMap",
-    "sheenRoughnessMap", "transmissionMap", "thicknessMap", "anisotropyMap",
+    "specularIntensityMap",
+    "specularColorMap",
+    "clearcoatMap",
+    "clearcoatRoughnessMap",
+    "clearcoatNormalMap",
+    "iridescenceMap",
+    "iridescenceThicknessMap",
+    "sheenColorMap",
+    "sheenRoughnessMap",
+    "transmissionMap",
+    "thicknessMap",
+    "anisotropyMap",
 ];
 
 /// The colour options of `MeshPhysicalMaterial.preset`, arriving as linear
 /// `[r, g, b]`.
-pub const PRESET_COLOR_KEYS: [&str; 4] = ["color", "specularColor", "sheenColor", "attenuationColor"];
+pub const PRESET_COLOR_KEYS: [&str; 4] =
+    ["color", "specularColor", "sheenColor", "attenuationColor"];
 
 /// MeshPhysicalMaterial's options, with three.js's defaults: the scalars
 /// [`PHYSICAL_KEYS`] names, and the roughness / metalness its constructor
@@ -463,7 +514,9 @@ pub fn texture_filter_sync_slots(held: &[u8], drawn: &[u8]) -> Vec<u32> {
 /// The slots whose texture is bound again: its uv matrix or its sampler
 /// state changed.
 pub fn texture_rebind_slots(uv_changed: &[u8], filters_changed: &[u8]) -> Vec<u32> {
-    slots_where(uv_changed.len().max(filters_changed.len()), |i| set(uv_changed, i) || set(filters_changed, i))
+    slots_where(uv_changed.len().max(filters_changed.len()), |i| {
+        set(uv_changed, i) || set(filters_changed, i)
+    })
 }
 
 /// The material slots a changed texture is bound again in: those whose
@@ -509,7 +562,11 @@ pub fn volume_is_f32(ty: Option<f64>, f32_data: bool) -> bool {
 
 /// A byte volume's channels: four for `RGBAFormat`, else one (red).
 pub fn volume_channels(format: Option<f64>) -> u32 {
-    if format == Some(RGBA_FORMAT) { 4 } else { 1 }
+    if format == Some(RGBA_FORMAT) {
+        4
+    } else {
+        1
+    }
 }
 
 #[cfg(test)]
@@ -525,16 +582,31 @@ mod tests {
         assert_eq!(b.depth_func, 3.0);
         assert!(b.depth_test && b.depth_write && b.color_write && b.tone_mapped && b.visible);
         assert!(!b.transparent && !b.wireframe && !b.polygon_offset);
-        assert_eq!((b.blending, b.opacity, b.alpha_test, b.side), (1.0, 1.0, 0.0, 0.0));
+        assert_eq!(
+            (b.blending, b.opacity, b.alpha_test, b.side),
+            (1.0, 1.0, 0.0, 0.0)
+        );
     }
 
     #[test]
     fn base_options_resolve_like_the_shim() {
         let o = [
-            ("alphaTest", Value::Other { number: f64::NAN, truthy: true }),
+            (
+                "alphaTest",
+                Value::Other {
+                    number: f64::NAN,
+                    truthy: true,
+                },
+            ),
             ("transparent", Value::Number(1.0)),
             ("depthWrite", Value::Bool(false)),
-            ("depthFunc", Value::Other { number: 2.0, truthy: true }),
+            (
+                "depthFunc",
+                Value::Other {
+                    number: 2.0,
+                    truthy: true,
+                },
+            ),
             // only `true` turns polygon offset on, as in the shim
             ("polygonOffset", Value::Number(1.0)),
             ("polygonOffsetFactor", Value::Number(-1.0)),
@@ -545,7 +617,10 @@ mod tests {
         // `Number('x') || 0`
         assert_eq!(b.alpha_test, 0.0);
         assert!(b.transparent && !b.depth_write && !b.polygon_offset);
-        assert_eq!((b.depth_func, b.polygon_offset_factor, b.opacity, b.side), (2.0, -1.0, 1.0, 2.0));
+        assert_eq!(
+            (b.depth_func, b.polygon_offset_factor, b.opacity, b.side),
+            (2.0, -1.0, 1.0, 2.0)
+        );
         // the material's own values come after the options, before the defaults
         let b = BaseOptions::resolve(&[("alphaTest", Value::Undefined)], Some(0.5), Some(true));
         assert_eq!((b.alpha_test, b.transparent), (0.5, true));
@@ -565,14 +640,23 @@ mod tests {
         let p = PhysicalOptions::resolve(&[("reflectivity", Value::Number(0.0))]);
         assert_eq!(p.ior, 1.0);
         // ior wins over reflectivity
-        let p = PhysicalOptions::resolve(&[("reflectivity", Value::Number(0.0)), ("ior", Value::Number(2.0))]);
+        let p = PhysicalOptions::resolve(&[
+            ("reflectivity", Value::Number(0.0)),
+            ("ior", Value::Number(2.0)),
+        ]);
         assert_eq!(p.ior, 2.0);
     }
 
     #[test]
     fn physical_options_coerce_like_number() {
         let p = PhysicalOptions::resolve(&[
-            ("roughness", Value::Other { number: 0.25, truthy: true }),
+            (
+                "roughness",
+                Value::Other {
+                    number: 0.25,
+                    truthy: true,
+                },
+            ),
             ("clearcoat", Value::Null),
             ("sheen", Value::Bool(true)),
             ("iridescenceThicknessRange", Value::Array(vec![10.0, 20.0])),
@@ -586,7 +670,10 @@ mod tests {
 
     #[test]
     fn transparency_modes() {
-        assert_eq!(["blend", "glass", "oit", "refract"].map(transparency_mode), [Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(
+            ["blend", "glass", "oit", "refract"].map(transparency_mode),
+            [Some(0), Some(1), Some(2), Some(3)]
+        );
         assert_eq!(transparency_mode("Glass"), None);
     }
 
@@ -595,11 +682,20 @@ mod tests {
         let a = AtmosphereOptions::resolve(&NONE);
         assert_eq!(a.planet_radius, 1.0);
         assert!((a.atmosphere_radius - 1.025).abs() < 1e-15);
-        assert_eq!((a.intensity, a.falloff, a.opacity, a.airglow), (1.5, 3.0, 1.0, 0.0));
+        assert_eq!(
+            (a.intensity, a.falloff, a.opacity, a.airglow),
+            (1.5, 3.0, 1.0, 0.0)
+        );
         // numbers only: a string radius is not one
         let a = AtmosphereOptions::resolve(&[
             ("planetRadius", Value::Number(2.0)),
-            ("intensity", Value::Other { number: 4.0, truthy: true }),
+            (
+                "intensity",
+                Value::Other {
+                    number: 4.0,
+                    truthy: true,
+                },
+            ),
         ]);
         assert_eq!((a.atmosphere_radius, a.intensity), (2.0 * 1.025, 1.5));
     }
@@ -611,7 +707,13 @@ mod tests {
             ("side", Value::Number(0.0)),
             ("opacity", Value::Null),
             ("depthWrite", Value::Number(0.0)),
-            ("transparent", Value::Other { number: f64::NAN, truthy: true }),
+            (
+                "transparent",
+                Value::Other {
+                    number: f64::NAN,
+                    truthy: true,
+                },
+            ),
         ]);
         assert_eq!(s.side, None);
         assert_eq!(s.opacity, Some(0.0));
@@ -628,14 +730,27 @@ mod tests {
         let r = texture_uv_rows(None, [0.25, 0.5], [2.0, 3.0], [0.0, 0.0], 0.0, false);
         assert_eq!(r, [2.0, 0.0, 0.25, -0.0, 3.0, 0.5]);
         // a quarter turn about the centre keeps the centre fixed
-        let q = texture_uv_rows(None, [0.0, 0.0], [1.0, 1.0], [0.5, 0.5], std::f64::consts::FRAC_PI_2, false);
+        let q = texture_uv_rows(
+            None,
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [0.5, 0.5],
+            std::f64::consts::FRAC_PI_2,
+            false,
+        );
         let at = |u: f64, v: f64| (q[0] * u + q[1] * v + q[2], q[3] * u + q[4] * v + q[5]);
         let (u, v) = at(0.5, 0.5);
         assert!((u - 0.5).abs() < 1e-15 && (v - 0.5).abs() < 1e-15);
         // an explicit matrix, column-major
         let m = [1.0, 2.0, 0.0, 3.0, 4.0, 0.0, 5.0, 6.0, 1.0];
-        assert_eq!(texture_uv_rows(Some(&m), [9.0; 2], [9.0; 2], [9.0; 2], 9.0, false), [1.0, 3.0, 5.0, 2.0, 4.0, 6.0]);
-        assert_eq!(texture_uv_rows(Some(&m), [0.0; 2], [1.0; 2], [0.0; 2], 0.0, true), [1.0, 3.0, 5.0, -2.0, -4.0, -5.0]);
+        assert_eq!(
+            texture_uv_rows(Some(&m), [9.0; 2], [9.0; 2], [9.0; 2], 9.0, false),
+            [1.0, 3.0, 5.0, 2.0, 4.0, 6.0]
+        );
+        assert_eq!(
+            texture_uv_rows(Some(&m), [0.0; 2], [1.0; 2], [0.0; 2], 0.0, true),
+            [1.0, 3.0, 5.0, -2.0, -4.0, -5.0]
+        );
     }
 
     #[test]
@@ -647,7 +762,10 @@ mod tests {
         assert_eq!(texture_filter_sync_slots(&held, &drawn), [1]);
         // The fresh one's sampler changed, the third's matrix moved.
         assert_eq!(texture_rebind_slots(&[0, 0, 0, 1], &[0, 1, 0, 0]), [1, 3]);
-        assert_eq!(texture_rebind_slots(&[0, 0, 0, 0], &[0, 0, 0, 0]), [] as [u32; 0]);
+        assert_eq!(
+            texture_rebind_slots(&[0, 0, 0, 0], &[0, 0, 0, 0]),
+            [] as [u32; 0]
+        );
         // Bound slots: collected, moved on, still holding it.
         let alive = [0, 1, 1];
         let holds = [0, 0, 1];

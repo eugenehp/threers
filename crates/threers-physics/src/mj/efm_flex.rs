@@ -5,7 +5,9 @@
 //! without one.
 
 use super::efm::{damping, scales, Csr};
-use super::flex::{cell_dref, cell_nodes, cell_rotation, dihedral_angle_grad, node_xpos, stretch_tension, Flex};
+use super::flex::{
+    cell_dref, cell_nodes, cell_rotation, dihedral_angle_grad, node_xpos, stretch_tension, Flex,
+};
 use super::math::*;
 use super::model::*;
 use super::{rod, Data};
@@ -54,7 +56,11 @@ pub fn mesh(f: &Flex) -> Mesh<'_> {
             dim: 2,
         },
         None => Mesh {
-            bodies: if f.order > 0 { &f.nodebody } else { &f.vertbody },
+            bodies: if f.order > 0 {
+                &f.nodebody
+            } else {
+                &f.vertbody
+            },
             edges: &f.edges,
             flaps: &f.flaps,
             elem: &f.elem,
@@ -67,7 +73,11 @@ pub fn mesh(f: &Flex) -> Mesh<'_> {
 
 /// Those points' places.
 fn points(m: &Model, d: &Data, fi: usize) -> Vec<V3> {
-    if m.flexes[fi].order > 0 { node_xpos(m, d, fi) } else { d.flexvert_xpos[fi].clone() }
+    if m.flexes[fi].order > 0 {
+        node_xpos(m, d, fi)
+    } else {
+        d.flexvert_xpos[fi].clone()
+    }
 }
 
 /// `flexRod_active`: a rod that bends.
@@ -101,7 +111,9 @@ pub fn interp_processed(f: &Flex) -> bool {
         && f.cage.is_none()
         && !f.rigid
         && f.edge_equality != 3
-        && f.cell_stiffness.iter().any(|k| k.first().is_some_and(|x| *x != 0.0))
+        && f.cell_stiffness
+            .iter()
+            .any(|k| k.first().is_some_and(|x| *x != 0.0))
 }
 
 /// `mj_flexBodySimple`: three slides along the axes in order, under a
@@ -121,7 +133,10 @@ pub fn body_simple(m: &Model, b: usize) -> bool {
 /// `mj_flexSimple`: every point fixed, or such a body's.
 pub fn simple(m: &Model, f: &Flex) -> bool {
     !interp_volume(f)
-        && mesh(f).bodies.iter().all(|&b| m.bodies[m.bodies[b].weldid].dofnum == 0 || body_simple(m, b))
+        && mesh(f)
+            .bodies
+            .iter()
+            .all(|&b| m.bodies[m.bodies[b].weldid].dofnum == 0 || body_simple(m, b))
 }
 
 fn interp_volume(f: &Flex) -> bool {
@@ -215,13 +230,16 @@ fn body_chain(m: &Model, b: usize) -> Vec<usize> {
 pub fn pattern(m: &Model) -> Pattern {
     let nbody = m.bodies.len();
     let asm = interp_assemblable(m);
-    let general =
-        m.opt.solver == SolverKind::Newton && (!asm || m.flexes.iter().any(|f| active(f) && !simple(m, f)));
+    let general = m.opt.solver == SolverKind::Newton
+        && (!asm || m.flexes.iter().any(|f| active(f) && !simple(m, f)));
     let mut p = Pattern {
         has: m
             .flexes
             .iter()
-            .map(|f| (active(f) && (general || simple(m, f))) || (interp_processed(f) && (general || asm)))
+            .map(|f| {
+                (active(f) && (general || simple(m, f)))
+                    || (interp_processed(f) && (general || asm))
+            })
             .collect(),
         general,
         slot: vec![None; nbody],
@@ -347,7 +365,10 @@ impl Fill<'_> {
         if self.eye[i] && self.eye[j] {
             return *b;
         }
-        mtm3(&self.d.xmat[self.p.body[i]], &mm3(b, &self.d.xmat[self.p.body[j]]))
+        mtm3(
+            &self.d.xmat[self.p.body[i]],
+            &mm3(b, &self.d.xmat[self.p.body[j]]),
+        )
     }
 
     /// Add `Jᵢᵀ·b·Jⱼ` over the dofs that move the two points
@@ -355,7 +376,9 @@ impl Fill<'_> {
     fn pull(&mut self, (ci, ji): (&[usize], &[V3]), (cj, jj): (&[usize], &[V3]), b: &[f64; 9]) {
         let t: Vec<V3> = jj
             .iter()
-            .map(|x| std::array::from_fn(|r| b[3 * r] * x[0] + b[3 * r + 1] * x[1] + b[3 * r + 2] * x[2]))
+            .map(|x| {
+                std::array::from_fn(|r| b[3 * r] * x[0] + b[3 * r + 1] * x[1] + b[3 * r + 2] * x[2])
+            })
             .collect();
         for (&row, g) in ci.iter().zip(ji) {
             let (a, n) = (self.k.rowadr[row], self.k.rownnz[row]);
@@ -384,14 +407,19 @@ fn columns(m: &Model, d: &Data, body: usize, point: V3) -> Vec<(usize, V3)> {
         return Vec::new();
     }
     if m.body_simple[w] == 2 {
-        return (wb.dofadr..wb.dofadr + wb.dofnum).map(|k| (k, [d.cdof[k][3], d.cdof[k][4], d.cdof[k][5]])).collect();
+        return (wb.dofadr..wb.dofadr + wb.dofnum)
+            .map(|k| (k, [d.cdof[k][3], d.cdof[k][4], d.cdof[k][5]]))
+            .collect();
     }
     let offset = sub(point, d.subtree_com[wb.rootid]);
     let mut out = Vec::new();
     let mut i = Some(wb.dofadr + wb.dofnum - 1);
     while let Some(k) = i {
         let c = &d.cdof[k];
-        out.push((k, add(cross([c[0], c[1], c[2]], offset), [c[3], c[4], c[5]])));
+        out.push((
+            k,
+            add(cross([c[0], c[1], c[2]], offset), [c[3], c[4], c[5]]),
+        ));
         i = m.dofs[k].parent;
     }
     out
@@ -404,8 +432,14 @@ fn bend_grads(g: &Mesh, xpos: &[V3]) -> Vec<Option<[V3; 4]>> {
             if fl[1] == -1 {
                 return None;
             }
-            dihedral_angle_grad(xpos[ed[0]], xpos[ed[1]], xpos[fl[0] as usize], xpos[fl[1] as usize], false)
-                .map(|x| x.1)
+            dihedral_angle_grad(
+                xpos[ed[0]],
+                xpos[ed[1]],
+                xpos[fl[0] as usize],
+                xpos[fl[1] as usize],
+                false,
+            )
+            .map(|x| x.1)
         })
         .collect()
 }
@@ -430,7 +464,10 @@ fn tri_bend(g: &Mesh, grads: &[Option<[V3; 4]>], mt: &[f64], t: usize) -> Option
         if fl[0] != v && fl[1] != v {
             continue;
         }
-        for (a, ev) in [ed[0], ed[1], fl[0] as usize, fl[1] as usize].into_iter().enumerate() {
+        for (a, ev) in [ed[0], ed[1], fl[0] as usize, fl[1] as usize]
+            .into_iter()
+            .enumerate()
+        {
             if let Some(p) = patch.iter().position(|&x| x == ev) {
                 for c in 0..3 {
                     gr[k][p][c] += grad[a][c];
@@ -471,8 +508,9 @@ const EDGES3: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [2, 3], [0, 3], [1, 3]]
 /// `stretchEdgeBlock3`: `Σ uₖ·qₖᵀ` less the tension on the diagonal, or that
 /// transposed, added to an edge's block.
 fn edge_block(off: &mut [f64; 9], flip: bool, tension: f64, u: [V3; 3], q: [V3; 3]) {
-    let col: [V3; 3] =
-        std::array::from_fn(|k| std::array::from_fn(|r| u[0][r] * q[0][k] + u[1][r] * q[1][k] + u[2][r] * q[2][k]));
+    let col: [V3; 3] = std::array::from_fn(|k| {
+        std::array::from_fn(|r| u[0][r] * q[0][k] + u[1][r] * q[1][k] + u[2][r] * q[2][k])
+    });
     for r in 0..3 {
         for c in 0..3 {
             let x = if flip { col[r][c] } else { col[c][r] };
@@ -482,7 +520,15 @@ fn edge_block(off: &mut [f64; 9], flip: bool, tension: f64, u: [V3; 3], q: [V3; 
 }
 
 /// `stretchElemHessian3D`: a tetrahedron's six edges' blocks.
-fn tet_hessian(off: &mut [[f64; 9]], edges: &[[usize; 2]], te: &[usize], vert: &[usize], e: &[V3; 6], p: &[f64], tension: &[f64; 6]) {
+fn tet_hessian(
+    off: &mut [[f64; 9]],
+    edges: &[[usize; 2]],
+    te: &[usize],
+    vert: &[usize],
+    e: &[V3; 6],
+    p: &[f64],
+    tension: &[f64; 6],
+) {
     // p_a·e_a − p_b·e_b + p_c·e_c, and the same summed.
     let mix = |a: usize, ea: usize, b: usize, eb: usize, c: usize, ec: usize| -> V3 {
         std::array::from_fn(|x| p[a] * e[ea][x] - p[b] * e[eb][x] + p[c] * e[ec][x])
@@ -495,17 +541,44 @@ fn tet_hessian(off: &mut [[f64; 9]], edges: &[[usize; 2]], te: &[usize], vert: &
         let id = te[k];
         edge_block(&mut off[id], edges[id][0] != vert[v], tension[k], u, q);
     };
-    let q = [mix(1, 1, 0, 0, 5, 5), mix(7, 1, 2, 0, 14, 5), mix(9, 1, 4, 0, 19, 5)];
+    let q = [
+        mix(1, 1, 0, 0, 5, 5),
+        mix(7, 1, 2, 0, 14, 5),
+        mix(9, 1, 4, 0, 19, 5),
+    ];
     block(0, 0, [two(0, 2.0), two(2, -2.0), two(4, 2.0)], q);
-    let q = [mix(2, 2, 1, 1, 3, 3), mix(7, 2, 6, 1, 8, 3), mix(14, 2, 10, 1, 17, 3)];
+    let q = [
+        mix(2, 2, 1, 1, 3, 3),
+        mix(7, 2, 6, 1, 8, 3),
+        mix(14, 2, 10, 1, 17, 3),
+    ];
     block(1, 1, [two(0, -2.0), two(1, 2.0), two(5, 2.0)], q);
-    let q = [mix(1, 0, 7, 2, 9, 4), mix(2, 0, 11, 2, 13, 4), mix(3, 0, 12, 2, 16, 4)];
+    let q = [
+        mix(1, 0, 7, 2, 9, 4),
+        mix(2, 0, 11, 2, 13, 4),
+        mix(3, 0, 12, 2, 16, 4),
+    ];
     block(2, 2, [two(1, -2.0), two(2, 2.0), two(3, 2.0)], q);
     let (r0, r1, r2) = (sum(3, 4, 5), sum(8, 9, 10), sum(12, 13, 14));
     let (r3, r4, r5) = (sum(15, 16, 17), sum(16, 18, 19), sum(17, 19, 20));
-    block(3, 2, [two(1, 2.0), two(2, -2.0), two(3, -2.0)], [r1, r2, r3]);
-    block(4, 0, [two(0, -2.0), two(2, 2.0), two(4, -2.0)], [r0, r2, r4]);
-    block(5, 1, [two(0, 2.0), two(1, -2.0), two(5, -2.0)], [r0, r1, r5]);
+    block(
+        3,
+        2,
+        [two(1, 2.0), two(2, -2.0), two(3, -2.0)],
+        [r1, r2, r3],
+    );
+    block(
+        4,
+        0,
+        [two(0, -2.0), two(2, 2.0), two(4, -2.0)],
+        [r0, r2, r4],
+    );
+    block(
+        5,
+        1,
+        [two(0, 2.0), two(1, -2.0), two(5, -2.0)],
+        [r0, r1, r5],
+    );
 }
 
 /// The stretch of a flex's elements (`mj_flexHessian`, `mj_flexCageHessian`): a
@@ -516,10 +589,18 @@ fn hessian(d: &Data, f: &Flex, fi: usize, g: &Mesh, xpos: &[V3]) -> (Vec<[f64; 6
         Vec::new()
     } else {
         let len = &d.flexedge_length[fi];
-        (0..g.edges.len()).map(|e| len[e] * len[e] - g.rest[e] * g.rest[e]).collect()
+        (0..g.edges.len())
+            .map(|e| len[e] * len[e] - g.rest[e] * g.rest[e])
+            .collect()
     };
     // Less what has yielded of each element's edges.
-    stretch_hessian(f, g, xpos, &dsq, super::flex_plastic::stretch_state(f, d, fi))
+    stretch_hessian(
+        f,
+        g,
+        xpos,
+        &dsq,
+        super::flex_plastic::stretch_state(f, d, fi),
+    )
 }
 
 /// `mj_flexHessianMul`: a flex's stretch Hessian times a vector on its
@@ -530,7 +611,14 @@ pub fn stretch_mul(d: &Data, f: &Flex, fi: usize, out: &mut [V3], w: &[V3], scal
     mul_blocks(g.edges, &diag, &off, out, w, scale);
 }
 
-fn mul_blocks(edges: &[[usize; 2]], diag: &[[f64; 6]], off: &[[f64; 9]], out: &mut [V3], w: &[V3], scale: f64) {
+fn mul_blocks(
+    edges: &[[usize; 2]],
+    diag: &[[f64; 6]],
+    off: &[[f64; 9]],
+    out: &mut [V3],
+    w: &[V3],
+    scale: f64,
+) {
     for (v, a) in diag.iter().enumerate() {
         let x = w[v];
         out[v][0] += scale * (a[0] * x[0] + a[1] * x[1] + a[2] * x[2]);
@@ -565,7 +653,8 @@ fn stretch_hessian(
         if g.dim == 3 {
             let p = &k[24 * t..24 * t + 24];
             let te = &g.elemedge[6 * t..6 * t + 6];
-            let edges: [V3; 6] = std::array::from_fn(|e| sub(xpos[vert[EDGES3[e][0]]], xpos[vert[EDGES3[e][1]]]));
+            let edges: [V3; 6] =
+                std::array::from_fn(|e| sub(xpos[vert[EDGES3[e][0]]], xpos[vert[EDGES3[e][1]]]));
             let s = std::array::from_fn(|e| dsq[te[e]] - yielded.map_or(0.0, |y| y[6 * t + e]));
             if f.neo_hookean() {
                 // The material's whole, projected; a block from each edge's
@@ -590,7 +679,8 @@ fn stretch_hessian(
         let p = &k[21 * t..21 * t + 21];
         let te = &g.elemedge[3 * t..3 * t + 3];
         let metric = [[p[0], p[1], p[2]], [p[1], p[3], p[4]], [p[2], p[4], p[5]]];
-        let edges: [V3; 3] = std::array::from_fn(|e| sub(xpos[vert[EDGES[e][0]]], xpos[vert[EDGES[e][1]]]));
+        let edges: [V3; 3] =
+            std::array::from_fn(|e| sub(xpos[vert[EDGES[e][0]]], xpos[vert[EDGES[e][1]]]));
         let mut s = [0.0; 6];
         for e in 0..3 {
             s[e] = match dsq.get(te[e]) {
@@ -678,14 +768,24 @@ fn hinges(m: &Model, d: &Data, fi: usize, s1: f64, s2: f64) -> Vec<Hinge> {
         let hg = &b[1 + rod::HINGE * h..];
         if v.len() == 4 {
             let x = [0, 1, 2, 3].map(|i| xpos[v[i]]);
-            let Some((j, w)) = rod::pair_metric(f, h, x, yielded, (s1, sd)) else { continue };
-            out.push(Hinge { v, j: j.to_vec(), w: w.to_vec(), twist: None });
+            let Some((j, w)) = rod::pair_metric(f, h, x, yielded, (s1, sd)) else {
+                continue;
+            };
+            out.push(Hinge {
+                v,
+                j: j.to_vec(),
+                w: w.to_vec(),
+                twist: None,
+            });
             continue;
         }
-        let Some((kb, j)) = rod::hinge(xpos[v[0]], xpos[v[1]], xpos[v[2]]) else { continue };
+        let Some((kb, j)) = rod::hinge(xpos[v[0]], xpos[v[1]], xpos[v[2]]) else {
+            continue;
+        };
         let w: [f64; 9] = match &chain {
             Some((wk, wd)) => std::array::from_fn(|i| {
-                (if s1 != 0.0 { s1 * wk[h][i] } else { 0.0 }) + (if sd != 0.0 { sd * wd[h][i] } else { 0.0 })
+                (if s1 != 0.0 { s1 * wk[h][i] } else { 0.0 })
+                    + (if sd != 0.0 { sd * wd[h][i] } else { 0.0 })
             }),
             None => {
                 let (_, wk, wd) = rod::hinge_weights(kb, hg[4], rod::single_kb0(hg, yielded));
@@ -693,7 +793,10 @@ fn hinges(m: &Model, d: &Data, fi: usize, s1: f64, s2: f64) -> Vec<Hinge> {
             }
         };
         let scale = (s1 + s2 * damping(f)) * 2.0 * hg[8];
-        let (l0, l1) = (norm(sub(xpos[v[1]], xpos[v[0]])), norm(sub(xpos[v[2]], xpos[v[1]])));
+        let (l0, l1) = (
+            norm(sub(xpos[v[1]], xpos[v[0]])),
+            norm(sub(xpos[v[2]], xpos[v[1]])),
+        );
         let twist = (chain.is_some() && scale > 0.0 && l0 >= MINVAL && l1 >= MINVAL).then(|| {
             let (inv0, inv1) = (0.5 / l0, 0.5 / l1);
             let mut row = [0.0; 9];
@@ -704,7 +807,12 @@ fn hinges(m: &Model, d: &Data, fi: usize, s1: f64, s2: f64) -> Vec<Hinge> {
             }
             (row, scale)
         });
-        out.push(Hinge { v, j: j.to_vec(), w: w.to_vec(), twist });
+        out.push(Hinge {
+            v,
+            j: j.to_vec(),
+            w: w.to_vec(),
+            twist,
+        });
     }
     out
 }
@@ -780,7 +888,13 @@ fn rotate_stiffness(k: &[f64], quat: Q4, npe: usize) -> Vec<f64> {
 
 /// `K` of the flexes the pattern holds, those asleep and their dofs' rows
 /// left out (`mjd_flexStiff_assembleGenArena`).
-pub fn assemble(m: &Model, d: &Data, p: &Pattern, asleep: &dyn Fn(usize) -> bool, awake: Option<&[bool]>) -> Csr {
+pub fn assemble(
+    m: &Model,
+    d: &Data,
+    p: &Pattern,
+    asleep: &dyn Fn(usize) -> bool,
+    awake: Option<&[bool]>,
+) -> Csr {
     let mut k = p.rows.clone();
     k.val = vec![0.0; k.colind.len()];
     if let Some(a) = awake {
@@ -795,7 +909,9 @@ pub fn assemble(m: &Model, d: &Data, p: &Pattern, asleep: &dyn Fn(usize) -> bool
         .iter()
         .map(|c| {
             c.len() == 3
-                && (0..3).all(|r| (0..3).all(|x| d.cdof[c[0] + r][3 + x] == if r == x { 1.0 } else { 0.0 }))
+                && (0..3).all(|r| {
+                    (0..3).all(|x| d.cdof[c[0] + r][3 + x] == if r == x { 1.0 } else { 0.0 })
+                })
         })
         .collect();
     let mut fill = Fill { d, p, k, eye };
@@ -808,7 +924,11 @@ pub fn assemble(m: &Model, d: &Data, p: &Pattern, asleep: &dyn Fn(usize) -> bool
         }
         let g = mesh(f);
         let xpos = points(m, d, fi);
-        let slot: Vec<Option<usize>> = g.bodies.iter().map(|&b| p.slot[m.bodies[b].weldid]).collect();
+        let slot: Vec<Option<usize>> = g
+            .bodies
+            .iter()
+            .map(|&b| p.slot[m.bodies[b].weldid])
+            .collect();
         if p.general {
             assemble_general(m, d, f, fi, &g, &xpos, &slot, (s1, s2, scale), &mut fill);
         } else {
@@ -846,7 +966,8 @@ fn assemble_simple(
                 let Some(si) = slot[h.v[i]] else { continue };
                 for j in i..n {
                     let Some(sj) = slot[h.v[j]] else { continue };
-                    let b: [f64; 9] = std::array::from_fn(|x| k[3 * n * (3 * i + x / 3) + 3 * j + x % 3]);
+                    let b: [f64; 9] =
+                        std::array::from_fn(|x| k[3 * n * (3 * i + x / 3) + 3 * j + x % 3]);
                     let b = fill.turned(si, sj, &b);
                     fill.add(si, sj, &b, 1.0);
                     if j > i {
@@ -861,10 +982,13 @@ fn assemble_simple(
         let grads = bend_grads(g, xpos);
         for t in 0..g.elem.len() / 3 {
             let a = g.edges.len() + 6 * t;
-            let Some((patch, gr, mg)) = tri_bend(g, &grads, &f.bending[a..a + 6], t) else { continue };
+            let Some((patch, gr, mg)) = tri_bend(g, &grads, &f.bending[a..a + 6], t) else {
+                continue;
+            };
             // The upper triangle in the order of the slots, and its transpose.
-            let mut act: Vec<(usize, usize)> =
-                (0..patch.len()).filter_map(|i| slot[patch[i]].map(|s| (s, i))).collect();
+            let mut act: Vec<(usize, usize)> = (0..patch.len())
+                .filter_map(|i| slot[patch[i]].map(|s| (s, i)))
+                .collect();
             act.sort_by_key(|x| x.0);
             for u in 0..act.len() {
                 let (si, i) = act[u];
@@ -886,7 +1010,9 @@ fn assemble_simple(
             fill.add(s, s, &b, scale);
         }
         for (ed, h) in g.edges.iter().zip(&off) {
-            let (Some(a), Some(b)) = (slot[ed[0]], slot[ed[1]]) else { continue };
+            let (Some(a), Some(b)) = (slot[ed[0]], slot[ed[1]]) else {
+                continue;
+            };
             let x = fill.turned(a, b, h);
             fill.add(a, b, &x, scale);
             let x = fill.turned(b, a, &transpose(h));
@@ -920,7 +1046,8 @@ fn assemble_general(
                 let Some(a) = at(h.v[i]) else { continue };
                 for j in 0..n {
                     let Some(b) = at(h.v[j]) else { continue };
-                    let block: [f64; 9] = std::array::from_fn(|x| k[3 * n * (3 * i + x / 3) + 3 * j + x % 3]);
+                    let block: [f64; 9] =
+                        std::array::from_fn(|x| k[3 * n * (3 * i + x / 3) + 3 * j + x % 3]);
                     fill.pull(a, b, &block);
                 }
             }
@@ -931,7 +1058,9 @@ fn assemble_general(
         let grads = bend_grads(g, xpos);
         for t in 0..g.elem.len() / 3 {
             let adr = g.edges.len() + 6 * t;
-            let Some((patch, gr, mg)) = tri_bend(g, &grads, &f.bending[adr..adr + 6], t) else { continue };
+            let Some((patch, gr, mg)) = tri_bend(g, &grads, &f.bending[adr..adr + 6], t) else {
+                continue;
+            };
             for i in 0..patch.len() {
                 let Some(a) = at(patch[i]) else { continue };
                 for j in 0..patch.len() {
@@ -949,7 +1078,9 @@ fn assemble_general(
             }
         }
         for (ed, h) in g.edges.iter().zip(&off) {
-            let (Some(a), Some(b)) = (at(ed[0]), at(ed[1])) else { continue };
+            let (Some(a), Some(b)) = (at(ed[0]), at(ed[1])) else {
+                continue;
+            };
             fill.pull(a, b, &scale9(h, scale));
             fill.pull(b, a, &scale9(&transpose(h), scale));
         }
@@ -972,11 +1103,18 @@ fn jacobians(m: &Model, d: &Data, bodies: &[usize], xpos: &[V3]) -> Vec<Vec<V3>>
 fn assemble_interp(m: &Model, d: &Data, f: &Flex, fi: usize, scale: f64, fill: &mut Fill) {
     let p = fill.p;
     let xpos = node_xpos(m, d, fi);
-    let jac = if p.general { jacobians(m, d, &f.nodebody, &xpos) } else { Vec::new() };
+    let jac = if p.general {
+        jacobians(m, d, &f.nodebody, &xpos)
+    } else {
+        Vec::new()
+    };
     for (nodes, kr) in turned_cells(f, &xpos) {
         let npe = nodes.len();
         let de = 3 * npe;
-        let slot: Vec<Option<usize>> = nodes.iter().map(|&n| p.slot[m.bodies[f.nodebody[n]].weldid]).collect();
+        let slot: Vec<Option<usize>> = nodes
+            .iter()
+            .map(|&n| p.slot[m.bodies[f.nodebody[n]].weldid])
+            .collect();
         let eye = slot.iter().flatten().all(|&s| fill.eye[s]);
         for i in 0..npe {
             let Some(si) = slot[i] else { continue };
@@ -986,9 +1124,13 @@ fn assemble_interp(m: &Model, d: &Data, f: &Flex, fi: usize, scale: f64, fill: &
                 let t: Vec<(usize, Vec<V3>)> = (0..npe)
                     .filter_map(|j| {
                         let sj = slot[j]?;
-                        let b: [f64; 9] = std::array::from_fn(|x| scale * kr[(3 * i + x / 3) * de + 3 * j + x % 3]);
+                        let b: [f64; 9] = std::array::from_fn(|x| {
+                            scale * kr[(3 * i + x / 3) * de + 3 * j + x % 3]
+                        });
                         let t = jac[nodes[j]].iter().map(|x| {
-                            std::array::from_fn(|r| b[3 * r] * x[0] + b[3 * r + 1] * x[1] + b[3 * r + 2] * x[2])
+                            std::array::from_fn(|r| {
+                                b[3 * r] * x[0] + b[3 * r + 1] * x[1] + b[3 * r + 2] * x[2]
+                            })
                         });
                         Some((sj, t.collect()))
                     })
@@ -1009,7 +1151,8 @@ fn assemble_interp(m: &Model, d: &Data, f: &Flex, fi: usize, scale: f64, fill: &
             }
             for j in 0..npe {
                 let Some(sj) = slot[j] else { continue };
-                let mut b: [f64; 9] = std::array::from_fn(|x| scale * kr[(3 * i + x / 3) * de + 3 * j + x % 3]);
+                let mut b: [f64; 9] =
+                    std::array::from_fn(|x| scale * kr[(3 * i + x / 3) * de + 3 * j + x % 3]);
                 if !eye {
                     let jac = |s: usize| -> M3 {
                         let a = p.chain[s][0];
@@ -1039,12 +1182,24 @@ pub struct Op {
 enum Term {
     /// Edges with a dihedral angle, its gradient over the four points, and
     /// the triangles' matrices.
-    Bend { edges: Vec<Option<([usize; 4], [V3; 4])>>, tris: Vec<([usize; 3], [f64; 6])>, scale: f64 },
-    Stretch { edges: Vec<[usize; 2]>, diag: Vec<[f64; 6]>, off: Vec<[f64; 9]>, scale: f64 },
+    Bend {
+        edges: Vec<Option<([usize; 4], [V3; 4])>>,
+        tris: Vec<([usize; 3], [f64; 6])>,
+        scale: f64,
+    },
+    Stretch {
+        edges: Vec<[usize; 2]>,
+        diag: Vec<[f64; 6]>,
+        off: Vec<[f64; 9]>,
+        scale: f64,
+    },
     Rod(Vec<Hinge>),
     /// Cells' nodes and scaled stiffness; `slides`: every node is fixed or
     /// slides along three axes.
-    Interp { cells: Vec<(Vec<usize>, Vec<f64>)>, slides: bool },
+    Interp {
+        cells: Vec<(Vec<usize>, Vec<f64>)>,
+        slides: bool,
+    },
 }
 
 /// The operator `(s1 + s2·damping)·K` of a flex, if it has one. (An
@@ -1065,7 +1220,14 @@ pub fn operator(m: &Model, d: &Data, fi: usize, s1: f64, s2: f64) -> Option<Op> 
         });
         let cells = turned_cells(f, &xpos)
             .into_iter()
-            .map(|(n, k)| (n, k.into_iter().map(|x| if scale != 1.0 { scale * x } else { x }).collect()))
+            .map(|(n, k)| {
+                (
+                    n,
+                    k.into_iter()
+                        .map(|x| if scale != 1.0 { scale * x } else { x })
+                        .collect(),
+                )
+            })
             .collect();
         terms.push(Term::Interp { cells, slides });
     } else if rod_active(f) {
@@ -1086,7 +1248,11 @@ pub fn operator(m: &Model, d: &Data, fi: usize, s1: f64, s2: f64) -> Option<Op> 
                 .map(|t| {
                     let a = g.edges.len() + 6 * t;
                     (
-                        [g.elemedge[3 * t], g.elemedge[3 * t + 1], g.elemedge[3 * t + 2]],
+                        [
+                            g.elemedge[3 * t],
+                            g.elemedge[3 * t + 1],
+                            g.elemedge[3 * t + 2],
+                        ],
                         std::array::from_fn(|i| f.bending[a + i]),
                     )
                 })
@@ -1095,18 +1261,29 @@ pub fn operator(m: &Model, d: &Data, fi: usize, s1: f64, s2: f64) -> Option<Op> 
         }
         if stretches(f) {
             let (diag, off) = hessian(d, f, fi, &g, &xpos);
-            terms.push(Term::Stretch { edges: g.edges.to_vec(), diag, off, scale });
+            terms.push(Term::Stretch {
+                edges: g.edges.to_vec(),
+                diag,
+                off,
+                scale,
+            });
         }
     }
     if terms.is_empty() {
         return None;
     }
-    let mut at: Vec<Vec<(usize, V3)>> = (g.bodies.iter().zip(&xpos)).map(|(&b, &x)| columns(m, d, b, x)).collect();
+    let mut at: Vec<Vec<(usize, V3)>> = (g.bodies.iter().zip(&xpos))
+        .map(|(&b, &x)| columns(m, d, b, x))
+        .collect();
     if interp_processed(f) {
         // (Sparse Jacobians there: ascending dofs.)
         at.iter_mut().for_each(|c| c.sort_by_key(|x| x.0));
     }
-    Some(Op { at, skip_zero: f.cage.is_some(), terms })
+    Some(Op {
+        at,
+        skip_zero: f.cage.is_some(),
+        terms,
+    })
 }
 
 impl Op {
@@ -1186,7 +1363,12 @@ impl Op {
                     }
                     self.scatter(res, &out, *scale);
                 }
-                Term::Stretch { edges, diag, off, scale } => {
+                Term::Stretch {
+                    edges,
+                    diag,
+                    off,
+                    scale,
+                } => {
                     mul_blocks(edges, diag, off, &mut out, &w, *scale);
                     self.scatter(res, &out, 1.0);
                 }

@@ -81,7 +81,10 @@ pub fn visual(text: &str, font: &CaptionFont, size: f32) -> Vec<Placed> {
     let mut of: Vec<usize> = (0..chars.len()).collect();
     if chars.iter().any(|c| control(*c)) {
         of.retain(|i| !control(chars[*i]));
-        levels.levels = of.iter().map(|i| levels.levels.get(*i).copied().unwrap_or(0)).collect();
+        levels.levels = of
+            .iter()
+            .map(|i| levels.levels.get(*i).copied().unwrap_or(0))
+            .collect();
         chars = of.iter().map(|i| chars[*i]).collect();
         if chars.is_empty() {
             return Vec::new();

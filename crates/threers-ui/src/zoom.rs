@@ -40,7 +40,15 @@ impl Zoomed {
     /// The platform's window (`w` × `h`, its insets: top, right, bottom,
     /// left), the interface `zoom` times its points (kept to 0.25–8).
     pub fn new(w: f32, h: f32, insets: [f32; 4], zoom: f32) -> Zoomed {
-        Zoomed { native: (w, h), native_insets: insets, zoom: if zoom.is_finite() { zoom.clamp(0.25, 8.0) } else { 1.0 } }
+        Zoomed {
+            native: (w, h),
+            native_insets: insets,
+            zoom: if zoom.is_finite() {
+                zoom.clamp(0.25, 8.0)
+            } else {
+                1.0
+            },
+        }
     }
 
     /// How much larger the interface is than the platform's points.

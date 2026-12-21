@@ -64,7 +64,11 @@ fn closest_point_on_triangle(p: V3, a: V3, b: V3, c: V3) -> V3 {
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
         let denom = (d4 - d3) + (d5 - d6);
         let w = if denom > 0.0 { (d4 - d3) / denom } else { 0.0 };
-        return [b[0] + w * (c[0] - b[0]), b[1] + w * (c[1] - b[1]), b[2] + w * (c[2] - b[2])];
+        return [
+            b[0] + w * (c[0] - b[0]),
+            b[1] + w * (c[1] - b[1]),
+            b[2] + w * (c[2] - b[2]),
+        ];
     }
     let sum = va + vb + vc;
     if sum <= 0.0 {
@@ -107,7 +111,11 @@ impl<'a> TriBvh<'a> {
         if min_area2 > 0.0 {
             let min_n2 = min_area2 * min_area2;
             for i in 0..ntri {
-                let (p0, p1, p2) = (verts[tris[3 * i]], verts[tris[3 * i + 1]], verts[tris[3 * i + 2]]);
+                let (p0, p1, p2) = (
+                    verts[tris[3 * i]],
+                    verts[tris[3 * i + 1]],
+                    verts[tris[3 * i + 2]],
+                );
                 let nrm = cross(sub(p1, p0), sub(p2, p0));
                 if dot(nrm, nrm) > min_n2 {
                     order.push(i);
@@ -117,7 +125,12 @@ impl<'a> TriBvh<'a> {
         if order.is_empty() {
             order = (0..ntri).collect();
         }
-        let mut bvh = TriBvh { verts, tris, order, nodes: Vec::new() };
+        let mut bvh = TriBvh {
+            verts,
+            tris,
+            order,
+            nodes: Vec::new(),
+        };
         let nkeep = bvh.order.len();
         if nkeep > 0 {
             bvh.build_rec(0, nkeep);
@@ -138,7 +151,14 @@ impl<'a> TriBvh<'a> {
                 }
             }
         }
-        self.nodes.push(BvhNode { bmin, bmax, left: 0, right: 0, start: 0, count: 0 });
+        self.nodes.push(BvhNode {
+            bmin,
+            bmax,
+            left: 0,
+            right: 0,
+            start: 0,
+            count: 0,
+        });
         if count <= 8 {
             self.nodes[id].start = start;
             self.nodes[id].count = count;
@@ -156,7 +176,9 @@ impl<'a> TriBvh<'a> {
         // the order is total, so each half holds the same triangles as
         // here, sorted; only the order inside a leaf can differ.)
         let (verts, tris) = (self.verts, self.tris);
-        let key = |t: usize| verts[tris[3 * t]][axis] + verts[tris[3 * t + 1]][axis] + verts[tris[3 * t + 2]][axis];
+        let key = |t: usize| {
+            verts[tris[3 * t]][axis] + verts[tris[3 * t + 1]][axis] + verts[tris[3 * t + 2]][axis]
+        };
         self.order[start..start + count].sort_by(|&a, &b| {
             let (ca, cb) = (key(a), key(b));
             if ca != cb {
@@ -211,7 +233,11 @@ impl<'a> TriBvh<'a> {
         while sp > 0 {
             sp -= 1;
             let nd = &self.nodes[stack[sp]];
-            let mut eps = if best_d2.is_finite() { 1e-12 * best_d2 + 1e-24 } else { 0.0 };
+            let mut eps = if best_d2.is_finite() {
+                1e-12 * best_d2 + 1e-24
+            } else {
+                0.0
+            };
             if Self::box_dist2(p, &nd.bmin, &nd.bmax) > best_d2 + eps {
                 continue;
             }
@@ -226,7 +252,11 @@ impl<'a> TriBvh<'a> {
                     );
                     let (dx, dy, dz) = (p[0] - q[0], p[1] - q[1], p[2] - q[2]);
                     let d2 = dx * dx + dy * dy + dz * dz;
-                    eps = if best_d2.is_finite() { 1e-12 * best_d2 + 1e-24 } else { 0.0 };
+                    eps = if best_d2.is_finite() {
+                        1e-12 * best_d2 + 1e-24
+                    } else {
+                        0.0
+                    };
                     if d2 < best_d2 - eps {
                         best_d2 = d2;
                         best_tri = ti;
@@ -296,22 +326,52 @@ pub fn box_surface_quads(nx: usize, ny: usize, nz: usize) -> (Vec<i64>, Vec<[usi
     // x = 0 (-x outward) and x = nx - 1 (+x outward)
     for j in 0..ny - 1 {
         for k in 0..nz - 1 {
-            quads.push([cid(0, j, k), cid(0, j, k + 1), cid(0, j + 1, k + 1), cid(0, j + 1, k)]);
-            quads.push([cid(nx - 1, j, k), cid(nx - 1, j + 1, k), cid(nx - 1, j + 1, k + 1), cid(nx - 1, j, k + 1)]);
+            quads.push([
+                cid(0, j, k),
+                cid(0, j, k + 1),
+                cid(0, j + 1, k + 1),
+                cid(0, j + 1, k),
+            ]);
+            quads.push([
+                cid(nx - 1, j, k),
+                cid(nx - 1, j + 1, k),
+                cid(nx - 1, j + 1, k + 1),
+                cid(nx - 1, j, k + 1),
+            ]);
         }
     }
     // y = 0 and y = ny - 1
     for i in 0..nx - 1 {
         for k in 0..nz - 1 {
-            quads.push([cid(i, 0, k), cid(i + 1, 0, k), cid(i + 1, 0, k + 1), cid(i, 0, k + 1)]);
-            quads.push([cid(i, ny - 1, k), cid(i, ny - 1, k + 1), cid(i + 1, ny - 1, k + 1), cid(i + 1, ny - 1, k)]);
+            quads.push([
+                cid(i, 0, k),
+                cid(i + 1, 0, k),
+                cid(i + 1, 0, k + 1),
+                cid(i, 0, k + 1),
+            ]);
+            quads.push([
+                cid(i, ny - 1, k),
+                cid(i, ny - 1, k + 1),
+                cid(i + 1, ny - 1, k + 1),
+                cid(i + 1, ny - 1, k),
+            ]);
         }
     }
     // z = 0 and z = nz - 1
     for i in 0..nx - 1 {
         for j in 0..ny - 1 {
-            quads.push([cid(i, j, 0), cid(i, j + 1, 0), cid(i + 1, j + 1, 0), cid(i + 1, j, 0)]);
-            quads.push([cid(i, j, nz - 1), cid(i + 1, j, nz - 1), cid(i + 1, j + 1, nz - 1), cid(i, j + 1, nz - 1)]);
+            quads.push([
+                cid(i, j, 0),
+                cid(i, j + 1, 0),
+                cid(i + 1, j + 1, 0),
+                cid(i + 1, j, 0),
+            ]);
+            quads.push([
+                cid(i, j, nz - 1),
+                cid(i + 1, j, nz - 1),
+                cid(i + 1, j + 1, nz - 1),
+                cid(i, j + 1, nz - 1),
+            ]);
         }
     }
     (grid_to_cage, quads)
@@ -344,7 +404,11 @@ pub fn boundary_triangles(dim: usize, elem: &[usize]) -> Vec<usize> {
             faces[id].0 += 1;
         }
     }
-    faces.iter().filter(|f| f.0 == 1).flat_map(|f| f.1).collect()
+    faces
+        .iter()
+        .filter(|f| f.0 == 1)
+        .flat_map(|f| f.1)
+        .collect()
 }
 
 /// `ShrinkWrapCage`: the box's boundary nodes projected onto the mesh's
@@ -384,7 +448,11 @@ pub fn shrink_wrap(
     if ntri == 0 {
         return (cage_pos, cage_quads, grid_to_cage);
     }
-    let (dx, dy, dz) = (minmax[3] - minmax[0], minmax[4] - minmax[1], minmax[5] - minmax[2]);
+    let (dx, dy, dz) = (
+        minmax[3] - minmax[0],
+        minmax[4] - minmax[1],
+        minmax[5] - minmax[2],
+    );
     let diag = (dx * dx + dy * dy + dz * dz).sqrt();
     if diag <= MINVAL {
         return (cage_pos, cage_quads, grid_to_cage);
@@ -418,8 +486,16 @@ pub fn shrink_wrap(
             avg[1] += cage_pos[nb][1];
             avg[2] += cage_pos[nb][2];
         }
-        let inv = if nbrs[c].is_empty() { 0.0 } else { 1.0 / nbrs[c].len() as f64 };
-        [avg[0] * inv - pc[0], avg[1] * inv - pc[1], avg[2] * inv - pc[2]]
+        let inv = if nbrs[c].is_empty() {
+            0.0
+        } else {
+            1.0 / nbrs[c].len() as f64
+        };
+        [
+            avg[0] * inv - pc[0],
+            avg[1] * inv - pc[1],
+            avg[2] * inv - pc[2],
+        ]
     };
     let mut normals = vec![[0.0; 3]; nc];
     let mut next_pos = vec![[0.0; 3]; nc];
@@ -435,7 +511,12 @@ pub fn shrink_wrap(
         // Area-weighted node normals from the quads.
         normals.iter_mut().for_each(|n| *n = [0.0; 3]);
         for q in &cage_quads {
-            let (p0, p1, p2, p3) = (cage_pos[q[0]], cage_pos[q[1]], cage_pos[q[2]], cage_pos[q[3]]);
+            let (p0, p1, p2, p3) = (
+                cage_pos[q[0]],
+                cage_pos[q[1]],
+                cage_pos[q[2]],
+                cage_pos[q[3]],
+            );
             let fnrm = cross(sub(p2, p0), sub(p3, p1));
             for k in 0..4 {
                 normals[q[k]][0] += fnrm[0];
@@ -456,7 +537,11 @@ pub fn shrink_wrap(
                 d[1] -= dn * nh[1];
                 d[2] -= dn * nh[2];
             }
-            next_pos[c] = [pc[0] + 0.25 * d[0], pc[1] + 0.25 * d[1], pc[2] + 0.25 * d[2]];
+            next_pos[c] = [
+                pc[0] + 0.25 * d[0],
+                pc[1] + 0.25 * d[1],
+                pc[2] + 0.25 * d[2],
+            ];
         }
         std::mem::swap(&mut cage_pos, &mut next_pos);
     }
@@ -484,7 +569,11 @@ pub fn shrink_wrap(
             }
             any_short = true;
             let d = neighbor_delta(&cage_pos, c, pc);
-            next_pos[c] = [pc[0] + 0.25 * d[0], pc[1] + 0.25 * d[1], pc[2] + 0.25 * d[2]];
+            next_pos[c] = [
+                pc[0] + 0.25 * d[0],
+                pc[1] + 0.25 * d[1],
+                pc[2] + 0.25 * d[2],
+            ];
         }
         if !any_short {
             break;
@@ -517,7 +606,10 @@ fn box_surface_node_id(nx: usize, ny: usize, nz: usize, gi: usize, gj: usize, gk
 /// `mj_flexCageTopo`: the cage's triangles (two per quad, split by its
 /// diagonal flag), each triangle's edges, and each edge's nodes and the
 /// nodes opposite it (-1 none), from the cell counts.
-pub fn cage_topo(cellnum: [usize; 3], diag: &[bool]) -> (Vec<usize>, Vec<usize>, Vec<[usize; 2]>, Vec<[i64; 2]>) {
+pub fn cage_topo(
+    cellnum: [usize; 3],
+    diag: &[bool],
+) -> (Vec<usize>, Vec<usize>, Vec<[usize; 2]>, Vec<[i64; 2]>) {
     let [cx, cy, cz] = cellnum;
     let (nx, ny, nz) = (cx + 1, cy + 1, cz + 1);
     let nq = 2 * (cx * cy + cy * cz + cx * cz);
@@ -566,20 +658,50 @@ pub fn cage_topo(cellnum: [usize; 3], diag: &[bool]) -> (Vec<usize>, Vec<usize>,
     let id = |i: usize, j: usize, k: usize| box_surface_node_id(nx, ny, nz, i, j, k);
     for j in 0..cy {
         for k in 0..cz {
-            emit_quad([id(0, j, k), id(0, j, k + 1), id(0, j + 1, k + 1), id(0, j + 1, k)]);
-            emit_quad([id(nx - 1, j, k), id(nx - 1, j + 1, k), id(nx - 1, j + 1, k + 1), id(nx - 1, j, k + 1)]);
+            emit_quad([
+                id(0, j, k),
+                id(0, j, k + 1),
+                id(0, j + 1, k + 1),
+                id(0, j + 1, k),
+            ]);
+            emit_quad([
+                id(nx - 1, j, k),
+                id(nx - 1, j + 1, k),
+                id(nx - 1, j + 1, k + 1),
+                id(nx - 1, j, k + 1),
+            ]);
         }
     }
     for i in 0..cx {
         for k in 0..cz {
-            emit_quad([id(i, 0, k), id(i + 1, 0, k), id(i + 1, 0, k + 1), id(i, 0, k + 1)]);
-            emit_quad([id(i, ny - 1, k), id(i, ny - 1, k + 1), id(i + 1, ny - 1, k + 1), id(i + 1, ny - 1, k)]);
+            emit_quad([
+                id(i, 0, k),
+                id(i + 1, 0, k),
+                id(i + 1, 0, k + 1),
+                id(i, 0, k + 1),
+            ]);
+            emit_quad([
+                id(i, ny - 1, k),
+                id(i, ny - 1, k + 1),
+                id(i + 1, ny - 1, k + 1),
+                id(i + 1, ny - 1, k),
+            ]);
         }
     }
     for i in 0..cx {
         for j in 0..cy {
-            emit_quad([id(i, j, 0), id(i, j + 1, 0), id(i + 1, j + 1, 0), id(i + 1, j, 0)]);
-            emit_quad([id(i, j, nz - 1), id(i + 1, j, nz - 1), id(i + 1, j + 1, nz - 1), id(i, j + 1, nz - 1)]);
+            emit_quad([
+                id(i, j, 0),
+                id(i, j + 1, 0),
+                id(i + 1, j + 1, 0),
+                id(i + 1, j, 0),
+            ]);
+            emit_quad([
+                id(i, j, nz - 1),
+                id(i + 1, j, nz - 1),
+                id(i + 1, j + 1, nz - 1),
+                id(i, j + 1, nz - 1),
+            ]);
         }
     }
     drop(emit_quad);
@@ -591,13 +713,29 @@ pub fn cage_topo(cellnum: [usize; 3], diag: &[bool]) -> (Vec<usize>, Vec<usize>,
 pub fn triangulate(cellnum: [usize; 3], cage_pos: &[V3], cage_quads: &[[usize; 4]]) -> Cage {
     let mut diag = Vec::with_capacity(cage_quads.len());
     for q in cage_quads {
-        let (p0, p1, p2, p3) = (cage_pos[q[0]], cage_pos[q[1]], cage_pos[q[2]], cage_pos[q[3]]);
-        let d02 = (p2[0] - p0[0]) * (p2[0] - p0[0]) + (p2[1] - p0[1]) * (p2[1] - p0[1]) + (p2[2] - p0[2]) * (p2[2] - p0[2]);
-        let d13 = (p3[0] - p1[0]) * (p3[0] - p1[0]) + (p3[1] - p1[1]) * (p3[1] - p1[1]) + (p3[2] - p1[2]) * (p3[2] - p1[2]);
+        let (p0, p1, p2, p3) = (
+            cage_pos[q[0]],
+            cage_pos[q[1]],
+            cage_pos[q[2]],
+            cage_pos[q[3]],
+        );
+        let d02 = (p2[0] - p0[0]) * (p2[0] - p0[0])
+            + (p2[1] - p0[1]) * (p2[1] - p0[1])
+            + (p2[2] - p0[2]) * (p2[2] - p0[2]);
+        let d13 = (p3[0] - p1[0]) * (p3[0] - p1[0])
+            + (p3[1] - p1[1]) * (p3[1] - p1[1])
+            + (p3[2] - p1[2]) * (p3[2] - p1[2]);
         diag.push(!(d02 <= d13 + 1e-12 * f64::max(1.0, f64::max(d02, d13))));
     }
     let (elem, elemedge, edges, flaps) = cage_topo(cellnum, &diag);
-    Cage { diag, elem, elemedge, edges, flaps, ..Default::default() }
+    Cage {
+        diag,
+        elem,
+        elemedge,
+        edges,
+        flaps,
+        ..Default::default()
+    }
 }
 
 /// `BindVerticesToCage`: each vertex on its closest cage triangle's
@@ -607,7 +745,11 @@ pub fn triangulate(cellnum: [usize; 3], cage_pos: &[V3], cage_quads: &[[usize; 4
 /// the triangle's centre over the cage's diagonal; no fit under 4 falls
 /// back to the closest point). Returns the nodes, the weights and the
 /// triangle (`flex_vertcell`).
-pub fn bind_vertices(vertxpos: &[V3], cage_pos: &[V3], cage_elem: &[usize]) -> (Vec<[usize; 4]>, Vec<[f64; 4]>, Vec<usize>) {
+pub fn bind_vertices(
+    vertxpos: &[V3],
+    cage_pos: &[V3],
+    cage_elem: &[usize],
+) -> (Vec<[usize; 4]>, Vec<[f64; 4]>, Vec<usize>) {
     let nvert = vertxpos.len();
     let nnode = cage_pos.len();
     let ntri = cage_elem.len() / 3;
@@ -634,7 +776,11 @@ pub fn bind_vertices(vertxpos: &[V3], cage_pos: &[V3], cage_elem: &[usize]) -> (
     let mut tri_n = vec![[0.0; 3]; ntri];
     let mut tri_c = vec![[0.0; 3]; ntri];
     for t in 0..ntri {
-        let (p0, p1, p2) = (cage_pos[cage_elem[3 * t]], cage_pos[cage_elem[3 * t + 1]], cage_pos[cage_elem[3 * t + 2]]);
+        let (p0, p1, p2) = (
+            cage_pos[cage_elem[3 * t]],
+            cage_pos[cage_elem[3 * t + 1]],
+            cage_pos[cage_elem[3 * t + 2]],
+        );
         let nrm = cross(sub(p1, p0), sub(p2, p0));
         let nlen = dot(nrm, nrm).sqrt();
         if nlen > area2_tol {
@@ -650,7 +796,11 @@ pub fn bind_vertices(vertxpos: &[V3], cage_pos: &[V3], cage_elem: &[usize]) -> (
         let (_, q, ti) = bvh.closest_point(x);
         let ti = ti.max(0) as usize;
         vertcell[vi] = ti;
-        let (n0, n1, n2) = (cage_elem[3 * ti], cage_elem[3 * ti + 1], cage_elem[3 * ti + 2]);
+        let (n0, n1, n2) = (
+            cage_elem[3 * ti],
+            cage_elem[3 * ti + 1],
+            cage_elem[3 * ti + 2],
+        );
         let (p0, p1, p2) = (cage_pos[n0], cage_pos[n1], cage_pos[n2]);
         let nh = tri_n[ti];
         let tc = tri_c[ti];
@@ -669,7 +819,10 @@ pub fn bind_vertices(vertxpos: &[V3], cage_pos: &[V3], cage_elem: &[usize]) -> (
         let solve_bary = |r: V3| -> (f64, f64) {
             let r_ab = dot(r, ab);
             let r_ac = dot(r, ac);
-            ((d11 * r_ab - d01 * r_ac) / denom, (d00 * r_ac - d01 * r_ab) / denom)
+            (
+                (d11 * r_ab - d01 * r_ac) / denom,
+                (d00 * r_ac - d01 * r_ab) / denom,
+            )
         };
         let h = dot(ap, nh);
         if h.abs() <= 1e-12 * diag {

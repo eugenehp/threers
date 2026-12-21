@@ -17,10 +17,10 @@ mod conflict;
 mod document;
 pub mod sdf_plugin;
 pub use sdf_plugin::{SdfPlugin, SdfShape};
-mod inertia;
 mod gauge;
-mod procedural;
+mod inertia;
 mod mjcf;
+mod procedural;
 mod urdf;
 mod visual;
 mod writer;
@@ -290,7 +290,9 @@ impl Exact {
         let all = out.0.clone();
         out.0.retain(|(k, v)| {
             k.to_string().parse() != Ok(*v)
-                || all.iter().any(|(j, w)| j.abs() == k.abs() && w.abs() != v.abs())
+                || all
+                    .iter()
+                    .any(|(j, w)| j.abs() == k.abs() && w.abs() != v.abs())
         });
         out
     }
@@ -298,7 +300,10 @@ impl Exact {
     /// Of numbers whose `f32`s stand for them.
     pub fn numbers(v: &[f64]) -> Self {
         let mut out = Self::default();
-        for &x in v.iter().filter(|x| (**x as f32).to_string().parse() != Ok(**x)) {
+        for &x in v
+            .iter()
+            .filter(|x| (**x as f32).to_string().parse() != Ok(**x))
+        {
             out.put(x as f32, x);
         }
         out
@@ -612,7 +617,11 @@ pub enum ActuatorTarget {
     /// A slider-crank: a rod of length `rod` from the crank site to a
     /// slider moving along `slider`'s z axis; the length is the slider's
     /// travel (MJCF `cranksite`, `slidersite`, `cranklength`).
-    SliderCrank { crank: String, slider: String, rod: f32 },
+    SliderCrank {
+        crank: String,
+        slider: String,
+        rod: f32,
+    },
 }
 
 /// An actuator driving a joint or a tendon.
@@ -854,7 +863,11 @@ pub enum EqualityKind {
     /// A flex's edges held at their lengths (`kind` 1, `<flex>`), its
     /// vertex-based form (2, `<flexvert>`), or one interpolated cell's
     /// strain (3, `<flexstrain>` at `cell`).
-    Flex { flex: String, kind: u8, cell: [f64; 3] },
+    Flex {
+        flex: String,
+        kind: u8,
+        cell: [f64; 3],
+    },
 }
 
 /// An MJCF tendon: a length made of joint coordinates or of a path.
@@ -1040,10 +1053,19 @@ pub enum SensorKind {
     Rangefinder(String),
     /// Rays from a site, or one through each pixel of a camera's image, row
     /// by row: the [`RAY_FIELDS`] whose bits are set.
-    Rays { object: SensorObject, fields: u8 },
+    Rays {
+        object: SensorObject,
+        fields: u8,
+    },
     /// MuJoCo's `touch_grid` plugin: the forces on a site's body by where
     /// they come from, seen from the site along −z.
-    TouchGrid { site: String, size: [usize; 2], fov: [f64; 2], gamma: f64, channels: usize },
+    TouchGrid {
+        site: String,
+        size: [usize; 2],
+        fov: [f64; 2],
+        gamma: f64,
+        channels: usize,
+    },
     /// The global magnetic field ([`RobotModel::magnetic`]), in the site's
     /// frame (3).
     Magnetometer(String),
@@ -1131,8 +1153,14 @@ pub enum SensorKind {
 
 /// What a ray sensor reports of each ray, in this order (MJCF
 /// `rangefinder`'s `data`).
-pub const RAY_FIELDS: [(&str, usize); 6] =
-    [("dist", 1), ("dir", 3), ("origin", 3), ("point", 3), ("normal", 3), ("depth", 1)];
+pub const RAY_FIELDS: [(&str, usize); 6] = [
+    ("dist", 1),
+    ("dir", 3),
+    ("origin", 3),
+    ("point", 3),
+    ("normal", 3),
+    ("depth", 1),
+];
 
 impl SensorKind {
     /// The geoms it names.
@@ -1153,7 +1181,9 @@ impl SensorKind {
                     out.push(n.as_str());
                 }
             }
-            Self::GeomDist { from, to } | Self::GeomNormal { from, to } | Self::GeomFromTo { from, to } => {
+            Self::GeomDist { from, to }
+            | Self::GeomNormal { from, to }
+            | Self::GeomFromTo { from, to } => {
                 for g in [from, to] {
                     if let GeomSet::Geom(n) = g {
                         out.push(n);
@@ -1161,7 +1191,12 @@ impl SensorKind {
                 }
             }
             Self::Tactile { geom, .. } => out.push(geom),
-            Self::Contact(c) => out.extend([&c.geom1, &c.geom2].into_iter().flatten().map(String::as_str)),
+            Self::Contact(c) => out.extend(
+                [&c.geom1, &c.geom2]
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            ),
             _ => {}
         }
         out
@@ -1195,9 +1230,12 @@ impl SensorKind {
             Self::User { dim } => *dim,
             Self::Contact(c) => c.num * c.slot_size(),
             // A camera's is this times its pixels.
-            Self::Rays { fields, .. } => {
-                RAY_FIELDS.iter().enumerate().filter(|(k, _)| fields & (1 << k) != 0).map(|(_, f)| f.1).sum()
-            }
+            Self::Rays { fields, .. } => RAY_FIELDS
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| fields & (1 << k) != 0)
+                .map(|(_, f)| f.1)
+                .sum(),
             Self::TouchGrid { size, channels, .. } => size[0] * size[1] * channels,
             Self::Tactile { source, .. } => 3 * source.as_ref().map_or(0, |m| m.vertices.len()),
             _ => 1,
@@ -1552,7 +1590,11 @@ pub struct RobotHeightField {
 impl RobotHeightField {
     /// `size` in double precision.
     pub fn sizes(&self) -> [f64; 4] {
-        self.size.map(|x| self.exact.get(x).unwrap_or_else(|| x.to_string().parse().unwrap_or(x as f64)))
+        self.size.map(|x| {
+            self.exact
+                .get(x)
+                .unwrap_or_else(|| x.to_string().parse().unwrap_or(x as f64))
+        })
     }
 
     /// The surface's height at sample `(row, col)`.
@@ -1756,7 +1798,11 @@ fn obj_read(text: &str) -> ObjData {
                     polys.push(corners);
                 } else {
                     // A line's segments are triangles with an end twice.
-                    segments.extend(corners.windows(2).map(|w| [w[0].0, w[1].0, w[1].0].map(|v| (v, None))));
+                    segments.extend(
+                        corners
+                            .windows(2)
+                            .map(|w| [w[0].0, w[1].0, w[1].0].map(|v| (v, None))),
+                    );
                 }
             }
             _ => {}
@@ -1796,7 +1842,12 @@ pub(super) fn obj_raw(text: &str) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
 pub(super) fn obj_texcoord(text: &str) -> (Vec<[f32; 2]>, Vec<usize>) {
     let o = obj_read(text);
     let n = o.uv.len();
-    let corners = o.faces.iter().flatten().map(|c| c.1.filter(|&k| k < n)).collect::<Option<Vec<_>>>();
+    let corners = o
+        .faces
+        .iter()
+        .flatten()
+        .map(|c| c.1.filter(|&k| k < n))
+        .collect::<Option<Vec<_>>>();
     match corners {
         Some(c) if n > 0 => (o.uv.iter().map(|t| [t[0], 1.0 - t[1]]).collect(), c),
         _ => Default::default(),
@@ -1806,13 +1857,22 @@ pub(super) fn obj_texcoord(text: &str) -> (Vec<[f32; 2]>, Vec<usize>) {
 /// The vertices and triangles of a MuJoCo `.msh` file (`mjCMesh::LoadMSH`):
 /// four counts (vertices, normals, texture coordinates, triangles), then
 /// each in turn.
-pub(super) fn msh_raw(name: &str, bytes: &[u8]) -> Result<(Vec<[f32; 3]>, Vec<[u32; 3]>), RobotLoadError> {
+pub(super) fn msh_raw(
+    name: &str,
+    bytes: &[u8],
+) -> Result<(Vec<[f32; 3]>, Vec<[u32; 3]>), RobotLoadError> {
     let bad = |why: &str| RobotLoadError::Invalid(format!("{name}: {why}"));
     if bytes.starts_with(b"$MeshFormat") {
-        return Err(bad("a GMSH file is read by a flexcomp only, not as a mesh asset"));
+        return Err(bad(
+            "a GMSH file is read by a flexcomp only, not as a mesh asset",
+        ));
     }
     let word = |k: usize| -> Option<[u8; 4]> { bytes.get(4 * k..4 * k + 4)?.try_into().ok() };
-    let count = |k: usize| word(k).map(i32::from_le_bytes).ok_or_else(|| bad("missing header in MSH file"));
+    let count = |k: usize| {
+        word(k)
+            .map(i32::from_le_bytes)
+            .ok_or_else(|| bad("missing header in MSH file"))
+    };
     let (nv, nn, nt, nf) = (count(0)?, count(1)?, count(2)?, count(3)?);
     if nv < 4 || nf < 0 || nn < 0 || nt < 0 || (nn > 0 && nn != nv) || (nt > 0 && nt != nv) {
         return Err(bad("invalid sizes in MSH file"));
@@ -1822,9 +1882,13 @@ pub(super) fn msh_raw(name: &str, bytes: &[u8]) -> Result<(Vec<[f32; 3]>, Vec<[u
         return Err(bad("unexpected file size in MSH file"));
     }
     let three = |at: usize| [0, 1, 2].map(|k| word(at + k).expect("within the size just checked"));
-    let verts = (0..nv).map(|i| three(4 + 3 * i).map(f32::from_le_bytes)).collect();
+    let verts = (0..nv)
+        .map(|i| three(4 + 3 * i).map(f32::from_le_bytes))
+        .collect();
     let first = 4 + 3 * nv + 3 * nn + 2 * nt;
-    let faces: Vec<[u32; 3]> = (0..nf).map(|i| three(first + 3 * i).map(u32::from_le_bytes)).collect();
+    let faces: Vec<[u32; 3]> = (0..nf)
+        .map(|i| three(first + 3 * i).map(u32::from_le_bytes))
+        .collect();
     if faces.iter().flatten().any(|&v| v as usize >= nv) {
         return Err(bad("a face names a vertex that does not exist"));
     }
@@ -1839,8 +1903,8 @@ pub(super) fn listed(
 ) -> Result<Option<(Vec<[f32; 3]>, Vec<[u32; 3]>)>, RobotLoadError> {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".obj") {
-        let text =
-            std::str::from_utf8(bytes).map_err(|_| RobotLoadError::Invalid(format!("{name}: not text")))?;
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| RobotLoadError::Invalid(format!("{name}: not text")))?;
         Ok(Some(obj_raw(text)))
     } else if lower.ends_with(".msh") {
         msh_raw(name, bytes).map(Some)
@@ -1904,7 +1968,10 @@ pub(super) fn mesh_from_bytes(name: &str, bytes: &[u8]) -> Result<BufferGeometry
             })
             .collect();
         let mut g = BufferGeometry::new();
-        g.set_attribute("position", crate::core::BufferAttribute::new(v.into_flattened(), 3));
+        g.set_attribute(
+            "position",
+            crate::core::BufferAttribute::new(v.into_flattened(), 3),
+        );
         g.set_attribute("normal", crate::core::BufferAttribute::new(normals, 3));
         if !f.is_empty() {
             g.set_index(f.into_flattened());
@@ -1931,7 +1998,11 @@ pub(super) fn referred(
         // The inverse rotation, by two cross products.
         let (w, u) = (q[0] / len, [-q[1] / len, -q[2] / len, -q[3] / len]);
         let cross = |a: [f64; 3], b: [f64; 3]| {
-            [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
         };
         for v in a.array.as_chunks_mut::<3>().0 {
             let p = [0, 1, 2].map(|k| v[k] as f64 - pos[k]);

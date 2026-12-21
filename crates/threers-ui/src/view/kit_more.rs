@@ -4,10 +4,10 @@
 
 use std::rc::Rc;
 
+use super::calendar_words::CalendarWords;
 use super::kit::{
     chevron, disclosure_group, divider, hstack, icon, text, vstack, Chevron, HorizontalAlignment,
 };
-use super::calendar_words::CalendarWords;
 use super::kit_controls::icon_button;
 use super::El;
 use crate::environment::Token;
@@ -34,7 +34,14 @@ pub fn radio_group<S: 'static>(
                 "width: 18px; height: 18px; border-radius: 9px; box-sizing: border-box; \
                  flex-shrink: 0; display: flex; align-items: center; justify-content: center",
             )
-            .border(if on { Token::Accent } else { Token::SecondaryText }, 1.0)
+            .border(
+                if on {
+                    Token::Accent
+                } else {
+                    Token::SecondaryText
+                },
+                1.0,
+            )
             .when(on, |e| {
                 e.background(Token::Accent).child(
                     El::div("width: 8px; height: 8px; border-radius: 4px")
@@ -53,7 +60,11 @@ pub fn radio_group<S: 'static>(
             let mut sem = Semantics::new(Role::Radio)
                 .label(title)
                 .checked(on)
-                .tab_index(if on || (selected.is_none() && i == 0) { 0 } else { -1 });
+                .tab_index(if on || (selected.is_none() && i == 0) {
+                    0
+                } else {
+                    -1
+                });
             if !about.is_empty() {
                 sem = sem.description(about);
             }
@@ -321,7 +332,11 @@ pub fn step_indicator<S: 'static>(
     let mut parts = vec![];
     for (i, name) in steps.into_iter().enumerate() {
         if i > 0 {
-            let line = if i <= current { Token::Accent } else { Token::Track };
+            let line = if i <= current {
+                Token::Accent
+            } else {
+                Token::Track
+            };
             parts.push(
                 El::div("height: 2px; border-radius: 1px; flex-grow: 1; min-width: 12px")
                     .background(line)
@@ -334,17 +349,29 @@ pub fn step_indicator<S: 'static>(
              flex-shrink: 0; display: flex; align-items: center; justify-content: center; \
              font-size: 12px; font-weight: 700",
         )
-        .border(if done || here { Token::Accent } else { Token::Track }, 2.0)
+        .border(
+            if done || here {
+                Token::Accent
+            } else {
+                Token::Track
+            },
+            2.0,
+        )
         .when(done, |e| {
-            e.background(Token::Accent).child(
-                icon(r#"<path d="M5 12l5 5 9-10"/>"#, 14.0, 3.0).foreground(Token::OnAccent),
-            )
+            e.background(Token::Accent)
+                .child(icon(r#"<path d="M5 12l5 5 9-10"/>"#, 14.0, 3.0).foreground(Token::OnAccent))
         })
         .when(!done, |e| {
-            e.foreground(if here { Token::AccentText } else { Token::SecondaryText })
-                .text((i + 1).to_string())
+            e.foreground(if here {
+                Token::AccentText
+            } else {
+                Token::SecondaryText
+            })
+            .text((i + 1).to_string())
         });
-        let mut sem = Semantics::new(Role::ListItem).label(name.clone()).checked(done);
+        let mut sem = Semantics::new(Role::ListItem)
+            .label(name.clone())
+            .checked(done);
         sem.current = here;
         sem.position = Some((i + 1, n));
         sem.combine = true;
@@ -355,7 +382,11 @@ pub fn step_indicator<S: 'static>(
                     disc,
                     text(name)
                         .css("font-size: 13px; white-space: nowrap")
-                        .foreground(if here { Token::Text } else { Token::SecondaryText })
+                        .foreground(if here {
+                            Token::Text
+                        } else {
+                            Token::SecondaryText
+                        })
                         .when(here, El::bold),
                 ],
             )
@@ -380,40 +411,45 @@ pub fn timeline<S: 'static>(
         .map(|(a, b, c)| (a.into(), b.into(), c.into()))
         .collect();
     let n = events.len();
-    let rows = events.into_iter().enumerate().map(|(i, (title, when, about))| {
-        let mut rail = vec![El::div(
-            "width: 10px; height: 10px; border-radius: 5px; margin: 5px 0 0 0; flex-shrink: 0",
-        )
-        .background(Token::Accent)];
-        if i + 1 < n {
-            rail.push(El::div("width: 2px; flex-grow: 1; min-height: 12px").background(Token::Track));
-        }
-        let name = [title.as_str(), when.as_str(), about.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(". ");
-        let mut words = vec![text(title).bold().wraps()];
-        for s in [when, about].into_iter().filter(|s| !s.is_empty()) {
-            words.push(
-                text(s)
-                    .css("font-size: 13px")
-                    .foreground(Token::SecondaryText)
-                    .wraps(),
-            );
-        }
-        let mut sem = Semantics::new(Role::ListItem).label(name);
-        sem.position = Some((i + 1, n));
-        sem.combine = true;
-        El::div("display: flex; flex-direction: row; gap: 12px; align-items: stretch")
-            .children([
-                vstack(3.0, rail).css("width: 10px; flex-shrink: 0; align-items: center"),
-                vstack(2.0, words)
-                    .alignment(HorizontalAlignment::Leading)
-                    .css("flex-grow: 1; min-width: 0; padding: 0 0 14px 0"),
-            ])
-            .semantics(sem)
-    });
+    let rows = events
+        .into_iter()
+        .enumerate()
+        .map(|(i, (title, when, about))| {
+            let mut rail = vec![El::div(
+                "width: 10px; height: 10px; border-radius: 5px; margin: 5px 0 0 0; flex-shrink: 0",
+            )
+            .background(Token::Accent)];
+            if i + 1 < n {
+                rail.push(
+                    El::div("width: 2px; flex-grow: 1; min-height: 12px").background(Token::Track),
+                );
+            }
+            let name = [title.as_str(), when.as_str(), about.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(". ");
+            let mut words = vec![text(title).bold().wraps()];
+            for s in [when, about].into_iter().filter(|s| !s.is_empty()) {
+                words.push(
+                    text(s)
+                        .css("font-size: 13px")
+                        .foreground(Token::SecondaryText)
+                        .wraps(),
+                );
+            }
+            let mut sem = Semantics::new(Role::ListItem).label(name);
+            sem.position = Some((i + 1, n));
+            sem.combine = true;
+            El::div("display: flex; flex-direction: row; gap: 12px; align-items: stretch")
+                .children([
+                    vstack(3.0, rail).css("width: 10px; flex-shrink: 0; align-items: center"),
+                    vstack(2.0, words)
+                        .alignment(HorizontalAlignment::Leading)
+                        .css("flex-grow: 1; min-width: 0; padding: 0 0 14px 0"),
+                ])
+                .semantics(sem)
+        });
     vstack(0.0, rows)
         .css("align-self: stretch; align-items: stretch")
         .role(Role::List, label)
@@ -460,11 +496,7 @@ pub fn avatar_group<S: 'static>(
         })
         .collect();
     if more > 0 {
-        parts.push(disc(
-            format!("+{more}"),
-            Token::Separator,
-            Token::Text,
-        ));
+        parts.push(disc(format!("+{more}"), Token::Separator, Token::Text));
     }
     let mut sem = Semantics::new(Role::Image).label(names.join(", "));
     sem.combine = true;
@@ -644,8 +676,11 @@ pub struct Day {
 impl Day {
     /// `None` for a day there is not (February 30).
     pub fn new(year: i32, month: u32, day: u32) -> Option<Day> {
-        ((1..=12).contains(&month) && day >= 1 && day <= days_in(year, month))
-            .then_some(Day { year, month, day })
+        ((1..=12).contains(&month) && day >= 1 && day <= days_in(year, month)).then_some(Day {
+            year,
+            month,
+            day,
+        })
     }
 
     /// Days since 1970-01-01.
@@ -846,22 +881,19 @@ pub fn range_slider<S: 'static>(
     step: f32,
 ) -> El<S> {
     let (label, lo, hi) = (label.into(), names.0.into(), names.1.into());
-    El::host(
-        format!("range:{label}"),
-        move |ui, input, state, node| {
-            crate::pickers::range_slider(
-                ui,
-                input,
-                state,
-                node,
-                &label,
-                (&lo, &hi),
-                value.clone(),
-                range.clone(),
-                step,
-            );
-        },
-    )
+    El::host(format!("range:{label}"), move |ui, input, state, node| {
+        crate::pickers::range_slider(
+            ui,
+            input,
+            state,
+            node,
+            &label,
+            (&lo, &hi),
+            value.clone(),
+            range.clone(),
+            step,
+        );
+    })
     .css("display: flex; flex-direction: column; align-self: stretch")
 }
 
@@ -892,12 +924,9 @@ pub fn tag_input<S: 'static>(
     tags: crate::binding::Binding<S, Vec<String>>,
 ) -> El<S> {
     let (label, remove) = (label.into(), remove.into());
-    El::host(
-        format!("tags:{label}"),
-        move |ui, input, state, node| {
-            crate::fields::tag_input(ui, input, state, node, &label, &remove, tags.clone());
-        },
-    )
+    El::host(format!("tags:{label}"), move |ui, input, state, node| {
+        crate::fields::tag_input(ui, input, state, node, &label, &remove, tags.clone());
+    })
     .css("display: flex; flex-direction: column; align-self: stretch; min-width: 0")
 }
 
@@ -911,21 +940,18 @@ pub fn date_picker<S: 'static>(
     words: CalendarWords,
 ) -> El<S> {
     let (label, placeholder) = (label.into(), placeholder.into());
-    El::host(
-        format!("date:{label}"),
-        move |ui, input, state, node| {
-            crate::fields::date_picker(
-                ui,
-                input,
-                state,
-                node,
-                &label,
-                &placeholder,
-                day.clone(),
-                today,
-                words.clone(),
-            );
-        },
-    )
+    El::host(format!("date:{label}"), move |ui, input, state, node| {
+        crate::fields::date_picker(
+            ui,
+            input,
+            state,
+            node,
+            &label,
+            &placeholder,
+            day.clone(),
+            today,
+            words.clone(),
+        );
+    })
     .css("display: flex; flex-direction: column; align-items: flex-start")
 }

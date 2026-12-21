@@ -85,7 +85,9 @@ impl Pass for HeightFogPass {
         let p = &self.props;
         let world = ctx.camera_world(self.camera).elements;
         let sun = p.v3("sunDirection");
-        let len = (sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]).sqrt().max(1e-6);
+        let len = (sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2])
+            .sqrt()
+            .max(1e-6);
         let (c, s) = (p.v3("color"), p.v3("sunColor"));
         ctx.renderer.set_postfx_kernel(&[
             [c[0], c[1], c[2], p.f("density")],
@@ -178,7 +180,12 @@ impl Pass for ContactShadowsPass {
             .input(read)
             .hw_depth(&depth)
             .camera(ctx.postfx_camera(self.camera))
-            .p2([p.f("length"), p.f("steps"), p.f("thickness"), p.f("intensity")])
+            .p2([
+                p.f("length"),
+                p.f("steps"),
+                p.f("thickness"),
+                p.f("intensity"),
+            ])
             .p3([v[0], v[1], v[2], 0.0]);
         finish(ctx, &self.state, fx, write);
     }

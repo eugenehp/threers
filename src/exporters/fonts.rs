@@ -32,7 +32,10 @@ pub struct Face {
 
 impl std::fmt::Debug for Face {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Face").field("postscript_name", &self.postscript_name).field("bytes", &self.bytes.len()).finish()
+        f.debug_struct("Face")
+            .field("postscript_name", &self.postscript_name)
+            .field("bytes", &self.bytes.len())
+            .finish()
     }
 }
 
@@ -42,9 +45,18 @@ impl Face {
     /// embedded as TrueType).
     pub fn from_bytes(bytes: impl Into<Arc<[u8]>>, index: u32) -> Option<Face> {
         let bytes: Arc<[u8]> = bytes.into();
-        let offset = if bytes.get(..4)? == b"ttcf" { be32(&bytes, 12 + 4 * index as usize)? as usize } else { 0 };
+        let offset = if bytes.get(..4)? == b"ttcf" {
+            be32(&bytes, 12 + 4 * index as usize)? as usize
+        } else {
+            0
+        };
         let ttf = TtfFont::parse_face(&bytes, index, &[]).ok()?;
-        let mut face = Face { bytes, offset, ttf, postscript_name: String::new() };
+        let mut face = Face {
+            bytes,
+            offset,
+            ttf,
+            postscript_name: String::new(),
+        };
         face.table(b"glyf")?;
         face.table(b"loca")?;
         face.postscript_name = face.read_postscript_name().unwrap_or_else(|| "Font".into());
@@ -77,11 +89,18 @@ impl Face {
             let (len, off) = (be16(t, r + 8)? as usize, be16(t, r + 10)? as usize);
             let raw = t.get(strings + off..strings + off + len)?;
             if platform == 3 {
-                let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c)).collect();
+                let units: Vec<u16> = raw
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_be_bytes(c))
+                    .collect();
                 return Some(sanitize(&String::from_utf16_lossy(&units)));
             }
             if platform == 1 {
-                mac = Some(sanitize(&raw.iter().map(|&c| c as char).collect::<String>()));
+                mac = Some(sanitize(
+                    &raw.iter().map(|&c| c as char).collect::<String>(),
+                ));
             }
         }
         mac
@@ -94,7 +113,9 @@ impl Face {
 
 /// A PostScript name keeps printable ASCII without spaces or delimiters.
 fn sanitize(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_graphic() && !"[](){}<>/%".contains(*c)).collect()
+    s.chars()
+        .filter(|c| c.is_ascii_graphic() && !"[](){}<>/%".contains(*c))
+        .collect()
 }
 
 fn be16(b: &[u8], at: usize) -> Option<u16> {
@@ -102,7 +123,12 @@ fn be16(b: &[u8], at: usize) -> Option<u16> {
 }
 
 fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes([*b.get(at)?, *b.get(at + 1)?, *b.get(at + 2)?, *b.get(at + 3)?]))
+    Some(u32::from_be_bytes([
+        *b.get(at)?,
+        *b.get(at + 1)?,
+        *b.get(at + 2)?,
+        *b.get(at + 3)?,
+    ]))
 }
 
 /// DejaVu Sans, which threers carries, parsed once.
@@ -148,8 +174,16 @@ impl PartialEq for DrawingFonts {
         let same = |a: &Arc<Face>, b: &Arc<Face>| Arc::ptr_eq(a, b);
         self.named.len() == other.named.len()
             && self.generic.len() == other.generic.len()
-            && self.named.iter().zip(&other.named).all(|((k, a), (l, b))| k == l && same(a, b))
-            && self.generic.iter().zip(&other.generic).all(|((k, a), (l, b))| k == l && same(a, b))
+            && self
+                .named
+                .iter()
+                .zip(&other.named)
+                .all(|((k, a), (l, b))| k == l && same(a, b))
+            && self
+                .generic
+                .iter()
+                .zip(&other.generic)
+                .all(|((k, a), (l, b))| k == l && same(a, b))
     }
 }
 
@@ -211,7 +245,10 @@ impl DrawingFonts {
         ];
         let mut fonts = DrawingFonts::default();
         for (generic, paths) in CANDIDATES {
-            if let Some(face) = paths.iter().find_map(|p| std::fs::read(p).ok().and_then(|b| Face::from_bytes(b, 0))) {
+            if let Some(face) = paths
+                .iter()
+                .find_map(|p| std::fs::read(p).ok().and_then(|b| Face::from_bytes(b, 0)))
+            {
                 fonts.generic.insert(generic, Arc::new(face));
             }
         }
@@ -233,7 +270,10 @@ impl DrawingFonts {
     pub fn vertical_metrics(&self, family: Option<&str>, size: f64) -> (f64, f64) {
         let face = self.face(family);
         let k = size / face.units_per_em();
-        (face.ttf.ascender as f64 * k, -(face.ttf.descender as f64) * k)
+        (
+            face.ttf.ascender as f64 * k,
+            -(face.ttf.descender as f64) * k,
+        )
     }
 
     pub(crate) fn face(&self, family: Option<&str>) -> Arc<Face> {
@@ -241,7 +281,10 @@ impl DrawingFonts {
         if let Some(f) = self.named.get(&family.to_ascii_lowercase()) {
             return f.clone();
         }
-        self.generic.get(&Generic::of(family)).cloned().unwrap_or_else(bundled)
+        self.generic
+            .get(&Generic::of(family))
+            .cloned()
+            .unwrap_or_else(bundled)
     }
 }
 
@@ -286,7 +329,10 @@ pub(crate) fn subset(face: &Face, used: &std::collections::BTreeSet<u16>) -> Opt
         if long {
             Some((be32(loca, 4 * g)? as usize, be32(loca, 4 * g + 4)? as usize))
         } else {
-            Some((be16(loca, 2 * g)? as usize * 2, be16(loca, 2 * g + 2)? as usize * 2))
+            Some((
+                be16(loca, 2 * g)? as usize * 2,
+                be16(loca, 2 * g + 2)? as usize * 2,
+            ))
         }
     };
     // the glyphs, their components, and .notdef
@@ -294,7 +340,9 @@ pub(crate) fn subset(face: &Face, used: &std::collections::BTreeSet<u16>) -> Opt
     keep.insert(0);
     let mut todo: Vec<u16> = keep.iter().copied().collect();
     while let Some(g) = todo.pop() {
-        let Some((a, b)) = span(g as usize) else { continue };
+        let Some((a, b)) = span(g as usize) else {
+            continue;
+        };
         let Some(data) = glyf.get(a..b) else { continue };
         if data.len() < 10 || (be16(data, 0)? as i16) >= 0 {
             continue;
@@ -410,7 +458,8 @@ mod tests {
     #[test]
     fn a_named_face_wins_over_its_generic() {
         let bytes: &'static [u8] = include_bytes!("../openscad/DejaVuSans.ttf");
-        let fonts = DrawingFonts::new().with_face("Label Face", Face::from_bytes(bytes, 0).unwrap(), false);
+        let fonts =
+            DrawingFonts::new().with_face("Label Face", Face::from_bytes(bytes, 0).unwrap(), false);
         assert!(!Arc::ptr_eq(&fonts.face(Some("label face")), &bundled()));
         assert!(Arc::ptr_eq(&fonts.face(Some("sans-serif")), &bundled()));
     }
@@ -419,7 +468,10 @@ mod tests {
     fn layout_kerns_pairs() {
         let face = bundled();
         let av = layout(&face, "AV");
-        let (a, v) = (face.ttf.glyph_id('A').unwrap(), face.ttf.glyph_id('V').unwrap());
+        let (a, v) = (
+            face.ttf.glyph_id('A').unwrap(),
+            face.ttf.glyph_id('V').unwrap(),
+        );
         let kern = face.ttf.kern(a, v) as f64;
         assert!(kern < 0.0, "DejaVu kerns AV");
         assert_eq!(av.glyphs[1].2, face.ttf.advance(a) as f64 + kern);
@@ -431,7 +483,9 @@ mod tests {
         (0..n)
             .find_map(|k| {
                 let rec = 12 + 16 * k;
-                (&b[rec..rec + 4] == tag).then(|| &b[be32(b, rec + 8).unwrap() as usize..][..be32(b, rec + 12).unwrap() as usize])
+                (&b[rec..rec + 4] == tag).then(|| {
+                    &b[be32(b, rec + 8).unwrap() as usize..][..be32(b, rec + 12).unwrap() as usize]
+                })
             })
             .unwrap()
     }
@@ -439,9 +493,15 @@ mod tests {
     /// Glyph `g`'s bytes in a file with long `loca`, or as `face` has them.
     fn glyph(loca: &[u8], glyf: &[u8], g: usize, long: bool) -> Vec<u8> {
         let (a, b) = if long {
-            (be32(loca, 4 * g).unwrap() as usize, be32(loca, 4 * g + 4).unwrap() as usize)
+            (
+                be32(loca, 4 * g).unwrap() as usize,
+                be32(loca, 4 * g + 4).unwrap() as usize,
+            )
         } else {
-            (be16(loca, 2 * g).unwrap() as usize * 2, be16(loca, 2 * g + 2).unwrap() as usize * 2)
+            (
+                be16(loca, 2 * g).unwrap() as usize * 2,
+                be16(loca, 2 * g + 2).unwrap() as usize * 2,
+            )
         };
         glyf[a..b].to_vec()
     }
@@ -450,7 +510,8 @@ mod tests {
     fn a_subset_keeps_the_glyphs_used_at_their_ids() {
         let face = bundled();
         // é is a composite in DejaVu: its components come along
-        let used: std::collections::BTreeSet<u16> = "Hé".chars().filter_map(|c| face.ttf.glyph_id(c)).collect();
+        let used: std::collections::BTreeSet<u16> =
+            "Hé".chars().filter_map(|c| face.ttf.glyph_id(c)).collect();
         let sub = subset(&face, &used).unwrap();
         assert!(sub.len() < 80_000, "{} bytes", sub.len());
         let (loca, glyf) = (table(&sub, b"loca"), table(&sub, b"glyf"));
@@ -469,9 +530,14 @@ mod tests {
                 kept += 1;
             }
         }
-        assert!(kept > used.len() + 1, "the composite's components and .notdef too: {kept}");
+        assert!(
+            kept > used.len() + 1,
+            "the composite's components and .notdef too: {kept}"
+        );
         // the whole file sums to 0xB1B0AFBA
-        let sum = sub.chunks(4).fold(0u32, |s, c| s.wrapping_add(u32::from_be_bytes(c.try_into().unwrap())));
+        let sum = sub.chunks(4).fold(0u32, |s, c| {
+            s.wrapping_add(u32::from_be_bytes(c.try_into().unwrap()))
+        });
         assert_eq!(sum, 0xB1B0_AFBA);
     }
 }

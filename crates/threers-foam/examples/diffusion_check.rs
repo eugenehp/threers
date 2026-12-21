@@ -7,14 +7,34 @@ use threers_foam::V3;
 fn main() {
     surface_source();
     let sdf = |p: V3| p.length() - 1.0;
-    let sites = sample_sites(sdf, V3::splat(-1.3), V3::splat(1.3), 15_000, 40_000, 0.08, 4);
-    let mut j = from_sdf(sdf, &sites, Medium { sigma_t: [1.0; 3], g: 0.0, eta: 1.4 });
+    let sites = sample_sites(
+        sdf,
+        V3::splat(-1.3),
+        V3::splat(1.3),
+        15_000,
+        40_000,
+        0.08,
+        4,
+    );
+    let mut j = from_sdf(
+        sdf,
+        &sites,
+        Medium {
+            sigma_t: [1.0; 3],
+            g: 0.0,
+            eta: 1.4,
+        },
+    );
     j.albedo_override = Some(vec![[0.99; 3]; j.foam.len()]);
     let a_bc = optics::diffuse_fresnel_a(1.4);
     for st in [10.0, 20.0, 40.0, 80.0] {
         j.medium.sigma_t = [st; 3];
         let sys = assemble(&j, 0);
-        let q: Vec<f64> = sys.cells.iter().map(|&c| j.geom.volume[c as usize]).collect();
+        let q: Vec<f64> = sys
+            .cells
+            .iter()
+            .map(|&c| j.geom.volume[c as usize])
+            .collect();
         let (phi, _) = sys.solve(&q, 1e-10, 20000);
         let c = cell_coef(st, 0.99, 0.0);
         let k = (c.sigma_a / c.d).sqrt();
@@ -32,7 +52,12 @@ fn main() {
             m += ap * sys.wall_g[w] * phi[row];
             area += ap;
         }
-        println!("σt {st:4}: exitance numeric {:.4e} analytic {:.4e} ratio {:.3}", m / area, analytic_flux, m / area / analytic_flux);
+        println!(
+            "σt {st:4}: exitance numeric {:.4e} analytic {:.4e} ratio {:.3}",
+            m / area,
+            analytic_flux,
+            m / area / analytic_flux
+        );
     }
 }
 
@@ -42,11 +67,25 @@ fn main() {
 #[allow(dead_code)]
 pub fn surface_source() {
     let sdf = |p: V3| p.length() - 1.0;
-    let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(40_000);
-    let band: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0.08);
+    let n: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(40_000);
+    let band: f64 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.08);
     let sites = sample_sites(sdf, V3::splat(-1.3), V3::splat(1.3), 15_000, n, band, 4);
     println!("{n} surface sites in a ±{band} band");
-    let mut j = from_sdf(sdf, &sites, Medium { sigma_t: [1.0; 3], g: 0.0, eta: 1.4 });
+    let mut j = from_sdf(
+        sdf,
+        &sites,
+        Medium {
+            sigma_t: [1.0; 3],
+            g: 0.0,
+            eta: 1.4,
+        },
+    );
     let a = 0.99;
     j.albedo_override = Some(vec![[a; 3]; j.foam.len()]);
     let a_bc = optics::diffuse_fresnel_a(1.4);
@@ -71,7 +110,11 @@ pub fn surface_source() {
                 let (la, lb) = ((l0 + umin).max(0.0), (l0 + umax).max(0.0));
                 let v = j.geom.volume[cell as usize];
                 let x = st * (umax - umin);
-                let s = if x < 1e-9 { (-st * l0.max(0.0)).exp() } else { ((-st * la).exp() - (-st * lb).exp()) / x };
+                let s = if x < 1e-9 {
+                    (-st * l0.max(0.0)).exp()
+                } else {
+                    ((-st * la).exp() - (-st * lb).exp()) / x
+                };
                 c.sigma_s_reduced * v * s
             })
             .collect();
@@ -92,14 +135,31 @@ pub fn surface_source() {
         let b = -cc * (1.0 + 2.0 * a_bc * c.d * st) / (1.0 + 2.0 * a_bc * c.d * k);
         let j0 = (cc + b) / (2.0 * a_bc);
         let src: f64 = q.iter().sum();
-        let absorbed: f64 = sys.cells.iter().enumerate().map(|(r, &cell)| c.sigma_a * j.geom.volume[cell as usize] * phi[r]).sum();
-        let out: f64 = (0..j.walls.len()).map(|w| j.projected_area(w as u32) * sys.wall_g[w] * phi[sys.row_of[j.walls[w].inner as usize] as usize]).sum();
+        let absorbed: f64 = sys
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(r, &cell)| c.sigma_a * j.geom.volume[cell as usize] * phi[r])
+            .sum();
+        let out: f64 = (0..j.walls.len())
+            .map(|w| {
+                j.projected_area(w as u32)
+                    * sys.wall_g[w]
+                    * phi[sys.row_of[j.walls[w].inner as usize] as usize]
+            })
+            .sum();
         // Spread: exitance-weighted mean distance of exitance from the pole.
         let (mut sw, mut sd) = (0.0, 0.0);
         for (w, wall) in j.walls.iter().enumerate() {
-            let e = j.projected_area(w as u32) * sys.wall_g[w] * phi[sys.row_of[wall.inner as usize] as usize];
+            let e = j.projected_area(w as u32)
+                * sys.wall_g[w]
+                * phi[sys.row_of[wall.inner as usize] as usize];
             sw += e;
-            sd += e * wall.centroid.x().hypot(wall.centroid.y()).min(if wall.centroid.z() > 0.0 { 1.0 } else { 2.0 });
+            sd += e * wall
+                .centroid
+                .x()
+                .hypot(wall.centroid.y())
+                .min(if wall.centroid.z() > 0.0 { 1.0 } else { 2.0 });
         }
         println!("surface source σt {st:4}: exitance numeric {:.4} analytic {:.4} ratio {:.3} | out {:.3} absorbed {:.3} of source, mean spread {:.3} (L {:.3})", m / area, j0, m / area / j0, out / src, absorbed / src, sd / sw, 1.0 / k);
     }

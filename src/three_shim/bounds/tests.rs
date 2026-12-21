@@ -56,28 +56,54 @@ impl R {
         v
     }
     fn box2(&mut self) -> Box2 {
-        Box2 { min: self.v2(), max: self.v2() }
+        Box2 {
+            min: self.v2(),
+            max: self.v2(),
+        }
     }
     fn box3(&mut self) -> Box3 {
-        Box3 { min: self.v3(), max: self.v3() }
+        Box3 {
+            min: self.v3(),
+            max: self.v3(),
+        }
     }
     fn sph(&mut self) -> Sphere {
-        Sphere { center: self.v3(), radius: self.n() }
+        Sphere {
+            center: self.v3(),
+            radius: self.n(),
+        }
     }
     fn pl(&mut self) -> Plane {
-        Plane { normal: self.v3(), constant: self.n() }
+        Plane {
+            normal: self.v3(),
+            constant: self.n(),
+        }
     }
     fn ray(&mut self) -> Ray {
-        Ray { origin: self.v3(), direction: self.v3() }
+        Ray {
+            origin: self.v3(),
+            direction: self.v3(),
+        }
     }
     fn l3(&mut self) -> Line3 {
-        Line3 { start: self.v3(), end: self.v3() }
+        Line3 {
+            start: self.v3(),
+            end: self.v3(),
+        }
     }
     fn tri(&mut self) -> Triangle {
-        Triangle { a: self.v3(), b: self.v3(), c: self.v3() }
+        Triangle {
+            a: self.v3(),
+            b: self.v3(),
+            c: self.v3(),
+        }
     }
     fn obb(&mut self) -> Obb {
-        Obb { center: self.v3(), half_size: self.v3(), rotation: self.m3() }
+        Obb {
+            center: self.v3(),
+            half_size: self.v3(),
+            rotation: self.m3(),
+        }
     }
     fn fr(&mut self) -> Frustum {
         let mut f = Frustum::default();
@@ -133,7 +159,9 @@ impl O {
 fn close(a: Option<f64>, b: Option<f64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => {
-            (a.is_nan() && b.is_nan()) || a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0)
+            (a.is_nan() && b.is_nan())
+                || a == b
+                || (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0)
         }
         (a, b) => a.is_none() && b.is_none(),
     }
@@ -147,7 +175,9 @@ fn check(op: &str, f: impl Fn(&mut R, &mut O)) {
         if parts.next() != Some(op) {
             continue;
         }
-        let toks = |s: Option<&str>| -> Vec<Option<f64>> { s.unwrap().split_whitespace().map(num).collect() };
+        let toks = |s: Option<&str>| -> Vec<Option<f64>> {
+            s.unwrap().split_whitespace().map(num).collect()
+        };
         let input: Vec<f64> = toks(parts.next()).into_iter().map(Option::unwrap).collect();
         let want = toks(parts.next());
         let mut got = O::default();

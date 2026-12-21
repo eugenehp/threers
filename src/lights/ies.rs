@@ -51,7 +51,10 @@ impl IesProfile {
         let mut numbers = rest[line_end..]
             .split(|c: char| c.is_whitespace() || c == ',')
             .filter(|t| !t.is_empty())
-            .map(|t| t.parse::<f32>().map_err(|_| IesError(format!("not a number: {t:?}"))));
+            .map(|t| {
+                t.parse::<f32>()
+                    .map_err(|_| IesError(format!("not a number: {t:?}")))
+            });
         let mut next = || numbers.next().ok_or_else(|| err("ends early"))?;
         if tilt == "INCLUDE" {
             // Lamp-to-luminaire geometry, then the tilt table: skipped.
@@ -83,12 +86,15 @@ impl IesProfile {
             return Err(err("too few angles"));
         }
         let vertical: Vec<f32> = (0..n_vertical).map(|_| next()).collect::<Result<_, _>>()?;
-        let horizontal: Vec<f32> = (0..n_horizontal).map(|_| next()).collect::<Result<_, _>>()?;
+        let horizontal: Vec<f32> = (0..n_horizontal)
+            .map(|_| next())
+            .collect::<Result<_, _>>()?;
         let mut candela = Vec::with_capacity(n_vertical * n_horizontal);
         for _ in 0..n_vertical * n_horizontal {
             candela.push(next()? * multiplier * ballast.max(0.0));
         }
-        if vertical.windows(2).any(|w| w[1] <= w[0]) || horizontal.windows(2).any(|w| w[1] <= w[0]) {
+        if vertical.windows(2).any(|w| w[1] <= w[0]) || horizontal.windows(2).any(|w| w[1] <= w[0])
+        {
             return Err(err("angles must increase"));
         }
         Ok(Self::resample(&vertical, &horizontal, &candela))
@@ -134,7 +140,11 @@ impl IesProfile {
             let c = |h: usize, v: usize| candela[h * nv + v];
             let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
             let v1 = (vi + 1).min(nv - 1);
-            lerp(lerp(c(hi, vi), c(hi, v1), vt), lerp(c(h1, vi), c(h1, v1), vt), ht)
+            lerp(
+                lerp(c(hi, vi), c(hi, v1), vt),
+                lerp(c(h1, vi), c(h1, v1), vt),
+                ht,
+            )
         };
         let mut table = Vec::with_capacity(Self::THETA * Self::PHI);
         for j in 0..Self::PHI {
@@ -150,7 +160,10 @@ impl IesProfile {
                 *v /= peak;
             }
         }
-        Self { table, peak_candela: peak }
+        Self {
+            table,
+            peak_candela: peak,
+        }
     }
 
     /// Relative intensity, 0..1, at `theta` radians from the axis and `phi`

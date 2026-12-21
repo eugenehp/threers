@@ -43,29 +43,55 @@ fn page() -> Page {
     ui.layout(200.0, 200.0, &mut FixedWidthText(7.0));
     let mut input: Input<App> = Input::new();
     input.on_key(a, |s: &mut App, _, key, m, _| {
-        !matches!(s.a.key(key, m, |_| true), FieldKey::Ignored | FieldKey::Tab { .. })
+        !matches!(
+            s.a.key(key, m, |_| true),
+            FieldKey::Ignored | FieldKey::Tab { .. }
+        )
     });
     input.on_key(b, |s: &mut App, _, key, m, _| {
-        !matches!(s.b.key(key, m, |_| true), FieldKey::Ignored | FieldKey::Tab { .. })
+        !matches!(
+            s.b.key(key, m, |_| true),
+            FieldKey::Ignored | FieldKey::Tab { .. }
+        )
     });
     // The app's own shortcuts on the same keys.
-    input.keymap.bind("secondary-a", SelectEverything, None).unwrap();
-    input.keymap.bind("secondary-b", ToggleSidebar, None).unwrap();
+    input
+        .keymap
+        .bind("secondary-a", SelectEverything, None)
+        .unwrap();
+    input
+        .keymap
+        .bind("secondary-b", ToggleSidebar, None)
+        .unwrap();
     bind_undo_keys(&mut input.keymap);
-    input.on_action(root, |s: &mut App, _, _: &SelectEverything, _| s.log.push("select everything"));
-    input.on_action(root, |s: &mut App, _, _: &ToggleSidebar, _| s.log.push("toggle sidebar"));
+    input.on_action(root, |s: &mut App, _, _: &SelectEverything, _| {
+        s.log.push("select everything")
+    });
+    input.on_action(root, |s: &mut App, _, _: &ToggleSidebar, _| {
+        s.log.push("toggle sidebar")
+    });
     input.on_action(root, |s: &mut App, _, _: &Undo, _| s.log.push("app undo"));
     input.on_action(root, |s: &mut App, _, _: &Redo, _| s.log.push("app redo"));
     set_clipboard(MemoryClipboard::default());
-    Page { ui, input, app: App::default(), a, b, button }
+    Page {
+        ui,
+        input,
+        app: App::default(),
+        a,
+        b,
+        button,
+    }
 }
 
 impl Page {
     fn focus(&mut self, node: NodeId) {
-        self.input.set_focus(&mut self.ui, &mut self.app, Some(node));
+        self.input
+            .set_focus(&mut self.ui, &mut self.app, Some(node));
     }
     fn keys(&mut self, keys: &str) {
-        self.input.simulate_keystrokes(&mut self.ui, &mut self.app, keys).unwrap();
+        self.input
+            .simulate_keystrokes(&mut self.ui, &mut self.app, keys)
+            .unwrap();
     }
     fn sel(f: &TextField) -> (usize, usize) {
         f.selection()

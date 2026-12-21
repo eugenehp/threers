@@ -35,7 +35,10 @@ fn scene() -> (Scene, PerspectiveCamera) {
     };
     let data: Vec<u8> = (0..T * T)
         .flat_map(|_| {
-            let tilt: f32 = std::env::var("TILT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.65);
+            let tilt: f32 = std::env::var("TILT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.65);
             let (x, y) = (rand() * tilt, rand() * tilt);
             let z = (1.0 - x * x - y * y).max(0.0).sqrt();
             let enc = |v: f32| ((v * 0.5 + 0.5) * 255.0).round() as u8;
@@ -58,7 +61,10 @@ fn scene() -> (Scene, PerspectiveCamera) {
     scene.add_light(sun);
     scene.add(plane);
     let mut camera = PerspectiveCamera::new(50.0, 1.0, 0.1, 50.0);
-    let height: f32 = std::env::var("CAM_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(0.8);
+    let height: f32 = std::env::var("CAM_Y")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.8);
     camera.position = Vector3::new(0.0, height, 3.0);
     camera.look_at(Vector3::new(0.0, 0.0, -2.0));
     (scene, camera)
@@ -73,14 +79,22 @@ fn frame(specular_aa: bool) -> Option<Vec<u8>> {
 
 fn reference() -> Vec<u8> {
     let (mut s, c) = scene();
-    let mut hr = HeadlessRenderer::builder().size(N, N).supersample(4).build().unwrap();
+    let mut hr = HeadlessRenderer::builder()
+        .size(N, N)
+        .supersample(4)
+        .build()
+        .unwrap();
     hr.set_msaa(4);
     hr.render_accumulated(&mut s, &c, 32);
     hr.read_rgba_resolved()
 }
 
 fn error(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y) as f64)
+        .sum::<f64>()
+        / a.len() as f64
 }
 
 #[test]
@@ -91,7 +105,11 @@ fn specular_antialiasing_bias() {
     let truth = reference();
     if let Ok(dir) = std::env::var("TOKSVIG_DUMP") {
         for (name, px) in [("off", &off), ("on", &on), ("truth", &truth)] {
-            std::fs::write(format!("{dir}/{name}.png"), threers::utils::png::encode_png(N, N, px)).unwrap();
+            std::fs::write(
+                format!("{dir}/{name}.png"),
+                threers::utils::png::encode_png(N, N, px),
+            )
+            .unwrap();
         }
     }
     let (e_off, e_on) = (error(&off, &truth), error(&on, &truth));
@@ -102,7 +120,11 @@ fn specular_antialiasing_bias() {
 fn creep(specular_aa: bool, reference: bool) -> Vec<Vec<u8>> {
     let (mut s, mut c) = scene();
     let mut hr = if reference {
-        let mut hr = HeadlessRenderer::builder().size(N, N).supersample(4).build().unwrap();
+        let mut hr = HeadlessRenderer::builder()
+            .size(N, N)
+            .supersample(4)
+            .build()
+            .unwrap();
         hr.set_msaa(4);
         hr
     } else {

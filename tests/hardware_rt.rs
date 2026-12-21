@@ -175,4 +175,3 @@ fn hardware_rt_speed() {
     let (b, mb) = time(rt);
     eprintln!("400k triangles, 256² at 64 spp: bvh {a:.2} s (mean {ma:.4}), hardware {b:.2} s (mean {mb:.4}): {:.2}×", a / b);
 }
-

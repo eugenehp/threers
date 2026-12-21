@@ -40,8 +40,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::environment::LayoutDirection;
 use crate::binding::Binding;
+use crate::environment::LayoutDirection;
 use crate::environment::Token;
 use crate::input::{Event, GesturePhase, Input, Phase};
 use crate::transitions::Transition;

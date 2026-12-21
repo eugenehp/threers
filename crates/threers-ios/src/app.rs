@@ -89,13 +89,21 @@ pub enum Glass {
 impl Glass {
     /// Liquid glass, clear, 12 mm deep.
     pub fn liquid(radius: f32) -> Self {
-        Glass::Liquid { radius, thickness: 0.012, tint: [1.0, 1.0, 1.0, 0.04] }
+        Glass::Liquid {
+            radius,
+            thickness: 0.012,
+            tint: [1.0, 1.0, 1.0, 0.04],
+        }
     }
 
     /// Liquid glass of colour `r, g, b` (linear); a pale one takes dark text
     /// ([`is_pale`](Self::is_pale)).
     pub fn liquid_tinted(radius: f32, r: f32, g: f32, b: f32) -> Self {
-        Glass::Liquid { radius, thickness: 0.012, tint: [r, g, b, 0.35] }
+        Glass::Liquid {
+            radius,
+            thickness: 0.012,
+            tint: [r, g, b, 0.35],
+        }
     }
 
     /// Whether it is pale: liquid glass of a light colour (a luminance of
@@ -105,7 +113,13 @@ impl Glass {
         let Glass::Liquid { tint, .. } = self else {
             return false;
         };
-        let [r, g, b, a] = tint.map(|t| if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 });
+        let [r, g, b, a] = tint.map(|t| {
+            if t.is_finite() {
+                t.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
         a >= 0.2 && r * 0.2126 + g * 0.7152 + b * 0.0722 >= 0.5
     }
 }
@@ -173,27 +187,53 @@ pub enum Align {
 impl Piece {
     /// Its width and height in metres.
     pub fn metres(&self) -> (f32, f32) {
-        (self.width * self.metres_per_pixel, self.height * self.metres_per_pixel)
+        (
+            self.width * self.metres_per_pixel,
+            self.height * self.metres_per_pixel,
+        )
     }
 
     /// Lays `pieces` side by side, left to right, `gap` metres apart, the
     /// row's middle at `middle`, facing as it does (`facing`); `align` up
     /// and down.
-    pub fn row(pieces: &mut [Piece], middle: Vector3, facing: threers::math::Quaternion, gap: f32, align: Align) {
+    pub fn row(
+        pieces: &mut [Piece],
+        middle: Vector3,
+        facing: threers::math::Quaternion,
+        gap: f32,
+        align: Align,
+    ) {
         Self::lay(pieces, middle, facing, gap, align, true);
     }
 
     /// [`row`](Self::row), top to bottom; `align` sideways.
-    pub fn column(pieces: &mut [Piece], middle: Vector3, facing: threers::math::Quaternion, gap: f32, align: Align) {
+    pub fn column(
+        pieces: &mut [Piece],
+        middle: Vector3,
+        facing: threers::math::Quaternion,
+        gap: f32,
+        align: Align,
+    ) {
         Self::lay(pieces, middle, facing, gap, align, false);
     }
 
-    fn lay(pieces: &mut [Piece], middle: Vector3, facing: threers::math::Quaternion, gap: f32, align: Align, across: bool) {
+    fn lay(
+        pieces: &mut [Piece],
+        middle: Vector3,
+        facing: threers::math::Quaternion,
+        gap: f32,
+        align: Align,
+        across: bool,
+    ) {
         let (along, over): (Vec<f32>, Vec<f32>) = pieces
             .iter()
             .map(|p| {
                 let (w, h) = p.metres();
-                if across { (w, h) } else { (h, w) }
+                if across {
+                    (w, h)
+                } else {
+                    (h, w)
+                }
             })
             .unzip();
         let most = over.iter().fold(0.0, |a: f32, b| a.max(*b));
@@ -209,7 +249,11 @@ impl Piece {
                 Align::End => (over - most) / 2.0,
             };
             // (a column runs down; a row's start is up, a column's left)
-            let off = if across { Vector3::new(a, b, 0.0) } else { Vector3::new(-b, -a, 0.0) };
+            let off = if across {
+                Vector3::new(a, b, 0.0)
+            } else {
+                Vector3::new(-b, -a, 0.0)
+            };
             p.position = middle + off.apply_quaternion(facing);
             p.rotation = facing;
         }
@@ -220,10 +264,15 @@ impl Piece {
     pub fn around(pieces: &mut [Piece], height: f32, radius: f32, sweep: f32) {
         let n = pieces.len();
         for (i, p) in pieces.iter_mut().enumerate() {
-            let t = if n > 1 { i as f32 / (n - 1) as f32 - 0.5 } else { 0.0 };
+            let t = if n > 1 {
+                i as f32 / (n - 1) as f32 - 0.5
+            } else {
+                0.0
+            };
             let a = t * sweep;
             p.position = Vector3::new(a.sin() * radius, height, -a.cos() * radius);
-            p.rotation = threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -a);
+            p.rotation =
+                threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -a);
         }
     }
 
@@ -315,7 +364,12 @@ impl KeyModifiers {
     /// As the shell says them ([`crate::view::Key::Keyboard`]).
     pub(crate) fn from_shell(shift: f32, others: f32) -> Self {
         let bits = others as u32;
-        Self { shift: shift > 0.5, control: bits & 1 != 0, alt: bits & 2 != 0, meta: bits & 4 != 0 }
+        Self {
+            shift: shift > 0.5,
+            control: bits & 1 != 0,
+            alt: bits & 2 != 0,
+            meta: bits & 4 != 0,
+        }
     }
 }
 
@@ -453,7 +507,13 @@ pub trait App: Sized + 'static {
     /// UI's points): `scale` how far they have spread since they came down.
     /// Whether it is the app's (asked as it begins; then told of it till it
     /// ends): else it zooms the camera.
-    fn pinch(&mut self, _scale: f32, _x: f32, _y: f32, _phase: threers::ui::input::GesturePhase) -> bool {
+    fn pinch(
+        &mut self,
+        _scale: f32,
+        _x: f32,
+        _y: f32,
+        _phase: threers::ui::input::GesturePhase,
+    ) -> bool {
         false
     }
 
@@ -526,7 +586,21 @@ mod tests {
     #[test]
     fn a_keys_modifiers_are_as_the_shell_says_them() {
         assert_eq!(KeyModifiers::from_shell(0.0, 0.0), KeyModifiers::default());
-        assert_eq!(KeyModifiers::from_shell(1.0, 4.0), KeyModifiers { shift: true, meta: true, ..Default::default() });
-        assert_eq!(KeyModifiers::from_shell(0.0, 3.0), KeyModifiers { control: true, alt: true, ..Default::default() });
+        assert_eq!(
+            KeyModifiers::from_shell(1.0, 4.0),
+            KeyModifiers {
+                shift: true,
+                meta: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            KeyModifiers::from_shell(0.0, 3.0),
+            KeyModifiers {
+                control: true,
+                alt: true,
+                ..Default::default()
+            }
+        );
     }
 }

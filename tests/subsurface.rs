@@ -53,7 +53,9 @@ fn material(color: Color, subsurface: f32, radius: Vector3) -> Material {
 /// Mean linear RGB over the frame.
 fn mean(hdr: &[f32]) -> Vector3 {
     let n = (hdr.len() / 4) as f32;
-    let s = hdr.chunks(4).fold(Vector3::ZERO, |a, p| a + Vector3::new(p[0], p[1], p[2]));
+    let s = hdr
+        .chunks(4)
+        .fold(Vector3::ZERO, |a, p| a + Vector3::new(p[0], p[1], p[2]));
     s * (1.0 / n)
 }
 
@@ -115,17 +117,35 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
             walked.y,
             lambert.y
         );
-        assert!(walked.y < 1.0, "{backend}: the slab reflects more than the sky gives it");
+        assert!(
+            walked.y < 1.0,
+            "{backend}: the slab reflects more than the sky gives it"
+        );
     }
 
     let radius = Vector3::new(0.5, 0.5, 0.5);
     let opaque = render(r, &mut backlit_sheet(0.0, radius), &camera_above(0.025));
     let through = render(r, &mut backlit_sheet(1.0, radius), &camera_above(0.025));
-    eprintln!("{backend}: backlit sheet, top side: {:.4} without, {:.4} with", opaque.y, through.y);
-    assert!(opaque.y < 1e-3, "{backend}: light through an opaque sheet ({})", opaque.y);
-    assert!(through.y > 0.05, "{backend}: no light through a translucent sheet ({})", through.y);
+    eprintln!(
+        "{backend}: backlit sheet, top side: {:.4} without, {:.4} with",
+        opaque.y, through.y
+    );
+    assert!(
+        opaque.y < 1e-3,
+        "{backend}: light through an opaque sheet ({})",
+        opaque.y
+    );
+    assert!(
+        through.y > 0.05,
+        "{backend}: no light through a translucent sheet ({})",
+        through.y
+    );
 
-    let reddish = render(r, &mut backlit_sheet(1.0, Vector3::new(1.0, 0.01, 0.002)), &camera_above(0.025));
+    let reddish = render(
+        r,
+        &mut backlit_sheet(1.0, Vector3::new(1.0, 0.01, 0.002)),
+        &camera_above(0.025),
+    );
     eprintln!("{backend}: red-deep sheet lets through {reddish:?}");
     assert!(
         reddish.x > 2.0 * reddish.y && reddish.y > reddish.z,
@@ -166,7 +186,11 @@ fn noise(r: &mut RaytraceRenderer, backend: &str) {
     let m = l.iter().sum::<f32>() / l.len() as f32;
     let sd = (l.iter().map(|v| (v - m) * (v - m)).sum::<f32>() / l.len() as f32).sqrt();
     eprintln!("{backend}: slab at 16 spp: relative noise {:.3}", sd / m);
-    assert!(sd / m < 0.21, "{backend}: the walk is noisier than it was ({:.3})", sd / m);
+    assert!(
+        sd / m < 0.21,
+        "{backend}: the walk is noisier than it was ({:.3})",
+        sd / m
+    );
 }
 
 #[test]
@@ -204,7 +228,11 @@ fn adaptive_keeps_rare_light(r: &mut RaytraceRenderer, backend: &str) {
     s.background = Color::BLACK;
     let mut slab = Object3D::mesh(Mesh::new(
         BoxGeometry::new(3.0, 0.4, 3.0),
-        material(Color::new(0.999, 0.999, 0.999), 1.0, Vector3::new(0.025, 0.025, 0.025)),
+        material(
+            Color::new(0.999, 0.999, 0.999),
+            1.0,
+            Vector3::new(0.025, 0.025, 0.025),
+        ),
     ));
     slab.position = Vector3::ZERO;
     s.add(slab);
@@ -214,11 +242,19 @@ fn adaptive_keeps_rare_light(r: &mut RaytraceRenderer, backend: &str) {
     let mut camera = PerspectiveCamera::new(5.0, 1.0, 0.05, 100.0);
     camera.position = Vector3::new(0.0, 3.0, 0.0);
     camera.look_at(Vector3::new(0.0, 0.0, 0.0));
-    let base = RaytraceSettings { samples_per_pixel: 512, background: BackgroundMode::Transparent, ..settings() };
+    let base = RaytraceSettings {
+        samples_per_pixel: 512,
+        background: BackgroundMode::Transparent,
+        ..settings()
+    };
     r.set_settings(base.clone());
     r.render(&mut s, &camera).unwrap();
     let full = mean(&r.resolve_hdr()).y;
-    r.set_settings(RaytraceSettings { adaptive_threshold: 0.01, adaptive_min_samples: 16, ..base });
+    r.set_settings(RaytraceSettings {
+        adaptive_threshold: 0.01,
+        adaptive_min_samples: 16,
+        ..base
+    });
     r.render(&mut s, &camera).unwrap();
     let adaptive = mean(&r.resolve_hdr()).y;
     eprintln!("{backend}: back-lit thick slab: full budget {full:.4}, adaptive {adaptive:.4}");

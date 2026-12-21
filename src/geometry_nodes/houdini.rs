@@ -20,7 +20,9 @@ use super::nodes;
 use crate::math::{Matrix4, Quaternion, Vector3};
 
 /// The attributes that place a copy rather than go along with it.
-const PLACING: [&str; 8] = ["orient", "rot", "normal", "up", "pscale", "scale", "trans", "pivot"];
+const PLACING: [&str; 8] = [
+    "orient", "rot", "normal", "up", "pscale", "scale", "trans", "pivot",
+];
 
 /// Copy to Points: a copy of `geometry` on every point of `points`, each
 /// placed by the point's attributes (see the module). `pack` keeps them
@@ -36,8 +38,14 @@ pub fn copy_to_points(geometry: &Geometry, points: &Geometry, pack: bool) -> Geo
     } else {
         return Geometry::default();
     };
-    let transforms = (0..pos.len()).map(|i| placement(attrs, pos[i], i)).collect();
-    let carried: Attributes = attrs.iter().filter(|(k, _)| !PLACING.contains(&k.as_str())).map(|(k, c)| (k.clone(), c.clone())).collect();
+    let transforms = (0..pos.len())
+        .map(|i| placement(attrs, pos[i], i))
+        .collect();
+    let carried: Attributes = attrs
+        .iter()
+        .filter(|(k, _)| !PLACING.contains(&k.as_str()))
+        .map(|(k, c)| (k.clone(), c.clone()))
+        .collect();
     // The point's value wins over the copy's own, as in Houdini.
     let mut source = geometry.clone();
     for name in carried.keys() {
@@ -61,22 +69,27 @@ pub fn copy_to_points(geometry: &Geometry, points: &Geometry, pack: bool) -> Geo
 fn placement(attrs: &Attributes, p: Vector3, i: usize) -> Matrix4 {
     let vector = |name: &str| attrs.get(name).map(|c| c.get(i).as_vector());
     let quat = |name: &str| {
-        attrs.get(name).filter(|c| matches!(c, Column::Color(_))).map(|c| {
-            let q = c.get(i).as_color();
-            let q = Quaternion::new(q[0], q[1], q[2], q[3]);
-            if q.dot(q) > 0.0 {
-                q.normalize()
-            } else {
-                Quaternion::IDENTITY
-            }
-        })
+        attrs
+            .get(name)
+            .filter(|c| matches!(c, Column::Color(_)))
+            .map(|c| {
+                let q = c.get(i).as_color();
+                let q = Quaternion::new(q[0], q[1], q[2], q[3]);
+                if q.dot(q) > 0.0 {
+                    q.normalize()
+                } else {
+                    Quaternion::IDENTITY
+                }
+            })
     };
     let facing = |z: Vector3| {
         if z.length() == 0.0 {
             return Quaternion::IDENTITY;
         }
         let z = z.normalize();
-        let up = vector("up").filter(|u| u.length() > 0.0).unwrap_or(Vector3::UP);
+        let up = vector("up")
+            .filter(|u| u.length() > 0.0)
+            .unwrap_or(Vector3::UP);
         let x = up.cross(z);
         if x.length() < 1e-6 {
             return Quaternion::from_unit_vectors(Vector3::new(0.0, 0.0, 1.0), z);
@@ -89,15 +102,19 @@ fn placement(attrs: &Attributes, p: Vector3, i: usize) -> Matrix4 {
         m.elements[8..11].copy_from_slice(&[z.x, z.y, z.z]);
         Quaternion::from_rotation_matrix(&m)
     };
-    let orient = quat("orient").unwrap_or_else(|| match vector("normal").or_else(|| vector("velocity")) {
-        Some(n) => facing(n),
-        None => Quaternion::IDENTITY,
-    });
+    let orient =
+        quat("orient").unwrap_or_else(|| match vector("normal").or_else(|| vector("velocity")) {
+            Some(n) => facing(n),
+            None => Quaternion::IDENTITY,
+        });
     let rotation = match quat("rot") {
         Some(r) => orient.multiply(r),
         None => orient,
     };
-    let pscale = attrs.get("pscale").map(|c| c.get(i).as_float()).unwrap_or(1.0);
+    let pscale = attrs
+        .get("pscale")
+        .map(|c| c.get(i).as_float())
+        .unwrap_or(1.0);
     let scale = vector("scale").unwrap_or(Vector3::ONE) * pscale;
     let at = p + vector("trans").unwrap_or(Vector3::ZERO);
     let m = Matrix4::compose(at, rotation, scale);
@@ -122,7 +139,8 @@ fn placement(attrs: &Attributes, p: Vector3, i: usize) -> Matrix4 {
 ///   number (`=` is `==`; Houdini's names, `@Cd` and `@N`, work).
 impl super::field::Field {
     pub fn group(pattern: &str) -> Result<super::field::Field, String> {
-        super::expr::parse(&group_formula(pattern)?, &[]).map_err(|e| format!("group {pattern:?}: {e}"))
+        super::expr::parse(&group_formula(pattern)?, &[])
+            .map_err(|e| format!("group {pattern:?}: {e}"))
     }
 }
 
@@ -155,15 +173,24 @@ fn group_term(t: &str) -> Result<String, String> {
         return Ok("true".into());
     }
     if let Some(expr) = t.strip_prefix('@') {
-        let at = expr.find(|c: char| "=!<>".contains(c)).ok_or_else(|| format!("{t:?} compares nothing: use @name>value"))?;
+        let at = expr
+            .find(|c: char| "=!<>".contains(c))
+            .ok_or_else(|| format!("{t:?} compares nothing: use @name>value"))?;
         let (lhs, rest) = expr.split_at(at);
-        let op_len = if rest.len() > 1 && rest.as_bytes()[1] == b'=' { 2 } else { 1 };
+        let op_len = if rest.len() > 1 && rest.as_bytes()[1] == b'=' {
+            2
+        } else {
+            1
+        };
         let (op, value) = rest.split_at(op_len);
         let op = if op == "=" { "==" } else { op };
         if !["==", "!=", "<", ">", "<=", ">="].contains(&op) {
             return Err(format!("{t:?}: unknown comparison {op:?}"));
         }
-        let value: f32 = value.trim().parse().map_err(|_| format!("{t:?}: {value:?} is not a number"))?;
+        let value: f32 = value
+            .trim()
+            .parse()
+            .map_err(|_| format!("{t:?}: {value:?} is not a number"))?;
         let (name, comp) = match lhs.split_once('.') {
             Some((n, c)) if matches!(c, "x" | "y" | "z") => (n, format!(".{c}")),
             Some((_, c)) => return Err(format!("{t:?}: no component .{c}")),
@@ -176,21 +203,33 @@ fn group_term(t: &str) -> Result<String, String> {
             "Cd" => "@color".to_string(),
             "v" => "@velocity".to_string(),
             "" => return Err(format!("{t:?} names no attribute")),
-            other if other.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => format!("@{other}"),
+            other if other.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+                format!("@{other}")
+            }
             other => return Err(format!("{other:?} is not an attribute name")),
         };
         return Ok(format!("{field}{comp} {op} {value}"));
     }
     if t.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         let (range, step) = match t.split_once(':') {
-            Some((r, s)) => (r, Some(s.parse::<u32>().map_err(|_| format!("{t:?}: bad step"))?.max(1))),
+            Some((r, s)) => (
+                r,
+                Some(
+                    s.parse::<u32>()
+                        .map_err(|_| format!("{t:?}: bad step"))?
+                        .max(1),
+                ),
+            ),
             None => (t, None),
         };
         let (lo, hi) = match range.split_once('-') {
             Some((a, b)) => (a.parse::<u32>(), b.parse::<u32>()),
             None => (range.parse::<u32>(), range.parse::<u32>()),
         };
-        let (lo, hi) = (lo.map_err(|_| format!("{t:?} is not a number or range"))?, hi.map_err(|_| format!("{t:?} is not a number or range"))?);
+        let (lo, hi) = (
+            lo.map_err(|_| format!("{t:?} is not a number or range"))?,
+            hi.map_err(|_| format!("{t:?} is not a number or range"))?,
+        );
         let (lo, hi) = (lo.min(hi), lo.max(hi));
         let mut f = format!("i >= {lo} && i <= {hi}");
         if let Some(s) = step {

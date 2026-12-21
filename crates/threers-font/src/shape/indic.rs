@@ -192,8 +192,20 @@ impl Indic {
             Matra::Left => POS_PRE_M,
             Matra::Right => match self {
                 Deva | Sinh => POS_AFTER_SUB,
-                Telu => if c <= 0xC42 { POS_BEFORE_SUB } else { POS_AFTER_SUB },
-                Knda => if !(0xCC3..=0xCD6).contains(&c) { POS_BEFORE_SUB } else { POS_AFTER_SUB },
+                Telu => {
+                    if c <= 0xC42 {
+                        POS_BEFORE_SUB
+                    } else {
+                        POS_AFTER_SUB
+                    }
+                }
+                Knda => {
+                    if !(0xCC3..=0xCD6).contains(&c) {
+                        POS_BEFORE_SUB
+                    } else {
+                        POS_AFTER_SUB
+                    }
+                }
                 Khmr => POS_AFTER_POST,
                 _ => POS_AFTER_POST,
             },
@@ -245,13 +257,30 @@ impl Indic {
                 0x103C => (MEDIAL_RA, None),
                 0x103D..=0x103E | 0x1060 | 0x1082 => (M, Some(Bottom)),
                 0x1004 | 0x101B | 0x105A => (RA, None),
-                0x1000..=0x1020 | 0x103F | 0x1050..=0x1051 | 0x105B..=0x105D | 0x1061 | 0x1065..=0x1066 | 0x106E..=0x1070 | 0x1075..=0x1081 | 0x108E => (C, None),
+                0x1000..=0x1020
+                | 0x103F
+                | 0x1050..=0x1051
+                | 0x105B..=0x105D
+                | 0x1061
+                | 0x1065..=0x1066
+                | 0x106E..=0x1070
+                | 0x1075..=0x1081
+                | 0x108E => (C, None),
                 0x1021..=0x102A | 0x1052..=0x1055 => (V, None),
                 0x1031 | 0x1084 => (M, Some(Left)),
-                0x102B..=0x102C | 0x1056..=0x1057 | 0x1062 | 0x1067..=0x1068 | 0x1083 => (M, Some(Right)),
-                0x102D..=0x102E | 0x1032..=0x1035 | 0x1071..=0x1074 | 0x1085..=0x1086 => (M, Some(Top)),
+                0x102B..=0x102C | 0x1056..=0x1057 | 0x1062 | 0x1067..=0x1068 | 0x1083 => {
+                    (M, Some(Right))
+                }
+                0x102D..=0x102E | 0x1032..=0x1035 | 0x1071..=0x1074 | 0x1085..=0x1086 => {
+                    (M, Some(Top))
+                }
                 0x102F..=0x1030 | 0x1058..=0x1059 => (VBLW, None),
-                0x1036..=0x1038 | 0x1063..=0x1064 | 0x1069..=0x106D | 0x1087..=0x108D | 0x108F | 0x109A..=0x109D => (SM, None),
+                0x1036..=0x1038
+                | 0x1063..=0x1064
+                | 0x1069..=0x106D
+                | 0x1087..=0x108D
+                | 0x108F
+                | 0x109A..=0x109D => (SM, None),
                 0x1039 => (H, None),
                 _ => (X, None),
             };
@@ -307,7 +336,9 @@ impl Indic {
             (Indic::Taml, 0xBC0) => Some((M, Some(Top))),
             (Indic::Taml, 0xBC6..=0xBC8) => Some((M, Some(Left))),
             (Indic::Telu, 0xC00 | 0xC04) => Some((SM, None)),
-            (Indic::Telu, 0xC3E..=0xC40 | 0xC46..=0xC47 | 0xC4A..=0xC4C | 0xC55) => Some((M, Some(Top))),
+            (Indic::Telu, 0xC3E..=0xC40 | 0xC46..=0xC47 | 0xC4A..=0xC4C | 0xC55) => {
+                Some((M, Some(Top)))
+            }
             (Indic::Telu, 0xC41..=0xC44) => Some((M, Some(Right))),
             (Indic::Telu, 0xC56) => Some((M, Some(Bottom))),
             (Indic::Telu, 0xC58..=0xC5A) => Some((C, None)),
@@ -409,12 +440,19 @@ fn nukta_letter(c: u32) -> Option<&'static [u32]> {
 /// A vowel sign, virama, nukta or modifier of these scripts (for clusters
 /// where Apple's tables shape them).
 pub(super) fn is_mark_char(c: u32) -> bool {
-    Indic::of(c).is_some_and(|s| matches!(s.classify(c).0, M | N | H | SM | VD | ASAT | MEDIAL_RA | VBLW))
+    Indic::of(c).is_some_and(|s| {
+        matches!(
+            s.classify(c).0,
+            M | N | H | SM | VD | ASAT | MEDIAL_RA | VBLW
+        )
+    })
 }
 
 /// Whether `c` may stand in text shaped as `script`.
 pub(super) fn belongs(script: Indic, c: u32) -> bool {
-    Indic::of(c) == Some(script) || matches!(c, 0x964 | 0x965 | 0x200C | 0x200D | 0x25CC | 0xA0) || is_simple_script(c) && !is_mark_or_ignorable(c)
+    Indic::of(c) == Some(script)
+        || matches!(c, 0x964 | 0x965 | 0x200C | 0x200D | 0x25CC | 0xA0)
+        || is_simple_script(c) && !is_mark_or_ignorable(c)
 }
 
 fn is_consonant(cat: u8) -> bool {
@@ -439,12 +477,18 @@ fn syllables(script: Indic, cats: &[u8]) -> Vec<(usize, usize, Kind)> {
     let n = cats.len();
     let mut out = Vec::new();
     let mut i = 0;
-    let is_mark = |c: u8| matches!(c, M | N | H | SM | VD | ZWJ | ZWNJ | ASAT | MEDIAL_RA | VBLW);
+    let is_mark = |c: u8| {
+        matches!(
+            c,
+            M | N | H | SM | VD | ZWJ | ZWNJ | ASAT | MEDIAL_RA | VBLW
+        )
+    };
     while i < n {
         let c = cats[i];
         if is_consonant(c) {
             let mut j = i + 1;
-            if script == Indic::Mymr && c == RA && j + 1 < n && cats[j] == ASAT && cats[j + 1] == H {
+            if script == Indic::Mymr && c == RA && j + 1 < n && cats[j] == ASAT && cats[j + 1] == H
+            {
                 // kinzi: NGA, asat, virama before the consonant it goes over
                 j += 2;
                 if j < n && matches!(cats[j], C | RA | V) {
@@ -468,14 +512,21 @@ fn syllables(script: Indic, cats: &[u8]) -> Vec<(usize, usize, Kind)> {
                     if k < n && is_joiner(cats[k]) {
                         k += 1;
                     }
-                    if k < n && (matches!(cats[k], C | RA) || matches!(script, Indic::Khmr | Indic::Mymr) && cats[k] == V) {
+                    if k < n
+                        && (matches!(cats[k], C | RA)
+                            || matches!(script, Indic::Khmr | Indic::Mymr) && cats[k] == V)
+                    {
                         j = k + 1;
                         continue;
                     }
                     j = k;
                     break;
                 }
-                if j + 2 < n && is_joiner(cats[j]) && cats[j + 1] == H && matches!(cats[j + 2], C | RA) {
+                if j + 2 < n
+                    && is_joiner(cats[j])
+                    && cats[j + 1] == H
+                    && matches!(cats[j + 2], C | RA)
+                {
                     j += 3;
                     continue;
                 }
@@ -520,14 +571,29 @@ const BASIC: [(&[u8; 4], u32); 11] = [
     (b"cjct", F_GLOBAL),
 ];
 
-const KHMER_BASIC: [(&[u8; 4], u32); 5] = [(b"pref", F_PREF), (b"blwf", F_BLWF), (b"abvf", F_ABVF), (b"pstf", F_PSTF), (b"cfar", F_CFAR)];
+const KHMER_BASIC: [(&[u8; 4], u32); 5] = [
+    (b"pref", F_PREF),
+    (b"blwf", F_BLWF),
+    (b"abvf", F_ABVF),
+    (b"pstf", F_PSTF),
+    (b"cfar", F_CFAR),
+];
 
-const PRESENTATION: [&[u8; 4]; 10] = [b"pres", b"abvs", b"blws", b"psts", b"haln", b"rlig", b"calt", b"clig", b"liga", b"rclt"];
-const KHMER_PRESENTATION: [&[u8; 4]; 9] = [b"pres", b"abvs", b"blws", b"psts", b"rlig", b"calt", b"clig", b"liga", b"rclt"];
+const PRESENTATION: [&[u8; 4]; 10] = [
+    b"pres", b"abvs", b"blws", b"psts", b"haln", b"rlig", b"calt", b"clig", b"liga", b"rclt",
+];
+const KHMER_PRESENTATION: [&[u8; 4]; 9] = [
+    b"pres", b"abvs", b"blws", b"psts", b"rlig", b"calt", b"clig", b"liga", b"rclt",
+];
 
 /// Characters to shaped glyphs (GSUB done) in logical order, a syllable a
 /// cluster.
-pub(super) fn substitute(shaper: &Shaper, face: &Face, script: Indic, text: &str) -> Result<Vec<Info>, Unsupported> {
+pub(super) fn substitute(
+    shaper: &Shaper,
+    face: &Face,
+    script: Indic,
+    text: &str,
+) -> Result<Vec<Info>, Unsupported> {
     let (v2, v1) = script.tags();
     let gsub = Layout::of(face, b"GSUB").map(|l| {
         let tag = if l.has_script(&v2) { v2 } else { v1 };
@@ -552,10 +618,21 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, script: Indic, text: &str
             let glyph = face.glyph_index(p);
             // a mark (or a ZWJ) goes on in the grapheme before it
             let cluster = match buf.last() {
-                Some(last) if matches!(cat, M | N | H | SM | VD | ZWJ | ASAT | MEDIAL_RA | VBLW) => last.cluster,
+                Some(last)
+                    if matches!(cat, M | N | H | SM | VD | ZWJ | ASAT | MEDIAL_RA | VBLW) =>
+                {
+                    last.cluster
+                }
                 _ => offset as u32,
             };
-            buf.push(Info { glyph, cluster, class: shaper.glyph_class(glyph), cat, fmask: F_GLOBAL, ..Default::default() });
+            buf.push(Info {
+                glyph,
+                cluster,
+                class: shaper.glyph_class(glyph),
+                cat,
+                fmask: F_GLOBAL,
+                ..Default::default()
+            });
             matras.push(matra);
             codes.push(p);
         }
@@ -570,7 +647,12 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, script: Indic, text: &str
     let mut place = |g: u16| -> u8 {
         *forms.entry(g).or_insert_with(|| {
             let pairs = [[virama, g], [g, virama]];
-            let would = |f: &[u8; 4]| virama != 0 && pairs.iter().any(|p| shaper.would_substitute(&gsub, &[f], p));
+            let would = |f: &[u8; 4]| {
+                virama != 0
+                    && pairs
+                        .iter()
+                        .any(|p| shaper.would_substitute(&gsub, &[f], p))
+            };
             if would(b"blwf") {
                 POS_BELOW_C
             } else if would(b"pstf") || would(b"pref") {
@@ -598,7 +680,18 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, script: Indic, text: &str
         if kind == Kind::Broken && dotted != 0 {
             // marks with nothing under them, on a dotted circle
             let at = usize::from(syl[0].cat == REPHA);
-            syl.insert(at, Info { glyph: dotted, cluster, class: shaper.glyph_class(dotted), cat: DOTTED, pos: POS_BASE, fmask: F_GLOBAL, ..Default::default() });
+            syl.insert(
+                at,
+                Info {
+                    glyph: dotted,
+                    cluster,
+                    class: shaper.glyph_class(dotted),
+                    cat: DOTTED,
+                    pos: POS_BASE,
+                    fmask: F_GLOBAL,
+                    ..Default::default()
+                },
+            );
         }
         for f in [&b"rvrn", &b"locl", &b"ccmp"] {
             for l in gsub.lookups_for(&[f]) {
@@ -615,14 +708,25 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, script: Indic, text: &str
             }
         }
         // `init`: a vowel sign before the base at a word's start
-        let word_start = a == 0 || !matches!(cats[a - 1], C | RA | V | N | H | M | SM | VD | ZWJ | ZWNJ | PLACEHOLDER | DOTTED | REPHA);
-        if !matches!(script, Indic::Khmr | Indic::Mymr) && word_start && syl.first().is_some_and(|g| g.pos == POS_PRE_M) {
+        let word_start = a == 0
+            || !matches!(
+                cats[a - 1],
+                C | RA | V | N | H | M | SM | VD | ZWJ | ZWNJ | PLACEHOLDER | DOTTED | REPHA
+            );
+        if !matches!(script, Indic::Khmr | Indic::Mymr)
+            && word_start
+            && syl.first().is_some_and(|g| g.pos == POS_PRE_M)
+        {
             syl[0].fmask |= F_INIT;
             for l in gsub.lookups_for(&[b"init"]) {
                 shaper.gsub_lookup_bits(&gsub, l, &mut syl, F_INIT)?;
             }
         }
-        let presentation: &[&[u8; 4]] = if matches!(script, Indic::Khmr | Indic::Mymr) { &KHMER_PRESENTATION } else { &PRESENTATION };
+        let presentation: &[&[u8; 4]] = if matches!(script, Indic::Khmr | Indic::Mymr) {
+            &KHMER_PRESENTATION
+        } else {
+            &PRESENTATION
+        };
         for l in gsub.lookups_for(presentation) {
             shaper.gsub_lookup_bits(&gsub, l, &mut syl, F_GLOBAL)?;
         }
@@ -643,7 +747,12 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, script: Indic, text: &str
 /// A syllable's initial reordering, its basic features and its final
 /// reordering (HarfBuzz's `initial_reordering_consonant_syllable` and
 /// `final_reordering_syllable_indic`).
-fn indic_syllable(shaper: &Shaper, gsub: &Layout, script: Indic, info: &mut Vec<Info>) -> Result<(), Unsupported> {
+fn indic_syllable(
+    shaper: &Shaper,
+    gsub: &Layout,
+    script: Indic,
+    info: &mut Vec<Info>,
+) -> Result<(), Unsupported> {
     let (start, end) = (0, info.len());
     let (reph_pos, reph_mode) = script.reph();
 
@@ -656,10 +765,18 @@ fn indic_syllable(shaper: &Shaper, gsub: &Layout, script: Indic, info: &mut Vec<
         && start + 3 <= end
         && info[start].cat == RA
         && info[start + 1].cat == H
-        && (reph_mode == RephMode::Implicit && !is_joiner(info[start + 2].cat) || reph_mode == RephMode::Explicit && info[start + 2].cat == ZWJ)
+        && (reph_mode == RephMode::Implicit && !is_joiner(info[start + 2].cat)
+            || reph_mode == RephMode::Explicit && info[start + 2].cat == ZWJ)
     {
         let glyphs = [info[start].glyph, info[start + 1].glyph];
-        if shaper.would_substitute(gsub, &[b"rphf"], &glyphs) || reph_mode == RephMode::Explicit && shaper.would_substitute(gsub, &[b"rphf"], &[glyphs[0], glyphs[1], info[start + 2].glyph]) {
+        if shaper.would_substitute(gsub, &[b"rphf"], &glyphs)
+            || reph_mode == RephMode::Explicit
+                && shaper.would_substitute(
+                    gsub,
+                    &[b"rphf"],
+                    &[glyphs[0], glyphs[1], info[start + 2].glyph],
+                )
+        {
             limit += 2;
             while limit < end && is_joiner(info[limit].cat) {
                 limit += 1;
@@ -774,7 +891,9 @@ fn indic_syllable(shaper: &Shaper, gsub: &Layout, script: Indic, info: &mut Vec<
         }
     }
     // left vowel signs, more than one: in reverse
-    let lefts: Vec<usize> = (start..base.min(end)).filter(|&i| info[i].pos == POS_PRE_M).collect();
+    let lefts: Vec<usize> = (start..base.min(end))
+        .filter(|&i| info[i].pos == POS_PRE_M)
+        .collect();
     if lefts.len() > 1 {
         let (a, b) = (lefts[0], *lefts.last().unwrap());
         info[a..=b].reverse();
@@ -833,7 +952,9 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
     let is_halant = |g: &Info| g.cat == H && !g.ligated;
 
     // the base again
-    let mut base = (start..end).find(|&i| info[i].pos >= POS_BASE).unwrap_or(end);
+    let mut base = (start..end)
+        .find(|&i| info[i].pos >= POS_BASE)
+        .unwrap_or(end);
     if base < end && start < base && info[base].pos > POS_BASE {
         base -= 1;
     }
@@ -848,7 +969,11 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
 
     // a pre-base vowel sign: after the last virama still standing before the base
     if start + 1 < end && start < base {
-        let mut new_pos = if base == end { base.saturating_sub(2) } else { base - 1 };
+        let mut new_pos = if base == end {
+            base.saturating_sub(2)
+        } else {
+            base - 1
+        };
         if !matches!(script, Indic::Mlym | Indic::Taml) {
             loop {
                 while new_pos > start && !matches!(info[new_pos].cat, M | H) {
@@ -885,13 +1010,22 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
     }
 
     // the reph, to where it is drawn
-    if start + 1 < end && info[start].pos == POS_REPH && ((info[start].cat == REPHA) ^ (info[start].ligated && !info[start].multiplied)) {
+    if start + 1 < end
+        && info[start].pos == POS_REPH
+        && ((info[start].cat == REPHA) ^ (info[start].ligated && !info[start].multiplied))
+    {
         let explicit_halant = |info: &[Info]| -> Option<usize> {
             let mut p = start + 1;
             while p < base && !is_halant(&info[p]) {
                 p += 1;
             }
-            (p < base && is_halant(&info[p])).then(|| if p + 1 < base && is_joiner(info[p + 1].cat) { p + 1 } else { p })
+            (p < base && is_halant(&info[p])).then(|| {
+                if p + 1 < base && is_joiner(info[p + 1].cat) {
+                    p + 1
+                } else {
+                    p
+                }
+            })
         };
         let mut new_reph = None;
         if reph_pos != RephPos::AfterPost {
@@ -907,7 +1041,9 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
             }
             if new_reph.is_none() && reph_pos == RephPos::AfterSub {
                 let mut p = base;
-                while p + 1 < end && !matches!(info[p + 1].pos, POS_POST_C | POS_AFTER_POST | POS_SMVD) {
+                while p + 1 < end
+                    && !matches!(info[p + 1].pos, POS_POST_C | POS_AFTER_POST | POS_SMVD)
+                {
                     p += 1;
                 }
                 if p < end {
@@ -915,16 +1051,18 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
                 }
             }
         }
-        let new_reph = new_reph.or_else(|| explicit_halant(info)).unwrap_or_else(|| {
-            let mut p = end - 1;
-            while p > start && info[p].pos == POS_SMVD {
-                p -= 1;
-            }
-            if is_halant(&info[p]) && (base + 1..p).any(|i| info[i].cat == M) {
-                p -= 1;
-            }
-            p
-        });
+        let new_reph = new_reph
+            .or_else(|| explicit_halant(info))
+            .unwrap_or_else(|| {
+                let mut p = end - 1;
+                while p > start && info[p].pos == POS_SMVD {
+                    p -= 1;
+                }
+                if is_halant(&info[p]) && (base + 1..p).any(|i| info[i].cat == M) {
+                    p -= 1;
+                }
+                p
+            });
         if new_reph > start {
             merge(info, start, new_reph + 1);
             info[start..=new_reph].rotate_left(1);
@@ -946,7 +1084,11 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
                 new_pos -= 1;
             }
         }
-        if new_pos > start && is_halant(&info[new_pos - 1]) && new_pos < end && is_joiner(info[new_pos].cat) {
+        if new_pos > start
+            && is_halant(&info[new_pos - 1])
+            && new_pos < end
+            && is_joiner(info[new_pos].cat)
+        {
             new_pos += 1;
         }
         merge(info, new_pos, i + 1);
@@ -1003,11 +1145,18 @@ fn khmer_syllable(shaper: &Shaper, gsub: &Layout, info: &mut Vec<Info>) -> Resul
 /// A Myanmar syllable (HarfBuzz's Myanmar shaper): a kinzi after the
 /// base, the medial Ra and the vowel sign E before it, the basic features
 /// each on the whole syllable.
-fn myanmar_syllable(shaper: &Shaper, gsub: &Layout, info: &mut Vec<Info>) -> Result<(), Unsupported> {
+fn myanmar_syllable(
+    shaper: &Shaper,
+    gsub: &Layout,
+    info: &mut Vec<Info>,
+) -> Result<(), Unsupported> {
     let (start, end) = (0, info.len());
     let mut limit = start;
     let mut base = end;
-    let kinzi = start + 3 <= end && info[start].cat == RA && info[start + 1].cat == ASAT && info[start + 2].cat == H;
+    let kinzi = start + 3 <= end
+        && info[start].cat == RA
+        && info[start + 1].cat == ASAT
+        && info[start + 2].cat == H;
     if kinzi {
         limit += 3;
         base = start;
@@ -1057,8 +1206,16 @@ fn myanmar_syllable(shaper: &Shaper, gsub: &Layout, info: &mut Vec<Info>) -> Res
     let mut order: Vec<usize> = (start..end).collect();
     order.sort_by_key(|&k| info[k].pos);
     if order.iter().enumerate().any(|(n, &k)| n != k) {
-        let first = order.iter().enumerate().position(|(n, &k)| n != k).unwrap_or(0);
-        let last = order.iter().enumerate().rposition(|(n, &k)| n != k).unwrap_or(0);
+        let first = order
+            .iter()
+            .enumerate()
+            .position(|(n, &k)| n != k)
+            .unwrap_or(0);
+        let last = order
+            .iter()
+            .enumerate()
+            .rposition(|(n, &k)| n != k)
+            .unwrap_or(0);
         merge(info, first, last + 1);
     }
     let sorted: Vec<Info> = order.iter().map(|&k| info[k]).collect();

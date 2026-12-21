@@ -16,7 +16,12 @@ const MAXVERT: usize = 12;
 const MAXVAL: f64 = 1e10;
 
 fn pre(dist: f64, pos: V3, normal: V3) -> Pre {
-    Pre { dist, pos, normal, tangent: [0.0; 3] }
+    Pre {
+        dist,
+        pos,
+        normal,
+        tangent: [0.0; 3],
+    }
 }
 
 /// `mju_clip`.
@@ -101,7 +106,10 @@ pub(super) fn seg_weights(a: V3, b: V3, c: V3, d: V3) -> (usize, [f64; 4]) {
 /// `clipPlaneSlack`: a convex polygon cut to `dot(nrm, x - pnt) <= slack`.
 fn clip_plane_slack(poly: &[V3], nrm: V3, pnt: V3, slack: f64) -> Vec<V3> {
     let nin = poly.len();
-    let d: Vec<f64> = poly.iter().map(|p| dot(nrm, sub(*p, pnt)) - slack).collect();
+    let d: Vec<f64> = poly
+        .iter()
+        .map(|p| dot(nrm, sub(*p, pnt)) - slack)
+        .collect();
     let mut out: Vec<V3> = Vec::new();
     for k in 0..nin {
         let k1 = if k + 1 == nin { 0 } else { k + 1 };
@@ -121,7 +129,12 @@ fn clip_plane_slack(poly: &[V3], nrm: V3, pnt: V3, slack: f64) -> Vec<V3> {
 /// and the masks of the interior edges whose neighbour is active (has no
 /// vertex body among the two to skip) and of those this triangle owns
 /// (it is the first of the edge's two).
-pub(super) fn tri_neighbors(f: &Flex, e: usize, skip_body1: i64, skip_body2: i64) -> ([Option<usize>; 3], u32, u32) {
+pub(super) fn tri_neighbors(
+    f: &Flex,
+    e: usize,
+    skip_body1: i64,
+    skip_body2: i64,
+) -> ([Option<usize>; 3], u32, u32) {
     let mut nbr = [None; 3];
     let (mut own, mut active) = (0u32, 0u32);
     if f.dim == 2 && !f.elemedge.is_empty() && !f.flaps.is_empty() {
@@ -133,7 +146,11 @@ pub(super) fn tri_neighbors(f: &Flex, e: usize, skip_body1: i64, skip_body2: i64
                 let vnbr = (if is_first { flap[1] } else { flap[0] }) as usize;
                 nbr[k] = Some(vnbr);
                 // An interpolated flex's vertices have no body.
-                let bv = if f.order > 0 { -1 } else { f.vertbody[vnbr] as i64 };
+                let bv = if f.order > 0 {
+                    -1
+                } else {
+                    f.vertbody[vnbr] as i64
+                };
                 if bv < 0 || (bv != skip_body1 && bv != skip_body2) {
                     active |= 1 << k;
                     if is_first {
@@ -348,7 +365,11 @@ pub(super) fn box_triangle(
             }
             let dist = dst - rt;
             let normal = mat_vec(mat, vec);
-            con.push(pre(dist, add_scl(tri[i], normal, -(rt + dist / 2.0)), normal));
+            con.push(pre(
+                dist,
+                add_scl(tri[i], normal, -(rt + dist / 2.0)),
+                normal,
+            ));
         }
         // (b) The box's corners against the triangle.
         for i in 0..8 {
@@ -400,10 +421,16 @@ pub(super) fn box_triangle(
                 }
                 // The supporting edge's signs, both when a component is
                 // near zero.
-                let sbs: Vec<f64> =
-                    if ax[b].abs() <= sgneps { vec![-1.0, 1.0] } else { vec![if ax[b] > 0.0 { 1.0 } else { -1.0 }] };
-                let scs: Vec<f64> =
-                    if ax[c].abs() <= sgneps { vec![-1.0, 1.0] } else { vec![if ax[c] > 0.0 { 1.0 } else { -1.0 }] };
+                let sbs: Vec<f64> = if ax[b].abs() <= sgneps {
+                    vec![-1.0, 1.0]
+                } else {
+                    vec![if ax[b] > 0.0 { 1.0 } else { -1.0 }]
+                };
+                let scs: Vec<f64> = if ax[c].abs() <= sgneps {
+                    vec![-1.0, 1.0]
+                } else {
+                    vec![if ax[c] > 0.0 { 1.0 } else { -1.0 }]
+                };
                 for &sb in &sbs {
                     for &sc in &scs {
                         if con.len() >= MAXCONPAIR {
@@ -494,7 +521,9 @@ pub(super) fn box_triangle(
             if gap > touch {
                 continue;
             }
-            let prefer = sat_kind == 2 && s * sat_axis[j] > 0.99 && sat_gap < gap + 0.05 * gap.abs() + MINVAL;
+            let prefer = sat_kind == 2
+                && s * sat_axis[j] > 0.99
+                && sat_gap < gap + 0.05 * gap.abs() + MINVAL;
             if gap > mx(best_gap, sat_gap) || (prefer && best_gap <= sat_gap) {
                 best_gap = gap;
                 best_axis = [0.0; 3];
@@ -550,11 +579,18 @@ pub(super) fn box_triangle(
         // The triangle misses the face prism: the closest vertex.
         if con.is_empty() && best_gap - rt <= margin {
             let dist = best_gap - rt;
-            con.push(pre(dist, add_scl(tri[best_imin], nrm, -(rt + dist / 2.0)), nrm));
+            con.push(pre(
+                dist,
+                add_scl(tri[best_imin], nrm, -(rt + dist / 2.0)),
+                nrm,
+            ));
         }
     } else if best_kind == 1 {
         // The triangle's normal: the box corners that project inside it.
-        let plane_d = mn(dot(best_axis, v[0]), mn(dot(best_axis, v[1]), dot(best_axis, v[2])));
+        let plane_d = mn(
+            dot(best_axis, v[0]),
+            mn(dot(best_axis, v[1]), dot(best_axis, v[2])),
+        );
         let mut hmin = MAXVAL;
         for i in 0..8 {
             if con.len() >= MAXCONPAIR {
@@ -596,7 +632,11 @@ pub(super) fn box_triangle(
                     side[k] = cross(best_axis, edge);
                 }
             }
-            let mut fj = if best_axis[1].abs() > best_axis[0].abs() + sgneps { 1 } else { 0 };
+            let mut fj = if best_axis[1].abs() > best_axis[0].abs() + sgneps {
+                1
+            } else {
+                0
+            };
             if best_axis[2].abs() > best_axis[fj].abs() + sgneps {
                 fj = 2;
             }
@@ -612,8 +652,16 @@ pub(super) fn box_triangle(
                 let jb = (j + 2) % 3;
                 let mut cur: Vec<V3> = vec![[0.0; 3]; 4];
                 for (i, p) in cur.iter_mut().enumerate() {
-                    p[j] = if best_axis[j] > 0.0 { size[j] } else { -size[j] };
-                    p[ja] = if i == 1 || i == 2 { size[ja] } else { -size[ja] };
+                    p[j] = if best_axis[j] > 0.0 {
+                        size[j]
+                    } else {
+                        -size[j]
+                    };
+                    p[ja] = if i == 1 || i == 2 {
+                        size[ja]
+                    } else {
+                        -size[ja]
+                    };
                     p[jb] = if i >= 2 { size[jb] } else { -size[jb] };
                 }
                 for k in 0..3 {
@@ -646,9 +694,21 @@ pub(super) fn box_triangle(
                 // No box face under the triangle: the triangle's point
                 // closest to the deepest box corner.
                 let deep = [
-                    if best_axis[0] >= 0.0 { size[0] } else { -size[0] },
-                    if best_axis[1] >= 0.0 { size[1] } else { -size[1] },
-                    if best_axis[2] >= 0.0 { size[2] } else { -size[2] },
+                    if best_axis[0] >= 0.0 {
+                        size[0]
+                    } else {
+                        -size[0]
+                    },
+                    if best_axis[1] >= 0.0 {
+                        size[1]
+                    } else {
+                        -size[1]
+                    },
+                    if best_axis[2] >= 0.0 {
+                        size[2]
+                    } else {
+                        -size[2]
+                    },
                 ];
                 let w = tri_weights(deep, v[0], v[1], v[2]);
                 let mut q_loc = [0.0; 3];
@@ -710,7 +770,17 @@ fn capsule_contact(dist: f64, p: V3, nrm: V3, radius: f64, t1: V3) -> Pre {
 /// `segTouchesTri`: segment (a, b) touches or pierces triangle (c, e,
 /// v), within rounding; `edge_dst` is its distance to the shared edge.
 #[allow(clippy::too_many_arguments)]
-fn seg_touches_tri(a: V3, b: V3, ab: V3, c: V3, e: V3, v: V3, edge_dst: f64, touch_rel: f64, pareps: f64) -> bool {
+fn seg_touches_tri(
+    a: V3,
+    b: V3,
+    ab: V3,
+    c: V3,
+    e: V3,
+    v: V3,
+    edge_dst: f64,
+    touch_rel: f64,
+    pareps: f64,
+) -> bool {
     let u1 = sub(e, c);
     let u2 = sub(v, c);
     let la = sub(a, c);
@@ -903,7 +973,12 @@ pub(super) fn capsule_triangle(
                 let c = vert[(k + 1) % 3];
                 let e = vert[(k + 2) % 3];
                 let (n, w) = seg_weights(a, b, c, e);
-                if n != 1 || w[0] <= MINVAL || w[0] >= 1.0 - MINVAL || w[1] <= MINVAL || w[1] >= 1.0 - MINVAL {
+                if n != 1
+                    || w[0] <= MINVAL
+                    || w[0] >= 1.0 - MINVAL
+                    || w[1] <= MINVAL
+                    || w[1] >= 1.0 - MINVAL
+                {
                     continue;
                 }
                 let p = add_scl(a, ab, w[0]);
@@ -990,7 +1065,11 @@ pub(super) fn capsule_triangle(
             let s_max = mx(dot(ax, a), dot(ax, b));
             let t_min = mn(dot(ax, u0), mn(dot(ax, u1), dot(ax, u2)));
             let dk = s_max - t_min;
-            let bias = if dot(ax, nh).abs() > 0.99 { 0.05 } else { edgebias };
+            let bias = if dot(ax, nh).abs() > 0.99 {
+                0.05
+            } else {
+                edgebias
+            };
             if dk < face_depth - mx(bias * face_depth.abs(), touch) && dk < best_depth {
                 best_depth = dk;
                 nrm = ax;
@@ -1104,7 +1183,12 @@ fn seg_triangle(a: V3, b: V3, t: &Tri) -> (f64, V3, V3, usize) {
         let dif = sub(y, end);
         let dist2 = dot(dif, dif);
         if dist2 < best.0 {
-            best = (dist2, end, y, (w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0) as usize);
+            best = (
+                dist2,
+                end,
+                y,
+                (w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0) as usize,
+            );
         }
     }
     if point {
@@ -1135,7 +1219,14 @@ fn seg_triangle(a: V3, b: V3, t: &Tri) -> (f64, V3, V3, usize) {
 /// `v` over the separating axes (the face normals, and AB crossed with the
 /// edges): the depth, the axis from the segment to the tetrahedron, and the
 /// edge of a crossed axis.
-fn tet_sep_axis(a: V3, b: V3, v: &[V3; 4], fnrm: &[V3; 4], sa: &[f64; 4], sb: &[f64; 4]) -> (f64, V3, Option<usize>) {
+fn tet_sep_axis(
+    a: V3,
+    b: V3,
+    v: &[V3; 4],
+    fnrm: &[V3; 4],
+    sa: &[f64; 4],
+    sb: &[f64; 4],
+) -> (f64, V3, Option<usize>) {
     let mut depth = MAXVAL;
     let mut nrm = [0.0; 3];
     let mut edge = None;
@@ -1191,7 +1282,12 @@ pub(super) fn capsule_tetrahedron(
 ) -> Result<Option<Pre>, ()> {
     const TOUCH: f64 = 1e-12;
     // Relative to the first vertex.
-    let v = [sub(vert[0], vert[0]), sub(vert[1], vert[0]), sub(vert[2], vert[0]), sub(vert[3], vert[0])];
+    let v = [
+        sub(vert[0], vert[0]),
+        sub(vert[1], vert[0]),
+        sub(vert[2], vert[0]),
+        sub(vert[3], vert[0]),
+    ];
     let a = sub(pa, vert[0]);
     let b = sub(pb, vert[0]);
     let (fnrm, foff) = tet_faces(&v).ok_or(())?;
@@ -1397,9 +1493,19 @@ pub(super) fn box_tetrahedron(
     let pad = margin + rt;
     // A contact given in the box's frame.
     let contact = |dist: f64, nloc: V3, ploc: V3| {
-        Ok(Some(pre(dist, add(mat_vec(mat, ploc), pos), mat_vec(mat, nloc))))
+        Ok(Some(pre(
+            dist,
+            add(mat_vec(mat, ploc), pos),
+            mat_vec(mat, nloc),
+        )))
     };
-    let clamp = |p: V3| [clip(p[0], -size[0], size[0]), clip(p[1], -size[1], size[1]), clip(p[2], -size[2], size[2])];
+    let clamp = |p: V3| {
+        [
+            clip(p[0], -size[0], size[0]),
+            clip(p[1], -size[1], size[1]),
+            clip(p[2], -size[2], size[2]),
+        ]
+    };
     let mut v = [[0.0; 3]; 4];
     for i in 0..4 {
         v[i] = mat_t_vec(mat, sub(vert[i], pos));
@@ -1504,7 +1610,8 @@ pub(super) fn box_tetrahedron(
     let (fnrm, foff) = tet_faces(&v).ok_or(())?;
     let mut rbox = [0.0; 4];
     for i in 0..4 {
-        rbox[i] = fnrm[i][0].abs() * size[0] + fnrm[i][1].abs() * size[1] + fnrm[i][2].abs() * size[2];
+        rbox[i] =
+            fnrm[i][0].abs() * size[0] + fnrm[i][1].abs() * size[1] + fnrm[i][2].abs() * size[2];
         let gap = -foff[i] - rbox[i];
         if gap >= pad {
             return Ok(None);
@@ -1590,7 +1697,11 @@ pub(super) fn box_tetrahedron(
     let (fa, fb) = ((best_j + 1) % 3, (best_j + 2) % 3);
     let s = best_nrm[best_j];
     let minval = s * v[best_vi][best_j];
-    let tied: Vec<[f64; 2]> = v.iter().filter(|p| s * p[best_j] <= minval + touch).map(|p| [p[fa], p[fb]]).collect();
+    let tied: Vec<[f64; 2]> = v
+        .iter()
+        .filter(|p| s * p[best_j] <= minval + touch)
+        .map(|p| [p[fa], p[fb]])
+        .collect();
 
     // 5. Cores apart within the pad: the closest pair.
     if best_gap > 0.0 {
@@ -1625,7 +1736,11 @@ pub(super) fn box_tetrahedron(
         let mut have_cand = vert_bi.is_some() && vert_bd2 < pad2;
         let mut best_d2 = if have_cand { vert_bd2 } else { pad2 };
         let mut p_best = vert_bp;
-        let mut q_best = if have_cand { v[vert_bi.unwrap()] } else { [0.0; 3] };
+        let mut q_best = if have_cand {
+            v[vert_bi.unwrap()]
+        } else {
+            [0.0; 3]
+        };
 
         // 5a. The box's deepest corner against each outer face.
         let mut kkt_found = false;
@@ -1738,7 +1853,11 @@ pub(super) fn box_tetrahedron(
         if dist >= margin {
             return Ok(None);
         }
-        let nloc = if d > touch { scl(sub(q_best, p_best), 1.0 / d) } else { best_nrm };
+        let nloc = if d > touch {
+            scl(sub(q_best, p_best), 1.0 / d)
+        } else {
+            best_nrm
+        };
         return contact(dist, nloc, add_scl(p_best, nloc, dist / 2.0));
     }
 
@@ -1748,10 +1867,19 @@ pub(super) fn box_tetrahedron(
         return Ok(None);
     }
     let ploc = if best_kind == 0 {
-        let held = |p: [f64; 2]| [clip(p[0], -size[fa], size[fa]), clip(p[1], -size[fb], size[fb])];
+        let held = |p: [f64; 2]| {
+            [
+                clip(p[0], -size[fa], size[fa]),
+                clip(p[1], -size[fb], size[fb]),
+            ]
+        };
         let deepest = held([v[best_vi][fa], v[best_vi][fb]]);
         let mut p_ref = [0.0; 3];
-        p_ref[best_j] = if tied.len() == 1 { v[best_vi][best_j] } else { s * minval };
+        p_ref[best_j] = if tied.len() == 1 {
+            v[best_vi][best_j]
+        } else {
+            s * minval
+        };
         let at = match tied.len() {
             2 => {
                 let dp = [tied[1][0] - tied[0][0], tied[1][1] - tied[0][1]];
@@ -1768,10 +1896,20 @@ pub(super) fn box_tetrahedron(
     } else if best_kind == 1 {
         // The box's deepest feature: a corner, or an edge or face cut to
         // the tetrahedron's face.
-        let toward = |k: usize| if best_nrm[k] >= 0.0 { size[k] } else { -size[k] };
+        let toward = |k: usize| {
+            if best_nrm[k] >= 0.0 {
+                size[k]
+            } else {
+                -size[k]
+            }
+        };
         let flat = |k: usize| best_nrm[k].abs() <= TOUCH_REL;
         let corner = [toward(0), toward(1), toward(2)];
-        let tri = [v[(best_fi + 1) % 4], v[(best_fi + 2) % 4], v[(best_fi + 3) % 4]];
+        let tri = [
+            v[(best_fi + 1) % 4],
+            v[(best_fi + 2) % 4],
+            v[(best_fi + 3) % 4],
+        ];
         let p_box = match (0..3).filter(|&k| flat(k)).count() {
             0 => corner,
             1 => {
@@ -1822,8 +1960,16 @@ pub(super) fn box_tetrahedron(
         add_scl(p_box, best_nrm, dist / 2.0)
     } else {
         let mut be0 = [0.0; 3];
-        be0[fa] = if best_nrm[fa] >= 0.0 { size[fa] } else { -size[fa] };
-        be0[fb] = if best_nrm[fb] >= 0.0 { size[fb] } else { -size[fb] };
+        be0[fa] = if best_nrm[fa] >= 0.0 {
+            size[fa]
+        } else {
+            -size[fa]
+        };
+        be0[fb] = if best_nrm[fb] >= 0.0 {
+            size[fb]
+        } else {
+            -size[fb]
+        };
         let mut be1 = be0;
         be0[best_j] = -size[best_j];
         be1[best_j] = size[best_j];
@@ -1838,7 +1984,15 @@ pub(super) fn box_tetrahedron(
 
 /// `clipSegTriPrism`: segment (u, v) cut to the prism over triangle `tv`
 /// (edges `te`, unit normal `nunit`); the midpoint of what is left.
-fn clip_seg_tri_prism(u: V3, v: V3, tv: &Tri, te: &Tri, nunit: V3, touch: f64, pareps: f64) -> Option<V3> {
+fn clip_seg_tri_prism(
+    u: V3,
+    v: V3,
+    tv: &Tri,
+    te: &Tri,
+    nunit: V3,
+    touch: f64,
+    pareps: f64,
+) -> Option<V3> {
     let dir = sub(v, u);
     let dir2 = dot(dir, dir);
     let (mut t0, mut t1) = (0.0, 1.0);
@@ -1869,7 +2023,14 @@ fn clip_seg_tri_prism(u: V3, v: V3, tv: &Tri, te: &Tri, nunit: V3, touch: f64, p
 /// `clipTriTriPrism`: triangle `sv` cut to the prism over triangle `tv`;
 /// the area-weighted centroid of what is left, or the midpoint of its
 /// farthest pair when it has no area.
-fn clip_tri_tri_prism(sv: &Tri, tv: &Tri, te: &Tri, nunit: V3, touch: f64, scale: f64) -> Option<V3> {
+fn clip_tri_tri_prism(
+    sv: &Tri,
+    tv: &Tri,
+    te: &Tri,
+    nunit: V3,
+    touch: f64,
+    scale: f64,
+) -> Option<V3> {
     let mut cur: Vec<V3> = sv.to_vec();
     let mut k = 0;
     while k < 3 && !cur.is_empty() {
@@ -2458,8 +2619,10 @@ pub(super) fn triangle_triangle(
                     let off = add_scl(diff, e1[i], -dot(diff, e1[i]) / e1_2[i]);
                     let off2 = dot(off, off);
                     if off2 > touch2 {
-                        let (a1_0, a1_1, a1_o) = (dot(off, p[i]), dot(off, p[i1]), dot(off, p[iopp]));
-                        let (a2_0, a2_1, a2_o) = (dot(off, q[j]), dot(off, q[j1]), dot(off, q[jopp]));
+                        let (a1_0, a1_1, a1_o) =
+                            (dot(off, p[i]), dot(off, p[i1]), dot(off, p[iopp]));
+                        let (a2_0, a2_1, a2_o) =
+                            (dot(off, q[j]), dot(off, q[j1]), dot(off, q[jopp]));
                         let p1_min = mn(a1_o, mn(a1_0, a1_1));
                         let p1_max = mx(a1_o, mx(a1_0, a1_1));
                         let p2_min = mn(a2_o, mn(a2_0, a2_1));
@@ -2501,7 +2664,14 @@ pub(super) fn triangle_triangle(
                     let inv_ax = 1.0 / ax2.sqrt();
                     separated = true;
                     sep_gap = gmax_raw * inv_ax;
-                    sep_nrm = scl(ax, if gpos_raw >= gneg_raw { inv_ax } else { -inv_ax });
+                    sep_nrm = scl(
+                        ax,
+                        if gpos_raw >= gneg_raw {
+                            inv_ax
+                        } else {
+                            -inv_ax
+                        },
+                    );
                 }
             }
             if separated {
@@ -2532,7 +2702,8 @@ pub(super) fn triangle_triangle(
             let cand_neg_ee = ext1_neg >= -touch && ext2_neg >= -touch && gneg > ee_gap;
             let cand_neg_best = ext1_neg > touch && ext2_neg > touch && gneg > thresh;
             if cand_pos_ee || cand_pos_best || cand_neg_ee || cand_neg_best {
-                let (ep1, ep2) = seg_seg_closest(p[i], e1[i], e1_2[i], q[j], e2[j], e2_2[j], cross_eps);
+                let (ep1, ep2) =
+                    seg_seg_closest(p[i], e1[i], e1_2[i], q[j], e2[j], e2_2[j], cross_eps);
                 let n_u = scl(ax, inv);
                 let ed = sub(ep2, ep1);
                 let et = add_scl(ed, n_u, -dot(ed, n_u));
@@ -2571,12 +2742,29 @@ pub(super) fn triangle_triangle(
         }
     }
 
-    let td1 = TriData { v: &p, e: &e1, e2: e1_2, h: d_n1, n2: n1_2, nu: n1u, inv_n: inv_n1 };
-    let td2 = TriData { v: &q, e: &e2, e2: e2_2, h: g_n2, n2: n2_2, nu: n2u, inv_n: inv_n2 };
+    let td1 = TriData {
+        v: &p,
+        e: &e1,
+        e2: e1_2,
+        h: d_n1,
+        n2: n1_2,
+        nu: n1u,
+        inv_n: inv_n1,
+    };
+    let td2 = TriData {
+        v: &q,
+        e: &e2,
+        e2: e2_2,
+        h: g_n2,
+        n2: n2_2,
+        nu: n2u,
+        inv_n: inv_n2,
+    };
 
     // 2. Separated cores: the exact closest pair.
     if separated {
-        let Some((p1, p2, best_d2)) = tri_tri_closest_pair(&td1, &td2, true, pad2, cross_eps) else {
+        let Some((p1, p2, best_d2)) = tri_tri_closest_pair(&td1, &td2, true, pad2, cross_eps)
+        else {
             return Ok(None);
         };
         let dst = best_d2.sqrt();
@@ -2584,9 +2772,15 @@ pub(super) fn triangle_triangle(
         if dist >= margin {
             return Ok(None);
         }
-        let nrm = if dst > touch && !(dst <= 10.0 * touch && dst - sep_gap <= 1e-2 * dst + sep_slack_rel * touch) {
+        let nrm = if dst > touch
+            && !(dst <= 10.0 * touch && dst - sep_gap <= 1e-2 * dst + sep_slack_rel * touch)
+        {
             let inv = 1.0 / dst;
-            [(p2[0] - p1[0]) * inv, (p2[1] - p1[1]) * inv, (p2[2] - p1[2]) * inv]
+            [
+                (p2[0] - p1[0]) * inv,
+                (p2[1] - p1[1]) * inv,
+                (p2[2] - p1[2]) * inv,
+            ]
         } else {
             sep_nrm
         };
@@ -2633,8 +2827,8 @@ pub(super) fn triangle_triangle(
             // Grazing: the closest pair, either way round. (No candidate
             // leaves the witnesses as MuJoCo's uninitialized ones are not
             // defined; the origin stands in.)
-            let (a, b, _) =
-                tri_tri_closest_pair(&td1, &td2, false, 0.0, cross_eps).unwrap_or(([0.0; 3], [0.0; 3], 0.0));
+            let (a, b, _) = tri_tri_closest_pair(&td1, &td2, false, 0.0, cross_eps)
+                .unwrap_or(([0.0; 3], [0.0; 3], 0.0));
             p1 = a;
             p2 = b;
         }
@@ -2687,7 +2881,12 @@ fn classify(f: &Flex, x: &[V3], e: usize, half: Option<f64>, q: V3, eps: f64) ->
     let ev = &f.elem[(dim + 1) * e..(dim + 1) * (e + 1)];
     let pts: Vec<V3> = ev.iter().map(|&v| x[v]).collect();
     let w = super::collision::simplex_weights(q, &pts);
-    let mut out = Feat { kind: FEAT_INTERIOR, v: [-1; 4], sv: [-1; 4], len: 0.0 };
+    let mut out = Feat {
+        kind: FEAT_INTERIOR,
+        v: [-1; 4],
+        sv: [-1; 4],
+        len: 0.0,
+    };
     let mut cnt = 0;
     for k in 0..ev.len() {
         out.sv[k] = ev[k] as i64;
@@ -2755,7 +2954,14 @@ fn feat_pos_match(a: &Feat, qa: V3, b: &Feat, qb: V3, eps: f64) -> bool {
 /// elements emit for the same shared feature with aligned normals and
 /// matching witnesses, only the dominant one (the deepest, then the first)
 /// is kept.
-pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Option<usize>, items: &mut Vec<ElemPre>) {
+pub(super) fn dedup(
+    m: &Model,
+    d: &Data,
+    g: Option<usize>,
+    fl0: usize,
+    fl1: Option<usize>,
+    items: &mut Vec<ElemPre>,
+) {
     // At least two emitting pairs.
     let mut npair = 0;
     for i in 0..items.len() {
@@ -2775,10 +2981,18 @@ pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Opti
     let analytic = if let Some(f1) = f1 {
         (f0.dim == 1 || f1.dim == 1) || (f0.dim == 2 && f1.dim == 2)
     } else {
-        f0.dim <= 2 && matches!(m.geoms[g.unwrap()].ty, GeomType::Sphere | GeomType::Capsule | GeomType::Box)
+        f0.dim <= 2
+            && matches!(
+                m.geoms[g.unwrap()].ty,
+                GeomType::Sphere | GeomType::Capsule | GeomType::Box
+            )
     };
     // GJK witnesses on curved surfaces converge as sqrt(ccd_tolerance).
-    let eps = if analytic { 1e-10 } else { mn(1e-2, 2.0 * m.opt.ccd_tolerance.sqrt()) };
+    let eps = if analytic {
+        1e-10
+    } else {
+        mn(1e-2, 2.0 * m.opt.ccd_tolerance.sqrt())
+    };
     // A box-section rod's elements are boxes, of no radius.
     let section = |fi: usize, e: usize| {
         let s = super::rod::box_size(&m.flexes[fi]).filter(|_| analytic)?;
@@ -2799,13 +3013,22 @@ pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Opti
         f0: Feat,
         f1: Feat,
     }
-    let none = Feat { kind: FEAT_INTERIOR, v: [-1; 4], sv: [-1; 4], len: 0.0 };
+    let none = Feat {
+        kind: FEAT_INTERIOR,
+        v: [-1; 4],
+        sv: [-1; 4],
+        len: 0.0,
+    };
     let mut entries: Vec<Entry> = Vec::new();
     for (slot, it) in items.iter().enumerate() {
         let half0 = section(fl0, it.e0);
         let half1 = fl1.and_then(|f| section(f, it.e1.unwrap()));
         let r0 = if half0.is_some() { 0.0 } else { f0.radius };
-        let r1 = if half1.is_some() { 0.0 } else { f1.map_or(0.0, |f| f.radius) };
+        let r1 = if half1.is_some() {
+            0.0
+        } else {
+            f1.map_or(0.0, |f| f.radius)
+        };
         let mut cur = Entry {
             slot,
             e0: it.e0,
@@ -2829,7 +3052,14 @@ pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Opti
             cur.q0 = add_scl(cur.pos, cur.cmp_n, -(r0 + 0.5 * cur.dist));
             cur.q1 = add_scl(cur.pos, cur.cmp_n, r1 + 0.5 * cur.dist);
             cur.f0 = classify(f0, x0, cur.e0, half0, cur.q0, eps);
-            cur.f1 = classify(f1.unwrap(), x1.unwrap(), cur.e1.unwrap(), half1, cur.q1, eps);
+            cur.f1 = classify(
+                f1.unwrap(),
+                x1.unwrap(),
+                cur.e1.unwrap(),
+                half1,
+                cur.q1,
+                eps,
+            );
             if cur.f0.kind == FEAT_INTERIOR && cur.f1.kind == FEAT_INTERIOR {
                 continue;
             }
@@ -2846,8 +3076,15 @@ pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Opti
 
     // A sphere's or capsule's normal is arbitrary when its centreline lies
     // in the element.
-    let sphere_cap = !is_ee && analytic && super::rod::box_size(f0).is_none() && matches!(m.geoms[g.unwrap()].ty, GeomType::Sphere | GeomType::Capsule);
-    let degen_dist = if sphere_cap { 1e-9 - m.geoms[g.unwrap()].size[0] - f0.radius } else { 0.0 };
+    let sphere_cap = !is_ee
+        && analytic
+        && super::rod::box_size(f0).is_none()
+        && matches!(m.geoms[g.unwrap()].ty, GeomType::Sphere | GeomType::Capsule);
+    let degen_dist = if sphere_cap {
+        1e-9 - m.geoms[g.unwrap()].size[0] - f0.radius
+    } else {
+        0.0
+    };
 
     let mut keep = vec![true; items.len()];
     for (i, a) in entries.iter().enumerate() {
@@ -2872,7 +3109,9 @@ pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Opti
             if feat_cmp(&ent.f0, &a.f0) != 0 || (is_ee && feat_cmp(&ent.f1, &a.f1) != 0) {
                 continue;
             }
-            if !(sphere_cap && ent.dist <= degen_dist && a.dist <= degen_dist) && dot(ent.cmp_n, a.cmp_n) <= min_cos {
+            if !(sphere_cap && ent.dist <= degen_dist && a.dist <= degen_dist)
+                && dot(ent.cmp_n, a.cmp_n) <= min_cos
+            {
                 continue;
             }
             if !feat_pos_match(&ent.f0, ent.q0, &a.f0, a.q0, eps)
@@ -2880,7 +3119,11 @@ pub(super) fn dedup(m: &Model, d: &Data, g: Option<usize>, fl0: usize, fl1: Opti
             {
                 continue;
             }
-            let mut cmp = if ent.dist < a.dist { -1 } else { cmp4(&ent.f0.sv, &a.f0.sv) };
+            let mut cmp = if ent.dist < a.dist {
+                -1
+            } else {
+                cmp4(&ent.f0.sv, &a.f0.sv)
+            };
             if cmp == 0 && is_ee {
                 cmp = cmp4(&ent.f1.sv, &a.f1.sv);
             }

@@ -152,7 +152,10 @@ pub fn controls(ui: &Ui) -> Vec<Control> {
     let mut out = vec![];
     let mut railed = std::collections::HashSet::new();
     for a in ui.accessibility_tree() {
-        if !(pressable(a.role) || editable(a.role) || a.role == Role::Slider || pressed_in_a_table(ui, a.id, a.role))
+        if !(pressable(a.role)
+            || editable(a.role)
+            || a.role == Role::Slider
+            || pressed_in_a_table(ui, a.id, a.role))
             || a.bounds.width <= 0.0
             || a.bounds.height <= 0.0
         {
@@ -200,11 +203,20 @@ pub fn controls(ui: &Ui) -> Vec<Control> {
             secret: a.secret,
             slider: a.role == Role::Slider,
             dial: (a.role == Role::Slider).then(|| dial(ui, a.id)).flatten(),
-            thumb: (a.role == Role::Slider && dial(ui, a.id).is_none()).then(|| thumb(ui, a.id)).flatten(),
-            fill: ui.style(mark.unwrap_or(a.id)).background.unwrap_or([0.0; 4]),
+            thumb: (a.role == Role::Slider && dial(ui, a.id).is_none())
+                .then(|| thumb(ui, a.id))
+                .flatten(),
+            fill: ui
+                .style(mark.unwrap_or(a.id))
+                .background
+                .unwrap_or([0.0; 4]),
             solid: mark.map_or(rect, |m| ui.rect(m)),
             solid_radius: mark.map_or(radius, |m| corner(ui, m)),
-            rails: if a.role == Role::Slider { rails(ui, a.id, &mut railed) } else { vec![] },
+            rails: if a.role == Role::Slider {
+                rails(ui, a.id, &mut railed)
+            } else {
+                vec![]
+            },
             tint: ui.token(Token::Accent),
         });
     }
@@ -216,7 +228,10 @@ pub fn controls(ui: &Ui) -> Vec<Control> {
 fn rails(ui: &Ui, id: NodeId, seen: &mut std::collections::HashSet<NodeId>) -> Vec<(Rect, Rgba)> {
     fn bars(ui: &Ui, id: NodeId, out: &mut Vec<NodeId>) {
         let (r, s) = (ui.rect(id), ui.style(id));
-        if s.background.is_some_and(|c| c[3] > 0.3) && (1.5..=10.0).contains(&r.height) && r.width >= 3.0 * r.height {
+        if s.background.is_some_and(|c| c[3] > 0.3)
+            && (1.5..=10.0).contains(&r.height)
+            && r.width >= 3.0 * r.height
+        {
             out.push(id);
         }
         for &c in ui.children(id) {
@@ -230,7 +245,10 @@ fn rails(ui: &Ui, id: NodeId, seen: &mut std::collections::HashSet<NodeId>) -> V
         bars(ui, n, &mut found);
         if !found.is_empty() {
             found.retain(|b| seen.insert(*b));
-            let mut out: Vec<(Rect, Rgba)> = found.iter().map(|&b| (ui.rect(b), ui.style(b).background.unwrap_or([0.0; 4]))).collect();
+            let mut out: Vec<(Rect, Rgba)> = found
+                .iter()
+                .map(|&b| (ui.rect(b), ui.style(b).background.unwrap_or([0.0; 4])))
+                .collect();
             out.sort_by(|a, b| b.0.width.total_cmp(&a.0.width));
             return out;
         }
@@ -245,10 +263,16 @@ fn dial(ui: &Ui, id: NodeId) -> Option<f32> {
     let r = ui.rect(id);
     let round = (r.width - r.height).abs() < 1.0
         && r.width >= 24.0
-        && ui.style(id).border_radius.resolve(Some(r.width)).unwrap_or(0.0) >= r.width * 0.45;
+        && ui
+            .style(id)
+            .border_radius
+            .resolve(Some(r.width))
+            .unwrap_or(0.0)
+            >= r.width * 0.45;
     let range = ui.semantics(id)?.range?;
     round.then(|| {
-        let t = ((range.now - range.min) / (range.max - range.min).max(f32::EPSILON)).clamp(0.0, 1.0);
+        let t =
+            ((range.now - range.min) / (range.max - range.min).max(f32::EPSILON)).clamp(0.0, 1.0);
         (t - 0.5) * crate::pickers::KNOB_SWEEP.to_radians()
     })
 }
@@ -256,7 +280,8 @@ fn dial(ui: &Ui, id: NodeId) -> Option<f32> {
 /// Whether `ui` types with its own keyboard now
 /// ([`VirtualKeyboard`](crate::virtual_keyboard::VirtualKeyboard)).
 fn own_keyboard(ui: &Ui) -> bool {
-    ui.environment::<crate::virtual_keyboard::OwnKeyboard>(ui.root()).is_some_and(|k| k.on())
+    ui.environment::<crate::virtual_keyboard::OwnKeyboard>(ui.root())
+        .is_some_and(|k| k.on())
 }
 
 /// `id`'s corners' radius.
@@ -276,7 +301,8 @@ fn mark(ui: &Ui, id: NodeId) -> Option<NodeId> {
     }
     fn find(ui: &Ui, id: NodeId) -> Option<NodeId> {
         let (r, s) = (ui.rect(id), ui.style(id));
-        let painted = s.background.is_some_and(|c| c[3] > 0.05) || (s.border.horizontal() > 0.0 && s.border_color[3] > 0.05);
+        let painted = s.background.is_some_and(|c| c[3] > 0.05)
+            || (s.border.horizontal() > 0.0 && s.border_color[3] > 0.05);
         if painted && (12.0..=64.0).contains(&r.width) && (12.0..=36.0).contains(&r.height) {
             return Some(id);
         }
@@ -363,11 +389,23 @@ pub fn version(controls: &[Control]) -> u64 {
             .hash(&mut h);
         c.tint.map(f32::to_bits).hash(&mut h);
         c.fill.map(f32::to_bits).hash(&mut h);
-        [c.solid.x, c.solid.y, c.solid.width, c.solid.height, c.solid_radius].map(f32::to_bits).hash(&mut h);
-        c.thumb.map(|r| [r.x, r.y, r.width, r.height].map(f32::to_bits)).hash(&mut h);
+        [
+            c.solid.x,
+            c.solid.y,
+            c.solid.width,
+            c.solid.height,
+            c.solid_radius,
+        ]
+        .map(f32::to_bits)
+        .hash(&mut h);
+        c.thumb
+            .map(|r| [r.x, r.y, r.width, r.height].map(f32::to_bits))
+            .hash(&mut h);
         c.dial.map(f32::to_bits).hash(&mut h);
         for (r, k) in &c.rails {
-            [r.x, r.y, r.width, r.height, k[0], k[1], k[2], k[3]].map(f32::to_bits).hash(&mut h);
+            [r.x, r.y, r.width, r.height, k[0], k[1], k[2], k[3]]
+                .map(f32::to_bits)
+                .hash(&mut h);
         }
     }
     h.finish()

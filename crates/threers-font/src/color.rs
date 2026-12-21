@@ -56,7 +56,9 @@ pub fn glyph(face: &Face, glyph: u16, ppem: f32) -> Option<Color<'_>> {
     {
         return Some(Color::Layers(layers));
     }
-    sbix(face, glyph, ppem).or_else(|| cbdt(face.table(b"CBLC")?, face.table(b"CBDT")?, glyph, ppem)).map(Color::Bitmap)
+    sbix(face, glyph, ppem)
+        .or_else(|| cbdt(face.table(b"CBLC")?, face.table(b"CBDT")?, glyph, ppem))
+        .map(Color::Bitmap)
 }
 
 fn u8_at(d: &[u8], at: usize) -> Option<u8> {
@@ -68,13 +70,18 @@ fn u16_at(d: &[u8], at: usize) -> Option<u16> {
 }
 
 fn u32_at(d: &[u8], at: usize) -> Option<u32> {
-    d.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    d.get(at..at + 4)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// Of sizes, the nearest at or above `ppem`, else the largest.
 fn nearest<T: Copy>(mut sizes: Vec<(u16, T)>, ppem: f32) -> Option<(u16, T)> {
     sizes.sort_by_key(|s| s.0);
-    sizes.iter().find(|s| f32::from(s.0) >= ppem).or(sizes.last()).copied()
+    sizes
+        .iter()
+        .find(|s| f32::from(s.0) >= ppem)
+        .or(sizes.last())
+        .copied()
 }
 
 /// `glyph`'s picture in the face's `sbix`, from the strike nearest above
@@ -105,7 +112,12 @@ fn sbix_in(t: &[u8], num_glyphs: u16, glyph: u16, ppem: f32) -> Option<Bitmap<'_
     }
     let x = u16_at(t, start)? as i16;
     let y = u16_at(t, start + 2)? as i16;
-    Some(Bitmap { ppem: size, x, y, png: t.get(start + 8..end)? })
+    Some(Bitmap {
+        ppem: size,
+        x,
+        y,
+        png: t.get(start + 8..end)?,
+    })
 }
 
 /// `glyph`'s picture in `CBDT` (found through `CBLC`), from the size
@@ -117,7 +129,9 @@ pub fn cbdt<'a>(cblc: &[u8], cbdt: &'a [u8], glyph: u16, ppem: f32) -> Option<Bi
         .filter_map(|i| {
             let rec = 8 + 48 * i;
             let (start, end) = (u16_at(cblc, rec + 40)?, u16_at(cblc, rec + 42)?);
-            (start..=end).contains(&glyph).then_some((u16::from(u8_at(cblc, rec + 45)?), rec))
+            (start..=end)
+                .contains(&glyph)
+                .then_some((u16::from(u8_at(cblc, rec + 45)?), rec))
         })
         .collect();
     let (ppem, rec) = nearest(all, ppem)?;
@@ -130,7 +144,11 @@ pub fn cbdt<'a>(cblc: &[u8], cbdt: &'a [u8], glyph: u16, ppem: f32) -> Option<Bi
             continue;
         }
         let sub = array + u32_at(cblc, e + 4)? as usize;
-        let (index_format, image_format, data) = (u16_at(cblc, sub)?, u16_at(cblc, sub + 2)?, u32_at(cblc, sub + 4)? as usize);
+        let (index_format, image_format, data) = (
+            u16_at(cblc, sub)?,
+            u16_at(cblc, sub + 2)?,
+            u32_at(cblc, sub + 4)? as usize,
+        );
         let i = usize::from(glyph - first);
         // where the glyph's data is in CBDT, and its metrics if the index has them
         let (at, big): (usize, Option<usize>) = match index_format {
@@ -138,7 +156,11 @@ pub fn cbdt<'a>(cblc: &[u8], cbdt: &'a [u8], glyph: u16, ppem: f32) -> Option<Bi
             3 => (data + usize::from(u16_at(cblc, sub + 8 + 2 * i)?), None),
             2 => (data + u32_at(cblc, sub + 8)? as usize * i, Some(sub + 12)),
             4 | 5 => {
-                let (n, ids) = if index_format == 4 { (u32_at(cblc, sub + 8)? as usize, sub + 12) } else { (u32_at(cblc, sub + 20)? as usize, sub + 24) };
+                let (n, ids) = if index_format == 4 {
+                    (u32_at(cblc, sub + 8)? as usize, sub + 12)
+                } else {
+                    (u32_at(cblc, sub + 20)? as usize, sub + 24)
+                };
                 if index_format == 4 {
                     // pairs of (glyph, offset)
                     let j = (0..n).find(|&j| u16_at(cblc, ids + 4 * j) == Some(glyph))?;
@@ -152,11 +174,29 @@ pub fn cbdt<'a>(cblc: &[u8], cbdt: &'a [u8], glyph: u16, ppem: f32) -> Option<Bi
         };
         // the metrics (height, width, bearing x, bearing y), then the PNG's length and bytes
         let (h, w, bx, by, png_at) = match image_format {
-            17 => (u8_at(cbdt, at)?, u8_at(cbdt, at + 1)?, u8_at(cbdt, at + 2)? as i8, u8_at(cbdt, at + 3)? as i8, at + 5),
-            18 => (u8_at(cbdt, at)?, u8_at(cbdt, at + 1)?, u8_at(cbdt, at + 2)? as i8, u8_at(cbdt, at + 3)? as i8, at + 8),
+            17 => (
+                u8_at(cbdt, at)?,
+                u8_at(cbdt, at + 1)?,
+                u8_at(cbdt, at + 2)? as i8,
+                u8_at(cbdt, at + 3)? as i8,
+                at + 5,
+            ),
+            18 => (
+                u8_at(cbdt, at)?,
+                u8_at(cbdt, at + 1)?,
+                u8_at(cbdt, at + 2)? as i8,
+                u8_at(cbdt, at + 3)? as i8,
+                at + 8,
+            ),
             19 => {
                 let m = big?;
-                (u8_at(cblc, m)?, u8_at(cblc, m + 1)?, u8_at(cblc, m + 2)? as i8, u8_at(cblc, m + 3)? as i8, at)
+                (
+                    u8_at(cblc, m)?,
+                    u8_at(cblc, m + 1)?,
+                    u8_at(cblc, m + 2)? as i8,
+                    u8_at(cblc, m + 3)? as i8,
+                    at,
+                )
             }
             _ => return None,
         };
@@ -164,7 +204,12 @@ pub fn cbdt<'a>(cblc: &[u8], cbdt: &'a [u8], glyph: u16, ppem: f32) -> Option<Bi
         let len = u32_at(cbdt, png_at)? as usize;
         let png = cbdt.get(png_at + 4..png_at + 4 + len)?;
         // the bearing's y is to the top: the bottom is the height below it
-        return Some(Bitmap { ppem, x: i16::from(bx), y: i16::from(by) - i16::from(h), png });
+        return Some(Bitmap {
+            ppem,
+            x: i16::from(bx),
+            y: i16::from(by) - i16::from(h),
+            png,
+        });
     }
     None
 }
@@ -189,7 +234,10 @@ pub fn colr_layers(colr: &[u8], cpal: Option<&[u8]>, glyph: u16) -> Option<Vec<L
             std::cmp::Ordering::Greater => hi = mid,
         }
     };
-    let (first, n) = (usize::from(u16_at(colr, rec + 2)?), usize::from(u16_at(colr, rec + 4)?));
+    let (first, n) = (
+        usize::from(u16_at(colr, rec + 2)?),
+        usize::from(u16_at(colr, rec + 4)?),
+    );
     let colour = |index: u16| -> Option<[u8; 4]> {
         if index == 0xFFFF {
             return None;
@@ -205,7 +253,10 @@ pub fn colr_layers(colr: &[u8], cpal: Option<&[u8]>, glyph: u16) -> Option<Vec<L
     let layers = (0..n)
         .filter_map(|i| {
             let at = layer_at + 4 * (first + i);
-            Some(Layer { glyph: u16_at(colr, at)?, color: colour(u16_at(colr, at + 2)?) })
+            Some(Layer {
+                glyph: u16_at(colr, at)?,
+                color: colour(u16_at(colr, at + 2)?),
+            })
         })
         .collect::<Vec<_>>();
     (!layers.is_empty()).then_some(layers)
@@ -225,11 +276,15 @@ mod tests {
 
     #[test]
     fn apple_color_emoji_has_pngs() {
-        let Ok(data) = std::fs::read("/System/Library/Fonts/Apple Color Emoji.ttc") else { return };
+        let Ok(data) = std::fs::read("/System/Library/Fonts/Apple Color Emoji.ttc") else {
+            return;
+        };
         let face = Face::new(data, 0).unwrap();
         let g = face.glyph_index('😀' as u32);
         assert!(g != 0);
-        let Some(Color::Bitmap(b)) = glyph(&face, g, 40.0) else { panic!("a picture") };
+        let Some(Color::Bitmap(b)) = glyph(&face, g, 40.0) else {
+            panic!("a picture")
+        };
         assert!(b.ppem >= 40 && b.png.starts_with(b"\x89PNG"));
     }
 
@@ -259,7 +314,19 @@ mod tests {
         cpal.extend_from_slice(&[0, 0, 255, 255]); // red (BGRA)
         cpal.extend_from_slice(&[255, 0, 0, 128]); // blue, half
         let ls = colr_layers(&colr, Some(&cpal), 5).unwrap();
-        assert_eq!(ls, vec![Layer { glyph: 6, color: Some([0, 0, 255, 128]) }, Layer { glyph: 7, color: None }]);
+        assert_eq!(
+            ls,
+            vec![
+                Layer {
+                    glyph: 6,
+                    color: Some([0, 0, 255, 128])
+                },
+                Layer {
+                    glyph: 7,
+                    color: None
+                }
+            ]
+        );
         assert!(colr_layers(&colr, Some(&cpal), 4).is_none());
     }
 

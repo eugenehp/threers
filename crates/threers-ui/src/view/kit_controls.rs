@@ -565,7 +565,9 @@ pub fn stat_tile<S: 'static>(value: impl Into<String>, caption: impl Into<String
         2.0,
         [
             text(value)
-                .css(&format!("font-size: {size}px; font-weight: 700; min-width: 0"))
+                .css(&format!(
+                    "font-size: {size}px; font-weight: 700; min-width: 0"
+                ))
                 .wraps(),
             text(caption)
                 .css("font-size: 12px")

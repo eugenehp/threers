@@ -308,9 +308,15 @@ impl Medium {
         if self.density <= 0.0 {
             return None;
         }
-        let Some((lo, hi)) = self.bounds else { return Some((0.0, t_max)) };
+        let Some((lo, hi)) = self.bounds else {
+            return Some((0.0, t_max));
+        };
         let (mut t0, mut t1) = (0.0f32, t_max);
-        for (o, d, a, b) in [(origin.x, dir.x, lo.x, hi.x), (origin.y, dir.y, lo.y, hi.y), (origin.z, dir.z, lo.z, hi.z)] {
+        for (o, d, a, b) in [
+            (origin.x, dir.x, lo.x, hi.x),
+            (origin.y, dir.y, lo.y, hi.y),
+            (origin.z, dir.z, lo.z, hi.z),
+        ] {
             if d.abs() < 1e-12 {
                 if o < a || o > b {
                     return None;

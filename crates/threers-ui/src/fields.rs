@@ -106,7 +106,11 @@ impl Line {
                 ui.set_text(*t, s);
             }
         }
-        let ink = if empty { Token::SecondaryText } else { Token::Text };
+        let ink = if empty {
+            Token::SecondaryText
+        } else {
+            Token::Text
+        };
         ui.token_style(self.row, &[("color", ink)]);
         for (&t, dots) in self.texts.iter().zip(dots) {
             if let Some(b) = ui.parent(t) {
@@ -129,12 +133,26 @@ impl Line {
         } else {
             ui.clear_token_style(self.selected, "background");
         }
-        let on = if focused { Token::OnAccent } else { Token::Text };
-        for cell in ui.children(self.selected).iter().skip(1).copied().collect::<Vec<_>>() {
+        let on = if focused {
+            Token::OnAccent
+        } else {
+            Token::Text
+        };
+        for cell in ui
+            .children(self.selected)
+            .iter()
+            .skip(1)
+            .copied()
+            .collect::<Vec<_>>()
+        {
             let d = ui.children(cell)[0];
             ui.token_style(d, &[("background", on)]);
         }
-        let d = if focused && a == z { Display::Flex } else { Display::None };
+        let d = if focused && a == z {
+            Display::Flex
+        } else {
+            Display::None
+        };
         ui.update_style(self.caret, |s| s.display = d);
         if focused {
             // (where the text just set puts it: after layout)
@@ -169,7 +187,10 @@ fn field_box(ui: &mut Ui, parent: NodeId) -> NodeId {
     // An edge that can be seen: the field is all edge (WCAG 1.4.11).
     ui.token_style(
         b,
-        &[("background", Token::Surface), ("border-color", Token::Track)],
+        &[
+            ("background", Token::Surface),
+            ("border-color", Token::Track),
+        ],
     );
     ui.focus_style(b, "box-shadow: 0 0 0 2px var(--focus)");
     b
@@ -223,8 +244,7 @@ pub fn password_field<S: 'static>(
         style! { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; cursor: pointer; flex-shrink: 0; },
     );
     ui.hover_style(eye, "background: var(--hover)");
-    const EYE: &str =
-        r#"<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#;
+    const EYE: &str = r#"<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#;
     let [open, shut] = [EYE.to_owned(), format!(r#"{EYE}<path d="M4 20 20 4"/>"#)].map(|m| {
         let i = crate::svg::add_icon(ui, eye, style! { width: 16px; height: 16px; }, &m, 2.0);
         ui.token_style(i, &[("color", Token::SecondaryText)]);
@@ -386,7 +406,11 @@ impl TextPress {
     /// event that is neither (a release ends the drag).
     pub(crate) fn point(&self, e: &Event) -> Option<(f32, f32, bool)> {
         match *e {
-            Event::PointerDown { x, y, button: crate::input::PointerButton::Primary } => Some((x, y, true)),
+            Event::PointerDown {
+                x,
+                y,
+                button: crate::input::PointerButton::Primary,
+            } => Some((x, y, true)),
             Event::PointerMove { x, y } if self.pressed.get() => Some((x, y, false)),
             Event::PointerUp { .. } | Event::PointerCancel => {
                 self.pressed.set(false);
@@ -424,7 +448,9 @@ impl TextPress {
             cx.capture_pointer();
             let clicks = match self.last.get() {
                 Some((was, wx, wy, n))
-                    if at.duration_since(was).as_millis() < 400 && (wx - x).abs() < 4.0 && (wy - y).abs() < 4.0 =>
+                    if at.duration_since(was).as_millis() < 400
+                        && (wx - x).abs() < 4.0
+                        && (wy - y).abs() < 4.0 =>
                 {
                     n + 1
                 }
@@ -466,12 +492,25 @@ impl Line {
     /// One row of several (a text area's): `text`, the part `sel` of it
     /// selected (empty: none), the caret at `caret` (`None`: on another
     /// row, or a selection shown).
-    pub(crate) fn show_row(&self, ui: &mut Ui, text: &str, sel: (usize, usize), caret: Option<usize>) {
+    pub(crate) fn show_row(
+        &self,
+        ui: &mut Ui,
+        text: &str,
+        sel: (usize, usize),
+        caret: Option<usize>,
+    ) {
         let (a, z) = match caret {
             Some(c) => (c, c),
             None => sel,
         };
-        self.show(ui, text, false, (a, z), caret.is_some() || sel.0 != sel.1, "");
+        self.show(
+            ui,
+            text,
+            false,
+            (a, z),
+            caret.is_some() || sel.0 != sel.1,
+            "",
+        );
         if caret.is_none() {
             ui.update_style(self.caret, |s| s.display = Display::None);
         }
@@ -485,7 +524,14 @@ impl Line {
         }
         // (the parts are moved by the line's scrolling already)
         let start = ui.rect(self.texts[0]).x;
-        let end = self.texts.iter().map(|&t| { let r = ui.rect(t); r.x + r.width }).fold(start, f32::max);
+        let end = self
+            .texts
+            .iter()
+            .map(|&t| {
+                let r = ui.rect(t);
+                r.x + r.width
+            })
+            .fold(start, f32::max);
         let rtl = ui.direction_of(self.row) == crate::environment::LayoutDirection::RightToLeft;
         let along = if rtl { end - x } else { x - start };
         let style = ui.style(self.texts[0]).clone();
@@ -505,7 +551,11 @@ impl Line {
             }
         });
         (0..widths.len())
-            .min_by(|&a, &b| (widths[a] - along).abs().total_cmp(&(widths[b] - along).abs()))
+            .min_by(|&a, &b| {
+                (widths[a] - along)
+                    .abs()
+                    .total_cmp(&(widths[b] - along).abs())
+            })
             .unwrap_or(chars.len())
     }
 }
@@ -730,7 +780,11 @@ pub fn tag_input<S: 'static>(
         let now = tags.get(s);
         if last_tags.as_ref() != Some(&now) {
             ui.clear_children(chips);
-            let d = if now.is_empty() { Display::None } else { Display::Flex };
+            let d = if now.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            };
             ui.update_style(chips, |s| s.display = d);
             for (i, tag) in now.iter().enumerate() {
                 let chip = ui.add_box(
@@ -816,10 +870,7 @@ pub fn date_picker<S: 'static>(
         parent,
         style! { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 30px; box-sizing: border-box; padding: 5px 10px; border: 1px solid; border-radius: 8px; cursor: pointer; max-width: 100%; },
     );
-    ui.token_style(
-        b,
-        &[("border-color", Token::Track), ("color", Token::Text)],
-    );
+    ui.token_style(b, &[("border-color", Token::Track), ("color", Token::Text)]);
     ui.hover_style(b, "background: var(--hover)");
     let icon = crate::svg::add_icon(
         ui,
@@ -891,11 +942,7 @@ pub fn date_picker<S: 'static>(
             taken.set(false);
             let mut view = None;
             let panel = popover(ui, input, s, b, &label, |ui, p| {
-                view = Some(View::new(
-                    ui,
-                    p,
-                    "display: flex; flex-direction: column",
-                ));
+                view = Some(View::new(ui, p, "display: flex; flex-direction: column"));
             });
             // Enter takes the day the keys came to.
             let (done, t) = (panel.clone(), taken.clone());
@@ -998,9 +1045,15 @@ mod click_tests {
     /// A press just after letter `letters` (the line begins 8 points in).
     fn click(ui: &mut Ui, input: &mut Input<String>, text: &mut String, b: NodeId, letters: f32) {
         let start = ui.rect(b).x + 8.0;
-        let (x, y) = (start + letters * 7.0 + 1.0, ui.rect(b).y + ui.rect(b).height / 2.0);
+        let (x, y) = (
+            start + letters * 7.0 + 1.0,
+            ui.rect(b).y + ui.rect(b).height / 2.0,
+        );
         let button = PointerButton::Primary;
-        for e in [Event::PointerDown { x, y, button }, Event::PointerUp { x, y, button }] {
+        for e in [
+            Event::PointerDown { x, y, button },
+            Event::PointerUp { x, y, button },
+        ] {
             input.dispatch(ui, text, e);
         }
     }
@@ -1010,7 +1063,10 @@ mod click_tests {
         let (mut ui, mut input, mut text, b) = field();
         click(&mut ui, &mut input, &mut text, b, 5.0);
         input.type_text(&mut ui, &mut text, "!");
-        assert_eq!(text, "hello! world", "a click puts the caret where it falls");
+        assert_eq!(
+            text, "hello! world",
+            "a click puts the caret where it falls"
+        );
 
         let (mut ui, mut input, mut text, b) = field();
         click(&mut ui, &mut input, &mut text, b, 8.0);
@@ -1021,11 +1077,17 @@ mod click_tests {
         let (mut ui, mut input, mut text, b) = field();
         // (35 points apart: not a double click, however soon)
         click(&mut ui, &mut input, &mut text, b, 0.0);
-        input.set_modifiers(KeyModifiers { shift: true, ..Default::default() });
+        input.set_modifiers(KeyModifiers {
+            shift: true,
+            ..Default::default()
+        });
         click(&mut ui, &mut input, &mut text, b, 5.0);
         input.set_modifiers(KeyModifiers::default());
         input.type_text(&mut ui, &mut text, "bye");
-        assert_eq!(text, "bye world", "Shift-click selects from the caret to there");
+        assert_eq!(
+            text, "bye world",
+            "Shift-click selects from the caret to there"
+        );
     }
 }
 
@@ -1042,21 +1104,45 @@ mod wrap_tests {
     #[test]
     fn a_line_breaks_after_a_space_and_keeps_it() {
         let r = rows("hello there world", 8.0);
-        assert_eq!(r, vec![(0, "hello ".into(), true), (6, "there ".into(), true), (12, "world".into(), false)]);
-        assert_eq!(r.iter().map(|r| r.1.as_str()).collect::<String>(), "hello there world");
+        assert_eq!(
+            r,
+            vec![
+                (0, "hello ".into(), true),
+                (6, "there ".into(), true),
+                (12, "world".into(), false)
+            ]
+        );
+        assert_eq!(
+            r.iter().map(|r| r.1.as_str()).collect::<String>(),
+            "hello there world"
+        );
     }
 
     #[test]
     fn a_word_too_long_breaks_inside_and_line_breaks_stay() {
         let r = rows("abcdefghij\nxy", 4.0);
-        assert_eq!(r, vec![(0, "abcd".into(), true), (4, "efgh".into(), true), (8, "ij".into(), false), (11, "xy".into(), false)]);
-        assert_eq!(rows("ab\n", 4.0), vec![(0, "ab".into(), false), (3, "".into(), false)]);
+        assert_eq!(
+            r,
+            vec![
+                (0, "abcd".into(), true),
+                (4, "efgh".into(), true),
+                (8, "ij".into(), false),
+                (11, "xy".into(), false)
+            ]
+        );
+        assert_eq!(
+            rows("ab\n", 4.0),
+            vec![(0, "ab".into(), false), (3, "".into(), false)]
+        );
     }
 
     #[test]
     fn not_laid_out_it_breaks_only_at_line_breaks() {
         let style = crate::style! { font-size: 10px; };
-        assert_eq!(wrap_rows("a long line\nb", 0.0, &style), vec![(0, "a long line".into(), false), (12, "b".into(), false)]);
+        assert_eq!(
+            wrap_rows("a long line\nb", 0.0, &style),
+            vec![(0, "a long line".into(), false), (12, "b".into(), false)]
+        );
     }
 }
 
@@ -1082,11 +1168,19 @@ mod press_tests {
     }
 
     fn down(x: f32) -> Event {
-        Event::PointerDown { x, y: 5.0, button: PointerButton::Primary }
+        Event::PointerDown {
+            x,
+            y: 5.0,
+            button: PointerButton::Primary,
+        }
     }
 
     fn up(x: f32) -> Event {
-        Event::PointerUp { x, y: 5.0, button: PointerButton::Primary }
+        Event::PointerUp {
+            x,
+            y: 5.0,
+            button: PointerButton::Primary,
+        }
     }
 
     #[test]
@@ -1094,10 +1188,24 @@ mod press_tests {
         let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
         at(&p, &mut sel, down(10.0), 5, t, false);
         assert_eq!(sel, (5, 5));
-        at(&p, &mut sel, Event::PointerMove { x: 40.0, y: 5.0 }, 9, t, false);
+        at(
+            &p,
+            &mut sel,
+            Event::PointerMove { x: 40.0, y: 5.0 },
+            9,
+            t,
+            false,
+        );
         assert_eq!(sel, (5, 9), "dragged: from the press");
         at(&p, &mut sel, up(40.0), 9, t, false);
-        at(&p, &mut sel, Event::PointerMove { x: 60.0, y: 5.0 }, 12, t, false);
+        at(
+            &p,
+            &mut sel,
+            Event::PointerMove { x: 60.0, y: 5.0 },
+            12,
+            t,
+            false,
+        );
         assert_eq!(sel, (5, 9), "a move after the release does not select");
     }
 
@@ -1105,13 +1213,34 @@ mod press_tests {
     fn two_presses_select_the_word_three_all_and_a_drag_after_keeps_it() {
         let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
         for k in 0..2 {
-            at(&p, &mut sel, down(20.0), 5, t + Duration::from_millis(k * 150), false);
+            at(
+                &p,
+                &mut sel,
+                down(20.0),
+                5,
+                t + Duration::from_millis(k * 150),
+                false,
+            );
             at(&p, &mut sel, up(20.0), 5, t, false);
         }
         assert_eq!(sel, (4, 7), "the word \"two\"");
-        at(&p, &mut sel, Event::PointerMove { x: 60.0, y: 5.0 }, 12, t, false);
+        at(
+            &p,
+            &mut sel,
+            Event::PointerMove { x: 60.0, y: 5.0 },
+            12,
+            t,
+            false,
+        );
         assert_eq!(sel, (4, 7));
-        at(&p, &mut sel, down(21.0), 5, t + Duration::from_millis(300), false);
+        at(
+            &p,
+            &mut sel,
+            down(21.0),
+            5,
+            t + Duration::from_millis(300),
+            false,
+        );
         assert_eq!(sel, (0, TEXT.chars().count()), "three: all");
     }
 
@@ -1119,13 +1248,38 @@ mod press_tests {
     fn a_late_or_distant_second_press_is_a_new_one() {
         let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
         at(&p, &mut sel, down(20.0), 5, t, false);
-        at(&p, &mut sel, down(20.0), 5, t + Duration::from_millis(500), false);
+        at(
+            &p,
+            &mut sel,
+            down(20.0),
+            5,
+            t + Duration::from_millis(500),
+            false,
+        );
         assert_eq!(sel, (5, 5), "late");
-        at(&p, &mut sel, down(40.0), 9, t + Duration::from_millis(600), false);
+        at(
+            &p,
+            &mut sel,
+            down(40.0),
+            9,
+            t + Duration::from_millis(600),
+            false,
+        );
         assert_eq!(sel, (9, 9), "far");
         let (p, mut sel) = (TextPress::default(), (0, 0));
         at(&p, &mut sel, down(20.0), 5, t, false);
-        at(&p, &mut sel, Event::PointerDown { x: 20.0, y: 30.0, button: PointerButton::Primary }, 5, t, false);
+        at(
+            &p,
+            &mut sel,
+            Event::PointerDown {
+                x: 20.0,
+                y: 30.0,
+                button: PointerButton::Primary,
+            },
+            5,
+            t,
+            false,
+        );
         assert_eq!(sel, (5, 5), "a row below");
     }
 
@@ -1134,14 +1288,32 @@ mod press_tests {
         let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
         at(&p, &mut sel, down(10.0), 2, t, false);
         at(&p, &mut sel, up(10.0), 2, t, false);
-        at(&p, &mut sel, down(80.0), 11, t + Duration::from_secs(1), true);
+        at(
+            &p,
+            &mut sel,
+            down(80.0),
+            11,
+            t + Duration::from_secs(1),
+            true,
+        );
         assert_eq!(sel, (2, 11));
     }
 
     #[test]
     fn only_the_primary_button_presses() {
         let (p, mut sel, t) = (TextPress::default(), (3, 3), Instant::now());
-        at(&p, &mut sel, Event::PointerDown { x: 10.0, y: 5.0, button: PointerButton::Secondary }, 8, t, false);
+        at(
+            &p,
+            &mut sel,
+            Event::PointerDown {
+                x: 10.0,
+                y: 5.0,
+                button: PointerButton::Secondary,
+            },
+            8,
+            t,
+            false,
+        );
         assert_eq!(sel, (3, 3));
     }
 }

@@ -61,7 +61,12 @@ pub struct TapConfig {
 
 impl Default for TapConfig {
     fn default() -> Self {
-        TapConfig { slop: 10.0, max_duration: 0.35, max_gap: 0.35, max_distance: 60.0 }
+        TapConfig {
+            slop: 10.0,
+            max_duration: 0.35,
+            max_gap: 0.35,
+            max_distance: 60.0,
+        }
     }
 }
 
@@ -95,7 +100,10 @@ pub struct TapTracker {
 
 impl TapTracker {
     pub fn new(config: TapConfig) -> Self {
-        TapTracker { config, ..Default::default() }
+        TapTracker {
+            config,
+            ..Default::default()
+        }
     }
 
     /// How many fingers are down now.
@@ -112,10 +120,23 @@ impl TapTracker {
 
     /// A touch `id` at `(x, y)`, at `time` seconds. A tap when its last
     /// finger lifts.
-    pub fn touch(&mut self, id: u64, phase: TouchPhase, x: f32, y: f32, time: f64) -> Option<MultiTap> {
+    pub fn touch(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        x: f32,
+        y: f32,
+        time: f64,
+    ) -> Option<MultiTap> {
         match phase {
             TouchPhase::Down => {
-                let g = self.group.get_or_insert(Group { started: time, most: 0, sum: (0.0, 0.0), downs: 0, tap: true });
+                let g = self.group.get_or_insert(Group {
+                    started: time,
+                    most: 0,
+                    sum: (0.0, 0.0),
+                    downs: 0,
+                    tap: true,
+                });
                 self.fingers.insert(id, Finger { start: (x, y) });
                 g.most = g.most.max(self.fingers.len() as u32);
                 g.sum.0 += x;
@@ -134,7 +155,9 @@ impl TapTracker {
             TouchPhase::Up | TouchPhase::Cancelled => {
                 let f = self.fingers.remove(&id)?;
                 let g = self.group.as_mut()?;
-                if phase == TouchPhase::Cancelled || (x - f.start.0).hypot(y - f.start.1) > self.config.slop {
+                if phase == TouchPhase::Cancelled
+                    || (x - f.start.0).hypot(y - f.start.1) > self.config.slop
+                {
                     g.tap = false;
                 }
                 if !self.fingers.is_empty() {
@@ -156,7 +179,12 @@ impl TapTracker {
                     }
                     _ => 1,
                 };
-                let tap = MultiTap { fingers: g.most, count, x, y };
+                let tap = MultiTap {
+                    fingers: g.most,
+                    count,
+                    x,
+                    y,
+                };
                 self.last = Some((tap, time));
                 Some(tap)
             }
@@ -179,8 +207,14 @@ mod tests {
     #[test]
     fn two_finger_taps_count_up() {
         let mut t = TapTracker::default();
-        assert_eq!(two(&mut t, 0.0, 0.0).map(|g| (g.fingers, g.count)), Some((2, 1)));
-        assert_eq!(two(&mut t, 0.3, 0.0).map(|g| (g.fingers, g.count)), Some((2, 2)));
+        assert_eq!(
+            two(&mut t, 0.0, 0.0).map(|g| (g.fingers, g.count)),
+            Some((2, 1))
+        );
+        assert_eq!(
+            two(&mut t, 0.3, 0.0).map(|g| (g.fingers, g.count)),
+            Some((2, 2))
+        );
         assert_eq!(two(&mut t, 0.6, 0.0).map(|g| g.count), Some(3));
     }
 
@@ -188,8 +222,16 @@ mod tests {
     fn too_slow_too_far_or_moved_starts_over() {
         let mut t = TapTracker::default();
         two(&mut t, 0.0, 0.0);
-        assert_eq!(two(&mut t, 1.0, 0.0).map(|g| g.count), Some(1), "a long gap");
-        assert_eq!(two(&mut t, 1.3, 200.0).map(|g| g.count), Some(1), "somewhere else");
+        assert_eq!(
+            two(&mut t, 1.0, 0.0).map(|g| g.count),
+            Some(1),
+            "a long gap"
+        );
+        assert_eq!(
+            two(&mut t, 1.3, 200.0).map(|g| g.count),
+            Some(1),
+            "somewhere else"
+        );
         // fingers that travel: a scroll, not a tap
         t.touch(1, Down, 0.0, 0.0, 2.0);
         t.touch(2, Down, 40.0, 0.0, 2.0);
@@ -209,7 +251,10 @@ mod tests {
         let one = t.touch(7, Up, 10.0, 10.0, 0.05).unwrap();
         assert_eq!((one.fingers, one.count), (1, 1));
         // a two-finger tap right after doesn't continue a one-finger series
-        assert_eq!(two(&mut t, 0.2, -90.0).map(|g| (g.fingers, g.count)), Some((2, 1)));
+        assert_eq!(
+            two(&mut t, 0.2, -90.0).map(|g| (g.fingers, g.count)),
+            Some((2, 1))
+        );
         t.touch(1, Down, 0.0, 0.0, 1.0);
         t.touch(2, Down, 30.0, 0.0, 1.0);
         assert_eq!(t.most_fingers(), 2, "single-finger gestures stand aside");

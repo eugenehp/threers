@@ -173,7 +173,9 @@ pub fn wear_noise(p: Vector3, scale: f32) -> f32 {
     let s = f.map(|t| t * t * (3.0 - 2.0 * t));
     let corner = |dx: i32, dy: i32, dz: i32| {
         let (x, y, z) = (c[0] as i32 + dx, c[1] as i32 + dy, c[2] as i32 + dz);
-        let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+        let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+            ^ (y as u32).wrapping_mul(0xd816_3841)
+            ^ (z as u32).wrapping_mul(0xcb1a_b31f);
         h ^= h >> 16;
         h = h.wrapping_mul(0x7feb_352d);
         h ^= h >> 15;
@@ -195,8 +197,14 @@ pub fn wear_noise(p: Vector3, scale: f32) -> f32 {
 /// (`flake_at`), so both backends put the same flakes in the same places.
 pub fn flake_at(p: Vector3, size: f32, coverage: f32) -> Option<(f32, f32)> {
     let s = size.max(1e-7);
-    let c = [(p.x / s).floor() as i32, (p.y / s).floor() as i32, (p.z / s).floor() as i32];
-    let mut h = (c[0] as u32).wrapping_mul(0x8da6_b343) ^ (c[1] as u32).wrapping_mul(0xd816_3841) ^ (c[2] as u32).wrapping_mul(0xcb1a_b31f);
+    let c = [
+        (p.x / s).floor() as i32,
+        (p.y / s).floor() as i32,
+        (p.z / s).floor() as i32,
+    ];
+    let mut h = (c[0] as u32).wrapping_mul(0x8da6_b343)
+        ^ (c[1] as u32).wrapping_mul(0xd816_3841)
+        ^ (c[2] as u32).wrapping_mul(0xcb1a_b31f);
     let mut next = || {
         h ^= h >> 16;
         h = h.wrapping_mul(0x7feb_352d);
@@ -800,7 +808,13 @@ impl EmissiveSet {
         let p = cdf_step(self.tris[i].cdf, prev).max(1e-9);
         let e = &self.tris[i];
         if e.triangle != COPY_ENTRY {
-            return Some((EmitterPick { triangle: e.triangle, instance: NO_INSTANCE }, p));
+            return Some((
+                EmitterPick {
+                    triangle: e.triangle,
+                    instance: NO_INSTANCE,
+                },
+                p,
+            ));
         }
         let c = self.copies[e.instance as usize];
         let list = &self.local[c.first as usize..(c.first + c.count) as usize];
@@ -809,7 +823,10 @@ impl EmissiveSet {
         let j = list.partition_point(|l| l.cdf <= v).min(list.len() - 1);
         let lp = cdf_step(list[j].cdf, if j == 0 { 0.0 } else { list[j - 1].cdf });
         Some((
-            EmitterPick { triangle: list[j].triangle, instance: e.instance },
+            EmitterPick {
+                triangle: list[j].triangle,
+                instance: e.instance,
+            },
             (p * lp).max(1e-12),
         ))
     }
@@ -819,13 +836,25 @@ impl EmissiveSet {
     pub fn pick_in_entry(&self, i: usize, u: f32) -> (EmitterPick, f32) {
         let e = &self.tris[i];
         if e.triangle != COPY_ENTRY {
-            return (EmitterPick { triangle: e.triangle, instance: NO_INSTANCE }, 1.0);
+            return (
+                EmitterPick {
+                    triangle: e.triangle,
+                    instance: NO_INSTANCE,
+                },
+                1.0,
+            );
         }
         let c = self.copies[e.instance as usize];
         let list = &self.local[c.first as usize..(c.first + c.count) as usize];
         let j = list.partition_point(|l| l.cdf <= u).min(list.len() - 1);
         let lp = cdf_step(list[j].cdf, if j == 0 { 0.0 } else { list[j - 1].cdf });
-        (EmitterPick { triangle: list[j].triangle, instance: e.instance }, lp)
+        (
+            EmitterPick {
+                triangle: list[j].triangle,
+                instance: e.instance,
+            },
+            lp,
+        )
     }
 
     /// The entry of `tris` triangle `tri` (through copy `instance`) is
@@ -837,13 +866,18 @@ impl EmissiveSet {
             _ => return None,
         };
         if instance == NO_INSTANCE {
-            return (slot < self.tris.len() && self.tris[slot].triangle == tri).then_some((slot as u32, 1.0));
+            return (slot < self.tris.len() && self.tris[slot].triangle == tri)
+                .then_some((slot as u32, 1.0));
         }
         let c = self.copies.get(instance as usize)?;
         if c.entry == u32::MAX || slot < c.first as usize || slot >= (c.first + c.count) as usize {
             return None;
         }
-        let prev = if slot == c.first as usize { 0.0 } else { self.local[slot - 1].cdf };
+        let prev = if slot == c.first as usize {
+            0.0
+        } else {
+            self.local[slot - 1].cdf
+        };
         Some((c.entry, cdf_step(self.local[slot].cdf, prev)))
     }
 
@@ -855,15 +889,30 @@ impl EmissiveSet {
             Some(&s) if s != u32::MAX => s as usize,
             _ => return 0.0,
         };
-        let top = |k: usize| cdf_step(self.tris[k].cdf, if k == 0 { 0.0 } else { self.tris[k - 1].cdf });
+        let top = |k: usize| {
+            cdf_step(
+                self.tris[k].cdf,
+                if k == 0 { 0.0 } else { self.tris[k - 1].cdf },
+            )
+        };
         if instance == NO_INSTANCE {
-            return if slot < self.tris.len() && self.tris[slot].triangle == tri { top(slot) } else { 0.0 };
+            return if slot < self.tris.len() && self.tris[slot].triangle == tri {
+                top(slot)
+            } else {
+                0.0
+            };
         }
-        let Some(c) = self.copies.get(instance as usize) else { return 0.0 };
+        let Some(c) = self.copies.get(instance as usize) else {
+            return 0.0;
+        };
         if c.entry == u32::MAX || slot < c.first as usize || slot >= (c.first + c.count) as usize {
             return 0.0;
         }
-        let prev = if slot == c.first as usize { 0.0 } else { self.local[slot - 1].cdf };
+        let prev = if slot == c.first as usize {
+            0.0
+        } else {
+            self.local[slot - 1].cdf
+        };
         top(c.entry as usize) * cdf_step(self.local[slot].cdf, prev)
     }
 
@@ -938,7 +987,10 @@ struct ObjTag {
     crypto: u32,
 }
 
-const NO_OBJ_TAG: ObjTag = ObjTag { tag: NO_TAG, crypto: NO_CRYPTO };
+const NO_OBJ_TAG: ObjTag = ObjTag {
+    tag: NO_TAG,
+    crypto: NO_CRYPTO,
+};
 
 /// The names a Cryptomatte knows a surface by.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -956,8 +1008,14 @@ pub struct CryptoName {
 /// else of its nearest ancestor's that has one; 255 for none; low byte the
 /// group, high byte the matte — and, with `RaytraceSettings::cryptomatte`,
 /// its entry in the returned Cryptomatte names.
-fn object_tags(scene: &Scene, settings: &RaytraceSettings) -> (HashMap<crate::core::ObjectId, ObjTag>, Vec<CryptoName>) {
-    let groups = &settings.light_groups[..settings.light_groups.len().min(super::settings::MAX_LIGHT_GROUPS)];
+fn object_tags(
+    scene: &Scene,
+    settings: &RaytraceSettings,
+) -> (HashMap<crate::core::ObjectId, ObjTag>, Vec<CryptoName>) {
+    let groups = &settings.light_groups[..settings
+        .light_groups
+        .len()
+        .min(super::settings::MAX_LIGHT_GROUPS)];
     let mattes = &settings.mattes[..settings.mattes.len().min(super::settings::MAX_MATTES)];
     let mut out = HashMap::new();
     let mut names: Vec<CryptoName> = Vec::new();
@@ -970,7 +1028,9 @@ fn object_tags(scene: &Scene, settings: &RaytraceSettings) -> (HashMap<crate::co
     let mut stack: Vec<(crate::core::ObjectId, u16, Option<String>, Option<String>)> =
         vec![(scene.root, NO_TAG, None, None)];
     while let Some((id, inherited, near, outer)) = stack.pop() {
-        let Some(obj) = scene.arena.get(id) else { continue };
+        let Some(obj) = scene.arena.get(id) else {
+            continue;
+        };
         let mut tag = inherited;
         let (mut near, mut outer) = (near, outer);
         if !obj.name.is_empty() {
@@ -991,14 +1051,21 @@ fn object_tags(scene: &Scene, settings: &RaytraceSettings) -> (HashMap<crate::co
                 unnamed += 1;
                 format!("object{unnamed}")
             });
-            let name = CryptoName { asset: outer.clone().unwrap_or_else(|| object.clone()), object };
+            let name = CryptoName {
+                asset: outer.clone().unwrap_or_else(|| object.clone()),
+                object,
+            };
             crypto = *entry_of.entry(name.clone()).or_insert_with(|| {
                 names.push(name);
                 (names.len() - 1) as u32
             });
         }
         out.insert(id, ObjTag { tag, crypto });
-        stack.extend(obj.children.iter().map(|&c| (c, tag, near.clone(), outer.clone())));
+        stack.extend(
+            obj.children
+                .iter()
+                .map(|&c| (c, tag, near.clone(), outer.clone())),
+        );
     }
     (out, names)
 }
@@ -1092,7 +1159,9 @@ fn object_flags(
     let mut any = false;
     let mut stack = vec![scene.root];
     while let Some(id) = stack.pop() {
-        let Some(obj) = scene.arena.get(id) else { continue };
+        let Some(obj) = scene.arena.get(id) else {
+            continue;
+        };
         if let Some(opts) = &obj.path_trace {
             any = true;
             if let Some(link) = &opts.light_linking {
@@ -1119,14 +1188,23 @@ fn object_flags(
         if list.is_empty() {
             return NO_LINK;
         }
-        sets.iter().position(|s| s == list).map_or(NO_LINK, |k| k as u8)
+        sets.iter()
+            .position(|s| s == list)
+            .map_or(NO_LINK, |k| k as u8)
     };
     // (object, options in force, sets it belongs to through an ancestor,
     // decals in force)
-    type Entry<'s> = (crate::core::ObjectId, Option<&'s crate::core::PathTraceOptions>, u32, (u32, u32));
+    type Entry<'s> = (
+        crate::core::ObjectId,
+        Option<&'s crate::core::PathTraceOptions>,
+        u32,
+        (u32, u32),
+    );
     let mut stack: Vec<Entry> = vec![(scene.root, None, 0, (0, 0))];
     while let Some((id, inherited, member, inherited_decals)) = stack.pop() {
-        let Some(obj) = scene.arena.get(id) else { continue };
+        let Some(obj) = scene.arena.get(id) else {
+            continue;
+        };
         let opts = obj.path_trace.as_deref().or(inherited);
         // An object's own options bring its own decals, placed by its world
         // matrix; otherwise it has its ancestor's.
@@ -1151,47 +1229,88 @@ fn object_flags(
             }
         }
         let flags = match opts {
-            None => ObjFlags { membership, ..DEFAULT_FLAGS },
+            None => ObjFlags {
+                membership,
+                ..DEFAULT_FLAGS
+            },
             Some(o) => ObjFlags {
                 visibility: o.visibility.bits(),
                 catcher: o.shadow_catcher,
                 holdout: o.holdout,
                 membership,
-                receivers: o.light_linking.as_ref().map_or(NO_LINK, |l| set_of(&l.receivers)),
-                blockers: o.light_linking.as_ref().map_or(NO_LINK, |l| set_of(&l.blockers)),
+                receivers: o
+                    .light_linking
+                    .as_ref()
+                    .map_or(NO_LINK, |l| set_of(&l.receivers)),
+                blockers: o
+                    .light_linking
+                    .as_ref()
+                    .map_or(NO_LINK, |l| set_of(&l.blockers)),
                 decals: decal_range,
                 priority: o.priority,
                 bevel: o.bevel.max(0.0).to_bits(),
                 flakes: o.flakes.map_or([0; 7], |f| {
-                    [f.color.r, f.color.g, f.color.b, f.size, f.coverage.clamp(0.0, 1.0), f.spread, f.roughness].map(f32::to_bits)
+                    [
+                        f.color.r,
+                        f.color.g,
+                        f.color.b,
+                        f.size,
+                        f.coverage.clamp(0.0, 1.0),
+                        f.spread,
+                        f.roughness,
+                    ]
+                    .map(f32::to_bits)
                 }),
                 wear: o.wear.map_or([0; 15], |w| {
                     [
-                        w.edge_radius, w.edge_amount, w.edge_color.r, w.edge_color.g, w.edge_color.b, w.edge_metalness, w.edge_roughness,
-                        w.cavity_radius, w.cavity_amount, w.cavity_color.r, w.cavity_color.g, w.cavity_color.b, w.cavity_roughness,
-                        w.noise_scale, 0.0,
+                        w.edge_radius,
+                        w.edge_amount,
+                        w.edge_color.r,
+                        w.edge_color.g,
+                        w.edge_color.b,
+                        w.edge_metalness,
+                        w.edge_roughness,
+                        w.cavity_radius,
+                        w.cavity_amount,
+                        w.cavity_color.r,
+                        w.cavity_color.g,
+                        w.cavity_color.b,
+                        w.cavity_roughness,
+                        w.noise_scale,
+                        0.0,
                     ]
                     .map(f32::to_bits)
                 }),
                 measured: o.measured.as_ref().map_or(0, |t| {
-                    let at = measured.iter().position(|m| Arc::ptr_eq(m, t)).unwrap_or_else(|| {
-                        measured.push(t.clone());
-                        measured.len() - 1
-                    });
+                    let at = measured
+                        .iter()
+                        .position(|m| Arc::ptr_eq(m, t))
+                        .unwrap_or_else(|| {
+                            measured.push(t.clone());
+                            measured.len() - 1
+                        });
                     at as u32 + 1
                 }),
                 pass_index: o.pass_index,
             },
         };
         out.insert(id, flags);
-        stack.extend(obj.children.iter().map(|&c| (c, opts, membership, decal_range)));
+        stack.extend(
+            obj.children
+                .iter()
+                .map(|&c| (c, opts, membership, decal_range)),
+        );
     }
     out
 }
 
 /// A decal carried by an object at `world`, placed in the world; `None`
 /// when its texture cannot be decoded.
-fn world_decal(d: &crate::core::Decal, world: &Matrix4, cache: &mut TextureCache) -> Option<RtDecal> {
+fn world_decal(
+    d: &crate::core::Decal,
+    world: &Matrix4,
+    cache: &mut TextureCache,
+) -> Option<RtDecal> {
     let texture = cache.get(&d.texture)?;
     let m = world.multiply(&d.transform);
     let axis = transform_direction(&m, Vector3::new(0.0, 0.0, 1.0));
@@ -1223,7 +1342,10 @@ fn area_light_triangles(light: &crate::lights::RectAreaLight) -> Vec<[(Vector3, 
     let at = |x: f32, y: f32| {
         (
             Vector3::new(x, y, 0.0),
-            Vector2::new(0.5 + x / light.width.max(1e-12), 0.5 + y / light.height.max(1e-12)),
+            Vector2::new(
+                0.5 + x / light.width.max(1e-12),
+                0.5 + y / light.height.max(1e-12),
+            ),
         )
     };
     match light.shape {
@@ -1238,7 +1360,9 @@ fn area_light_triangles(light: &crate::lights::RectAreaLight) -> Vec<[(Vector3, 
                 let t = i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
                 at(hw * t.cos(), hh * t.sin())
             };
-            (0..SEGMENTS).map(|i| [centre, rim(i + 1), rim(i)]).collect()
+            (0..SEGMENTS)
+                .map(|i| [centre, rim(i + 1), rim(i)])
+                .collect()
         }
     }
 }
@@ -1252,15 +1376,17 @@ fn material_slot(
     material: &Arc<Material>,
     flags: ObjFlags,
 ) -> u32 {
-    *slots.entry((Arc::as_ptr(material) as usize, flags)).or_insert_with(|| {
-        let (mut m, note) = convert_material(material, cache);
-        if let Some(note) = note {
-            out.report.approximated.push(note);
-        }
-        flags.apply(&mut m);
-        out.materials.push(m);
-        (out.materials.len() - 1) as u32
-    })
+    *slots
+        .entry((Arc::as_ptr(material) as usize, flags))
+        .or_insert_with(|| {
+            let (mut m, note) = convert_material(material, cache);
+            if let Some(note) = note {
+                out.report.approximated.push(note);
+            }
+            flags.apply(&mut m);
+            out.materials.push(m);
+            (out.materials.len() - 1) as u32
+        })
 }
 
 /// An instanced mesh's draw, waiting to be traced as instances or copied out.
@@ -1529,7 +1655,8 @@ impl RaytraceScene {
         let mut collected_flags: Vec<ObjFlags> = Vec::new();
         // Area lights, to be laid down as emitting faces: the light, its
         // world matrix, its tags and options.
-        let mut area_lights: Vec<(crate::lights::RectAreaLight, Matrix4, ObjTag, ObjFlags)> = Vec::new();
+        let mut area_lights: Vec<(crate::lights::RectAreaLight, Matrix4, ObjTag, ObjFlags)> =
+            Vec::new();
         // Instanced meshes' draws, for a geometry a copy.
         let mut instanced: Vec<InstancedDraw> = Vec::new();
         // A tint per collected draw, for instances copied out; white for the
@@ -1540,7 +1667,12 @@ impl RaytraceScene {
         let (tags, crypto_names) = object_tags(scene, settings);
         out.crypto_ids = crypto_names
             .iter()
-            .map(|n| [super::cryptomatte::crypto_id(&n.object), super::cryptomatte::crypto_id(&n.asset)])
+            .map(|n| {
+                [
+                    super::cryptomatte::crypto_id(&n.object),
+                    super::cryptomatte::crypto_id(&n.asset),
+                ]
+            })
             .collect();
         out.crypto_names = crypto_names;
         out.medium = scene.medium.filter(|m| m.density > 0.0);
@@ -1550,7 +1682,13 @@ impl RaytraceScene {
             .map(super::volumes::RtVolume::new)
             .filter(|v| v.majorant.iter().any(|&m| m > 0.0) || v.emits())
             .collect();
-        let flags_of = object_flags(scene, &mut out.report.skipped, &mut out.decals, &mut cache, &mut out.measured);
+        let flags_of = object_flags(
+            scene,
+            &mut out.report.skipped,
+            &mut out.decals,
+            &mut cache,
+            &mut out.measured,
+        );
 
         let root = scene.root;
         scene.arena.traverse_visible(root, &mut |id, obj| {
@@ -1655,16 +1793,18 @@ impl RaytraceScene {
                             let direction =
                                 transform_direction(&obj.matrix_world, l.direction).normalize();
                             let cookie = l.map.as_ref().and_then(|map| cache.get(map)).map(|tex| {
-                                let texture = match out.cookies.iter().position(|c| Arc::ptr_eq(c, &tex)) {
-                                    Some(i) => i as u32,
-                                    None => {
-                                        out.cookies.push(tex);
-                                        out.cookies.len() as u32 - 1
-                                    }
-                                };
-                                let [x, y, z, inv_tan] = crate::renderer::cookie_layers::cookie_projection(
-                                    position, direction, l.angle,
-                                );
+                                let texture =
+                                    match out.cookies.iter().position(|c| Arc::ptr_eq(c, &tex)) {
+                                        Some(i) => i as u32,
+                                        None => {
+                                            out.cookies.push(tex);
+                                            out.cookies.len() as u32 - 1
+                                        }
+                                    };
+                                let [x, y, z, inv_tan] =
+                                    crate::renderer::cookie_layers::cookie_projection(
+                                        position, direction, l.angle,
+                                    );
                                 RtCookie {
                                     texture,
                                     right: Vector3::new(x, y, z),
@@ -1686,12 +1826,18 @@ impl RaytraceScene {
                         // A face a ray can hit, as Cycles's area lights are:
                         // reflected by chrome and glass, seen by the camera,
                         // importance-sampled with the emitters.
-                        Light::RectArea(l) => area_lights.push((l.clone(), obj.matrix_world, tag, flags)),
+                        Light::RectArea(l) => {
+                            area_lights.push((l.clone(), obj.matrix_world, tag, flags))
+                        }
                     }
-                    out.light_groups.resize(out.lights.len(), (tag.tag & 0xff) as u8);
+                    out.light_groups
+                        .resize(out.lights.len(), (tag.tag & 0xff) as u8);
                     out.light_links.resize(out.lights.len(), flags.light_link());
                     // An IES profile on a point or spot light's object.
-                    let profile = match (light, obj.path_trace.as_deref().and_then(|o| o.ies.as_ref())) {
+                    let profile = match (
+                        light,
+                        obj.path_trace.as_deref().and_then(|o| o.ies.as_ref()),
+                    ) {
                         (Light::Point(_) | Light::Spot(_), Some(p)) => {
                             let at = match out.ies.iter().position(|q| Arc::ptr_eq(q, p)) {
                                 Some(i) => i,
@@ -1702,7 +1848,11 @@ impl RaytraceScene {
                             };
                             let axis = match out.lights.last() {
                                 Some(RtLight::Spot { direction, .. }) => *direction,
-                                _ => transform_direction(&obj.matrix_world, Vector3::new(0.0, -1.0, 0.0)).normalize(),
+                                _ => transform_direction(
+                                    &obj.matrix_world,
+                                    Vector3::new(0.0, -1.0, 0.0),
+                                )
+                                .normalize(),
                             };
                             Some((at as u32, axis))
                         }
@@ -1771,11 +1921,22 @@ impl RaytraceScene {
         // the same, tessellated once for the largest.
         let mut blas_jobs: Vec<(InstancedDraw, u32)> = Vec::new();
         for draw in instanced {
-            let slot = material_slot(&mut out, &mut material_slots, &mut cache, &draw.material, draw.flags);
+            let slot = material_slot(
+                &mut out,
+                &mut material_slots,
+                &mut cache,
+                &draw.material,
+                draw.flags,
+            );
             let flatten = draw.transforms.len() < 2;
             if flatten {
                 for (k, t) in draw.transforms.iter().enumerate() {
-                    collected.push((draw.geometry.clone(), draw.world.multiply(t), draw.material.clone(), draw.span));
+                    collected.push((
+                        draw.geometry.clone(),
+                        draw.world.multiply(t),
+                        draw.material.clone(),
+                        draw.span,
+                    ));
                     collected_tags.push(draw.tag);
                     collected_flags.push(draw.flags);
                     collected_tints.resize(collected.len() - 1, Vector3::ONE);
@@ -1787,8 +1948,11 @@ impl RaytraceScene {
         }
 
         collected_tints.resize(collected.len(), Vector3::ONE);
-        for ((((geometry, world, material, span), tag), flags), tint) in
-            collected.into_iter().zip(collected_tags).zip(collected_flags).zip(collected_tints)
+        for ((((geometry, world, material, span), tag), flags), tint) in collected
+            .into_iter()
+            .zip(collected_tags)
+            .zip(collected_flags)
+            .zip(collected_tints)
         {
             let slot = material_slot(&mut out, &mut material_slots, &mut cache, &material, flags);
             let before = out.tris.len();
@@ -1807,7 +1971,14 @@ impl RaytraceScene {
             if view.is_some() && mat.displacement_map.is_some() {
                 out.camera_dependent = true;
             }
-            let (geometry, span) = match displace_finer(&geometry, span, &mut mat, stretch_of(&world), settings, view) {
+            let (geometry, span) = match displace_finer(
+                &geometry,
+                span,
+                &mut mat,
+                stretch_of(&world),
+                settings,
+                view,
+            ) {
                 Some(displaced) => {
                     out.report.approximated.push(format!(
                         "displacement tessellated to {} triangles",
@@ -1837,7 +2008,9 @@ impl RaytraceScene {
             }
             if tint != Vector3::ONE {
                 for sh in &mut out.shading[before..] {
-                    sh.colors = sh.colors.map(|c| Vector3::new(c.x * tint.x, c.y * tint.y, c.z * tint.z));
+                    sh.colors = sh
+                        .colors
+                        .map(|c| Vector3::new(c.x * tint.x, c.y * tint.y, c.z * tint.z));
                 }
             }
             if out.tris.len() > before {
@@ -1873,7 +2046,12 @@ impl RaytraceScene {
         type BlasKey = (usize, u32, Option<(u32, u32)>, ObjTag);
         let mut blas_of: HashMap<BlasKey, u32> = HashMap::new();
         for (draw, slot) in blas_jobs {
-            let key = (Arc::as_ptr(&draw.geometry) as usize, slot, draw.span, draw.tag);
+            let key = (
+                Arc::as_ptr(&draw.geometry) as usize,
+                slot,
+                draw.span,
+                draw.tag,
+            );
             let blas = *blas_of.entry(key).or_insert_with(|| {
                 let first = out.tris.len();
                 let mut mat = out.materials[slot as usize].clone();
@@ -1884,7 +2062,14 @@ impl RaytraceScene {
                     .iter()
                     .map(|t| stretch_of(&draw.world.multiply(t)))
                     .fold(0.0f32, f32::max);
-                let (geometry, span) = match displace_finer(&draw.geometry, draw.span, &mut mat, stretch, settings, None) {
+                let (geometry, span) = match displace_finer(
+                    &draw.geometry,
+                    draw.span,
+                    &mut mat,
+                    stretch,
+                    settings,
+                    None,
+                ) {
                     Some(displaced) => {
                         out.report.approximated.push(format!(
                             "displacement tessellated to {} triangles, once for {} copies",
@@ -1923,8 +2108,7 @@ impl RaytraceScene {
             out.report.meshes += 1;
         }
         out.tlas = RtBvh::build(
-            &out
-                .instances
+            &out.instances
                 .iter()
                 .map(|i| {
                     let (lo, hi) = out.blases[i.blas as usize].bvh.bounds();
@@ -1976,7 +2160,13 @@ impl RaytraceScene {
 
     /// The closest hit along the ray in `[t_min, t_max)`, through the
     /// world-space triangles and every instance.
-    pub fn intersect(&self, origin: Vector3, dir: Vector3, t_min: f32, t_max: f32) -> Option<RtHit> {
+    pub fn intersect(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<RtHit> {
         let flat = &self.tris[..self.flat_count as usize];
         let mut best = self.bvh.intersect(flat, origin, dir, t_min, t_max);
         if self.instances.is_empty() {
@@ -2020,7 +2210,10 @@ impl RaytraceScene {
         blocks: impl Fn(u32) -> bool,
     ) -> bool {
         let flat = &self.tris[..self.flat_count as usize];
-        if self.bvh.occluded_where(flat, origin, dir, t_min, t_max, &blocks) {
+        if self
+            .bvh
+            .occluded_where(flat, origin, dir, t_min, t_max, &blocks)
+        {
             return true;
         }
         let mut hit = false;
@@ -2031,17 +2224,27 @@ impl RaytraceScene {
             let tris = &self.tris[blas.first as usize..(blas.first + blas.count) as usize];
             let o = origin.apply_matrix4(&inst.inv);
             let d = transform_direction(&inst.inv, dir);
-            hit = blas.bvh.occluded_where(tris, o, d, t_min, t_max, |t| blocks(t + blas.first));
+            hit = blas
+                .bvh
+                .occluded_where(tris, o, d, t_min, t_max, |t| blocks(t + blas.first));
             hit
         });
         hit
     }
 
     /// Every hit along the ray in `[t_min, t_max)`, nearest first.
-    pub fn intersect_all(&self, origin: Vector3, dir: Vector3, t_min: f32, t_max: f32, out: &mut Vec<RtHit>) {
+    pub fn intersect_all(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+        out: &mut Vec<RtHit>,
+    ) {
         let flat = &self.tris[..self.flat_count as usize];
         out.clear();
-        self.bvh.append_all(flat, origin, dir, t_min, t_max, 0, NO_INSTANCE, out);
+        self.bvh
+            .append_all(flat, origin, dir, t_min, t_max, 0, NO_INSTANCE, out);
         let mut far = t_max;
         self.tlas.visit(origin, dir, t_min, &mut far, |i, _| {
             let inst = &self.instances[i as usize];
@@ -2049,7 +2252,8 @@ impl RaytraceScene {
             let tris = &self.tris[blas.first as usize..(blas.first + blas.count) as usize];
             let o = origin.apply_matrix4(&inst.inv);
             let d = transform_direction(&inst.inv, dir);
-            blas.bvh.append_all(tris, o, d, t_min, t_max, blas.first, i, out);
+            blas.bvh
+                .append_all(tris, o, d, t_min, t_max, blas.first, i, out);
             false
         });
         out.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
@@ -2067,7 +2271,9 @@ impl RaytraceScene {
 
     /// The tint of `instance` (white for a world-space triangle).
     pub fn instance_color(&self, instance: u32) -> Vector3 {
-        self.instances.get(instance as usize).map_or(Vector3::ONE, |i| i.color)
+        self.instances
+            .get(instance as usize)
+            .map_or(Vector3::ONE, |i| i.color)
     }
 
     /// A normal of triangle `triangle`'s, from its space to the world's.
@@ -2328,26 +2534,67 @@ impl RaytraceScene {
             let profiled = self.light_profiles.get(i).is_some_and(|p| p.is_some());
             let item = match *l {
                 RtLight::Directional { .. } => None,
-                RtLight::Point { position, intensity, radius, .. } => {
+                RtLight::Point {
+                    position,
+                    intensity,
+                    radius,
+                    ..
+                } => {
                     let r = Vector3::new(radius, radius, radius);
-                    Some(LightItem { min: position - r, max: position + r, energy: luminance(intensity), cone: Cone::SPHERE })
+                    Some(LightItem {
+                        min: position - r,
+                        max: position + r,
+                        energy: luminance(intensity),
+                        cone: Cone::SPHERE,
+                    })
                 }
-                RtLight::Spot { position, direction, intensity, radius, cos_outer, .. } => {
+                RtLight::Spot {
+                    position,
+                    direction,
+                    intensity,
+                    radius,
+                    cos_outer,
+                    ..
+                } => {
                     let r = Vector3::new(radius, radius, radius);
                     let cone = if profiled {
                         Cone::SPHERE
                     } else {
-                        Cone { axis: direction.normalize(), theta_o: 0.0, theta_e: cos_outer.clamp(-1.0, 1.0).acos() }
+                        Cone {
+                            axis: direction.normalize(),
+                            theta_o: 0.0,
+                            theta_e: cos_outer.clamp(-1.0, 1.0).acos(),
+                        }
                     };
-                    Some(LightItem { min: position - r, max: position + r, energy: luminance(intensity), cone })
+                    Some(LightItem {
+                        min: position - r,
+                        max: position + r,
+                        energy: luminance(intensity),
+                        cone,
+                    })
                 }
-                RtLight::Rect { position, right, up, radiance } => {
-                    let corners = [position + right + up, position + right - up, position - right + up, position - right - up];
+                RtLight::Rect {
+                    position,
+                    right,
+                    up,
+                    radiance,
+                } => {
+                    let corners = [
+                        position + right + up,
+                        position + right - up,
+                        position - right + up,
+                        position - right - up,
+                    ];
                     let min = corners.iter().fold(corners[0], |a, &c| a.min(c));
                     let max = corners.iter().fold(corners[0], |a, &c| a.max(c));
                     let face = right.cross(up);
                     let area = 4.0 * face.length();
-                    Some(LightItem { min, max, energy: luminance(radiance) * area, cone: Cone::surface(face.normalize()) })
+                    Some(LightItem {
+                        min,
+                        max,
+                        energy: luminance(radiance) * area,
+                        cone: Cone::surface(face.normalize()),
+                    })
                 }
             };
             match item {
@@ -2377,7 +2624,11 @@ impl RaytraceScene {
                 }
                 let m = &self.materials[self.shading[e.triangle as usize].material as usize];
                 let face = (t[1] - t[0]).cross(t[2] - t[0]);
-                if m.area_light && face.length_sq() > 0.0 { Cone::surface(face.normalize()) } else { Cone::SPHERE }
+                if m.area_light && face.length_sq() > 0.0 {
+                    Cone::surface(face.normalize())
+                } else {
+                    Cone::SPHERE
+                }
             } else {
                 let c = self.emissive.copies[e.instance as usize];
                 for l in &self.emissive.local[c.first as usize..(c.first + c.count) as usize] {
@@ -2388,7 +2639,12 @@ impl RaytraceScene {
                 }
                 Cone::SPHERE
             };
-            items.push(LightItem { min, max, energy, cone });
+            items.push(LightItem {
+                min,
+                max,
+                energy,
+                cone,
+            });
         }
         self.emissive_tree = LightTree::build(&items);
     }
@@ -2402,7 +2658,9 @@ impl RaytraceScene {
         if n == 0 {
             return None;
         }
-        let tree_live = self.use_light_tree && !self.light_tree.is_empty() && self.light_tree.importance(0, p) > 0.0;
+        let tree_live = self.use_light_tree
+            && !self.light_tree.is_empty()
+            && self.light_tree.importance(0, p) > 0.0;
         if !tree_live {
             if self.use_light_tree && !self.distant_lights.is_empty() {
                 // Only the distant ones can light it.
@@ -2416,7 +2674,8 @@ impl RaytraceScene {
             let i = ((rand() * n as f32) as usize).min(n - 1);
             return Some((i, 1.0 / n as f32));
         }
-        let q = self.distant_lights.len() as f32 / (self.distant_lights.len() + self.tree_lights.len()) as f32;
+        let q = self.distant_lights.len() as f32
+            / (self.distant_lights.len() + self.tree_lights.len()) as f32;
         if rand() < q {
             let k = self.distant_lights.len();
             let i = ((rand() * k as f32) as usize).min(k - 1);
@@ -2428,7 +2687,11 @@ impl RaytraceScene {
 
     /// Pick an emitting triangle for point `p` ([`EmissiveSet::sample`] by
     /// the light tree when it is on): it, and the probability of the pick.
-    pub fn pick_emitter(&self, p: Vector3, rand: &mut impl FnMut() -> f32) -> Option<(EmitterPick, f32)> {
+    pub fn pick_emitter(
+        &self,
+        p: Vector3,
+        rand: &mut impl FnMut() -> f32,
+    ) -> Option<(EmitterPick, f32)> {
         if !self.use_light_tree || self.emissive_tree.is_empty() {
             return self.emissive.sample(rand());
         }
@@ -2461,7 +2724,11 @@ impl RaytraceScene {
             // — which costs a little importance-sampling quality and nothing
             // in correctness, since the estimator divides by whatever density
             // it used.
-            if m.is_emissive() { luminance(m.emission) } else { 0.0 }
+            if m.is_emissive() {
+                luminance(m.emission)
+            } else {
+                0.0
+            }
         };
         let area = |t: [Vector3; 3]| 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length();
         // World-space emitters, one entry each.
@@ -2491,7 +2758,10 @@ impl RaytraceScene {
                 if w > 0.0 {
                     sum += w;
                     slot_of[i as usize] = local.len() as u32;
-                    local.push(LocalEmitter { triangle: i, cdf: sum });
+                    local.push(LocalEmitter {
+                        triangle: i,
+                        cdf: sum,
+                    });
                 }
             }
             for l in &mut local[first as usize..] {
@@ -2505,7 +2775,11 @@ impl RaytraceScene {
         let mut copies = Vec::with_capacity(self.instances.len());
         for k in 0..self.instances.len() {
             let (first, count) = ranges[self.instances[k].blas as usize];
-            let mut c = CopyEmitters { entry: u32::MAX, first, count };
+            let mut c = CopyEmitters {
+                entry: u32::MAX,
+                first,
+                count,
+            };
             let (mut w, mut a) = (0.0f32, 0.0f32);
             for l in &local[first as usize..(first + count) as usize] {
                 let ta = area(self.world_triangle(l.triangle, k as u32));
@@ -2515,7 +2789,12 @@ impl RaytraceScene {
             if w > 0.0 {
                 total += w;
                 c.entry = tris.len() as u32;
-                tris.push(EmissiveTri { triangle: COPY_ENTRY, instance: k as u32, area: a, cdf: total });
+                tris.push(EmissiveTri {
+                    triangle: COPY_ENTRY,
+                    instance: k as u32,
+                    area: a,
+                    cdf: total,
+                });
             }
             copies.push(c);
         }

@@ -750,7 +750,15 @@ pub fn bar_chart(
         height: height + plot::BAR_TOP + plot::BOTTOM,
         ..Default::default()
     };
-    chart(ui, parent, label, &names, &[Series::new(label, values)], &style).node
+    chart(
+        ui,
+        parent,
+        label,
+        &names,
+        &[Series::new(label, values)],
+        &style,
+    )
+    .node
 }
 
 /// A box of text under `parent`, styled by `css`, coloured by `token`.
@@ -817,9 +825,15 @@ pub fn line_chart_between(
     let values = &thinned[..];
     let (lo, hi) = values
         .iter()
-        .fold(range.unwrap_or((f32::MAX, f32::MIN)), |(a, b), &v| (a.min(v), b.max(v)));
+        .fold(range.unwrap_or((f32::MAX, f32::MIN)), |(a, b), &v| {
+            (a.min(v), b.max(v))
+        });
     // (one that never moved is drawn across the middle)
-    let (lo, hi) = if hi - lo < 1e-6 { (lo - 1.0, hi + 1.0) } else { (lo, hi) };
+    let (lo, hi) = if hi - lo < 1e-6 {
+        (lo - 1.0, hi + 1.0)
+    } else {
+        (lo, hi)
+    };
     let span = (hi - lo).max(1e-6);
     // In a view box the size of the chart, a little in from its edges.
     let pad = 2.0;
@@ -881,7 +895,10 @@ fn thin(values: &[f32], most: usize) -> Vec<f32> {
     let stretches = (most / 2).max(1);
     let mut out = Vec::with_capacity(stretches * 2);
     for k in 0..stretches {
-        let (a, b) = (k * values.len() / stretches, (k + 1) * values.len() / stretches);
+        let (a, b) = (
+            k * values.len() / stretches,
+            (k + 1) * values.len() / stretches,
+        );
         let part = &values[a..b];
         let by = |x: &(usize, &f32), y: &(usize, &f32)| x.1.total_cmp(y.1);
         let lo = part.iter().enumerate().min_by(by);
@@ -983,7 +1000,11 @@ pub(crate) fn pieces(points: &[(f32, f32)], curve: Curve) -> Vec<Piece> {
                 .map(|i| {
                     let ((x0, y0), (x1, y1)) = (points[i], points[i + 1]);
                     let dx = (x1 - x0) / 3.0;
-                    Piece::Cubic((x0 + dx, y0 + m[i] * dx), (x1 - dx, y1 - m[i + 1] * dx), (x1, y1))
+                    Piece::Cubic(
+                        (x0 + dx, y0 + m[i] * dx),
+                        (x1 - dx, y1 - m[i + 1] * dx),
+                        (x1, y1),
+                    )
                 })
                 .collect()
         }

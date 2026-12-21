@@ -25,8 +25,14 @@ fn stacked_cylinders_union_watertight() {
         let col = cyl_y(590.0, 26.0, 45.0);
         let base = cyl_y(30.0, 260.0, 20.0);
         for (name, s) in [
-            ("(pan+col)+base", pan.clone().union(col.clone()).union(base.clone())),
-            ("pan+(col+base)", pan.clone().union(col.clone().union(base.clone()))),
+            (
+                "(pan+col)+base",
+                pan.clone().union(col.clone()).union(base.clone()),
+            ),
+            (
+                "pan+(col+base)",
+                pan.clone().union(col.clone().union(base.clone())),
+            ),
         ] {
             if !is_watertight(&s.to_geometry()) {
                 bad.push(format!("r {r}: {name}"));
@@ -36,9 +42,11 @@ fn stacked_cylinders_union_watertight() {
     assert!(bad.is_empty(), "not watertight: {bad:?}");
 }
 
-
 fn capsule(a: [f32; 3], b: [f32; 3], r: f32) -> Solid {
-    threers::hull(vec![threers::sphere_fn(r, segs(r)).translate(a), threers::sphere_fn(r, segs(r)).translate(b)])
+    threers::hull(vec![
+        threers::sphere_fn(r, segs(r)).translate(a),
+        threers::sphere_fn(r, segs(r)).translate(b),
+    ])
 }
 
 /// The whole stool, base, legs, column and pan, away from the origin: the
@@ -49,11 +57,21 @@ fn stool_union_watertight_off_origin() {
         (0..5)
             .map(|k| {
                 let a = k as f32 * std::f32::consts::TAU / 5.0;
-                capsule([40.0 * a.cos(), 30.0, 40.0 * a.sin()], [300.0 * a.cos(), 25.0, 300.0 * a.sin()], 18.0)
+                capsule(
+                    [40.0 * a.cos(), 30.0, 40.0 * a.sin()],
+                    [300.0 * a.cos(), 25.0, 300.0 * a.sin()],
+                    18.0,
+                )
             })
             .collect(),
     );
-    let stool = cyl_y(20.0, 222.0, 627.0).union(cyl_y(590.0, 26.0, 45.0)).union(cyl_y(30.0, 260.0, 20.0)).union(legs);
+    let stool = cyl_y(20.0, 222.0, 627.0)
+        .union(cyl_y(590.0, 26.0, 45.0))
+        .union(cyl_y(30.0, 260.0, 20.0))
+        .union(legs);
     assert!(is_watertight(&stool.clone().to_geometry()), "at the origin");
-    assert!(is_watertight(&stool.translate([0.0, 0.0, 640.0]).to_geometry()), "640 mm off");
+    assert!(
+        is_watertight(&stool.translate([0.0, 0.0, 640.0]).to_geometry()),
+        "640 mm off"
+    );
 }

@@ -23,10 +23,11 @@ pub fn field_geometry(
     assert_eq!(values.len(), mesh.nodes.len());
     let (surface, back) = mesh.boundary_surface();
     let (lo, hi) = range.unwrap_or_else(|| {
-        back.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &n| {
-            let v = values[n as usize];
-            (lo.min(v), hi.max(v))
-        })
+        back.iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &n| {
+                let v = values[n as usize];
+                (lo.min(v), hi.max(v))
+            })
     });
     let span = if hi > lo { hi - lo } else { 1.0 };
     let mut moved = surface.clone();
@@ -54,8 +55,19 @@ pub fn mesh_geometry(mesh: &TetMesh) -> BufferGeometry {
 impl crate::fem::ElasticSolution {
     /// The deformed part, `exaggerate` times the true displacement, coloured
     /// by von Mises stress.
-    pub fn von_mises_geometry(&self, mesh: &TetMesh, exaggerate: f64, ramp: &ColorRamp) -> BufferGeometry {
-        field_geometry(mesh, &self.deformed_nodes(exaggerate), &self.von_mises, ramp, None)
+    pub fn von_mises_geometry(
+        &self,
+        mesh: &TetMesh,
+        exaggerate: f64,
+        ramp: &ColorRamp,
+    ) -> BufferGeometry {
+        field_geometry(
+            mesh,
+            &self.deformed_nodes(exaggerate),
+            &self.von_mises,
+            ramp,
+            None,
+        )
     }
 }
 

@@ -29,7 +29,10 @@ fn v3(a: &[f64]) -> Result<[f64; 3]> {
 /// The built-in shapes, as `name: description` lines.
 #[napi(js_name = "femShapes")]
 pub fn fem_shapes() -> Vec<String> {
-    flat::SHAPES.iter().map(|(n, d)| format!("{n}: {d}")).collect()
+    flat::SHAPES
+        .iter()
+        .map(|(n, d)| format!("{n}: {d}"))
+        .collect()
 }
 
 /// A meshed part with its material, supports and loads.
@@ -59,7 +62,11 @@ impl JsFemModel {
             [a, b, c] => [*a as usize, *b as usize, *c as usize],
             _ => return Err(Error::new(Status::InvalidArg, "n must be [nx, ny, nz]")),
         };
-        Ok(Self(flat::Model::box_grid(v3(&lo)?, v3(&hi)?, [nx, ny, nz])))
+        Ok(Self(flat::Model::box_grid(
+            v3(&lo)?,
+            v3(&hi)?,
+            [nx, ny, nz],
+        )))
     }
 
     #[napi(getter)]
@@ -127,8 +134,15 @@ impl JsFemModel {
 
     /// Hold displacement component `axis` (0, 1, 2) at `value` in the box.
     #[napi]
-    pub fn hold_box(&mut self, lo: Vec<f64>, hi: Vec<f64>, axis: u32, value: Option<f64>) -> Result<()> {
-        self.0.hold_box(v3(&lo)?, v3(&hi)?, axis as usize, value.unwrap_or(0.0));
+    pub fn hold_box(
+        &mut self,
+        lo: Vec<f64>,
+        hi: Vec<f64>,
+        axis: u32,
+        value: Option<f64>,
+    ) -> Result<()> {
+        self.0
+            .hold_box(v3(&lo)?, v3(&hi)?, axis as usize, value.unwrap_or(0.0));
         Ok(())
     }
 
@@ -165,7 +179,13 @@ impl JsFemModel {
     }
 
     #[napi]
-    pub fn convection_box(&mut self, lo: Vec<f64>, hi: Vec<f64>, h: f64, ambient: f64) -> Result<()> {
+    pub fn convection_box(
+        &mut self,
+        lo: Vec<f64>,
+        hi: Vec<f64>,
+        h: f64,
+        ambient: f64,
+    ) -> Result<()> {
         self.0.convection_box(v3(&lo)?, v3(&hi)?, h, ambient);
         Ok(())
     }
@@ -308,8 +328,19 @@ impl JsFemSurface {
     /// Per-triangle normal velocity for a piston inside the box, facing
     /// `facing`.
     #[napi]
-    pub fn piston(&self, lo: Vec<f64>, hi: Vec<f64>, facing: Vec<f64>, velocity: f64) -> Result<Float64Array> {
-        Ok(Float64Array::new(self.0.piston(v3(&lo)?, v3(&hi)?, v3(&facing)?, velocity)))
+    pub fn piston(
+        &self,
+        lo: Vec<f64>,
+        hi: Vec<f64>,
+        facing: Vec<f64>,
+        velocity: f64,
+    ) -> Result<Float64Array> {
+        Ok(Float64Array::new(self.0.piston(
+            v3(&lo)?,
+            v3(&hi)?,
+            v3(&facing)?,
+            velocity,
+        )))
     }
 
     /// Radiate at `frequency` from per-triangle normal velocity

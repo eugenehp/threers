@@ -26,12 +26,19 @@ pub enum Motion {
 
 /// Part of a word, for moving and selecting by words.
 pub fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '\'' || c == '’' || threers_spell::segment::script_of(c).is_some()
+    c.is_alphanumeric()
+        || c == '_'
+        || c == '\''
+        || c == '’'
+        || threers_spell::segment::script_of(c).is_some()
 }
 
 /// Where words end in Thai, Lao, Khmer or Burmese in `text` (none in other text).
 fn sea_ends(text: &str) -> Vec<usize> {
-    if text.chars().any(|c| threers_spell::segment::script_of(c).is_some()) {
+    if text
+        .chars()
+        .any(|c| threers_spell::segment::script_of(c).is_some())
+    {
         threers_spell::segment::boundaries(text)
     } else {
         Vec::new()
@@ -67,19 +74,27 @@ fn extends(c: u32) -> bool {
 /// A virama that joins the consonant after it into one grapheme (Unicode's
 /// conjunct linkers, and Khmer's COENG and Myanmar's stacking virama).
 fn links(c: u32) -> bool {
-    matches!(c, 0x94D | 0x9CD | 0xACD | 0xB4D | 0xC4D | 0xD4D | 0x17D2 | 0x1039)
+    matches!(
+        c,
+        0x94D | 0x9CD | 0xACD | 0xB4D | 0xC4D | 0xD4D | 0x17D2 | 0x1039
+    )
 }
 
 /// A letter a virama may join on: in the virama's own block.
 fn same_block_letter(virama: u32, c: u32) -> bool {
-    let consonant = (0x900..0xD80).contains(&c) && matches!(c & 0x7F, 0x15..=0x39 | 0x58..=0x5F | 0x78..=0x7F);
-    consonant && c & !0x7F == virama & !0x7F || (0x1780..=0x17A2).contains(&c) && virama == 0x17D2 || (0x1000..=0x1021).contains(&c) && virama == 0x1039
+    let consonant =
+        (0x900..0xD80).contains(&c) && matches!(c & 0x7F, 0x15..=0x39 | 0x58..=0x5F | 0x78..=0x7F);
+    consonant && c & !0x7F == virama & !0x7F
+        || (0x1780..=0x17A2).contains(&c) && virama == 0x17D2
+        || (0x1000..=0x1021).contains(&c) && virama == 0x1039
 }
 
 /// The end of the grapheme at `off` (its marks, joiners and modifiers with it).
 pub fn next_boundary(s: &str, off: usize) -> usize {
     let mut it = s[off..].char_indices().peekable();
-    let Some((_, first)) = it.next() else { return s.len() };
+    let Some((_, first)) = it.next() else {
+        return s.len();
+    };
     let mut end = off + first.len_utf8();
     let regional = |c: char| (0x1F1E6..=0x1F1FF).contains(&(c as u32));
     let mut pairs = regional(first);
@@ -132,9 +147,20 @@ pub fn prev_boundary(s: &str, off: usize) -> usize {
 /// The word round `off` (or the run of spaces or punctuation there): byte range.
 pub fn word_at(text: &str, off: usize) -> (usize, usize) {
     let off = off.min(text.len());
-    let at = text[off..].chars().next().or_else(|| text[..off].chars().next_back());
+    let at = text[off..]
+        .chars()
+        .next()
+        .or_else(|| text[..off].chars().next_back());
     let Some(c) = at else { return (off, off) };
-    let class = |ch: char| if is_word_char(ch) { 0 } else if ch.is_whitespace() { 1 } else { 2 };
+    let class = |ch: char| {
+        if is_word_char(ch) {
+            0
+        } else if ch.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
     let k = class(c);
     let mut a = off;
     for (i, ch) in text[..off].char_indices().rev() {
@@ -172,7 +198,11 @@ pub fn word_left(text: &str, off: usize) -> usize {
         i -= 1;
     }
     let at = chars.get(i).map_or(0, |c| c.0);
-    sea_ends(text).into_iter().rev().find(|&e| e < off && e > at).unwrap_or(at)
+    sea_ends(text)
+        .into_iter()
+        .rev()
+        .find(|&e| e < off && e > at)
+        .unwrap_or(at)
 }
 
 /// The end of the word after `off`.
@@ -186,7 +216,10 @@ pub fn word_right(text: &str, off: usize) -> usize {
         it.next();
     }
     let at = it.peek().map_or(text.len(), |(i, _)| off + i);
-    sea_ends(text).into_iter().find(|&e| e > start && e < at).unwrap_or(at)
+    sea_ends(text)
+        .into_iter()
+        .find(|&e| e > start && e < at)
+        .unwrap_or(at)
 }
 
 /// Where `m` takes the caret from `p`, and whether it is drawn at a wrapped
@@ -235,7 +268,9 @@ pub fn step(doc: &dyn Document, p: Pos, upstream: bool, m: Motion, goal_x: f32) 
             let r = doc.caret_rect(p, upstream);
             let mut at = (p, upstream);
             for _ in 0..400 {
-                let Some(next) = doc.line_step(at.0, at.1, m == Motion::PageDown, goal_x) else { break };
+                let Some(next) = doc.line_step(at.0, at.1, m == Motion::PageDown, goal_x) else {
+                    break;
+                };
                 at = next;
                 if (doc.caret_rect(next.0, next.1).y - r.y).abs() > 600.0 {
                     break;

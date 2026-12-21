@@ -4,6 +4,6 @@
 //! Tween, Spring, Timeline, ObjectSpring and PoseBlend. Input arrives as plain
 //! pointer/key/wheel events; the DOM listening stays in JS.
 
-pub mod tools;
 pub mod gizmo;
 pub mod orbit;
+pub mod tools;

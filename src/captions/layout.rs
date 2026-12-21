@@ -100,7 +100,12 @@ fn cached_ref(font: &mut CaptionFont, key: u64) -> Option<&LaidOutText> {
 /// [`layout`]'s width and height alone. What a measure asks, many times a
 /// layout of a UI: from the cache it is a lookup, where `layout` copies the
 /// lines and their strings out of it each time.
-pub fn size(font: &mut CaptionFont, text: &str, style: &CaptionStyle, max_width: f32) -> (f32, f32) {
+pub fn size(
+    font: &mut CaptionFont,
+    text: &str,
+    style: &CaptionStyle,
+    max_width: f32,
+) -> (f32, f32) {
     let base = text_key(text, style);
     if let Some(laid) = cached_ref(font, at_width(base, None))
         && laid.width <= max_width

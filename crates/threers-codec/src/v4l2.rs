@@ -177,7 +177,10 @@ pub struct H264Options {
 
 impl Default for H264Options {
     fn default() -> Self {
-        Self { bitrate: 500_000, key_interval: 30 }
+        Self {
+            bitrate: 500_000,
+            key_interval: 30,
+        }
     }
 }
 
@@ -191,30 +194,45 @@ impl V4l2H264Encoder {
     }
 
     /// Open the encoder at `device` (another board's M2M encoder node).
-    pub fn open_device(device: &str, width: usize, height: usize, opts: H264Options) -> io::Result<Self> {
+    pub fn open_device(
+        device: &str,
+        width: usize,
+        height: usize,
+        opts: H264Options,
+    ) -> io::Result<Self> {
         use std::os::fd::FromRawFd;
-        let path = std::ffi::CString::new(device).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in device path"))?;
+        let path = std::ffi::CString::new(device)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in device path"))?;
         // SAFETY: a plain open(2); the fd is owned below.
-        let raw = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+        let raw = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
         if raw < 0 {
-            return Err(io::Error::new(io::Error::last_os_error().kind(), format!("{device}: {}", io::Error::last_os_error())));
+            return Err(io::Error::new(
+                io::Error::last_os_error().kind(),
+                format!("{device}: {}", io::Error::last_os_error()),
+            ));
         }
         // SAFETY: `raw` is a fresh fd nothing else owns.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
 
-        let set_fmt = |kind: u32, pixelformat: u32, sizeimage: u32| -> io::Result<PixFormatMplane> {
-            // SAFETY: all-zero is a valid `v4l2_format`.
-            let mut f: Format = unsafe { std::mem::zeroed() };
-            f.kind = kind;
-            f.pix_mp.width = width as u32;
-            f.pix_mp.height = height as u32;
-            f.pix_mp.pixelformat = pixelformat;
-            f.pix_mp.field = FIELD_NONE;
-            f.pix_mp.num_planes = 1;
-            f.pix_mp.plane_fmt[0].sizeimage = sizeimage;
-            ioctl(&fd, VIDIOC_S_FMT, &mut f)?;
-            Ok(f.pix_mp)
-        };
+        let set_fmt =
+            |kind: u32, pixelformat: u32, sizeimage: u32| -> io::Result<PixFormatMplane> {
+                // SAFETY: all-zero is a valid `v4l2_format`.
+                let mut f: Format = unsafe { std::mem::zeroed() };
+                f.kind = kind;
+                f.pix_mp.width = width as u32;
+                f.pix_mp.height = height as u32;
+                f.pix_mp.pixelformat = pixelformat;
+                f.pix_mp.field = FIELD_NONE;
+                f.pix_mp.num_planes = 1;
+                f.pix_mp.plane_fmt[0].sizeimage = sizeimage;
+                ioctl(&fd, VIDIOC_S_FMT, &mut f)?;
+                Ok(f.pix_mp)
+            };
         let input = set_fmt(BUF_TYPE_OUTPUT_MPLANE, FMT_YU12, 0)?;
         set_fmt(BUF_TYPE_CAPTURE_MPLANE, FMT_H264, 512 * 1024)?;
         let plane0 = input.plane_fmt[0];
@@ -234,7 +252,18 @@ impl V4l2H264Encoder {
         }
         let inputs = map_buffers(&fd, BUF_TYPE_OUTPUT_MPLANE, 2)?;
         let outputs = map_buffers(&fd, BUF_TYPE_CAPTURE_MPLANE, 4)?;
-        let enc = Self { fd, width, height, stride, plane_height, free_inputs: (0..inputs.len() as u32).collect(), inputs, outputs, frames_in: 0, dropped: 0 };
+        let enc = Self {
+            fd,
+            width,
+            height,
+            stride,
+            plane_height,
+            free_inputs: (0..inputs.len() as u32).collect(),
+            inputs,
+            outputs,
+            frames_in: 0,
+            dropped: 0,
+        };
         for i in 0..enc.outputs.len() as u32 {
             enc.queue(BUF_TYPE_CAPTURE_MPLANE, i, 0)?;
         }
@@ -270,7 +299,10 @@ impl V4l2H264Encoder {
     pub fn encode(&mut self, i420: &[u8], wait_ms: i32) -> io::Result<Vec<Vec<u8>>> {
         let (w, h) = (self.width, self.height);
         if i420.len() != w * h * 3 / 2 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} bytes for {w}x{h} I420", i420.len())));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} bytes for {w}x{h} I420", i420.len()),
+            ));
         }
         // Reclaim input buffers the encoder has finished with.
         while let Some((i, _)) = self.dequeue(BUF_TYPE_OUTPUT_MPLANE)? {
@@ -303,14 +335,19 @@ impl V4l2H264Encoder {
 
     /// Packets ready now, after waiting up to `wait_ms` for the first.
     pub fn collect(&mut self, wait_ms: i32) -> io::Result<Vec<Vec<u8>>> {
-        let mut pfd = libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut pfd = libc::pollfd {
+            fd: self.fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
         // SAFETY: one valid pollfd.
         unsafe { libc::poll(&mut pfd, 1, wait_ms) };
         let mut packets = Vec::new();
         while let Some((i, used)) = self.dequeue(BUF_TYPE_CAPTURE_MPLANE)? {
             let buf = &self.outputs[i as usize];
             // SAFETY: the driver handed this buffer back; `used` <= its length.
-            packets.push(unsafe { std::slice::from_raw_parts(buf.ptr, used.min(buf.len)) }.to_vec());
+            packets
+                .push(unsafe { std::slice::from_raw_parts(buf.ptr, used.min(buf.len)) }.to_vec());
             self.queue(BUF_TYPE_CAPTURE_MPLANE, i, 0)?;
         }
         Ok(packets)
@@ -345,7 +382,14 @@ fn new_buffer(kind: u32, index: u32, plane: &mut Plane) -> Buffer {
 }
 
 fn map_buffers(fd: &OwnedFd, kind: u32, count: u32) -> io::Result<Vec<Mapped>> {
-    let mut req = RequestBuffers { count, kind, memory: MEMORY_MMAP, capabilities: 0, flags: 0, reserved: [0; 3] };
+    let mut req = RequestBuffers {
+        count,
+        kind,
+        memory: MEMORY_MMAP,
+        capabilities: 0,
+        flags: 0,
+        reserved: [0; 3],
+    };
     ioctl(fd, VIDIOC_REQBUFS, &mut req)?;
     (0..req.count)
         .map(|i| {
@@ -356,12 +400,22 @@ fn map_buffers(fd: &OwnedFd, kind: u32, count: u32) -> io::Result<Vec<Mapped>> {
             let len = plane.length as usize;
             // SAFETY: the offset and length the driver gave for this buffer.
             let ptr = unsafe {
-                libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd.as_raw_fd(), plane.mem_offset as libc::off_t)
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_SHARED,
+                    fd.as_raw_fd(),
+                    plane.mem_offset as libc::off_t,
+                )
             };
             if ptr == libc::MAP_FAILED {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Mapped { ptr: ptr.cast(), len })
+            Ok(Mapped {
+                ptr: ptr.cast(),
+                len,
+            })
         })
         .collect()
 }

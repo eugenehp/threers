@@ -91,7 +91,11 @@ pub fn single_scatter_albedo_deriv(a: f64) -> f64 {
     let s = 4.09712 + 4.20863 * a - r;
     let ds = 4.20863 - (41.6808 + 2.0 * 17.7126 * a) / (2.0 * r);
     let out = 1.0 - s * s;
-    if out <= 0.0 || out >= 0.9999 { 0.0 } else { -2.0 * s * ds }
+    if out <= 0.0 || out >= 0.9999 {
+        0.0
+    } else {
+        -2.0 * s * ds
+    }
 }
 
 #[cfg(test)]
@@ -152,7 +156,9 @@ impl Default for AlbedoMap {
 }
 
 impl AlbedoMap {
-    pub const CHIANG: AlbedoMap = AlbedoMap { p: [4.09712, 4.20863, 9.59217, 41.6808, 17.7126] };
+    pub const CHIANG: AlbedoMap = AlbedoMap {
+        p: [4.09712, 4.20863, 9.59217, 41.6808, 17.7126],
+    };
 
     pub fn eval(&self, c: f64) -> f64 {
         let c = c.clamp(0.0, 0.999);
@@ -170,7 +176,11 @@ impl AlbedoMap {
         let s = p[0] + p[1] * c - r;
         let ds = p[1] - (p[3] + 2.0 * p[4] * c) / (2.0 * r);
         let out = 1.0 - s * s;
-        if out <= 0.0 || out >= 0.9999 { 0.0 } else { -2.0 * s * ds }
+        if out <= 0.0 || out >= 0.9999 {
+            0.0
+        } else {
+            -2.0 * s * ds
+        }
     }
 
     /// The constants for which this model's thick half-space, lit and seen
@@ -193,7 +203,9 @@ impl AlbedoMap {
                 })
                 .sum()
         };
-        AlbedoMap { p: nelder_mead(cost, AlbedoMap::CHIANG.p, 4000) }
+        AlbedoMap {
+            p: nelder_mead(cost, AlbedoMap::CHIANG.p, 4000),
+        }
     }
 }
 
@@ -223,7 +235,11 @@ fn nelder_mead(f: impl Fn(&[f64; 5]) -> f64, x0: [f64; 5], iters: usize) -> [f64
     let mut vals: Vec<f64> = simplex.iter().map(&f).collect();
     for _ in 0..iters {
         let mut idx: Vec<usize> = (0..=n).collect();
-        idx.sort_by(|&a, &b| vals[a].partial_cmp(&vals[b]).unwrap_or(std::cmp::Ordering::Equal));
+        idx.sort_by(|&a, &b| {
+            vals[a]
+                .partial_cmp(&vals[b])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         simplex = idx.iter().map(|&i| simplex[i]).collect();
         vals = idx.iter().map(|&i| vals[i]).collect();
         let mut cen = [0.0; 5];
@@ -232,13 +248,20 @@ fn nelder_mead(f: impl Fn(&[f64; 5]) -> f64, x0: [f64; 5], iters: usize) -> [f64
                 cen[k] += x[k] / n as f64;
             }
         }
-        let lerp = |t: f64| -> [f64; 5] { std::array::from_fn(|k| cen[k] + t * (simplex[n][k] - cen[k])) };
+        let lerp =
+            |t: f64| -> [f64; 5] { std::array::from_fn(|k| cen[k] + t * (simplex[n][k] - cen[k])) };
         let xr = lerp(-1.0);
         let fr = f(&xr);
         if fr < vals[0] {
             let xe = lerp(-2.0);
             let fe = f(&xe);
-            if fe < fr { simplex[n] = xe; vals[n] = fe } else { simplex[n] = xr; vals[n] = fr }
+            if fe < fr {
+                simplex[n] = xe;
+                vals[n] = fe
+            } else {
+                simplex[n] = xr;
+                vals[n] = fr
+            }
         } else if fr < vals[n - 1] {
             simplex[n] = xr;
             vals[n] = fr;
@@ -258,7 +281,9 @@ fn nelder_mead(f: impl Fn(&[f64; 5]) -> f64, x0: [f64; 5], iters: usize) -> [f64
             }
         }
     }
-    let best = (0..=n).min_by(|&a, &b| vals[a].partial_cmp(&vals[b]).unwrap()).unwrap();
+    let best = (0..=n)
+        .min_by(|&a, &b| vals[a].partial_cmp(&vals[b]).unwrap())
+        .unwrap();
     simplex[best]
 }
 

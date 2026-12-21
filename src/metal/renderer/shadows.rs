@@ -32,7 +32,12 @@ impl MetalRenderer {
         if cmd.is_null() {
             return Err(MetalError::NoCommandQueue);
         }
-        let desc: Id = unsafe { msg0(class!("MTLRenderPassDescriptor"), sel!("renderPassDescriptor")) };
+        let desc: Id = unsafe {
+            msg0(
+                class!("MTLRenderPassDescriptor"),
+                sel!("renderPassDescriptor"),
+            )
+        };
         unsafe {
             let depth: Id = msg0(desc, sel!("depthAttachment"));
             let _: () = msg1(depth, sel!("setTexture:"), map);
@@ -53,7 +58,11 @@ impl MetalRenderer {
             let _: () = msg1(encoder, sel!("setRenderPipelineState:"), pipeline);
             // Counter-clockwise front faces, as the colour pass draws them, so
             // a caster's `side` can choose which faces its shadow records.
-            let _: () = msg1(encoder, sel!("setFrontFacingWinding:"), winding::COUNTER_CLOCKWISE);
+            let _: () = msg1(
+                encoder,
+                sel!("setFrontFacingWinding:"),
+                winding::COUNTER_CLOCKWISE,
+            );
             // Forward-Z `Less`, write on: what a shadow map wants (made in
             // `with_device`, so the lookup cannot miss).
             let _: () = msg1(
@@ -85,7 +94,10 @@ impl MetalRenderer {
             if item.primitive != primitive::TRIANGLE {
                 continue;
             }
-            if self.item_sphere(item).is_some_and(|s| !frustum.intersects_sphere(&s)) {
+            if self
+                .item_sphere(item)
+                .is_some_and(|s| !frustum.intersects_sphere(&s))
+            {
                 continue;
             }
             let key = Arc::as_ptr(&item.geometry) as usize;
@@ -143,7 +155,9 @@ impl MetalRenderer {
             // filter makes it a partial shadow — as the wgpu pass does.
             // Always written, so a toon flag never reads as one.
             draw_u.pbr[3] = shadow_pass_through(&item.material, draw_u.base_color);
-            let cut = (item.material.alpha_test() > 0.0 && (draw_u.flags[1] == 1 || alpha.is_some())) || draw_u.pbr[3] > 0.0;
+            let cut = (item.material.alpha_test() > 0.0
+                && (draw_u.flags[1] == 1 || alpha.is_some()))
+                || draw_u.pbr[3] > 0.0;
             let want = match (radial, cut, cut_pipeline) {
                 (false, true, Some(p)) => p,
                 _ => pipeline,
@@ -161,23 +175,86 @@ impl MetalRenderer {
                     last_cull = cull;
                 }
                 if cut || radial {
-                    let _: () = msg2(encoder, sel!("setFragmentTexture:atIndex:"), map_texture, 0usize);
-                    let _: () = msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), map_sampler, 0usize);
+                    let _: () = msg2(
+                        encoder,
+                        sel!("setFragmentTexture:atIndex:"),
+                        map_texture,
+                        0usize,
+                    );
+                    let _: () = msg2(
+                        encoder,
+                        sel!("setFragmentSamplerState:atIndex:"),
+                        map_sampler,
+                        0usize,
+                    );
                     let (alpha_tex, alpha_smp) = alpha.unwrap_or((self.white.id(), map_sampler));
-                    let _: () = msg2(encoder, sel!("setFragmentTexture:atIndex:"), alpha_tex, 1usize);
-                    let _: () = msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), alpha_smp, 1usize);
+                    let _: () = msg2(
+                        encoder,
+                        sel!("setFragmentTexture:atIndex:"),
+                        alpha_tex,
+                        1usize,
+                    );
+                    let _: () = msg2(
+                        encoder,
+                        sel!("setFragmentSamplerState:atIndex:"),
+                        alpha_smp,
+                        1usize,
+                    );
                     set_bytes(encoder, false, &draw_u, VB_DRAW);
                 }
                 // The caster's displacement map, so its shadow has the relief
                 // its surface has (`displace` in the shadow vertex stages).
-                let disp = self.slot_texture(item.material.texture_slots().displacement_map.as_ref(), true);
-                let _: () = msg2(encoder, sel!("setVertexTexture:atIndex:"), disp.map_or(self.white.id(), |(t, _)| t), 0usize);
-                let _: () = msg2(encoder, sel!("setVertexSamplerState:atIndex:"), disp.map_or(map_sampler, |(_, s)| s), 0usize);
-                let _: () = msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), vertices, 0usize, 0usize);
-                let _: () = msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), instances, 0usize, VB_INSTANCES);
-                let _: () = msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), skin.unwrap_or(vertices), 0usize, VB_SKIN);
-                let _: () = msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), bones, 0usize, VB_BONES);
-                let _: () = msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), morph_buffer, 0usize, VB_MORPH_DATA);
+                let disp = self.slot_texture(
+                    item.material.texture_slots().displacement_map.as_ref(),
+                    true,
+                );
+                let _: () = msg2(
+                    encoder,
+                    sel!("setVertexTexture:atIndex:"),
+                    disp.map_or(self.white.id(), |(t, _)| t),
+                    0usize,
+                );
+                let _: () = msg2(
+                    encoder,
+                    sel!("setVertexSamplerState:atIndex:"),
+                    disp.map_or(map_sampler, |(_, s)| s),
+                    0usize,
+                );
+                let _: () = msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    vertices,
+                    0usize,
+                    0usize,
+                );
+                let _: () = msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    instances,
+                    0usize,
+                    VB_INSTANCES,
+                );
+                let _: () = msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    skin.unwrap_or(vertices),
+                    0usize,
+                    VB_SKIN,
+                );
+                let _: () = msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    bones,
+                    0usize,
+                    VB_BONES,
+                );
+                let _: () = msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    morph_buffer,
+                    0usize,
+                    VB_MORPH_DATA,
+                );
                 set_bytes(encoder, true, &morph_u, VB_MORPH);
                 set_bytes(encoder, true, &draw_u, VB_DRAW);
                 let n = item.instance_count.max(1) as NSUInteger;
@@ -233,12 +310,23 @@ impl MetalRenderer {
     /// 4096, sees no error and gets whatever was allocated. It is read here.
     pub(super) fn ensure_shadow_arrays(&mut self, casters: &Casters) -> Result<(), MetalError> {
         use crate::lights::shadow::shadow_layer_size;
-        let count = |want: fn(&Caster) -> bool| casters.iter().filter(|c| want(c)).map(Caster::layers).sum::<usize>();
+        let count = |want: fn(&Caster) -> bool| {
+            casters
+                .iter()
+                .filter(|c| want(c))
+                .map(Caster::layers)
+                .sum::<usize>()
+        };
         let nd = count(|c| matches!(c, Caster::Dir { .. }));
         let ns = count(|c| matches!(c, Caster::Spot { .. }));
         let np = count(|c| matches!(c, Caster::Point { .. })) / 6;
         let max_size = |want: fn(&Caster) -> bool| {
-            casters.iter().filter(|c| want(c)).map(|c| c.settings().map_size).max().unwrap_or(0)
+            casters
+                .iter()
+                .filter(|c| want(c))
+                .map(|c| c.settings().map_size)
+                .max()
+                .unwrap_or(0)
         };
         if nd + ns + np == 0 {
             return Ok(());
@@ -264,7 +352,10 @@ impl MetalRenderer {
         }
         if ns > 0 {
             let size = shadow_layer_size(max_size(|c| matches!(c, Caster::Spot { .. })), ns);
-            if self.spot_shadow_map.is_none() || self.spot_shadow_size != size || self.shadow_layers[1] < ns {
+            if self.spot_shadow_map.is_none()
+                || self.spot_shadow_size != size
+                || self.shadow_layers[1] < ns
+            {
                 self.spot_shadow_map = Some(array(&self.device, size, ns)?);
                 self.spot_shadow_size = size;
                 self.shadow_layers[1] = ns;
@@ -279,8 +370,9 @@ impl MetalRenderer {
                 self.shadow_layers[2] = 6 * np;
             }
             if self.point_shadow_pipeline.is_none() {
-                self.point_shadow_pipeline =
-                    Some(crate::metal::resources::point_shadow_pipeline(&self.device)?);
+                self.point_shadow_pipeline = Some(crate::metal::resources::point_shadow_pipeline(
+                    &self.device,
+                )?);
             }
         }
         self.ensure_shadow_support()
@@ -312,7 +404,9 @@ fn shadow_pass_through(material: &Material, base_color: [f32; 4]) -> f32 {
     let Material::Physical(m) = material else {
         return 0.0;
     };
-    if !(m.transmission > 0.0 && (m.thickness <= 0.0 || m.transparency == crate::materials::TransparencyMode::Glass)) {
+    if !(m.transmission > 0.0
+        && (m.thickness <= 0.0 || m.transparency == crate::materials::TransparencyMode::Glass))
+    {
         return 0.0;
     }
     let ior = m.ior.max(1.0);

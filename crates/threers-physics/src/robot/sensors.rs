@@ -1378,9 +1378,9 @@ impl SpawnedRobot {
         let mut matched: Vec<Matched> = Vec::new();
         let moves = spec.data[7] || spec.data[8];
         let motion = |id, at: Vector3| {
-            world
-                .body(id)
-                .map_or([Vector3::ZERO; 2], |b| [b.velocity_at_point(at), b.angular_velocity])
+            world.body(id).map_or([Vector3::ZERO; 2], |b| {
+                [b.velocity_at_point(at), b.angular_velocity]
+            })
         };
         for m in world
             .contacts()
@@ -1793,8 +1793,14 @@ impl SpawnedRobot {
                 | SensorKind::TendonLimitVel(t)
                 | SensorKind::TendonLimitFrc(t) => self.frames.tendon_limits.contains_key(t),
                 // (The enclosed form is the joint-space engine's alone.)
-                SensorKind::InsideSite { object, site, enclosed } => {
-                    !enclosed && self.frames.object(object).is_some() && self.frames.sites.contains_key(site)
+                SensorKind::InsideSite {
+                    object,
+                    site,
+                    enclosed,
+                } => {
+                    !enclosed
+                        && self.frames.object(object).is_some()
+                        && self.frames.sites.contains_key(site)
                 }
                 SensorKind::GeomDist { from, to }
                 | SensorKind::GeomNormal { from, to }

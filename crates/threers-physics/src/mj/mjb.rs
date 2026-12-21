@@ -10,12 +10,15 @@
 //! included), so nothing is compiled again.
 
 use super::mesh::{Graph, MeshData};
-use super::{Q4, V3};
 use super::model::*;
 use super::sdf_build::{Bvh, Octree};
+use super::{Q4, V3};
 use std::collections::HashMap;
 use std::sync::Arc;
-use threers::loaders::robot::{Exact, FrictionMix, Integrator, JacobianKind, RobotHeightField, SiteZone, SoftnessMix, SolverKind};
+use threers::loaders::robot::{
+    Exact, FrictionMix, Integrator, JacobianKind, RobotHeightField, SiteZone, SoftnessMix,
+    SolverKind,
+};
 use threers::math::Vector3;
 
 const LAYOUT: &str = include_str!("mjb_layout.txt");
@@ -119,7 +122,8 @@ impl Mjb {
             at += n;
             Ok(&bytes[at - n..at])
         };
-        let i32_at = |b: &[u8], k: usize| i32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
+        let i32_at =
+            |b: &[u8], k: usize| i32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
         let head = take(20)?;
         let header: Vec<i32> = (0..5).map(|k| i32_at(head, k)).collect();
         if header[0] != ID {
@@ -150,7 +154,9 @@ impl Mjb {
         take(l.nbool * l.boolsize)?;
         let mut arrays = HashMap::new();
         for f in &l.fields {
-            let nr = *sizes.get(f.nr).ok_or_else(|| format!("MJB: unknown size {}", f.nr))?;
+            let nr = *sizes
+                .get(f.nr)
+                .ok_or_else(|| format!("MJB: unknown size {}", f.nr))?;
             let nc = match f.nc {
                 Dim::Const(c) => c,
                 Dim::Size(n, k) => sizes.get(n).copied().unwrap_or(0) * k,
@@ -174,28 +180,36 @@ impl Mjb {
     }
 
     fn raw(&self, name: &str) -> &(&'static str, Vec<u8>, usize) {
-        self.arrays.get(name).unwrap_or_else(|| panic!("MJB layout has no {name}"))
+        self.arrays
+            .get(name)
+            .unwrap_or_else(|| panic!("MJB layout has no {name}"))
     }
 
     /// An `mjtNum` array.
     pub fn f64s(&self, name: &str) -> Vec<f64> {
         let (ty, b, _) = self.raw(name);
         debug_assert_eq!(*ty, "mjtNum");
-        b.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect()
+        b.chunks_exact(8)
+            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .collect()
     }
 
     /// A `float` array.
     pub fn f32s(&self, name: &str) -> Vec<f32> {
         let (ty, b, _) = self.raw(name);
         debug_assert_eq!(*ty, "float");
-        b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
+        b.chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect()
     }
 
     /// An `int` array.
     pub fn i32s(&self, name: &str) -> Vec<i32> {
         let (ty, b, _) = self.raw(name);
         debug_assert_eq!(*ty, "int");
-        b.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()
+        b.chunks_exact(4)
+            .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+            .collect()
     }
 
     /// A byte array (`mjtByte`, `mjtBool`, `char`).
@@ -208,7 +222,10 @@ impl Mjb {
     fn name(&self, adr: i32) -> String {
         let names = self.bytes("names");
         let start = adr.max(0) as usize;
-        let end = names[start..].iter().position(|&c| c == 0).map_or(names.len(), |e| start + e);
+        let end = names[start..]
+            .iter()
+            .position(|&c| c == 0)
+            .map_or(names.len(), |e| start + e);
         String::from_utf8_lossy(&names[start..end]).into_owned()
     }
 
@@ -234,7 +251,13 @@ fn q4(a: &[f64], i: usize) -> Q4 {
 fn sol(r: &[f64], im: &[f64], i: usize) -> Sol {
     Sol {
         solref: [r[2 * i], r[2 * i + 1]],
-        solimp: [im[5 * i], im[5 * i + 1], im[5 * i + 2], im[5 * i + 3], im[5 * i + 4]],
+        solimp: [
+            im[5 * i],
+            im[5 * i + 1],
+            im[5 * i + 2],
+            im[5 * i + 3],
+            im[5 * i + 4],
+        ],
     }
 }
 
@@ -285,10 +308,18 @@ fn plugins(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Vec<Plugin>, String>
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let name = slots.get(&slot[i]).cloned().ok_or_else(|| {
-            format!("MJB: plugins are not read without the plugin registry (slot {} unnamed)", slot[i])
+            format!(
+                "MJB: plugins are not read without the plugin registry (slot {} unnamed)",
+                slot[i]
+            )
         })?;
-        let names = plugin_attributes(&name).ok_or_else(|| format!("MJB: plugin {name:?} is not read"))?;
-        let end = if i + 1 < n { adr[i + 1] as usize } else { attr.len() };
+        let names =
+            plugin_attributes(&name).ok_or_else(|| format!("MJB: plugin {name:?} is not read"))?;
+        let end = if i + 1 < n {
+            adr[i + 1] as usize
+        } else {
+            attr.len()
+        };
         let values: Vec<String> = attr[adr[i] as usize..end]
             .split(|&c| c == 0)
             .map(|v| String::from_utf8_lossy(v).into_owned())
@@ -311,7 +342,12 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     if b.size("nlight") > 0 || b.size("nskin") > 0 {
         warnings.push("MJB: lights and skins are not read".into());
     }
-    let (nbody, njnt, nv, ngeom) = (b.size("nbody"), b.size("njnt"), b.size("nv"), b.size("ngeom"));
+    let (nbody, njnt, nv, ngeom) = (
+        b.size("nbody"),
+        b.size("njnt"),
+        b.size("nv"),
+        b.size("ngeom"),
+    );
     let name = |adr: &str, i: usize| b.name(b.i32s(adr)[i]);
 
     // ---- bodies
@@ -361,13 +397,20 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
 
     // ---- joints and dofs
     let jtype = b.i32s("jnt_type");
-    let (jq, jd, jb) = (b.i32s("jnt_qposadr"), b.i32s("jnt_dofadr"), b.i32s("jnt_bodyid"));
+    let (jq, jd, jb) = (
+        b.i32s("jnt_qposadr"),
+        b.i32s("jnt_dofadr"),
+        b.i32s("jnt_bodyid"),
+    );
     let jlimited = b.bytes("jnt_limited").to_vec();
     let (jsr, jsi) = (b.f64s("jnt_solref"), b.f64s("jnt_solimp"));
     let (jpos, jaxis) = (b.f64s("jnt_pos"), b.f64s("jnt_axis"));
     let (jstiff, jpoly) = (b.f64s("jnt_stiffness"), b.f64s("jnt_stiffnesspoly"));
     let (jrange, jmargin) = (b.f64s("jnt_range"), b.f64s("jnt_margin"));
-    let (jgrav, jfl) = (b.bytes("jnt_actgravcomp").to_vec(), b.bytes("jnt_actfrclimited").to_vec());
+    let (jgrav, jfl) = (
+        b.bytes("jnt_actgravcomp").to_vec(),
+        b.bytes("jnt_actfrclimited").to_vec(),
+    );
     let jfr = b.f64s("jnt_actfrcrange");
     let (jyield, jplas) = (b.f64s("jnt_springyield"), b.i32s("jnt_plasticadr"));
     let joints: Vec<Joint> = (0..njnt)
@@ -398,7 +441,11 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             actuator_passive: false,
         })
         .collect();
-    let (db, dj, dp) = (b.i32s("dof_bodyid"), b.i32s("dof_jntid"), b.i32s("dof_parentid"));
+    let (db, dj, dp) = (
+        b.i32s("dof_bodyid"),
+        b.i32s("dof_jntid"),
+        b.i32s("dof_parentid"),
+    );
     let (dsr, dsi) = (b.f64s("dof_solref"), b.f64s("dof_solimp"));
     let (dfl, darm, ddamp, dpoly, dinv) = (
         b.f64s("dof_frictionloss"),
@@ -423,27 +470,57 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
 
     // ---- meshes and height fields
     let meshes: Vec<Arc<MeshData>> = (0..b.size("nmesh")).map(|k| Arc::new(mesh(b, k))).collect();
-    let hfields: Vec<Arc<RobotHeightField>> =
-        (0..b.size("nhfield")).map(|k| Arc::new(hfield(b, k))).collect();
+    let hfields: Vec<Arc<RobotHeightField>> = (0..b.size("nhfield"))
+        .map(|k| Arc::new(hfield(b, k)))
+        .collect();
 
     // ---- geoms
     let gtype = b.i32s("geom_type");
-    let (gct, gca, gcd) = (b.i32s("geom_contype"), b.i32s("geom_conaffinity"), b.i32s("geom_condim"));
-    let (gbody, gdata, gprio, gplug) =
-        (b.i32s("geom_bodyid"), b.i32s("geom_dataid"), b.i32s("geom_priority"), b.i32s("geom_plugin"));
+    let (gct, gca, gcd) = (
+        b.i32s("geom_contype"),
+        b.i32s("geom_conaffinity"),
+        b.i32s("geom_condim"),
+    );
+    let (gbody, gdata, gprio, gplug) = (
+        b.i32s("geom_bodyid"),
+        b.i32s("geom_dataid"),
+        b.i32s("geom_priority"),
+        b.i32s("geom_plugin"),
+    );
     let (gsr, gsi) = (b.f64s("geom_solref"), b.f64s("geom_solimp"));
-    let (gmat, grgba, mrgba) = (b.i32s("geom_matid"), b.f32s("geom_rgba"), b.f32s("mat_rgba"));
-    let (gsize, gaabb, grb) = (b.f64s("geom_size"), b.f64s("geom_aabb"), b.f64s("geom_rbound"));
-    let (gpos, gquat, gfr) = (b.f64s("geom_pos"), b.f64s("geom_quat"), b.f64s("geom_friction"));
-    let (gmargin, ggap, gadh, gfluid) =
-        (b.f64s("geom_margin"), b.f64s("geom_gap"), b.f64s("geom_adhesion"), b.f64s("geom_fluid"));
+    let (gmat, grgba, mrgba) = (
+        b.i32s("geom_matid"),
+        b.f32s("geom_rgba"),
+        b.f32s("mat_rgba"),
+    );
+    let (gsize, gaabb, grb) = (
+        b.f64s("geom_size"),
+        b.f64s("geom_aabb"),
+        b.f64s("geom_rbound"),
+    );
+    let (gpos, gquat, gfr) = (
+        b.f64s("geom_pos"),
+        b.f64s("geom_quat"),
+        b.f64s("geom_friction"),
+    );
+    let (gmargin, ggap, gadh, gfluid) = (
+        b.f64s("geom_margin"),
+        b.f64s("geom_gap"),
+        b.f64s("geom_adhesion"),
+        b.f64s("geom_fluid"),
+    );
     let gsurf = b.f64s("geom_surfacevel");
     let mut geoms = Vec::with_capacity(ngeom);
     for g in 0..ngeom {
         let sdf_plugin = match opt_id(gplug[g]) {
             Some(i) => Some(
                 threers::loaders::robot::SdfPlugin::new(&plugins[i].name, &plugins[i].attrs)
-                    .ok_or_else(|| format!("MJB: plugin {:?} on a geom is not a distance field", plugins[i].name))?,
+                    .ok_or_else(|| {
+                        format!(
+                            "MJB: plugin {:?} on a geom is not a distance field",
+                            plugins[i].name
+                        )
+                    })?,
             ),
             None => None,
         };
@@ -463,7 +540,9 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             GeomType::Mesh | GeomType::Sdf => data.map(|k| meshes[k].clone()),
             _ => None,
         };
-        let hf = (ty == GeomType::HField).then(|| data.map(|k| hfields[k].clone())).flatten();
+        let hf = (ty == GeomType::HField)
+            .then(|| data.map(|k| hfields[k].clone()))
+            .flatten();
         let size = v3(&gsize, g);
         geoms.push(Geom {
             name: name("name_geomadr", g),
@@ -511,10 +590,20 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                 pos: v3(&spos, s),
                 quat: q4(&squat, s),
                 zone: match stype[s] {
-                    3 => SiteZone::Capsule { radius: z(0), half_length: z(1) },
-                    4 => SiteZone::Ellipsoid { radii: Vector3::new(z(0), z(1), z(2)) },
-                    5 => SiteZone::Cylinder { radius: z(0), half_length: z(1) },
-                    6 => SiteZone::Box { half_extents: Vector3::new(z(0), z(1), z(2)) },
+                    3 => SiteZone::Capsule {
+                        radius: z(0),
+                        half_length: z(1),
+                    },
+                    4 => SiteZone::Ellipsoid {
+                        radii: Vector3::new(z(0), z(1), z(2)),
+                    },
+                    5 => SiteZone::Cylinder {
+                        radius: z(0),
+                        half_length: z(1),
+                    },
+                    6 => SiteZone::Box {
+                        half_extents: Vector3::new(z(0), z(1), z(2)),
+                    },
                     _ => SiteZone::Sphere { radius: z(0) },
                 },
                 exact: Exact::numbers(&ssize[3 * s..3 * s + 3]),
@@ -525,12 +614,33 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
 
     // ---- lights
     let lights: Vec<super::model::Light> = {
-        let (lmode, lbody, ltarget, ltype) = (b.i32s("light_mode"), b.i32s("light_bodyid"), b.i32s("light_targetbodyid"), b.i32s("light_type"));
-        let (lshadow, lactive) = (b.bytes("light_castshadow").to_vec(), b.bytes("light_active").to_vec());
-        let (lpos, ldir, lpos0, lcom0, ldir0) =
-            (b.f64s("light_pos"), b.f64s("light_dir"), b.f64s("light_pos0"), b.f64s("light_poscom0"), b.f64s("light_dir0"));
-        let (latt, lcut, lexp) = (b.f32s("light_attenuation"), b.f32s("light_cutoff"), b.f32s("light_exponent"));
-        let (lamb, ldif, lspec) = (b.f32s("light_ambient"), b.f32s("light_diffuse"), b.f32s("light_specular"));
+        let (lmode, lbody, ltarget, ltype) = (
+            b.i32s("light_mode"),
+            b.i32s("light_bodyid"),
+            b.i32s("light_targetbodyid"),
+            b.i32s("light_type"),
+        );
+        let (lshadow, lactive) = (
+            b.bytes("light_castshadow").to_vec(),
+            b.bytes("light_active").to_vec(),
+        );
+        let (lpos, ldir, lpos0, lcom0, ldir0) = (
+            b.f64s("light_pos"),
+            b.f64s("light_dir"),
+            b.f64s("light_pos0"),
+            b.f64s("light_poscom0"),
+            b.f64s("light_dir0"),
+        );
+        let (latt, lcut, lexp) = (
+            b.f32s("light_attenuation"),
+            b.f32s("light_cutoff"),
+            b.f32s("light_exponent"),
+        );
+        let (lamb, ldif, lspec) = (
+            b.f32s("light_ambient"),
+            b.f32s("light_diffuse"),
+            b.f32s("light_specular"),
+        );
         let (lint, lrange) = (b.f32s("light_intensity"), b.f32s("light_range"));
         let f3 = |v: &[f32], i: usize| [v[3 * i], v[3 * i + 1], v[3 * i + 2]];
         (0..b.size("nlight"))
@@ -570,8 +680,16 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             b.i32s("skin_boneadr"),
             b.i32s("skin_bonenum"),
         );
-        let (group, rgba, inflate) = (b.i32s("skin_group"), b.f32s("skin_rgba"), b.f32s("skin_inflate"));
-        let (vert, tex, face) = (b.f32s("skin_vert"), b.f32s("skin_texcoord"), b.i32s("skin_face"));
+        let (group, rgba, inflate) = (
+            b.i32s("skin_group"),
+            b.f32s("skin_rgba"),
+            b.f32s("skin_inflate"),
+        );
+        let (vert, tex, face) = (
+            b.f32s("skin_vert"),
+            b.f32s("skin_texcoord"),
+            b.i32s("skin_face"),
+        );
         let (bvadr, bvnum, bpos, bquat, bbody) = (
             b.i32s("skin_bonevertadr"),
             b.i32s("skin_bonevertnum"),
@@ -586,9 +704,16 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                 super::model::Skin {
                     name: name("name_skinadr", i),
                     group: group[i],
-                    rgba: [rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2], rgba[4 * i + 3]],
+                    rgba: [
+                        rgba[4 * i],
+                        rgba[4 * i + 1],
+                        rgba[4 * i + 2],
+                        rgba[4 * i + 3],
+                    ],
                     inflate: inflate[i],
-                    vert: (va..va + vn).map(|v| [vert[3 * v], vert[3 * v + 1], vert[3 * v + 2]]).collect(),
+                    vert: (va..va + vn)
+                        .map(|v| [vert[3 * v], vert[3 * v + 1], vert[3 * v + 2]])
+                        .collect(),
                     texcoord: if tadr[i] >= 0 {
                         let t = tadr[i] as usize;
                         (t..t + vn).map(|v| [tex[2 * v], tex[2 * v + 1]]).collect()
@@ -596,7 +721,13 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                         Vec::new()
                     },
                     face: (fadr[i] as usize..(fadr[i] + fnum[i]) as usize)
-                        .map(|f| [face[3 * f] as usize, face[3 * f + 1] as usize, face[3 * f + 2] as usize])
+                        .map(|f| {
+                            [
+                                face[3 * f] as usize,
+                                face[3 * f + 1] as usize,
+                                face[3 * f + 2] as usize,
+                            ]
+                        })
                         .collect(),
                     bones: (badr[i] as usize..(badr[i] + bnum[i]) as usize)
                         .map(|j| {
@@ -604,7 +735,12 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                             super::model::SkinBone {
                                 body: bbody[j] as usize,
                                 bindpos: [bpos[3 * j], bpos[3 * j + 1], bpos[3 * j + 2]],
-                                bindquat: [bquat[4 * j], bquat[4 * j + 1], bquat[4 * j + 2], bquat[4 * j + 3]],
+                                bindquat: [
+                                    bquat[4 * j],
+                                    bquat[4 * j + 1],
+                                    bquat[4 * j + 2],
+                                    bquat[4 * j + 3],
+                                ],
                                 vertid: bvid[a..a + n].iter().map(|&v| v as usize).collect(),
                                 vertweight: bvw[a..a + n].to_vec(),
                             }
@@ -616,10 +752,18 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     };
 
     // ---- cameras
-    let (cmode, cbody, ctarget) = (b.i32s("cam_mode"), b.i32s("cam_bodyid"), b.i32s("cam_targetbodyid"));
+    let (cmode, cbody, ctarget) = (
+        b.i32s("cam_mode"),
+        b.i32s("cam_bodyid"),
+        b.i32s("cam_targetbodyid"),
+    );
     let (cpos, cquat, cfovy) = (b.f64s("cam_pos"), b.f64s("cam_quat"), b.f64s("cam_fovy"));
     let cproj = b.i32s("cam_projection");
-    let (cres, cintr, csens) = (b.i32s("cam_resolution"), b.f32s("cam_intrinsic"), b.f32s("cam_sensorsize"));
+    let (cres, cintr, csens) = (
+        b.i32s("cam_resolution"),
+        b.f32s("cam_intrinsic"),
+        b.f32s("cam_sensorsize"),
+    );
     let cameras: Vec<Camera> = (0..b.size("ncam"))
         .map(|c| Camera {
             name: name("name_camadr", c),
@@ -648,8 +792,12 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         b.f64s("tendon_solref_fri"),
         b.f64s("tendon_solimp_fri"),
     );
-    let (trange, tmargin, tstiff, tdamp) =
-        (b.f64s("tendon_range"), b.f64s("tendon_margin"), b.f64s("tendon_stiffness"), b.f64s("tendon_damping"));
+    let (trange, tmargin, tstiff, tdamp) = (
+        b.f64s("tendon_range"),
+        b.f64s("tendon_margin"),
+        b.f64s("tendon_stiffness"),
+        b.f64s("tendon_damping"),
+    );
     let (tarm, tfl, tls, tl0, tinv) = (
         b.f64s("tendon_armature"),
         b.f64s("tendon_frictionloss"),
@@ -658,10 +806,16 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         b.f64s("tendon_invweight0"),
     );
     let (tspoly, tdpoly) = (b.f64s("tendon_stiffnesspoly"), b.f64s("tendon_dampingpoly"));
-    let (wtype, wobj, wprm) = (b.i32s("wrap_type"), b.i32s("wrap_objid"), b.f64s("wrap_prm"));
+    let (wtype, wobj, wprm) = (
+        b.i32s("wrap_type"),
+        b.i32s("wrap_objid"),
+        b.f64s("wrap_prm"),
+    );
     let ttype = b.i32s("tendon_type");
-    let (tafl, tafr) =
-        (b.bytes("tendon_actfrclimited").to_vec(), b.f64s("tendon_actfrcrange"));
+    let (tafl, tafr) = (
+        b.bytes("tendon_actfrclimited").to_vec(),
+        b.f64s("tendon_actfrcrange"),
+    );
     let wcap = b.f64s("wrap_capstan");
     let (tcadr, tcnum, tref, tyield, tplas) = (
         b.i32s("tendon_capadr"),
@@ -685,7 +839,10 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                     }
                     2 => Wrap::Pulley(wprm[w]),
                     3 => Wrap::Site(wobj[w] as usize),
-                    6 => Wrap::Spool { geom: wobj[w] as usize, wind: wprm[w] },
+                    6 => Wrap::Spool {
+                        geom: wobj[w] as usize,
+                        wind: wprm[w],
+                    },
                     _ => Wrap::Geom {
                         geom: wobj[w] as usize,
                         side: (wprm[w] >= 0.0).then_some(wprm[w] as usize),
@@ -733,8 +890,11 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         b.i32s("actuator_gaintype"),
         b.i32s("actuator_biastype"),
     );
-    let (actrladr, actrlnum, aspec) =
-        (b.i32s("actuator_ctrladr"), b.i32s("actuator_ctrlnum"), b.i32s("actuator_ctrlspec"));
+    let (actrladr, actrlnum, aspec) = (
+        b.i32s("actuator_ctrladr"),
+        b.i32s("actuator_ctrlnum"),
+        b.i32s("actuator_ctrlspec"),
+    );
     let (aoutadr, aoutnum, aactadr, aactnum) = (
         b.i32s("actuator_outadr"),
         b.i32s("actuator_outnum"),
@@ -742,12 +902,25 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         b.i32s("actuator_actnum"),
     );
     let atrnid = b.i32s("actuator_trnid");
-    let (adp, agp, abp) = (b.f64s("actuator_dynprm"), b.f64s("actuator_gainprm"), b.f64s("actuator_biasprm"));
-    let (aactlim, aactrange, aearly) =
-        (b.bytes("actuator_actlimited").to_vec(), b.f64s("actuator_actrange"), b.bytes("actuator_actearly").to_vec());
+    let (adp, agp, abp) = (
+        b.f64s("actuator_dynprm"),
+        b.f64s("actuator_gainprm"),
+        b.f64s("actuator_biasprm"),
+    );
+    let (aactlim, aactrange, aearly) = (
+        b.bytes("actuator_actlimited").to_vec(),
+        b.f64s("actuator_actrange"),
+        b.bytes("actuator_actearly").to_vec(),
+    );
     let (ahist, adelay) = (b.i32s("actuator_history"), b.f64s("actuator_delay"));
-    let (aflim, afrange) = (b.bytes("actuator_forcelimited").to_vec(), b.f64s("actuator_forcerange"));
-    let (aclim, acrange) = (b.bytes("actuator_ctrllimited").to_vec(), b.f64s("actuator_ctrlrange"));
+    let (aflim, afrange) = (
+        b.bytes("actuator_forcelimited").to_vec(),
+        b.f64s("actuator_forcerange"),
+    );
+    let (aclim, acrange) = (
+        b.bytes("actuator_ctrllimited").to_vec(),
+        b.f64s("actuator_ctrlrange"),
+    );
     let (agear, alr) = (b.f64s("actuator_gear"), b.f64s("actuator_lengthrange"));
     let acrank = b.f64s("actuator_cranklength");
     let aplug = b.i32s("actuator_plugin");
@@ -759,19 +932,31 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         let trn = match atrn[a] {
             0 => Trn::Joint(t0),
             1 => Trn::JointInParent(t0),
-            2 => Trn::SliderCrank { crank: t0, slider: t1.unwrap_or(0), rod: acrank[a] },
+            2 => Trn::SliderCrank {
+                crank: t0,
+                slider: t1.unwrap_or(0),
+                rod: acrank[a],
+            },
             3 => Trn::Tendon(t0),
-            4 => Trn::Site { site: t0, refsite: t1 },
+            4 => Trn::Site {
+                site: t0,
+                refsite: t1,
+            },
             5 => Trn::Body(t0),
             6 => match t1 {
                 None => Trn::So3Joint(t0),
-                Some(r) => Trn::So3Site { site: t0, refsite: r },
+                Some(r) => Trn::So3Site {
+                    site: t0,
+                    refsite: r,
+                },
             },
             k => {
                 return Err(format!(
                     "MJB: actuator {:?}'s transmission ({}) is not modelled",
                     name("name_actuatoradr", a),
-                    ["joint", "jointinparent", "slidercrank"].get(k as usize).unwrap_or(&"?")
+                    ["joint", "jointinparent", "slidercrank"]
+                        .get(k as usize)
+                        .unwrap_or(&"?")
                 ));
             }
         };
@@ -872,10 +1057,18 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     }
 
     // ---- equalities
-    let (etype, eo1, eo2, eot) =
-        (b.i32s("eq_type"), b.i32s("eq_obj1id"), b.i32s("eq_obj2id"), b.i32s("eq_objtype"));
-    let (eact, esr, esi, edata) =
-        (b.bytes("eq_active0").to_vec(), b.f64s("eq_solref"), b.f64s("eq_solimp"), b.f64s("eq_data"));
+    let (etype, eo1, eo2, eot) = (
+        b.i32s("eq_type"),
+        b.i32s("eq_obj1id"),
+        b.i32s("eq_obj2id"),
+        b.i32s("eq_objtype"),
+    );
+    let (eact, esr, esi, edata) = (
+        b.bytes("eq_active0").to_vec(),
+        b.f64s("eq_solref"),
+        b.f64s("eq_solimp"),
+        b.f64s("eq_data"),
+    );
     let neqdata = b.raw("eq_data").2;
     let mut equalities = Vec::new();
     for e in 0..b.size("neq") {
@@ -890,9 +1083,11 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             _ => return Err("MJB: distance equalities are not read".into()),
         };
         let obj2 = match ty {
-            EqType::Joint | EqType::Tendon | EqType::Flex | EqType::FlexVert | EqType::FlexStrain => {
-                opt_id(eo2[e])
-            }
+            EqType::Joint
+            | EqType::Tendon
+            | EqType::Flex
+            | EqType::FlexVert
+            | EqType::FlexStrain => opt_id(eo2[e]),
             _ => Some(eo2[e].max(0) as usize),
         };
         equalities.push(Equality {
@@ -902,17 +1097,35 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             obj2,
             sites: eot[e] == 6,
             // `mjNEQDATA` numbers each.
-            data: std::array::from_fn(|k| if k < neqdata { edata[neqdata * e + k] } else { 0.0 }),
+            data: std::array::from_fn(|k| {
+                if k < neqdata {
+                    edata[neqdata * e + k]
+                } else {
+                    0.0
+                }
+            }),
             sol: sol(&esr, &esi, e),
             active0: eact[e] != 0,
         });
     }
 
     // ---- pairs and exclusions
-    let (pdim, pg1, pg2) = (b.i32s("pair_dim"), b.i32s("pair_geom1"), b.i32s("pair_geom2"));
-    let (psr, psrf, psi) = (b.f64s("pair_solref"), b.f64s("pair_solreffriction"), b.f64s("pair_solimp"));
-    let (pmargin, pgap, padh, pfr) =
-        (b.f64s("pair_margin"), b.f64s("pair_gap"), b.f64s("pair_adhesion"), b.f64s("pair_friction"));
+    let (pdim, pg1, pg2) = (
+        b.i32s("pair_dim"),
+        b.i32s("pair_geom1"),
+        b.i32s("pair_geom2"),
+    );
+    let (psr, psrf, psi) = (
+        b.f64s("pair_solref"),
+        b.f64s("pair_solreffriction"),
+        b.f64s("pair_solimp"),
+    );
+    let (pmargin, pgap, padh, pfr) = (
+        b.f64s("pair_margin"),
+        b.f64s("pair_gap"),
+        b.f64s("pair_adhesion"),
+        b.f64s("pair_friction"),
+    );
     let pairs: Vec<Pair> = (0..b.size("npair"))
         .map(|p| Pair {
             solreffriction: [psrf[2 * p], psrf[2 * p + 1]],
@@ -943,14 +1156,25 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         b.i32s("sensor_reftype"),
         b.i32s("sensor_refid"),
     );
-    let (sint, sdim, sadr, sstage) =
-        (b.i32s("sensor_intprm"), b.i32s("sensor_dim"), b.i32s("sensor_adr"), b.i32s("sensor_needstage"));
+    let (sint, sdim, sadr, sstage) = (
+        b.i32s("sensor_intprm"),
+        b.i32s("sensor_dim"),
+        b.i32s("sensor_adr"),
+        b.i32s("sensor_needstage"),
+    );
     let splug = b.i32s("sensor_plugin");
-    let (scut, shist, sdelay, sinter) =
-        (b.f64s("sensor_cutoff"), b.i32s("sensor_history"), b.f64s("sensor_delay"), b.f64s("sensor_interval"));
+    let (scut, shist, sdelay, sinter) = (
+        b.f64s("sensor_cutoff"),
+        b.i32s("sensor_history"),
+        b.f64s("sensor_delay"),
+        b.f64s("sensor_interval"),
+    );
     let geom_set = |ot: i32, id: i32| -> Vec<DistObj> {
         match ot {
-            1 => (0..ngeom).filter(|&g| geoms[g].body == id as usize).map(DistObj::Geom).collect(),
+            1 => (0..ngeom)
+                .filter(|&g| geoms[g].body == id as usize)
+                .map(DistObj::Geom)
+                .collect(),
             6 => vec![DistObj::Site(id as usize)],
             _ => vec![DistObj::Geom(id as usize)],
         }
@@ -1041,30 +1265,47 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                 Some(T::Tactile {
                     geom: rid as usize,
                     taxels: Arc::new(m.vert.clone()),
-                    frames: (m.normal.len() == 3 * m.vert.len()).then(|| Arc::new(m.normal.clone())),
+                    frames: (m.normal.len() == 3 * m.vert.len())
+                        .then(|| Arc::new(m.normal.clone())),
                     quat: m.quat,
                 })
             }
             47 => opt_id(splug[s]).filter(|_| ot == 6).and_then(|p| {
                 let list = |k: &str| -> Vec<f64> {
                     let v = plugins[p].attrs.get(k).map_or("", |v| v.as_str());
-                    v.split_whitespace().filter_map(|x| x.parse().ok()).collect()
+                    v.split_whitespace()
+                        .filter_map(|x| x.parse().ok())
+                        .collect()
                 };
                 let one = |k: &str| list(k).first().copied().unwrap_or(0.0);
                 let (&[sx, sy], &[fx, fy]) = (&list("size")[..], &list("fov")[..]) else {
                     return None;
                 };
                 (plugins[p].name == "mujoco.sensor.touch_grid").then(|| {
-                    T::TouchGrid(id, [sx as usize, sy as usize], [fx, fy], one("gamma"), one("nchannel").max(1.0) as usize)
+                    T::TouchGrid(
+                        id,
+                        [sx as usize, sy as usize],
+                        [fx, fy],
+                        one("gamma"),
+                        one("nchannel").max(1.0) as usize,
+                    )
                 })
             }),
             48 => Some(T::User),
             _ => None,
         };
         // The frame sensors' reference frame.
-        let reference = if (26..=34).contains(&sty[s]) { obj(rt, rid) } else { None };
+        let reference = if (26..=34).contains(&sty[s]) {
+            obj(rt, rid)
+        } else {
+            None
+        };
         let Some(ty) = ty else {
-            return Err(format!("MJB: sensor {:?} (type {}) is not read", name("name_sensoradr", s), sty[s]));
+            return Err(format!(
+                "MJB: sensor {:?} (type {}) is not read",
+                name("name_sensoradr", s),
+                sty[s]
+            ));
         };
         sensors.push(Sensor {
             name: name("name_sensoradr", s),
@@ -1194,23 +1435,37 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     };
     // No body plugin is left in MuJoCo 4 (a cable is a 1D flex now).
     if let Some(i) = b.i32s("body_plugin").iter().find_map(|&p| opt_id(p)) {
-        return Err(format!("MJB: body plugin {:?} is not read", plugins[i].name));
+        return Err(format!(
+            "MJB: body plugin {:?} is not read",
+            plugins[i].name
+        ));
     }
     finish(&mut m, None);
     // Actuators' armature and damping, which MuJoCo keeps apart from the
     // joints' and adds each step.
     {
-        let (arm, damp, poly) =
-            (b.f64s("actuator_armature"), b.f64s("actuator_damping"), b.f64s("actuator_dampingpoly"));
+        let (arm, damp, poly) = (
+            b.f64s("actuator_armature"),
+            b.f64s("actuator_damping"),
+            b.f64s("actuator_dampingpoly"),
+        );
         let each: Vec<(f64, [f64; 3])> = (0..m.actuators.len())
             .map(|a| (arm[a], [damp[a], poly[2 * a], poly[2 * a + 1]]))
             .collect();
         fold_actuator_passive_with(&mut m, &each);
     }
     // The trees' bodies and sleep policies, as MuJoCo compiled them.
-    m.tree_bodyadr = b.i32s("tree_bodyadr").iter().map(|&x| x.max(0) as usize).collect();
+    m.tree_bodyadr = b
+        .i32s("tree_bodyadr")
+        .iter()
+        .map(|&x| x.max(0) as usize)
+        .collect();
     m.tree_bodynum = b.i32s("tree_bodynum").iter().map(|&x| x as usize).collect();
-    m.tree_sleep_policy = b.i32s("tree_sleep_policy").iter().map(|&x| x as u8).collect();
+    m.tree_sleep_policy = b
+        .i32s("tree_sleep_policy")
+        .iter()
+        .map(|&x| x as u8)
+        .collect();
     super::model::set_tendon_trees(&mut m);
     super::setconst::set_const(&mut m);
     super::efm::check(&m)?;
@@ -1226,9 +1481,7 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
     let en = i("enableflags");
     let off = |bit: i32| dis & bit == 0;
     let on = |bit: i32| en & bit != 0;
-    for (set, flag) in [
-        (on(1 << 5), "diagexact"),
-    ] {
+    for (set, flag) in [(on(1 << 5), "diagexact")] {
         if set {
             warnings.push(format!("MJB: the {flag} flag's setting is not modelled"));
         }
@@ -1247,7 +1500,11 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
             4 => Integrator::Discrete,
             _ => Integrator::Euler,
         },
-        cone: if i("cone") == 1 { Cone::Elliptic } else { Cone::Pyramidal },
+        cone: if i("cone") == 1 {
+            Cone::Elliptic
+        } else {
+            Cone::Pyramidal
+        },
         impratio: f("impratio"),
         solver: match i("solver") {
             0 => SolverKind::PGS,
@@ -1273,7 +1530,11 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
             2 => FrictionMix::Min,
             _ => FrictionMix::Max,
         },
-        solmix: if i("solmix") == 1 { SoftnessMix::Series } else { SoftnessMix::Average },
+        solmix: if i("solmix") == 1 {
+            SoftnessMix::Series
+        } else {
+            SoftnessMix::Average
+        },
         jacobian: match i("jacobian") {
             0 => JacobianKind::Dense,
             1 => JacobianKind::Sparse,
@@ -1321,16 +1582,21 @@ fn mesh(b: &Mjb, k: usize) -> MeshData {
     let at = |n: &str| b.i32s(n)[k];
     let (vadr, vnum) = (at("mesh_vertadr") as usize, at("mesh_vertnum") as usize);
     let verts = b.f32s("mesh_vert");
-    let vert: Vec<[f32; 3]> = (vadr..vadr + vnum).map(|i| [verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]]).collect();
+    let vert: Vec<[f32; 3]> = (vadr..vadr + vnum)
+        .map(|i| [verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]])
+        .collect();
     let (fadr, fnum) = (at("mesh_faceadr") as usize, at("mesh_facenum") as usize);
     let face = b.i32s("mesh_face");
-    let faces: Vec<[usize; 3]> =
-        (fadr..fadr + fnum).map(|i| [0, 1, 2].map(|c| face[3 * i + c] as usize)).collect();
+    let faces: Vec<[usize; 3]> = (fadr..fadr + fnum)
+        .map(|i| [0, 1, 2].map(|c| face[3 * i + c] as usize))
+        .collect();
     let (nadr, nnum) = (at("mesh_normaladr"), at("mesh_normalnum") as usize);
     let normals = b.f32s("mesh_normal");
     let normal: Vec<[f32; 3]> = if nadr >= 0 {
         let a = nadr as usize;
-        (a..a + nnum).map(|i| [normals[3 * i], normals[3 * i + 1], normals[3 * i + 2]]).collect()
+        (a..a + nnum)
+            .map(|i| [normals[3 * i], normals[3 * i + 1], normals[3 * i + 2]])
+            .collect()
     } else {
         Vec::new()
     };
@@ -1348,24 +1614,41 @@ fn mesh(b: &Mjb, k: usize) -> MeshData {
             vert_edgeadr: g[2..2 + nv].iter().map(|&x| x as usize).collect(),
             vert_globalid: g[2 + nv..2 + 2 * nv].iter().map(|&x| x as usize).collect(),
             edge_localid: edge.to_vec(),
-            faces: face.chunks_exact(3).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]).collect(),
+            faces: face
+                .chunks_exact(3)
+                .map(|c| [c[0] as usize, c[1] as usize, c[2] as usize])
+                .collect(),
         }
     });
     let (padr, pnum) = (at("mesh_polyadr") as usize, at("mesh_polynum") as usize);
-    let (pvadr, pvnum, pv) = (b.i32s("mesh_polyvertadr"), b.i32s("mesh_polyvertnum"), b.i32s("mesh_polyvert"));
+    let (pvadr, pvnum, pv) = (
+        b.i32s("mesh_polyvertadr"),
+        b.i32s("mesh_polyvertnum"),
+        b.i32s("mesh_polyvert"),
+    );
     let pn = b.f64s("mesh_polynormal");
     let polyvert: Vec<Vec<usize>> = (padr..padr + pnum)
         .map(|p| {
             let a = pvadr[p] as usize;
-            pv[a..a + pvnum[p] as usize].iter().map(|&x| x as usize).collect()
+            pv[a..a + pvnum[p] as usize]
+                .iter()
+                .map(|&x| x as usize)
+                .collect()
         })
         .collect();
     let polynormal: Vec<V3> = (padr..padr + pnum).map(|p| v3(&pn, p)).collect();
-    let (pmadr, pmnum, pm) = (b.i32s("mesh_polymapadr"), b.i32s("mesh_polymapnum"), b.i32s("mesh_polymap"));
+    let (pmadr, pmnum, pm) = (
+        b.i32s("mesh_polymapadr"),
+        b.i32s("mesh_polymapnum"),
+        b.i32s("mesh_polymap"),
+    );
     let polymap: Vec<Vec<usize>> = (vadr..vadr + vnum)
         .map(|v| {
             let a = pmadr[v].max(0) as usize;
-            pm[a..a + pmnum[v] as usize].iter().map(|&x| x as usize).collect()
+            pm[a..a + pmnum[v] as usize]
+                .iter()
+                .map(|&x| x as usize)
+                .collect()
         })
         .collect();
     let ext = b.i32s("mesh_extrema");
@@ -1376,13 +1659,26 @@ fn mesh(b: &Mjb, k: usize) -> MeshData {
         let (oa, oc, of) = (b.f64s("oct_aabb"), b.i32s("oct_child"), b.f64s("oct_coeff"));
         let r = oadr as usize..(oadr + onum) as usize;
         Octree {
-            aabb: r.clone().map(|i| std::array::from_fn(|j| oa[6 * i + j])).collect(),
-            child: r.clone().map(|i| std::array::from_fn(|j| oc[8 * i + j])).collect(),
+            aabb: r
+                .clone()
+                .map(|i| std::array::from_fn(|j| oa[6 * i + j]))
+                .collect(),
+            child: r
+                .clone()
+                .map(|i| std::array::from_fn(|j| oc[8 * i + j]))
+                .collect(),
             coeff: r.map(|i| std::array::from_fn(|j| of[8 * i + j])).collect(),
         }
     });
     // The box in the mesh's frame, from its vertices.
-    let mut aamm = [f64::INFINITY, f64::INFINITY, f64::INFINITY, -f64::INFINITY, -f64::INFINITY, -f64::INFINITY];
+    let mut aamm = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::INFINITY,
+        -f64::INFINITY,
+        -f64::INFINITY,
+        -f64::INFINITY,
+    ];
     for v in &vert {
         for c in 0..3 {
             aamm[c] = aamm[c].min(v[c] as f64);
@@ -1413,7 +1709,11 @@ fn bvh(b: &Mjb, adr: i32, num: i32) -> Bvh {
     if adr < 0 || num <= 0 {
         return Bvh::default();
     }
-    let (aabb, child, nodeid) = (b.f64s("bvh_aabb"), b.i32s("bvh_child"), b.i32s("bvh_nodeid"));
+    let (aabb, child, nodeid) = (
+        b.f64s("bvh_aabb"),
+        b.i32s("bvh_child"),
+        b.i32s("bvh_nodeid"),
+    );
     let r = adr as usize..(adr + num) as usize;
     Bvh {
         // Dynamic hierarchies (flexes') keep no boxes: they are refit.
@@ -1421,13 +1721,19 @@ fn bvh(b: &Mjb, adr: i32, num: i32) -> Bvh {
             .clone()
             .map(|i| std::array::from_fn(|j| aabb.get(6 * i + j).copied().unwrap_or(0.0)))
             .collect(),
-        child: r.clone().map(|i| [child[2 * i], child[2 * i + 1]]).collect(),
+        child: r
+            .clone()
+            .map(|i| [child[2 * i], child[2 * i + 1]])
+            .collect(),
         nodeid: r.map(|i| nodeid[i]).collect(),
     }
 }
 
 fn hfield(b: &Mjb, k: usize) -> RobotHeightField {
-    let (nrow, ncol) = (b.i32s("hfield_nrow")[k] as usize, b.i32s("hfield_ncol")[k] as usize);
+    let (nrow, ncol) = (
+        b.i32s("hfield_nrow")[k] as usize,
+        b.i32s("hfield_ncol")[k] as usize,
+    );
     let adr = b.i32s("hfield_adr")[k] as usize;
     let size = b.f64s("hfield_size");
     RobotHeightField {
@@ -1452,7 +1758,10 @@ fn flex_check(b: &Mjb, k: usize) -> Result<(), String> {
     // A block runs to the next flex's that has one.
     let block = |adrs: &str, total: usize| -> usize {
         let a = b.i32s(adrs);
-        let end = a[k + 1..].iter().find(|&&x| x >= 0).map_or(total, |&x| x as usize);
+        let end = a[k + 1..]
+            .iter()
+            .find(|&&x| x >= 0)
+            .map_or(total, |&x| x as usize);
         end.saturating_sub(a[k].max(0) as usize)
     };
     let dim = at("flex_dim") as usize;
@@ -1474,7 +1783,9 @@ fn flex_check(b: &Mjb, k: usize) -> Result<(), String> {
             enumb + super::flex::SHELL_BEND_SIZE * nelem
         };
         if (dim != 2 && interp == 0) || interp > 0 || len != want {
-            return Err(format!("MJB: flex {name:?}: {len} bending numbers, {want} expected"));
+            return Err(format!(
+                "MJB: flex {name:?}: {len} bending numbers, {want} expected"
+            ));
         }
     }
     if at("flex_stiffnessadr") >= 0 {
@@ -1488,7 +1799,9 @@ fn flex_check(b: &Mjb, k: usize) -> Result<(), String> {
             cx * cy * cz * (3 * npe) * (3 * npe)
         };
         if len != want {
-            return Err(format!("MJB: flex {name:?}: {len} stiffness numbers, {want} expected"));
+            return Err(format!(
+                "MJB: flex {name:?}: {len} stiffness numbers, {want} expected"
+            ));
         }
     }
     Ok(())
@@ -1514,23 +1827,37 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         let a = b.f64s(n);
         (adr..adr + len).map(|i| v3(&a, i)).collect()
     };
-    let vertbody: Vec<usize> =
-        ints("flex_vertbodyid", vadr, vnum).iter().map(|&x| x.max(0) as usize).collect();
+    let vertbody: Vec<usize> = ints("flex_vertbodyid", vadr, vnum)
+        .iter()
+        .map(|&x| x.max(0) as usize)
+        .collect();
     let elem: Vec<usize> = ints("flex_elem", at("flex_elemdataadr") as usize, nelem * nvrt)
         .iter()
         .map(|&x| x as usize)
         .collect();
     let elemedge: Vec<usize> = if at("flex_elemedgeadr") >= 0 && dim > 1 {
         let n = nelem * if dim == 2 { 3 } else { 6 };
-        ints("flex_elemedge", at("flex_elemedgeadr") as usize, n).iter().map(|&x| x as usize).collect()
+        ints("flex_elemedge", at("flex_elemedgeadr") as usize, n)
+            .iter()
+            .map(|&x| x as usize)
+            .collect()
     } else {
         Vec::new()
     };
     let ed = ints("flex_edge", 2 * eadr, 2 * enumb);
-    let edges: Vec<[usize; 2]> = ed.chunks_exact(2).map(|c| [c[0] as usize, c[1] as usize]).collect();
+    let edges: Vec<[usize; 2]> = ed
+        .chunks_exact(2)
+        .map(|c| [c[0] as usize, c[1] as usize])
+        .collect();
     let fl = ints("flex_edgeflap", 2 * eadr, 2 * enumb);
-    let flaps: Vec<[i64; 2]> = fl.chunks_exact(2).map(|c| [c[0] as i64, c[1] as i64]).collect();
-    let erig = b.bytes("flexedge_rigid")[eadr..eadr + enumb].iter().map(|&x| x != 0).collect();
+    let flaps: Vec<[i64; 2]> = fl
+        .chunks_exact(2)
+        .map(|c| [c[0] as i64, c[1] as i64])
+        .collect();
+    let erig = b.bytes("flexedge_rigid")[eadr..eadr + enumb]
+        .iter()
+        .map(|&x| x != 0)
+        .collect();
     let l0 = b.f64s("flexedge_length0")[eadr..eadr + enumb].to_vec();
     let iw = b.f64s("flexedge_invweight0")[eadr..eadr + enumb].to_vec();
     // Stiffness: 21 a triangle or 24 a tetrahedron, or a (3·nodes)² block
@@ -1548,10 +1875,18 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     } else if order > 0 {
         let blk = (3 * npe) * (3 * npe);
         let s = sadr as usize;
-        (Vec::new(), (0..ncell).map(|c| all_k[s + c * blk..s + (c + 1) * blk].to_vec()).collect())
+        (
+            Vec::new(),
+            (0..ncell)
+                .map(|c| all_k[s + c * blk..s + (c + 1) * blk].to_vec())
+                .collect(),
+        )
     } else {
         let s = sadr as usize;
-        (all_k[s..s + (if dim == 3 { 24 } else { 21 }) * nelem].to_vec(), Vec::new())
+        (
+            all_k[s..s + (if dim == 3 { 24 } else { 21 }) * nelem].to_vec(),
+            Vec::new(),
+        )
     };
     let badr = at("flex_bendingadr");
     let all_b = b.f64s("flex_bending");
@@ -1579,8 +1914,14 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         let c = at("flex_celladr").max(0) as usize;
         let n = if shell { 0 } else { ncell };
         (
-            b.bytes("flex_cellempty")[c..c + n].iter().map(|&x| x != 0).collect(),
-            ints("flex_vertcell", vadr, vnum).iter().map(|&x| x as usize).collect(),
+            b.bytes("flex_cellempty")[c..c + n]
+                .iter()
+                .map(|&x| x != 0)
+                .collect(),
+            ints("flex_vertcell", vadr, vnum)
+                .iter()
+                .map(|&x| x as usize)
+                .collect(),
         )
     } else {
         (Vec::new(), Vec::new())
@@ -1593,10 +1934,14 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     // (MuJoCo 4.1).
     let evpair: Vec<[usize; 2]> = Vec::new();
     let shell_tri: Vec<[usize; 3]> = if dim == 3 {
-        ints("flex_shell", at("flex_shelldataadr").max(0) as usize, 3 * at("flex_shellnum") as usize)
-            .chunks_exact(3)
-            .map(|t| [0, 1, 2].map(|j| t[j] as usize))
-            .collect()
+        ints(
+            "flex_shell",
+            at("flex_shelldataadr").max(0) as usize,
+            3 * at("flex_shellnum") as usize,
+        )
+        .chunks_exact(3)
+        .map(|t| [0, 1, 2].map(|j| t[j] as usize))
+        .collect()
     } else {
         Vec::new()
     };
@@ -1604,7 +1949,10 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     let (nodebody, node, node0) = if nadr >= 0 && nnum > 0 {
         let a = nadr as usize;
         (
-            ints("flex_nodebodyid", a, nnum).iter().map(|&x| x.max(0) as usize).collect(),
+            ints("flex_nodebodyid", a, nnum)
+                .iter()
+                .map(|&x| x.max(0) as usize)
+                .collect(),
             vecs("flex_node", a, nnum),
             vecs("flex_node0", a, nnum),
         )
@@ -1615,7 +1963,10 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     // rest places the edges' lengths (`mj_flexCageEdgeLen0`).
     let cage = shell.then(|| {
         let c = at("flex_celladr").max(0) as usize;
-        let diag: Vec<bool> = b.bytes("flex_cagediag")[c..c + nquad].iter().map(|&x| x != 0).collect();
+        let diag: Vec<bool> = b.bytes("flex_cagediag")[c..c + nquad]
+            .iter()
+            .map(|&x| x != 0)
+            .collect();
         let (elem, elemedge, edges, flaps) = super::flex_cage::cage_topo(cellnum, &diag);
         let node0: &[V3] = &node0;
         let len0 = edges
@@ -1638,7 +1989,9 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
                 .chunks_exact(4)
                 .map(|n| [0, 1, 2, 3].map(|j| n[j] as usize))
                 .collect(),
-            vertweight: (a..a + vnum).map(|v| [0, 1, 2, 3].map(|j| w[4 * v + j])).collect(),
+            vertweight: (a..a + vnum)
+                .map(|v| [0, 1, 2, 3].map(|j| w[4 * v + j]))
+                .collect(),
         }
     });
     let sr = b.f64s("flex_solref");
@@ -1699,7 +2052,11 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         damping: exact.damping,
         viscosity: exact.viscosity,
         edge_equality,
-        elastic2d: if dim == 2 || shell { (!bending.is_empty()) as u8 + 2 * stretch as u8 } else { 0 },
+        elastic2d: if dim == 2 || shell {
+            (!bending.is_empty()) as u8 + 2 * stretch as u8
+        } else {
+            0
+        },
         bending,
         contype: at("flex_contype") as u32,
         conaffinity: at("flex_conaffinity") as u32,

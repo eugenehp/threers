@@ -79,7 +79,12 @@ fn row_trees(m: &Model, d: &Data, i: usize) -> Vec<Option<usize>> {
                 let mut out: Vec<Option<usize>> = Vec::new();
                 for side in 0..2 {
                     let turning = super::rod::contact_bodies(m, c, side);
-                    for b in c.side_weights(m, d, side).into_iter().map(|(b, _)| b).chain(turning) {
+                    for b in c
+                        .side_weights(m, d, side)
+                        .into_iter()
+                        .map(|(b, _)| b)
+                        .chain(turning)
+                    {
                         if let Some(t) = tree(b)
                             && !out.contains(&Some(t))
                         {
@@ -198,7 +203,10 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
         };
         let of_tendon = |t: usize| -> Vec<usize> {
             let cols = super::derivative::tendon_j_colind(m, t);
-            cols.into_iter().map(|k| m.dof_treeid[k]).filter(awake).collect()
+            cols.into_iter()
+                .map(|k| m.dof_treeid[k])
+                .filter(awake)
+                .collect()
         };
         for t in (0..m.tendons.len()).filter(|&t| super::efm::tendon_possible(m, t)) {
             star(of_tendon(t));
@@ -209,11 +217,21 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
             }
             let pair = |a: usize, b: usize| -> Vec<usize> {
                 let t = [a, b].map(|s| m.body_treeid[m.sites[s].body]);
-                if let [Some(a), Some(b)] = t && awake(&a) && awake(&b) { vec![a, b] } else { Vec::new() }
+                if let [Some(a), Some(b)] = t
+                    && awake(&a)
+                    && awake(&b)
+                {
+                    vec![a, b]
+                } else {
+                    Vec::new()
+                }
             };
             star(match a.trn {
                 Trn::Tendon(t) => of_tendon(t),
-                Trn::Site { site, refsite: Some(r) } => pair(site, r),
+                Trn::Site {
+                    site,
+                    refsite: Some(r),
+                } => pair(site, r),
                 Trn::SliderCrank { crank, slider, .. } => pair(crank, slider),
                 Trn::So3Site { site, refsite } => pair(site, refsite),
                 _ => Vec::new(),
@@ -291,7 +309,10 @@ pub fn restrict(d: &Data, nv: usize, dofs: &[usize], rows: &[usize]) -> Data {
         .iter()
         .flat_map(|&i| dofs.iter().map(move |&k| d.efc_j[i * nv + k]))
         .collect();
-    s.efm = d.efm.as_ref().map(|e| Box::new(super::efm::restrict(e, dofs, &local)));
+    s.efm = d
+        .efm
+        .as_ref()
+        .map(|e| Box::new(super::efm::restrict(e, dofs, &local)));
     // Island dofs keep the global order, so the patterns map across.
     s.efc_cols = if d.efc_cols.is_empty() {
         Vec::new()

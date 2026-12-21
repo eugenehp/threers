@@ -42,10 +42,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::exporters::{
-    rasterize_svg, svg_to_png, write_pdf_pages_with, write_svg, DrawingFonts, PdfOptions,
-    PdfText, RasterOptions, SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap,
-    SvgLineJoin, SvgNode, SvgPaint, SvgPath, SvgStop, SvgStyle, SvgTextAnchor, SvgTransform,
-    SvgUnit,
+    rasterize_svg, svg_to_png, write_pdf_pages_with, write_svg, DrawingFonts, PdfOptions, PdfText,
+    RasterOptions, SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin,
+    SvgNode, SvgPaint, SvgPath, SvgStop, SvgStyle, SvgTextAnchor, SvgTransform, SvgUnit,
 };
 use crate::ui::image::{Image, ImageRef};
 use crate::ui::{GradientShape, Painter, Rect, Rgba, Style, TextMeasure, TextStyle, Ui};
@@ -67,20 +66,43 @@ pub fn ui_to_svg(ui: &mut Ui, width: f32, height: f32, fonts: &DrawingFonts) -> 
 
 /// [`ui_to_document`] as a one-page PDF, its text set in `fonts`, embedded.
 pub fn ui_to_pdf(ui: &mut Ui, width: f32, height: f32, fonts: &DrawingFonts) -> Vec<u8> {
-    let options = PdfOptions { text: PdfText::Embedded(fonts.clone()), ..PdfOptions::default() };
+    let options = PdfOptions {
+        text: PdfText::Embedded(fonts.clone()),
+        ..PdfOptions::default()
+    };
     write_pdf_pages_with(&[ui_to_document(ui, width, height, fonts)], &options)
 }
 
 /// [`ui_to_document`] drawn on the CPU at `scale` device pixels a CSS pixel,
 /// as RGBA.
-pub fn ui_to_image(ui: &mut Ui, width: f32, height: f32, scale: f32, fonts: &DrawingFonts) -> PngImage {
-    let options = RasterOptions { dpi: 96.0 * scale as f64, background: None, fonts: fonts.clone() };
+pub fn ui_to_image(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    scale: f32,
+    fonts: &DrawingFonts,
+) -> PngImage {
+    let options = RasterOptions {
+        dpi: 96.0 * scale as f64,
+        background: None,
+        fonts: fonts.clone(),
+    };
     rasterize_svg(&ui_to_document(ui, width, height, fonts), &options)
 }
 
 /// [`ui_to_image`], encoded as a PNG that records its resolution.
-pub fn ui_to_png(ui: &mut Ui, width: f32, height: f32, scale: f32, fonts: &DrawingFonts) -> Vec<u8> {
-    let options = RasterOptions { dpi: 96.0 * scale as f64, background: None, fonts: fonts.clone() };
+pub fn ui_to_png(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    scale: f32,
+    fonts: &DrawingFonts,
+) -> Vec<u8> {
+    let options = RasterOptions {
+        dpi: 96.0 * scale as f64,
+        background: None,
+        fonts: fonts.clone(),
+    };
     svg_to_png(&ui_to_document(ui, width, height, fonts), &options)
 }
 
@@ -119,7 +141,13 @@ impl VectorPainter {
     pub fn new(width: f32, height: f32, fonts: DrawingFonts) -> Self {
         let mut doc = SvgDocument::new(width as f64, height as f64, SvgUnit::Pixels);
         doc.precision = Some(3);
-        VectorPainter { fonts, doc, current: vec![], open: vec![], images: HashMap::new() }
+        VectorPainter {
+            fonts,
+            doc,
+            current: vec![],
+            open: vec![],
+            images: HashMap::new(),
+        }
     }
 
     /// The drawing, with any group left open closed.
@@ -137,14 +165,30 @@ impl VectorPainter {
 
     fn open(&mut self, transform: Option<SvgTransform>, style: SvgStyle) {
         let outer = std::mem::take(&mut self.current);
-        self.open.push(Open { outer, transform, style });
+        self.open.push(Open {
+            outer,
+            transform,
+            style,
+        });
     }
 
     fn close(&mut self) {
-        let Some(Open { outer, transform, style }) = self.open.pop() else { return };
+        let Some(Open {
+            outer,
+            transform,
+            style,
+        }) = self.open.pop()
+        else {
+            return;
+        };
         let children = std::mem::replace(&mut self.current, outer);
         if !children.is_empty() {
-            self.current.push(SvgNode::Group { id: None, transform, style, children });
+            self.current.push(SvgNode::Group {
+                id: None,
+                transform,
+                style,
+                children,
+            });
         }
     }
 
@@ -153,7 +197,11 @@ impl VectorPainter {
         if let Some((_, png)) = self.images.get(&key) {
             return png.clone();
         }
-        let png = Arc::new(PngImage { width: image.width, height: image.height, rgba: image.rgba.clone() });
+        let png = Arc::new(PngImage {
+            width: image.width,
+            height: image.height,
+            rgba: image.rgba.clone(),
+        });
         // Holding the image keeps its address from naming another.
         self.images.insert(key, (image.clone(), png.clone()));
         png
@@ -162,9 +210,17 @@ impl VectorPainter {
     fn gradient(&mut self, kind: SvgGradientKind, stops: &[(f32, Rgba)]) -> SvgPaint {
         let stops = stops
             .iter()
-            .map(|&(offset, c)| SvgStop { offset: offset as f64, color: rgb(c), opacity: c[3] as f64 })
+            .map(|&(offset, c)| SvgStop {
+                offset: offset as f64,
+                color: rgb(c),
+                opacity: c[3] as f64,
+            })
             .collect();
-        self.doc.gradient(SvgGradient { kind, stops, transform: None })
+        self.doc.gradient(SvgGradient {
+            kind,
+            stops,
+            transform: None,
+        })
     }
 }
 
@@ -177,7 +233,11 @@ fn below_one(a: f32) -> Option<f64> {
 }
 
 fn fill(c: Rgba) -> SvgStyle {
-    SvgStyle { fill: Some(SvgPaint::Color(rgb(c))), fill_opacity: below_one(c[3]), ..SvgStyle::default() }
+    SvgStyle {
+        fill: Some(SvgPaint::Color(rgb(c))),
+        fill_opacity: below_one(c[3]),
+        ..SvgStyle::default()
+    }
 }
 
 /// A rectangle with elliptical corners, clockwise from the top left's end.
@@ -207,7 +267,9 @@ fn rounded(r: Rect, rx: f32, ry: f32) -> SvgPath {
 
 impl TextMeasure for VectorPainter {
     fn measure(&mut self, text: &str, style: &Style) -> (f32, f32) {
-        let w = self.fonts.advance(Some(&style.font_family), text, style.font_size as f64);
+        let w = self
+            .fonts
+            .advance(Some(&style.font_family), text, style.font_size as f64);
         (w as f32, style.line_height.unwrap_or(style.font_size * 1.2))
     }
 }
@@ -218,25 +280,44 @@ impl Painter for VectorPainter {
             return;
         }
         let origin = [rect.x as f64, rect.y as f64];
-        self.push(SvgNode::Rect { origin, size: [rect.width as f64, rect.height as f64], corner_radius: 0.0, style: fill(color) });
+        self.push(SvgNode::Rect {
+            origin,
+            size: [rect.width as f64, rect.height as f64],
+            corner_radius: 0.0,
+            style: fill(color),
+        });
     }
 
     fn fill_rounded_rect(&mut self, rect: Rect, rx: f32, ry: f32, color: Rgba) {
         if color[3] <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
-        self.push(SvgNode::Path { path: rounded(rect, rx, ry), style: fill(color) });
+        self.push(SvgNode::Path {
+            path: rounded(rect, rx, ry),
+            style: fill(color),
+        });
     }
 
     fn fill_linear_gradient(&mut self, rect: Rect, stops: &[(f32, Rgba)], _blur: f32) {
         self.fill_gradient(rect, GradientShape::Linear(90.0), stops, 0.0);
     }
 
-    fn fill_gradient(&mut self, rect: Rect, shape: GradientShape, stops: &[(f32, Rgba)], _blur: f32) {
+    fn fill_gradient(
+        &mut self,
+        rect: Rect,
+        shape: GradientShape,
+        stops: &[(f32, Rgba)],
+        _blur: f32,
+    ) {
         if rect.width <= 0.0 || rect.height <= 0.0 || stops.is_empty() {
             return;
         }
-        let (x, y, w, h) = (rect.x as f64, rect.y as f64, rect.width as f64, rect.height as f64);
+        let (x, y, w, h) = (
+            rect.x as f64,
+            rect.y as f64,
+            rect.width as f64,
+            rect.height as f64,
+        );
         let box_path = || SvgPath::polygon(&[[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true);
         let kind = match shape {
             GradientShape::Linear(angle) => {
@@ -258,7 +339,11 @@ impl Painter for VectorPainter {
                     .iter()
                     .map(|p| ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt())
                     .fold(0.0, f64::max);
-                SvgGradientKind::Radial { center: c, radius: far.max(1e-6), focus: None }
+                SvgGradientKind::Radial {
+                    center: c,
+                    radius: far.max(1e-6),
+                    focus: None,
+                }
             }
             GradientShape::Conic { cx, cy, from } => {
                 // Wedges about the centre, each its middle's colour, out past
@@ -266,7 +351,13 @@ impl Painter for VectorPainter {
                 let c = [x + cx as f64 * w, y + cy as f64 * h];
                 let reach = 2.0 * (w + h);
                 let clip = self.doc.clip_path(box_path(), SvgFillRule::NonZero);
-                self.open(None, SvgStyle { clip: Some(clip), ..SvgStyle::default() });
+                self.open(
+                    None,
+                    SvgStyle {
+                        clip: Some(clip),
+                        ..SvgStyle::default()
+                    },
+                );
                 for k in 0..CONIC_WEDGES {
                     let t0 = k as f64 / CONIC_WEDGES as f64;
                     let t1 = (k + 1) as f64 / CONIC_WEDGES as f64;
@@ -278,14 +369,23 @@ impl Painter for VectorPainter {
                         [c[0] + reach * a.sin(), c[1] - reach * a.cos()]
                     };
                     let path = SvgPath::polygon(&[c, at(t0 - 0.0005), at(t1 + 0.0005)], true);
-                    self.push(SvgNode::Path { path, style: fill(color) });
+                    self.push(SvgNode::Path {
+                        path,
+                        style: fill(color),
+                    });
                 }
                 self.close();
                 return;
             }
         };
         let paint = self.gradient(kind, stops);
-        self.push(SvgNode::Path { path: box_path(), style: SvgStyle { fill: Some(paint), ..SvgStyle::default() } });
+        self.push(SvgNode::Path {
+            path: box_path(),
+            style: SvgStyle {
+                fill: Some(paint),
+                ..SvgStyle::default()
+            },
+        });
     }
 
     fn text(&mut self, line: Rect, text: &str, style: &TextStyle) {
@@ -338,22 +438,49 @@ impl Painter for VectorPainter {
             let w = self.fonts.advance(Some(&family), text, size) as f32;
             let t = (style.font_size / 16.0).max(1.0);
             let r = if style.vertical {
-                Rect { x: line.x + line.width / 2.0 - t / 2.0, y: line.y, width: t, height: w }
+                Rect {
+                    x: line.x + line.width / 2.0 - t / 2.0,
+                    y: line.y,
+                    width: t,
+                    height: w,
+                }
             } else {
-                Rect { x: line.x, y: line.y + line.height / 2.0 - t / 2.0, width: w, height: t }
+                Rect {
+                    x: line.x,
+                    y: line.y + line.height / 2.0 - t / 2.0,
+                    width: w,
+                    height: t,
+                }
             };
             self.fill_rect(r, style.color);
         }
     }
 
-    fn path(&mut self, rect: Rect, d: &[String], view_box: [f32; 4], stroke: Option<f32>, fill_it: bool, color: Rgba) {
+    fn path(
+        &mut self,
+        rect: Rect,
+        d: &[String],
+        view_box: [f32; 4],
+        stroke: Option<f32>,
+        fill_it: bool,
+        color: Rgba,
+    ) {
         if color[3] <= 0.0 || view_box[2] <= 0.0 || view_box[3] <= 0.0 {
             return;
         }
-        let Some(path) = SvgPath::from_data(&d.join(" ")) else { return };
+        let Some(path) = SvgPath::from_data(&d.join(" ")) else {
+            return;
+        };
         let sx = rect.width as f64 / view_box[2] as f64;
         let sy = rect.height as f64 / view_box[3] as f64;
-        let transform = [sx, 0.0, 0.0, sy, rect.x as f64 - view_box[0] as f64 * sx, rect.y as f64 - view_box[1] as f64 * sy];
+        let transform = [
+            sx,
+            0.0,
+            0.0,
+            sy,
+            rect.x as f64 - view_box[0] as f64 * sx,
+            rect.y as f64 - view_box[1] as f64 * sy,
+        ];
         let c = SvgPaint::Color(rgb(color));
         let style = SvgStyle {
             fill: Some(if fill_it { c } else { SvgPaint::None }),
@@ -365,7 +492,12 @@ impl Painter for VectorPainter {
             line_join: Some(SvgLineJoin::Round),
             ..SvgStyle::default()
         };
-        self.push(SvgNode::Group { id: None, transform: Some(transform), style: SvgStyle::default(), children: vec![SvgNode::Path { path, style }] });
+        self.push(SvgNode::Group {
+            id: None,
+            transform: Some(transform),
+            style: SvgStyle::default(),
+            children: vec![SvgNode::Path { path, style }],
+        });
     }
 
     fn push_clip(&mut self, rect: Rect) {
@@ -373,8 +505,16 @@ impl Painter for VectorPainter {
     }
 
     fn push_clip_rounded(&mut self, rect: Rect, rx: f32, ry: f32) {
-        let clip = self.doc.clip_path(rounded(rect, rx, ry), SvgFillRule::NonZero);
-        self.open(None, SvgStyle { clip: Some(clip), ..SvgStyle::default() });
+        let clip = self
+            .doc
+            .clip_path(rounded(rect, rx, ry), SvgFillRule::NonZero);
+        self.open(
+            None,
+            SvgStyle {
+                clip: Some(clip),
+                ..SvgStyle::default()
+            },
+        );
     }
 
     fn pop_clip(&mut self) {
@@ -398,7 +538,10 @@ impl Painter for VectorPainter {
             origin: [rect.x as f64, rect.y as f64],
             size: [rect.width as f64, rect.height as f64],
             image: png,
-            style: SvgStyle { opacity: below_one(opacity), ..SvgStyle::default() },
+            style: SvgStyle {
+                opacity: below_one(opacity),
+                ..SvgStyle::default()
+            },
         });
     }
 
@@ -418,7 +561,12 @@ impl Painter for VectorPainter {
         let a = 1.0 - (1.0 - color[3]).powf(1.0 / SHADOW_LAYERS as f32);
         for i in 0..SHADOW_LAYERS {
             let o = sigma * (-2.0 + 4.0 * (i as f32 + 0.5) / SHADOW_LAYERS as f32);
-            let r = Rect { x: rect.x - o, y: rect.y - o, width: rect.width + 2.0 * o, height: rect.height + 2.0 * o };
+            let r = Rect {
+                x: rect.x - o,
+                y: rect.y - o,
+                width: rect.width + 2.0 * o,
+                height: rect.height + 2.0 * o,
+            };
             if r.width > 0.0 && r.height > 0.0 {
                 let corner = (radius + o).max(0.0);
                 self.fill_rounded_rect(r, corner, corner, [color[0], color[1], color[2], a]);
@@ -444,14 +592,28 @@ impl Painter for VectorPainter {
         p.line_to([x, y + far + rect.height as f64]);
         p.close();
         let clip = self.doc.clip_path(p, SvgFillRule::EvenOdd);
-        self.open(None, SvgStyle { clip: Some(clip), ..SvgStyle::default() });
+        self.open(
+            None,
+            SvgStyle {
+                clip: Some(clip),
+                ..SvgStyle::default()
+            },
+        );
         self.shadow(rect, radius, blur, color);
         self.close();
     }
 
     fn underline(&mut self, x: f32, y: f32, width: f32, thickness: f32, color: Rgba, wavy: bool) {
         if !wavy {
-            return self.fill_rect(Rect { x, y: y - thickness / 2.0, width, height: thickness }, color);
+            return self.fill_rect(
+                Rect {
+                    x,
+                    y: y - thickness / 2.0,
+                    width,
+                    height: thickness,
+                },
+                color,
+            );
         }
         // Half periods of a sine as quadratic arches, up and down.
         let amp = (crate::ui::WAVE_AMPLITUDE * thickness) as f64;

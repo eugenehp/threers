@@ -49,7 +49,13 @@ fn panel(title: &str, chart: Chart3d, pick: Option<(f32, f32)>) -> Vec<u8> {
 }
 
 /// [`panel`] on a ground of `ground`, its title in `ink`.
-fn panel_on(title: &str, mut chart: Chart3d, pick: Option<(f32, f32)>, ground: u32, ink: [u8; 4]) -> Vec<u8> {
+fn panel_on(
+    title: &str,
+    mut chart: Chart3d,
+    pick: Option<(f32, f32)>,
+    ground: u32,
+    ink: [u8; 4],
+) -> Vec<u8> {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(ground);
     scene.add_light(AmbientLight::new(Color::WHITE, 0.7));
@@ -95,7 +101,8 @@ fn panel_on(title: &str, mut chart: Chart3d, pick: Option<(f32, f32)>, ground: u
 
 /// A point just inside the top-left corner of what `camera` sees.
 fn camera_corner(camera: &PerspectiveCamera) -> [f64; 3] {
-    let p = Vector3::new(-0.93, 0.9, 0.2).unproject(&camera.view_matrix(), &camera.projection_matrix());
+    let p =
+        Vector3::new(-0.93, 0.9, 0.2).unproject(&camera.view_matrix(), &camera.projection_matrix());
     [p.x as f64, p.y as f64, p.z as f64]
 }
 
@@ -134,9 +141,18 @@ fn main() {
     let lines = Chart3d::new(
         &months,
         &[
-            Series3d::new("Web", [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0]),
-            Series3d::new("iOS", [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0]),
-            Series3d::new("Android", [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0]),
+            Series3d::new(
+                "Web",
+                [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0],
+            ),
+            Series3d::new(
+                "iOS",
+                [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0],
+            ),
+            Series3d::new(
+                "Android",
+                [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0],
+            ),
         ],
         &style(Chart3dKind::Lines),
         font(),
@@ -179,8 +195,21 @@ fn main() {
         font(),
     );
     let donut = Chart3d::new(
-        &["Housing", "Food", "Transport", "Savings", "Leisure", "Bills", "Gifts", "Books", "Pets"],
-        &[Series3d::new("Budget", [1450.0, 620.0, 310.0, 500.0, 280.0, 190.0, 60.0, 45.0, 90.0])],
+        &[
+            "Housing",
+            "Food",
+            "Transport",
+            "Savings",
+            "Leisure",
+            "Bills",
+            "Gifts",
+            "Books",
+            "Pets",
+        ],
+        &[Series3d::new(
+            "Budget",
+            [1450.0, 620.0, 310.0, 500.0, 280.0, 190.0, 60.0, 45.0, 90.0],
+        )],
         &style(Chart3dKind::Donut),
         font(),
     );
@@ -188,9 +217,32 @@ fn main() {
     let countries = Chart3d::new(
         &[],
         &[
-            Series3d::bubbles("Asia", &[[4.0, 71.0, 2.0, 1400.0], [12.0, 77.0, 4.0, 120.0], [2.5, 69.0, 1.5, 270.0], [40.0, 84.0, 6.0, 125.0]]),
-            Series3d::bubbles("Europe", &[[45.0, 81.0, 7.5, 83.0], [38.0, 82.0, 7.0, 67.0], [30.0, 83.0, 6.5, 47.0], [14.0, 75.0, 3.0, 38.0]]),
-            Series3d::bubbles("Africa", &[[2.0, 63.0, 0.8, 220.0], [6.0, 64.0, 1.2, 60.0], [1.2, 66.0, 0.5, 120.0]]),
+            Series3d::bubbles(
+                "Asia",
+                &[
+                    [4.0, 71.0, 2.0, 1400.0],
+                    [12.0, 77.0, 4.0, 120.0],
+                    [2.5, 69.0, 1.5, 270.0],
+                    [40.0, 84.0, 6.0, 125.0],
+                ],
+            ),
+            Series3d::bubbles(
+                "Europe",
+                &[
+                    [45.0, 81.0, 7.5, 83.0],
+                    [38.0, 82.0, 7.0, 67.0],
+                    [30.0, 83.0, 6.5, 47.0],
+                    [14.0, 75.0, 3.0, 38.0],
+                ],
+            ),
+            Series3d::bubbles(
+                "Africa",
+                &[
+                    [2.0, 63.0, 0.8, 220.0],
+                    [6.0, 64.0, 1.2, 60.0],
+                    [1.2, 66.0, 0.5, 120.0],
+                ],
+            ),
         ],
         &style(Chart3dKind::Scatter),
         font(),
@@ -202,13 +254,28 @@ fn main() {
         font(),
     );
     let times: Vec<f32> = (0..400u32)
-        .map(|i| 120.0 + 60.0 * (noise(i * 3) + noise(i * 3 + 1) + noise(i * 3 + 2) - 1.5) + if i % 23 == 0 { 140.0 } else { 0.0 })
+        .map(|i| {
+            120.0
+                + 60.0 * (noise(i * 3) + noise(i * 3 + 1) + noise(i * 3 + 2) - 1.5)
+                + if i % 23 == 0 { 140.0 } else { 0.0 }
+        })
         .collect();
-    let binned = Chart3d::new(&[], &[Series3d::new("Requests", times)], &style(Chart3dKind::Histogram), font());
+    let binned = Chart3d::new(
+        &[],
+        &[Series3d::new("Requests", times)],
+        &style(Chart3dKind::Histogram),
+        font(),
+    );
 
     let disk = Chart3d::new(
-        &["Photos", "Videos", "Apps", "Music", "Mail", "Docs", "System", "Games", "Cache", "Other"],
-        &[Series3d::new("GB", [182.0, 140.0, 64.0, 38.0, 22.0, 18.0, 30.0, 52.0, 9.0, 6.0])],
+        &[
+            "Photos", "Videos", "Apps", "Music", "Mail", "Docs", "System", "Games", "Cache",
+            "Other",
+        ],
+        &[Series3d::new(
+            "GB",
+            [182.0, 140.0, 64.0, 38.0, 22.0, 18.0, 30.0, 52.0, 9.0, 6.0],
+        )],
         &style(Chart3dKind::Treemap),
         font(),
     );
@@ -225,12 +292,18 @@ fn main() {
     let years: Vec<Series3d> = (0..5)
         .map(|y| {
             let v: Vec<f32> = (0..12)
-                .map(|m| 2.0 + 0.35 * y as f32 + 1.2 * ((m as f32 - 3.0) / 12.0 * std::f32::consts::TAU).sin() + 0.5 * noise(y * 12 + m))
+                .map(|m| {
+                    2.0 + 0.35 * y as f32
+                        + 1.2 * ((m as f32 - 3.0) / 12.0 * std::f32::consts::TAU).sin()
+                        + 0.5 * noise(y * 12 + m)
+                })
                 .collect();
             Series3d::new(format!("{}", 2021 + y), v)
         })
         .collect();
-    let months12 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let months12 = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let heat = Chart3d::new(
         &months12,
         &years,
@@ -253,7 +326,10 @@ fn main() {
     );
     let funnel = Chart3d::new(
         &["Visited", "Viewed", "Cart", "Checkout", "Paid"],
-        &[Series3d::new("People", [12_400.0, 7_900.0, 3_100.0, 1_450.0, 1_210.0])],
+        &[Series3d::new(
+            "People",
+            [12_400.0, 7_900.0, 3_100.0, 1_450.0, 1_210.0],
+        )],
         &style(Chart3dKind::Funnel),
         font(),
     );
@@ -271,11 +347,29 @@ fn main() {
     );
 
     let rose = Chart3d::new(
-        &["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"],
         &[
-            Series3d::new("Wounds", [0.0, 0.0, 0.0, 0.0, 1.0, 81.0, 132.0, 287.0, 114.0, 83.0, 42.0, 32.0]),
-            Series3d::new("Other", [5.0, 9.0, 6.0, 23.0, 30.0, 70.0, 128.0, 106.0, 131.0, 324.0, 361.0, 172.0]),
-            Series3d::new("Disease", [1.0, 12.0, 11.0, 359.0, 828.0, 788.0, 503.0, 844.0, 1725.0, 2761.0, 2120.0, 1205.0]),
+            "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar",
+        ],
+        &[
+            Series3d::new(
+                "Wounds",
+                [
+                    0.0, 0.0, 0.0, 0.0, 1.0, 81.0, 132.0, 287.0, 114.0, 83.0, 42.0, 32.0,
+                ],
+            ),
+            Series3d::new(
+                "Other",
+                [
+                    5.0, 9.0, 6.0, 23.0, 30.0, 70.0, 128.0, 106.0, 131.0, 324.0, 361.0, 172.0,
+                ],
+            ),
+            Series3d::new(
+                "Disease",
+                [
+                    1.0, 12.0, 11.0, 359.0, 828.0, 788.0, 503.0, 844.0, 1725.0, 2761.0, 2120.0,
+                    1205.0,
+                ],
+            ),
         ],
         &style(Chart3dKind::Rose),
         font(),
@@ -306,8 +400,18 @@ fn main() {
             (0..31u32)
                 .map(|d| {
                     let i = 5000 + m * 64 + d;
-                    let z = (noise(i) + noise(i + 7919) + noise(i + 15_000) + noise(i + 23_000) - 2.0) * 1.7;
-                    let split = if m == 3 { if d % 2 == 0 { -2.5 } else { 2.5 } } else { 0.0 };
+                    let z = (noise(i) + noise(i + 7919) + noise(i + 15_000) + noise(i + 23_000)
+                        - 2.0)
+                        * 1.7;
+                    let split = if m == 3 {
+                        if d % 2 == 0 {
+                            -2.5
+                        } else {
+                            2.5
+                        }
+                    } else {
+                        0.0
+                    };
                     mid + 2.5 * z + split
                 })
                 .collect()
@@ -335,7 +439,12 @@ fn main() {
                     let i = 9000 + k as u32 * 100 + d * 3;
                     let open = close;
                     close = open + (noise(i) - 0.47) * 6.0;
-                    (open, open.max(close) + noise(i + 1) * 2.0, open.min(close) - noise(i + 2) * 2.0, close)
+                    (
+                        open,
+                        open.max(close) + noise(i + 1) * 2.0,
+                        open.min(close) - noise(i + 2) * 2.0,
+                        close,
+                    )
                 })
                 .collect();
             Series3d::ohlc(*name, &prices)
@@ -364,7 +473,13 @@ fn main() {
         panel("Five years by month", heat, None),
         panel("Revenue by region, as lollipops", lollipops, None),
         panel("Checkout funnel", funnel, None),
-        panel_on("On a light ground", light, None, 0xf6f6f4, [30, 32, 38, 255]),
+        panel_on(
+            "On a light ground",
+            light,
+            None,
+            0xf6f6f4,
+            [30, 32, 38, 255],
+        ),
         panel("Causes of death, by month", rose, None),
         panel("Commits, half a year", calendar, None),
         panel("Daily high by month (°C)", ridges, None),

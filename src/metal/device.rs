@@ -4,8 +4,8 @@ use std::ffi::c_void;
 
 use super::enums::*;
 use super::objc::{
-    error_message, msg0, msg1, msg2, msg3, nsstring, nsstring_to_string, sel, AutoreleasePool, Bool,
-    Id, Owned, NIL,
+    error_message, msg0, msg1, msg2, msg3, nsstring, nsstring_to_string, sel, AutoreleasePool,
+    Bool, Id, Owned, NIL,
 };
 // For `depth_stencil_state`, which only the scene renderer uses.
 #[cfg(metal_backend)]

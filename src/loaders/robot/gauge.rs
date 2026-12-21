@@ -27,7 +27,12 @@ pub(super) struct Gauge {
 
 impl Default for Gauge {
     fn default() -> Self {
-        Gauge { shape: 1.0, length: 1.0, mass: 1.0, inertia: 1.0 }
+        Gauge {
+            shape: 1.0,
+            length: 1.0,
+            mass: 1.0,
+            inertia: 1.0,
+        }
     }
 }
 
@@ -38,7 +43,11 @@ impl Gauge {
         let bad = |w: &str| RobotLoadError::Invalid(w.to_string());
         let scale = match a.get("scale") {
             Some(s) => {
-                let v: Vec<f64> = s.split_whitespace().map(|t| t.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| bad("frame scale must be numbers"))?;
+                let v: Vec<f64> = s
+                    .split_whitespace()
+                    .map(|t| t.parse::<f64>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| bad("frame scale must be numbers"))?;
                 match v[..] {
                     [s] => [s; 3],
                     [x, y, z] => [x, y, z],
@@ -51,7 +60,10 @@ impl Gauge {
             return Err(bad("frame scale must be finite and positive"));
         }
         let massscale = match a.get("massscale") {
-            Some(m) => m.trim().parse::<f64>().map_err(|_| bad("frame massscale must be a number"))?,
+            Some(m) => m
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| bad("frame massscale must be a number"))?,
             None => 0.0,
         };
         if !massscale.is_finite() || massscale < 0.0 {
@@ -66,12 +78,27 @@ impl Gauge {
             return Ok(None);
         }
         if !(scale[0] == scale[1] && scale[1] == scale[2]) {
-            return Err(bad("<frame scale> with three different factors is not modelled"));
+            return Err(bad(
+                "<frame scale> with three different factors is not modelled",
+            ));
         }
         let shape = scale[0];
-        let inertia = if massscale > 0.0 { massscale } else { scale[0] * scale[1] * scale[2] };
-        let (length, mass) = if geometry { (1.0, 1.0) } else { (shape, inertia) };
-        Ok(Some(Gauge { shape, length, mass, inertia }))
+        let inertia = if massscale > 0.0 {
+            massscale
+        } else {
+            scale[0] * scale[1] * scale[2]
+        };
+        let (length, mass) = if geometry {
+            (1.0, 1.0)
+        } else {
+            (shape, inertia)
+        };
+        Ok(Some(Gauge {
+            shape,
+            length,
+            mass,
+            inertia,
+        }))
     }
 
     /// `operator*`: this, the enclosing one, after `other`.
@@ -105,17 +132,35 @@ impl Gauge {
 
     /// Its numbers for the chain, after the frame's identity.
     pub fn text(&self, id: usize) -> String {
-        format!("{id} {} {} {} {}", self.shape, self.length, self.mass, self.inertia)
+        format!(
+            "{id} {} {} {} {}",
+            self.shape, self.length, self.mass, self.inertia
+        )
     }
 }
 
 /// The scaled frames around an element, outermost first, each with its
 /// identity.
 pub(super) fn chain_of(a: &Attrs) -> Vec<(usize, Gauge)> {
-    let Some(chain) = a.get(GAUGE) else { return Vec::new() };
-    let v: Vec<f64> = chain.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+    let Some(chain) = a.get(GAUGE) else {
+        return Vec::new();
+    };
+    let v: Vec<f64> = chain
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
     v.chunks_exact(5)
-        .map(|c| (c[0] as usize, Gauge { shape: c[1], length: c[2], mass: c[3], inertia: c[4] }))
+        .map(|c| {
+            (
+                c[0] as usize,
+                Gauge {
+                    shape: c[1],
+                    length: c[2],
+                    mass: c[3],
+                    inertia: c[4],
+                },
+            )
+        })
         .collect()
 }
 
@@ -126,7 +171,9 @@ pub(super) fn fold(chain: &[(usize, Gauge)]) -> Gauge {
 
 /// `LowestContainerGauge`: the gauge of the frames around all the chains.
 pub(super) fn lowest(chains: &[&[(usize, Gauge)]]) -> Gauge {
-    let Some(first) = chains.first() else { return Gauge::default() };
+    let Some(first) = chains.first() else {
+        return Gauge::default();
+    };
     let n = first
         .iter()
         .enumerate()
@@ -135,32 +182,51 @@ pub(super) fn lowest(chains: &[&[(usize, Gauge)]]) -> Gauge {
     fold(&first[..n])
 }
 
-impl Gauge {
-}
+impl Gauge {}
 
 /// Multiply entries of a list attribute (all of them, or those `which`),
 /// from `default` when it is not given.
 fn scale_list(a: &mut Attrs, key: &str, which: Option<&[usize]>, f: f64, default: Option<&str>) {
-    let Some(text) = a.get(key).cloned().or(default.map(String::from)) else { return };
-    let mut v: Vec<f64> = text.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+    let Some(text) = a.get(key).cloned().or(default.map(String::from)) else {
+        return;
+    };
+    let mut v: Vec<f64> = text
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
     for (i, x) in v.iter_mut().enumerate() {
         if which.is_none_or(|w| w.contains(&i)) {
             *x *= f;
         }
     }
-    a.insert(key.into(), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+    a.insert(
+        key.into(),
+        v.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
 }
 
 /// Divide entries of a list attribute.
 fn divide_list(a: &mut Attrs, key: &str, which: &[usize], f: f64, default: &str) {
     let text = a.get(key).cloned().unwrap_or_else(|| default.into());
-    let mut v: Vec<f64> = text.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+    let mut v: Vec<f64> = text
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
     for (i, x) in v.iter_mut().enumerate() {
         if which.contains(&i) {
             *x /= f;
         }
     }
-    a.insert(key.into(), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+    a.insert(
+        key.into(),
+        v.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
 }
 
 /// `mjGEOMINFO`: how many size numbers a shape has.
@@ -217,7 +283,18 @@ pub(super) fn apply(tag: &str, a: &mut Attrs) {
             for k in ["solimplimit", "solimpfriction"] {
                 scale_list(a, k, Some(&[2]), fq, Some(SOLIMP));
             }
-            dof_forces(a, &g, q, ["stiffness", "damping", "armature", "frictionloss", "actuatorfrcrange"]);
+            dof_forces(
+                a,
+                &g,
+                q,
+                [
+                    "stiffness",
+                    "damping",
+                    "armature",
+                    "frictionloss",
+                    "actuatorfrcrange",
+                ],
+            );
         }
         "geom" => {
             let ty = a.get("type").cloned().unwrap_or_else(|| "sphere".into());
@@ -232,14 +309,24 @@ pub(super) fn apply(tag: &str, a: &mut Attrs) {
             scale_list(a, "solimp", Some(&[2]), s, Some(SOLIMP));
             scale_list(a, "mass", None, g.shape(0.0, 1.0), None);
             let shell = a.get("shellinertia").is_some_and(|v| v == "true");
-            let fd = if shell { g.shape(-2.0, 1.0) } else { g.shape(-3.0, 1.0) };
+            let fd = if shell {
+                g.shape(-2.0, 1.0)
+            } else {
+                g.shape(-3.0, 1.0)
+            };
             scale_list(a, "density", None, fd, Some("1000"));
             scale_list(a, "adhesion", None, g.force(1.0, 1.0), None);
         }
         "site" => {
             let ty = a.get("type").cloned().unwrap_or_else(|| "sphere".into());
             let n = size_count(&ty);
-            scale_list(a, "size", Some(&(0..n).collect::<Vec<_>>()), g.shape, Some("0.005 0.005 0.005"));
+            scale_list(
+                a,
+                "size",
+                Some(&(0..n).collect::<Vec<_>>()),
+                g.shape,
+                Some("0.005 0.005 0.005"),
+            );
             scale_list(a, "pos", None, g.shape, None);
             scale_list(a, "fromto", None, g.shape, None);
         }
@@ -269,13 +356,30 @@ pub(super) fn apply(tag: &str, a: &mut Attrs) {
 }
 
 /// Scale a list attribute's entries (from `default` if absent).
-pub(super) fn scale(a: &mut Attrs, key: &str, which: Option<&[usize]>, f: f64, default: Option<&str>) {
+pub(super) fn scale(
+    a: &mut Attrs,
+    key: &str,
+    which: Option<&[usize]>,
+    f: f64,
+    default: Option<&str>,
+) {
     scale_list(a, key, which, f, default);
 }
 
 /// A dof's springs, dampers, armature and forces (`ScaleDofForces`).
 pub(super) fn scale_dof_forces(a: &mut Attrs, g: &Gauge, q: f64) {
-    dof_forces(a, g, q, ["stiffness", "damping", "armature", "frictionloss", "actuatorfrcrange"]);
+    dof_forces(
+        a,
+        g,
+        q,
+        [
+            "stiffness",
+            "damping",
+            "armature",
+            "frictionloss",
+            "actuatorfrcrange",
+        ],
+    );
 }
 
 pub(super) const DEFAULT_SOLIMP: &str = SOLIMP;
@@ -287,17 +391,20 @@ pub(super) fn sensor_factors(kind: &str, g: &Gauge, q: f64, fq: f64, enclosed: b
     let f = match kind {
         "touch" | "force" => g.force(1.0, 1.0),
         "torque" | "subtreeangmom" => g.force(2.0, 1.0),
-        "accelerometer" | "velocimeter" | "rangefinder" | "distance" | "fromto" | "framepos" | "framelinvel"
-        | "framelinacc" | "subtreecom" | "subtreelinvel" => g.shape(1.0, 0.0),
+        "accelerometer" | "velocimeter" | "rangefinder" | "distance" | "fromto" | "framepos"
+        | "framelinvel" | "framelinacc" | "subtreecom" | "subtreelinvel" => g.shape(1.0, 0.0),
         "insidesite" if enclosed => g.shape(1.0, 0.0),
-        "jointpos" | "jointvel" | "jointlimitpos" | "jointlimitvel" | "tendonpos" | "tendonvel" | "tendonlimitpos"
-        | "tendonlimitvel" | "actuatorpos" | "actuatorvel" => fq,
-        "actuatorfrc" | "jointactuatorfrc" | "jointlimitfrc" | "tendonactuatorfrc" | "tendonlimitfrc" => {
-            g.force(2.0 - q, 1.0)
-        }
+        "jointpos" | "jointvel" | "jointlimitpos" | "jointlimitvel" | "tendonpos" | "tendonvel"
+        | "tendonlimitpos" | "tendonlimitvel" | "actuatorpos" | "actuatorvel" => fq,
+        "actuatorfrc" | "jointactuatorfrc" | "jointlimitfrc" | "tendonactuatorfrc"
+        | "tendonlimitfrc" => g.force(2.0 - q, 1.0),
         _ => 1.0,
     };
-    let cutoff = if kind == "normal" { g.shape(1.0, 0.0) } else { f };
+    let cutoff = if kind == "normal" {
+        g.shape(1.0, 0.0)
+    } else {
+        f
+    };
     (cutoff, f)
 }
 

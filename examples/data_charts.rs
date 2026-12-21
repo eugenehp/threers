@@ -140,7 +140,11 @@ fn bar_chart() -> Vec<u8> {
     for &t in ticks.iter().filter(|&&t| t > 0.0) {
         from.push([-6.2, t as f64, back]);
         to.push([6.2, t as f64, back]);
-        rows.push(label([-6.35, t as f64, back], tick_text(t, step), LabelAnchor::Left));
+        rows.push(label(
+            [-6.35, t as f64, back],
+            tick_text(t, step),
+            LabelAnchor::Left,
+        ));
     }
     let mut grid = SegmentMarks::new();
     grid.set_segments(&from, &to);
@@ -228,7 +232,10 @@ fn scatter() -> Vec<u8> {
     // A tick is 6 pixels out from its axis, its label 3 past that, as in
     // d3-axis; in data units at this panel's scale.
     let (px_x, px_y) = ((x1 - x0) / 520.0, (y1 - y0) / 400.0);
-    let (mut from, mut to) = (vec![[x0, y0, 0.0], [x0, y0, 0.0]], vec![[x1, y0, 0.0], [x0, y1, 0.0]]);
+    let (mut from, mut to) = (
+        vec![[x0, y0, 0.0], [x0, y0, 0.0]],
+        vec![[x1, y0, 0.0], [x0, y1, 0.0]],
+    );
     let (mut grid_from, mut grid_to) = (vec![], vec![]);
     let mut ticks = Vec::new();
     for &t in &xt {
@@ -237,7 +244,11 @@ fn scatter() -> Vec<u8> {
         to.push([x, y0 - 6.0 * px_y, 0.0]);
         grid_from.push([x, y0, 0.0]);
         grid_to.push([x, y1, 0.0]);
-        ticks.push(label([x, y0 - 9.0 * px_y, 0.0], tick_text(t, xstep), LabelAnchor::Below));
+        ticks.push(label(
+            [x, y0 - 9.0 * px_y, 0.0],
+            tick_text(t, xstep),
+            LabelAnchor::Below,
+        ));
     }
     for &t in &yt {
         let y = t as f64;
@@ -245,7 +256,11 @@ fn scatter() -> Vec<u8> {
         to.push([x0 - 6.0 * px_x, y, 0.0]);
         grid_from.push([x0, y, 0.0]);
         grid_to.push([x1, y, 0.0]);
-        ticks.push(label([x0 - 9.0 * px_x, y, 0.0], tick_text(t, ystep), LabelAnchor::Left));
+        ticks.push(label(
+            [x0 - 9.0 * px_x, y, 0.0],
+            tick_text(t, ystep),
+            LabelAnchor::Left,
+        ));
     }
     let mut axes = SegmentMarks::new();
     axes.set_segments(&from, &to);
@@ -265,7 +280,11 @@ fn scatter() -> Vec<u8> {
         let at = [x1 - 95.0 * px_x, y1 - (8.0 + 18.0 * c as f64) * px_y, 0.0];
         kp.push(at);
         kc.push(bytes(palette.at(c)));
-        let mut l = label([at[0] + 9.0 * px_x, at[1], 0.0], format!("Cluster {}", c + 1), LabelAnchor::Right);
+        let mut l = label(
+            [at[0] + 9.0 * px_x, at[1], 0.0],
+            format!("Cluster {}", c + 1),
+            LabelAnchor::Right,
+        );
         l.color = [190, 196, 210, 255];
         key_text.push(l);
     }

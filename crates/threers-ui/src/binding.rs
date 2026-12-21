@@ -104,7 +104,11 @@ impl<S: 'static, T: Clone + 'static> Binding<S, T> {
     /// level.set(&mut s, 7.6);
     /// assert_eq!((s.count, level.get(&s)), (8, 8.0));
     /// ```
-    pub fn map<U: Clone + 'static>(self, to: impl Fn(T) -> U + 'static, from: impl Fn(U) -> T + 'static) -> Binding<S, U> {
+    pub fn map<U: Clone + 'static>(
+        self,
+        to: impl Fn(T) -> U + 'static,
+        from: impl Fn(U) -> T + 'static,
+    ) -> Binding<S, U> {
         let (get, set) = (self.get, self.set);
         Binding::new(move |s| to(get(s)), move |s, u| set(s, from(u)))
     }

@@ -242,7 +242,11 @@ impl Key {
 
     /// Control held for the next key (`ctrl`).
     pub fn control() -> Self {
-        Self::new(KeyAction::Modifier(Modifier::Control), "ctrl", KeyLook::Function)
+        Self::new(
+            KeyAction::Modifier(Modifier::Control),
+            "ctrl",
+            KeyLook::Function,
+        )
     }
 
     /// Alt (Option) held for the next key (`alt`).
@@ -252,7 +256,11 @@ impl Key {
 
     /// Command (the platform's key: ⌘, ⊞) held for the next key (`cmd`).
     pub fn command() -> Self {
-        Self::new(KeyAction::Modifier(Modifier::Meta), "cmd", KeyLook::Function)
+        Self::new(
+            KeyAction::Modifier(Modifier::Meta),
+            "cmd",
+            KeyLook::Function,
+        )
     }
 
     /// Escape (`esc`).
@@ -777,8 +785,19 @@ impl KeyboardConfig {
     pub fn terminal_tablet() -> Self {
         let mut c = Self::ipad_pro();
         let number_row = [
-            ("`", "~"), ("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"), ("6", "^"),
-            ("7", "&"), ("8", "*"), ("9", "("), ("0", ")"), ("-", "_"), ("=", "+"),
+            ("`", "~"),
+            ("1", "!"),
+            ("2", "@"),
+            ("3", "#"),
+            ("4", "$"),
+            ("5", "%"),
+            ("6", "^"),
+            ("7", "&"),
+            ("8", "*"),
+            ("9", "("),
+            ("0", ")"),
+            ("-", "_"),
+            ("=", "+"),
         ];
         let mut numbers: Vec<Key> = number_row.iter().map(|(a, b)| Key::dual(a, b)).collect();
         numbers.push(Key::backspace().fill(1.5));
@@ -822,8 +841,18 @@ impl KeyboardConfig {
         c.symbols = vec![
             keys("1234567890-="),
             [vec![Key::tab().units(1.5)], keys("[]{}#%^*+=\\|~")].concat(),
-            [vec![Key::control().units(1.75)], keys("-/:;()$&@\"'"), vec![Key::enter().fill(1.75)]].concat(),
-            [vec![Key::shift().units(2.25)], keys("._,?!`<>"), vec![Key::backspace().fill(2.25)]].concat(),
+            [
+                vec![Key::control().units(1.75)],
+                keys("-/:;()$&@\"'"),
+                vec![Key::enter().fill(1.75)],
+            ]
+            .concat(),
+            [
+                vec![Key::shift().units(2.25)],
+                keys("._,?!`<>"),
+                vec![Key::backspace().fill(2.25)],
+            ]
+            .concat(),
             vec![
                 Key::escape().units(1.25),
                 Key::alt().units(1.25),

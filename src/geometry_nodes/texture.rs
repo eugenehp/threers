@@ -85,7 +85,9 @@ pub enum InputKind {
 }
 
 fn hash3(c: [i32; 3], k: u32) -> f32 {
-    let id = (c[0] as u32).wrapping_mul(73_856_093) ^ (c[1] as u32).wrapping_mul(19_349_663) ^ (c[2] as u32).wrapping_mul(83_492_791);
+    let id = (c[0] as u32).wrapping_mul(73_856_093)
+        ^ (c[1] as u32).wrapping_mul(19_349_663)
+        ^ (c[2] as u32).wrapping_mul(83_492_791);
     hash01(id, 0x5eed, k)
 }
 
@@ -113,7 +115,13 @@ fn voronoi(p: Vector3, randomness: f32) -> (f32, Vector3) {
     best
 }
 
-pub(super) fn texture(kind: TextureKind, v: Vector3, scale: f32, param: f32, output: TextureOutput) -> Value {
+pub(super) fn texture(
+    kind: TextureKind,
+    v: Vector3,
+    scale: f32,
+    param: f32,
+    output: TextureOutput,
+) -> Value {
     let fac = |f: f32| match output {
         TextureOutput::Fac => Value::Float(f),
         TextureOutput::Color => Value::Vector(Vector3::new(f, f, f)),
@@ -135,13 +143,17 @@ pub(super) fn texture(kind: TextureKind, v: Vector3, scale: f32, param: f32, out
             fac(0.5 + 0.5 * (x - std::f32::consts::FRAC_PI_2).sin())
         }
         TextureKind::GradientLinear => fac(v.x.clamp(0.0, 1.0)),
-        TextureKind::GradientRadial => fac((v.y.atan2(v.x) / std::f32::consts::TAU).rem_euclid(1.0)),
+        TextureKind::GradientRadial => {
+            fac((v.y.atan2(v.x) / std::f32::consts::TAU).rem_euclid(1.0))
+        }
         TextureKind::GradientSpherical => fac((1.0 - v.length()).max(0.0)),
         TextureKind::Ridged => {
             let p = v * scale;
             let (mut sum, mut amp, mut norm) = (0.0, 1.0, 0.0);
             for o in 0..5 {
-                let n = super::field::fbm(p * (1u32 << o) as f32 + Vector3::new(o as f32 * 17.3, 0.0, o as f32 * 9.1));
+                let n = super::field::fbm(
+                    p * (1u32 << o) as f32 + Vector3::new(o as f32 * 17.3, 0.0, o as f32 * 9.1),
+                );
                 let ridge = 1.0 - (2.0 * n - 1.0).abs();
                 sum += ridge * ridge * amp;
                 norm += amp;
@@ -158,7 +170,12 @@ pub(super) fn texture(kind: TextureKind, v: Vector3, scale: f32, param: f32, out
             // Bricks twice as long as high.
             let p = v * scale;
             let row = p.y.floor();
-            let x = p.x * 0.5 + if (row as i64).rem_euclid(2) == 1 { 0.5 } else { 0.0 };
+            let x = p.x * 0.5
+                + if (row as i64).rem_euclid(2) == 1 {
+                    0.5
+                } else {
+                    0.0
+                };
             let (fx, fy) = (x - x.floor(), p.y - row);
             let m = param.clamp(0.0, 0.5);
             let mortar = fx < m * 0.5 || fx > 1.0 - m * 0.5 || fy < m || fy > 1.0 - m;
@@ -189,7 +206,13 @@ pub(super) fn color_ramp(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
 /// A Float Curve: `points` (x, y) sorted by x, linear between them,
 /// constant past the ends.
 pub(super) fn float_curve(points: &[(f32, f32)], x: f32) -> f32 {
-    color_ramp(&points.iter().map(|&(x, y)| (x, [y, 0.0, 0.0, 0.0])).collect::<Vec<_>>(), x)[0]
+    color_ramp(
+        &points
+            .iter()
+            .map(|&(x, y)| (x, [y, 0.0, 0.0, 0.0]))
+            .collect::<Vec<_>>(),
+        x,
+    )[0]
 }
 
 /// How a [`Field::VectorRotate`] turns.
@@ -201,10 +224,20 @@ pub enum RotateMode {
     Euler,
 }
 
-pub(super) fn rotate(mode: RotateMode, v: Vector3, center: Vector3, axis: Vector3, angle: f32) -> Vector3 {
+pub(super) fn rotate(
+    mode: RotateMode,
+    v: Vector3,
+    center: Vector3,
+    axis: Vector3,
+    angle: f32,
+) -> Vector3 {
     let q = match mode {
         RotateMode::AxisAngle => {
-            let a = if axis.length() > 0.0 { axis.normalize() } else { Vector3::UP };
+            let a = if axis.length() > 0.0 {
+                axis.normalize()
+            } else {
+                Vector3::UP
+            };
             Quaternion::from_axis_angle(a, angle)
         }
         RotateMode::Euler => Quaternion::from_euler(Euler::new(axis.x, axis.y, axis.z)),
@@ -216,7 +249,10 @@ pub(super) fn input(kind: InputKind, ctx: &dyn FieldContext) -> Vec<Value> {
     let n = ctx.size();
     let floats = |v: Vec<f32>| v.into_iter().map(Value::Float).collect::<Vec<_>>();
     match kind {
-        InputKind::SplineFactor | InputKind::SplineLength | InputKind::SplineIndex | InputKind::CurveLength => {
+        InputKind::SplineFactor
+        | InputKind::SplineLength
+        | InputKind::SplineIndex
+        | InputKind::CurveLength => {
             let Some((c, domain)) = ctx.curves() else {
                 return vec![Value::Float(0.0); n];
             };
@@ -249,18 +285,31 @@ pub(super) fn input(kind: InputKind, ctx: &dyn FieldContext) -> Vec<Value> {
                 };
             }
             match kind {
-                InputKind::SplineFactor => floats(along.iter().zip(&total_of).map(|(a, t)| if *t > 0.0 { a / t } else { 0.0 }).collect()),
+                InputKind::SplineFactor => floats(
+                    along
+                        .iter()
+                        .zip(&total_of)
+                        .map(|(a, t)| if *t > 0.0 { a / t } else { 0.0 })
+                        .collect(),
+                ),
                 InputKind::SplineLength => floats(along),
                 InputKind::CurveLength => floats(total_of),
                 _ => index.into_iter().map(Value::Int).collect(),
             }
         }
         InputKind::FaceArea => match ctx.mesh() {
-            Some((m, d)) => m.adapt(&Column::Float(m.face_areas().into()), Domain::Face, d).values(),
+            Some((m, d)) => m
+                .adapt(&Column::Float(m.face_areas().into()), Domain::Face, d)
+                .values(),
             None => vec![Value::Float(0.0); n],
         },
         InputKind::EdgeLength => match ctx.mesh() {
-            Some((m, Domain::Edge)) => floats(m.edges().iter().map(|e| m.positions[e[0] as usize].distance_to(m.positions[e[1] as usize])).collect()),
+            Some((m, Domain::Edge)) => floats(
+                m.edges()
+                    .iter()
+                    .map(|e| m.positions[e[0] as usize].distance_to(m.positions[e[1] as usize]))
+                    .collect(),
+            ),
             _ => vec![Value::Float(0.0); n],
         },
         InputKind::MeshIsland => match ctx.mesh() {
@@ -269,7 +318,11 @@ pub(super) fn input(kind: InputKind, ctx: &dyn FieldContext) -> Vec<Value> {
                 let col = Column::Int(islands.into());
                 // Every point of a face is in one island: the face's mean is
                 // that island exactly.
-                m.adapt(&col, Domain::Point, d).values().into_iter().map(|v| Value::Int(v.as_int())).collect()
+                m.adapt(&col, Domain::Point, d)
+                    .values()
+                    .into_iter()
+                    .map(|v| Value::Int(v.as_int()))
+                    .collect()
             }
             None => vec![Value::Int(0); n],
         },
@@ -309,7 +362,8 @@ pub(super) fn input(kind: InputKind, ctx: &dyn FieldContext) -> Vec<Value> {
 /// A topology input on its own domain.
 fn topology(kind: InputKind, m: &super::geometry::Mesh) -> (Column, Domain) {
     let edges = m.edges();
-    let edge_index: std::collections::HashMap<[u32; 2], usize> = edges.iter().enumerate().map(|(i, e)| (*e, i)).collect();
+    let edge_index: std::collections::HashMap<[u32; 2], usize> =
+        edges.iter().enumerate().map(|(i, e)| (*e, i)).collect();
     let mut edge_faces: Vec<Vec<usize>> = vec![Vec::new(); edges.len()];
     for f in 0..m.faces_len() {
         let face = m.face(f);
@@ -334,15 +388,26 @@ fn topology(kind: InputKind, m: &super::geometry::Mesh) -> (Column, Domain) {
                     // Concave where the other face's centre is in front of
                     // the first face.
                     let concave = (centres[fs[1]] - centres[fs[0]]).dot(a) > 1e-7;
-                    if kind == InputKind::EdgeAngleSigned && concave { -angle } else { angle }
+                    if kind == InputKind::EdgeAngleSigned && concave {
+                        -angle
+                    } else {
+                        angle
+                    }
                 })
                 .collect();
             (Column::Float(angles), Domain::Edge)
         }
-        InputKind::EdgeFaceCount => (ints(edge_faces.iter().map(|f| f.len()).collect()), Domain::Edge),
-        InputKind::FaceVertexCount => (ints((0..m.faces_len()).map(|f| m.face(f).len()).collect()), Domain::Face),
+        InputKind::EdgeFaceCount => (
+            ints(edge_faces.iter().map(|f| f.len()).collect()),
+            Domain::Edge,
+        ),
+        InputKind::FaceVertexCount => (
+            ints((0..m.faces_len()).map(|f| m.face(f).len()).collect()),
+            Domain::Face,
+        ),
         InputKind::FaceNeighborCount => {
-            let mut nbrs: Vec<std::collections::BTreeSet<usize>> = vec![Default::default(); m.faces_len()];
+            let mut nbrs: Vec<std::collections::BTreeSet<usize>> =
+                vec![Default::default(); m.faces_len()];
             for fs in &edge_faces {
                 for &a in fs {
                     for &b in fs {
@@ -376,7 +441,12 @@ fn topology(kind: InputKind, m: &super::geometry::Mesh) -> (Column, Domain) {
             let normals = m.face_normals();
             let centres = m.face_centers();
             let p = (0..m.faces_len())
-                .map(|f| m.face(f).iter().map(|&v| (m.positions[v as usize] - centres[f]).dot(normals[f]).abs()).fold(0.0f32, f32::max))
+                .map(|f| {
+                    m.face(f)
+                        .iter()
+                        .map(|&v| (m.positions[v as usize] - centres[f]).dot(normals[f]).abs())
+                        .fold(0.0f32, f32::max)
+                })
                 .collect();
             (Column::Float(p), Domain::Face)
         }
@@ -395,7 +465,10 @@ pub(super) fn mesh_islands(m: &super::geometry::Mesh) -> Vec<i32> {
         i
     }
     for e in m.edges() {
-        let (a, b) = (find(&mut parent, e[0] as usize), find(&mut parent, e[1] as usize));
+        let (a, b) = (
+            find(&mut parent, e[0] as usize),
+            find(&mut parent, e[1] as usize),
+        );
         if a != b {
             parent[a.max(b)] = a.min(b);
         }
@@ -412,8 +485,20 @@ pub(super) fn mesh_islands(m: &super::geometry::Mesh) -> Vec<i32> {
 
 /// Building the texture and utility fields.
 impl Field {
-    pub fn texture(kind: TextureKind, vector: Field, scale: f32, param: f32, output: TextureOutput) -> Field {
-        Field::Texture { kind, vector: Arc::new(vector), scale, param, output }
+    pub fn texture(
+        kind: TextureKind,
+        vector: Field,
+        scale: f32,
+        param: f32,
+        output: TextureOutput,
+    ) -> Field {
+        Field::Texture {
+            kind,
+            vector: Arc::new(vector),
+            scale,
+            param,
+            output,
+        }
     }
 
     pub fn color_ramp(factor: Field, stops: Vec<(f32, [f32; 4])>) -> Field {
@@ -430,11 +515,27 @@ impl Field {
 
     pub fn clamp(self, min: impl Into<Field>, max: impl Into<Field>) -> Field {
         use super::field::Binary;
-        Field::binary(Binary::Minimum, Field::binary(Binary::Maximum, self, min.into()), max.into())
+        Field::binary(
+            Binary::Minimum,
+            Field::binary(Binary::Maximum, self, min.into()),
+            max.into(),
+        )
     }
 
-    pub fn vector_rotate(vector: Field, center: Field, axis: Field, angle: Field, mode: RotateMode) -> Field {
-        Field::VectorRotate { mode, vector: Arc::new(vector), center: Arc::new(center), axis: Arc::new(axis), angle: Arc::new(angle) }
+    pub fn vector_rotate(
+        vector: Field,
+        center: Field,
+        axis: Field,
+        angle: Field,
+        mode: RotateMode,
+    ) -> Field {
+        Field::VectorRotate {
+            mode,
+            vector: Arc::new(vector),
+            center: Arc::new(center),
+            axis: Arc::new(axis),
+            angle: Arc::new(angle),
+        }
     }
 
     pub fn input(kind: InputKind) -> Field {
@@ -443,11 +544,20 @@ impl Field {
 
     /// UV Unwrap of the faces in `selection`, cut along `seam` edges.
     pub fn uv_unwrap(selection: Field, seam: Field, margin: f32) -> Field {
-        Field::UvUnwrap { selection: Arc::new(selection), seam: Arc::new(seam), margin }
+        Field::UvUnwrap {
+            selection: Arc::new(selection),
+            seam: Arc::new(seam),
+            margin,
+        }
     }
 
     /// Pack UV Islands of the map `uv`.
     pub fn pack_uv_islands(uv: Field, selection: Field, margin: f32, rotate: bool) -> Field {
-        Field::PackUvIslands { uv: Arc::new(uv), selection: Arc::new(selection), margin, rotate }
+        Field::PackUvIslands {
+            uv: Arc::new(uv),
+            selection: Arc::new(selection),
+            margin,
+            rotate,
+        }
     }
 }

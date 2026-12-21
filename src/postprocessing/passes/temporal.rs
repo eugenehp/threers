@@ -132,7 +132,9 @@ impl TemporalAaPass {
         jitter: (f32, f32),
     ) -> bool {
         let (w, h) = frame.size();
-        let Some(renderer) = ctx.renderer.wgpu() else { return false };
+        let Some(renderer) = ctx.renderer.wgpu() else {
+            return false;
+        };
         let (device, queue) = {
             let (d, q) = renderer.gpu();
             (d.clone(), q.clone())
@@ -140,7 +142,9 @@ impl TemporalAaPass {
         let net = self
             .learned
             .get_or_insert_with(|| crate::postprocessing::learned_taa::LearnedTaa::new(&device));
-        let Some(net) = net.as_mut().filter(|n| n.fits(w, h)) else { return false };
+        let Some(net) = net.as_mut().filter(|n| n.fits(w, h)) else {
+            return false;
+        };
         net.set_every(self.props.f("learnedEvery").round().max(1.0) as u64);
         let gather = ctx.target(&mut self.gather, w, h);
         let mut fx = Fx::new(kinds::TAA_GATHER)
@@ -150,17 +154,34 @@ impl TemporalAaPass {
             .normal(velocity)
             .hw_depth(motion_depth)
             .camera(cam)
-            .p2([0.0, 0.0, if first { 1.0 } else { 0.0 }, if last_frame.is_some() { 1.0 } else { 0.0 }])
+            .p2([
+                0.0,
+                0.0,
+                if first { 1.0 } else { 0.0 },
+                if last_frame.is_some() { 1.0 } else { 0.0 },
+            ])
             .blend(PostFxBlend::Overwrite);
         if let Some(last) = last_frame {
             fx = fx.noise(PostFxNoise::Depth(last.id()));
         }
         ctx.fx(fx, Dest::Target(&gather));
-        let (Some(f), Some(g), Some(o)) = (frame.wgpu_render_target(), gather.wgpu_render_target(), write.wgpu_render_target())
-        else {
+        let (Some(f), Some(g), Some(o)) = (
+            frame.wgpu_render_target(),
+            gather.wgpu_render_target(),
+            write.wgpu_render_target(),
+        ) else {
             return false;
         };
-        net.resolve(&device, &queue, &f.color_texture, &g.color_texture, &o.color_texture, (w, h), jitter, first);
+        net.resolve(
+            &device,
+            &queue,
+            &f.color_texture,
+            &g.color_texture,
+            &o.color_texture,
+            (w, h),
+            jitter,
+            first,
+        );
         true
     }
 }

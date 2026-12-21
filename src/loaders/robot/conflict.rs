@@ -45,8 +45,18 @@ const NUMBERS: &[(&[&str], &str, &[f64], Merge)] = &[
     (&["option"], "wind", &[0.0; 3], Refuse),
     (&["option"], "magnetic", &[0.0, -0.5, 0.0], Refuse),
     (&["option"], "o_solref", &[0.02, 1.0], Refuse),
-    (&["option"], "o_solimp", &[0.9, 0.95, 0.001, 0.5, 2.0], Refuse),
-    (&["option"], "o_friction", &[1.0, 1.0, 0.005, 0.0001, 0.0001], Refuse),
+    (
+        &["option"],
+        "o_solimp",
+        &[0.9, 0.95, 0.001, 0.5, 2.0],
+        Refuse,
+    ),
+    (
+        &["option"],
+        "o_friction",
+        &[1.0, 1.0, 0.005, 0.0001, 0.0001],
+        Refuse,
+    ),
     (&["visual", "map"], "znear", &[0.01], Min),
     (&["visual", "global"], "realtime", &[1.0], Min),
     (&["visual", "map"], "zfar", &[50.0], Max),
@@ -66,16 +76,48 @@ const NUMBERS: &[(&[&str], &str, &[f64], Merge)] = &[
 ];
 
 /// The `<option>` settings that are one of several words.
-const WORDS: &[&str] = &["integrator", "cone", "jacobian", "solver", "fricmix", "solmix"];
+const WORDS: &[&str] = &[
+    "integrator",
+    "cone",
+    "jacobian",
+    "solver",
+    "fricmix",
+    "solmix",
+];
 
 /// The flags that are on unless disabled, then those off unless enabled.
 const DISABLE: &[&str] = &[
-    "constraint", "equality", "frictionloss", "limit", "contact", "spring", "damper", "gravity", "clampctrl",
-    "warmstart", "filterparent", "actuation", "refsafe", "sensor", "midphase", "eulerdamp", "autoreset",
-    "nativeccd", "island", "multiccd",
+    "constraint",
+    "equality",
+    "frictionloss",
+    "limit",
+    "contact",
+    "spring",
+    "damper",
+    "gravity",
+    "clampctrl",
+    "warmstart",
+    "filterparent",
+    "actuation",
+    "refsafe",
+    "sensor",
+    "midphase",
+    "eulerdamp",
+    "autoreset",
+    "nativeccd",
+    "island",
+    "multiccd",
 ];
 const ENABLE: &[&str] = &[
-    "override", "energy", "fwdinv", "invdiscrete", "sleep", "diagexact", "ipc", "speculative", "primalnoslip",
+    "override",
+    "energy",
+    "fwdinv",
+    "invdiscrete",
+    "sleep",
+    "diagexact",
+    "ipc",
+    "speculative",
+    "primalnoslip",
 ];
 
 /// Whether `e` holds settings this module resolves.
@@ -87,7 +129,10 @@ pub(super) fn holds(e: &Element) -> bool {
 fn at<'e>(sections: &'e [Element], path: &[&str]) -> Vec<&'e Element> {
     let mut found: Vec<&Element> = sections.iter().filter(|e| e.name == path[0]).collect();
     for step in &path[1..] {
-        found = found.into_iter().flat_map(|e| e.find_children(step)).collect();
+        found = found
+            .into_iter()
+            .flat_map(|e| e.find_children(step))
+            .collect();
     }
     found
 }
@@ -97,7 +142,10 @@ fn size(text: &str) -> Option<f64> {
     let text = text.trim();
     let (digits, scale) = match text.bytes().last()? {
         b if b.is_ascii_digit() => (text, 0),
-        b => (&text[..text.len() - 1], 10 * (1 + "KMGTPE".find(b.to_ascii_uppercase() as char)?)),
+        b => (
+            &text[..text.len() - 1],
+            10 * (1 + "KMGTPE".find(b.to_ascii_uppercase() as char)?),
+        ),
     };
     Some(digits.parse::<f64>().ok()? * (1u64 << scale) as f64)
 }
@@ -112,16 +160,23 @@ fn numbers(
 ) -> Result<(Vec<f64>, bool), RobotLoadError> {
     let (mut value, mut given) = (default.to_vec(), false);
     for e in at(sections, path) {
-        let Some(text) = e.attributes.get(key) else { continue };
+        let Some(text) = e.attributes.get(key) else {
+            continue;
+        };
         let read = if key == "memory" {
-            vec![size(text).ok_or_else(|| RobotLoadError::Invalid(format!("<size memory={text:?}>")))?]
+            vec![size(text)
+                .ok_or_else(|| RobotLoadError::Invalid(format!("<size memory={text:?}>")))?]
         } else {
             super::doubles(text)?
         };
         given |= !read.is_empty();
         for (to, x) in value.iter_mut().zip(read) {
             // MuJoCo keeps the visual settings in single precision.
-            *to = if path[0] == "visual" { f64::from(x as f32) } else { x };
+            *to = if path[0] == "visual" {
+                f64::from(x as f32)
+            } else {
+                x
+            };
         }
     }
     Ok((value, given))
@@ -132,16 +187,24 @@ fn text(v: &[f64]) -> String {
 }
 
 fn element(name: &str) -> Element {
-    Element { name: name.into(), attributes: HashMap::new(), children: Vec::new(), text: String::new() }
+    Element {
+        name: name.into(),
+        attributes: HashMap::new(),
+        children: Vec::new(),
+        text: String::new(),
+    }
 }
 
 /// `key="value"` put on the element at `path` of `sections`' last section of
 /// that name, made when it is not there.
 fn put(sections: &mut Vec<Element>, path: &[&str], key: &str, value: String) {
-    let i = sections.iter().position(|e| e.name == path[0]).unwrap_or_else(|| {
-        sections.push(element(path[0]));
-        sections.len() - 1
-    });
+    let i = sections
+        .iter()
+        .position(|e| e.name == path[0])
+        .unwrap_or_else(|| {
+            sections.push(element(path[0]));
+            sections.len() - 1
+        });
     if path.len() > 1 {
         put(&mut sections[i].children, &path[1..], key, value);
     } else {
@@ -186,17 +249,31 @@ pub(super) fn resolve(
                 put(&mut taken, path, key, text(&c));
             }
         } else if refuse || (merge && how == Refuse) {
-            errors.push(format!("{key}: parent has {}, child has {}", text(&p), text(&c)));
+            errors.push(format!(
+                "{key}: parent has {}, child has {}",
+                text(&p),
+                text(&c)
+            ));
         } else if merge {
-            let one = if how == Min { p[0].min(c[0]) } else { p[0].max(c[0]) };
+            let one = if how == Min {
+                p[0].min(c[0])
+            } else {
+                p[0].max(c[0])
+            };
             put(&mut taken, path, key, text(&[one]));
         }
     }
     let last = |sections: &[Element], path: &[&str], key: &str| {
-        at(sections, path).into_iter().filter_map(|e| e.attributes.get(key)).next_back().cloned()
+        at(sections, path)
+            .into_iter()
+            .filter_map(|e| e.attributes.get(key))
+            .next_back()
+            .cloned()
     };
     for key in WORDS {
-        let Some(c) = last(child, &["option"], key) else { continue };
+        let Some(c) = last(child, &["option"], key) else {
+            continue;
+        };
         let p = last(parent, &["option"], key);
         match p {
             None if merge => put(&mut taken, &["option"], key, c),
@@ -209,27 +286,40 @@ pub(super) fn resolve(
     let flag = ["option", "flag"];
     for (names, set) in [(DISABLE, "disable"), (ENABLE, "enable")] {
         for name in names {
-            let Some(c) = last(child, &flag, name) else { continue };
+            let Some(c) = last(child, &flag, name) else {
+                continue;
+            };
             let p = last(parent, &flag, name);
             let c_set = c == set;
             let p_set = p.as_deref() == Some(set);
             if merge {
                 // What either sets is set.
                 if p.is_none() || (c_set && !p_set) {
-                    let other = if set == "disable" { "enable" } else { "disable" };
+                    let other = if set == "disable" {
+                        "enable"
+                    } else {
+                        "disable"
+                    };
                     let value = if c_set || p_set { set } else { other };
                     put(&mut taken, &flag, name, value.into());
                 }
             } else if refuse && p.is_some() && c_set != p_set {
                 let word = |on: bool| if on { "set" } else { "unset" };
-                errors.push(format!("flag '{name}': parent {}, child {}", word(p_set), word(c_set)));
+                errors.push(format!(
+                    "flag '{name}': parent {}, child {}",
+                    word(p_set),
+                    word(c_set)
+                ));
             }
         }
     }
     if merge {
         let have = groups(parent)?;
-        let more: Vec<f64> =
-            groups(child)?.into_iter().filter(|g| !have.contains(g)).map(|g| g as f64).collect();
+        let more: Vec<f64> = groups(child)?
+            .into_iter()
+            .filter(|g| !have.contains(g))
+            .map(|g| g as f64)
+            .collect();
         if !more.is_empty() {
             put(&mut taken, &["option"], "actuatorgroupdisable", text(&more));
         }
@@ -248,13 +338,17 @@ mod tests {
     use super::*;
 
     fn sections(xml: &str) -> Vec<Element> {
-        super::super::document::parse(&format!("<mujoco>{xml}</mujoco>")).unwrap().children
+        super::super::document::parse(&format!("<mujoco>{xml}</mujoco>"))
+            .unwrap()
+            .children
     }
 
     /// Each policy over settings one side gives, both give and neither does.
     #[test]
     fn policies() {
-        let parent = sections(r#"<option timestep="0.002" iterations="20"><flag energy="enable"/></option>"#);
+        let parent = sections(
+            r#"<option timestep="0.002" iterations="20"><flag energy="enable"/></option>"#,
+        );
         let child = sections(
             r#"<option timestep="0.004" iterations="30" gravity="0 0 -5" cone="elliptic">
                <flag contact="disable" energy="disable"/></option>"#,
@@ -262,8 +356,14 @@ mod tests {
         assert!(resolve(&parent, &child, "warning").unwrap().is_empty());
         let taken = resolve(&parent, &child, "merge").unwrap();
         let o = &taken[0].attributes;
-        assert_eq!((o["timestep"].as_str(), o["iterations"].as_str()), ("0.002", "30"));
-        assert_eq!((o["gravity"].as_str(), o["cone"].as_str()), ("0 0 -5", "elliptic"));
+        assert_eq!(
+            (o["timestep"].as_str(), o["iterations"].as_str()),
+            ("0.002", "30")
+        );
+        assert_eq!(
+            (o["gravity"].as_str(), o["cone"].as_str()),
+            ("0 0 -5", "elliptic")
+        );
         let flags = &taken[0].find_child("flag").unwrap().attributes;
         assert_eq!(flags.get("contact").map(String::as_str), Some("disable"));
         assert_eq!(flags.get("energy"), None);

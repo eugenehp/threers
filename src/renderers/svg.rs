@@ -390,7 +390,12 @@ impl SvgRenderer {
         }
         for it in items {
             match &it.prim {
-                Prim::Face { outline, fill, opacity, stroke } => {
+                Prim::Face {
+                    outline,
+                    fill,
+                    opacity,
+                    stroke,
+                } => {
                     let mut style = SvgStyle {
                         fill: Some(SvgPaint::Color(*fill)),
                         opacity: below_one(*opacity),
@@ -403,7 +408,12 @@ impl SvgRenderer {
                     }
                     doc.path(outline.to_path(), style);
                 }
-                Prim::Wire { outline, stroke, width, opacity } => {
+                Prim::Wire {
+                    outline,
+                    stroke,
+                    width,
+                    opacity,
+                } => {
                     let style = SvgStyle {
                         fill: Some(SvgPaint::None),
                         stroke: Some(SvgPaint::Color(*stroke)),
@@ -413,7 +423,14 @@ impl SvgRenderer {
                     };
                     doc.path(outline.to_path(), style);
                 }
-                Prim::Line { a, b, stroke, width, opacity, dash } => {
+                Prim::Line {
+                    a,
+                    b,
+                    stroke,
+                    width,
+                    opacity,
+                    dash,
+                } => {
                     let style = SvgStyle {
                         stroke: Some(SvgPaint::Color(*stroke)),
                         stroke_width: Some(*width as f64),
@@ -425,7 +442,12 @@ impl SvgRenderer {
                     let p = |v: [f32; 2]| [v[0] as f64, v[1] as f64];
                     doc.line(p(*a), p(*b), style);
                 }
-                Prim::Dot { c, r, fill, opacity } => {
+                Prim::Dot {
+                    c,
+                    r,
+                    fill,
+                    opacity,
+                } => {
                     let style = SvgStyle {
                         fill: Some(SvgPaint::Color(*fill)),
                         fill_opacity: below_one(*opacity),
@@ -983,9 +1005,19 @@ impl Outline {
                 PathSegment::Line { to } => path.line_to(p(to)),
                 PathSegment::Quadratic { control, to } => path.quad_to(p(control), p(to)),
                 PathSegment::Cubic { c1, c2, to } => path.cubic_to(p(c1), p(c2), p(to)),
-                PathSegment::Arc { radii, x_rotation, large_arc, sweep, to } => {
-                    path.arc_to(p(radii), (x_rotation as f64).to_degrees(), large_arc, sweep, p(to))
-                }
+                PathSegment::Arc {
+                    radii,
+                    x_rotation,
+                    large_arc,
+                    sweep,
+                    to,
+                } => path.arc_to(
+                    p(radii),
+                    (x_rotation as f64).to_degrees(),
+                    large_arc,
+                    sweep,
+                    p(to),
+                ),
             };
         }
         path.close();

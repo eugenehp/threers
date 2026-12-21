@@ -98,13 +98,25 @@ impl Curves {
                     CurveType::Poly => idx.iter().map(|&i| CurveSample::lerp(i, i, 0.0)).collect(),
                     CurveType::Bezier => self.bezier(&idx, cyclic, res, left, right),
                     CurveType::CatmullRom => self.catmull_rom(&idx, cyclic, res),
-                    CurveType::Nurbs => self.nurbs(&idx, cyclic, res, int_attr(self, "nurbs_order", k, 4).max(2) as usize, weights.map(|w| w.as_slice())),
+                    CurveType::Nurbs => self.nurbs(
+                        &idx,
+                        cyclic,
+                        res,
+                        int_attr(self, "nurbs_order", k, 4).max(2) as usize,
+                        weights.map(|w| w.as_slice()),
+                    ),
                 };
                 (list, cyclic, k)
             })
             .collect();
         let mut out = rebuild_curves(self, lists);
-        for name in ["handle_left", "handle_right", "handle_type_left", "handle_type_right", "nurbs_weight"] {
+        for name in [
+            "handle_left",
+            "handle_right",
+            "handle_type_left",
+            "handle_type_right",
+            "nurbs_weight",
+        ] {
             out.point_attributes.remove(name);
         }
         for name in ["curve_type", "resolution", "nurbs_order"] {
@@ -114,10 +126,21 @@ impl Curves {
     }
 
     fn segments(n: usize, cyclic: bool) -> usize {
-        if cyclic && n > 2 { n } else { n.saturating_sub(1) }
+        if cyclic && n > 2 {
+            n
+        } else {
+            n.saturating_sub(1)
+        }
     }
 
-    fn bezier(&self, idx: &[usize], cyclic: bool, res: usize, left: Option<&Vec<Vector3>>, right: Option<&Vec<Vector3>>) -> Vec<CurveSample> {
+    fn bezier(
+        &self,
+        idx: &[usize],
+        cyclic: bool,
+        res: usize,
+        left: Option<&Vec<Vector3>>,
+        right: Option<&Vec<Vector3>>,
+    ) -> Vec<CurveSample> {
         let n = idx.len();
         let mut out = Vec::new();
         let p = |i: usize| self.positions[i];
@@ -129,8 +152,16 @@ impl Curves {
             for j in 0..res {
                 let t = j as f32 / res as f32;
                 let u = 1.0 - t;
-                let at = p0 * (u * u * u) + p1 * (3.0 * u * u * t) + p2 * (3.0 * u * t * t) + p3 * (t * t * t);
-                out.push(CurveSample { a, b, t, at: Some(at) });
+                let at = p0 * (u * u * u)
+                    + p1 * (3.0 * u * u * t)
+                    + p2 * (3.0 * u * t * t)
+                    + p3 * (t * t * t);
+                out.push(CurveSample {
+                    a,
+                    b,
+                    t,
+                    at: Some(at),
+                });
             }
         }
         if !cyclic || n <= 2 {
@@ -143,17 +174,35 @@ impl Curves {
     fn catmull_rom(&self, idx: &[usize], cyclic: bool, res: usize) -> Vec<CurveSample> {
         let n = idx.len();
         let at = |i: i64| -> Vector3 {
-            let i = if cyclic { i.rem_euclid(n as i64) } else { i.clamp(0, n as i64 - 1) };
+            let i = if cyclic {
+                i.rem_euclid(n as i64)
+            } else {
+                i.clamp(0, n as i64 - 1)
+            };
             self.positions[idx[i as usize]]
         };
         let mut out = Vec::new();
         for s in 0..Self::segments(n, cyclic) {
-            let (p0, p1, p2, p3) = (at(s as i64 - 1), at(s as i64), at(s as i64 + 1), at(s as i64 + 2));
+            let (p0, p1, p2, p3) = (
+                at(s as i64 - 1),
+                at(s as i64),
+                at(s as i64 + 1),
+                at(s as i64 + 2),
+            );
             for j in 0..res {
                 let t = j as f32 / res as f32;
                 let (t2, t3) = (t * t, t * t * t);
-                let q = (p1 * 2.0 + (p2 - p0) * t + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t2 + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * t3) * 0.5;
-                out.push(CurveSample { a: idx[s], b: idx[(s + 1) % n], t, at: Some(q) });
+                let q = (p1 * 2.0
+                    + (p2 - p0) * t
+                    + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t2
+                    + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * t3)
+                    * 0.5;
+                out.push(CurveSample {
+                    a: idx[s],
+                    b: idx[(s + 1) % n],
+                    t,
+                    at: Some(q),
+                });
             }
         }
         if !cyclic || n <= 2 {
@@ -164,7 +213,14 @@ impl Curves {
 
     /// A rational B-spline: clamped (through its end points) when open,
     /// uniform and wrapped when cyclic.
-    fn nurbs(&self, idx: &[usize], cyclic: bool, res: usize, order: usize, weights: Option<&[f32]>) -> Vec<CurveSample> {
+    fn nurbs(
+        &self,
+        idx: &[usize],
+        cyclic: bool,
+        res: usize,
+        order: usize,
+        weights: Option<&[f32]>,
+    ) -> Vec<CurveSample> {
         let n = idx.len();
         if n < 2 {
             return idx.iter().map(|&i| CurveSample::lerp(i, i, 0.0)).collect();
@@ -179,7 +235,17 @@ impl Curves {
         let knots: Vec<f32> = if cyclic {
             (0..m + k).map(|i| i as f32).collect()
         } else {
-            (0..m + k).map(|i| if i < k { 0.0 } else if i >= m { (m - k + 1) as f32 } else { (i - k + 1) as f32 }).collect()
+            (0..m + k)
+                .map(|i| {
+                    if i < k {
+                        0.0
+                    } else if i >= m {
+                        (m - k + 1) as f32
+                    } else {
+                        (i - k + 1) as f32
+                    }
+                })
+                .collect()
         };
         let (u0, u1) = (knots[k - 1], knots[m]);
         let w = |i: usize| weights.map(|v| v[i]).filter(|w| *w > 0.0).unwrap_or(1.0);
@@ -190,11 +256,27 @@ impl Curves {
             let t = s as f32 / (segments * res) as f32;
             let u = (u0 + (u1 - u0) * t).min(u1 - 1e-6).max(u0);
             // Cox–de Boor, order 1 up to k.
-            let mut basis: Vec<f32> = (0..m + k - 1).map(|i| if knots[i] <= u && u < knots[i + 1] { 1.0 } else { 0.0 }).collect();
+            let mut basis: Vec<f32> = (0..m + k - 1)
+                .map(|i| {
+                    if knots[i] <= u && u < knots[i + 1] {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
             for d in 2..=k {
                 for i in 0..m + k - d {
-                    let l = if knots[i + d - 1] > knots[i] { (u - knots[i]) / (knots[i + d - 1] - knots[i]) * basis[i] } else { 0.0 };
-                    let r = if knots[i + d] > knots[i + 1] { (knots[i + d] - u) / (knots[i + d] - knots[i + 1]) * basis[i + 1] } else { 0.0 };
+                    let l = if knots[i + d - 1] > knots[i] {
+                        (u - knots[i]) / (knots[i + d - 1] - knots[i]) * basis[i]
+                    } else {
+                        0.0
+                    };
+                    let r = if knots[i + d] > knots[i + 1] {
+                        (knots[i + d] - u) / (knots[i + d] - knots[i + 1]) * basis[i + 1]
+                    } else {
+                        0.0
+                    };
                     basis[i] = l + r;
                 }
             }
@@ -205,13 +287,26 @@ impl Curves {
                 sum = sum + self.positions[ctrl[i]] * b;
                 wsum += b;
             }
-            let at = if wsum > 0.0 { sum * (1.0 / wsum) } else { self.positions[ctrl[0]] };
+            let at = if wsum > 0.0 {
+                sum * (1.0 / wsum)
+            } else {
+                self.positions[ctrl[0]]
+            };
             // Attributes between the control points the parameter is
             // between, by position along the curve.
             let f = t * segments as f32;
             let a = (f.floor() as usize).min(n - 1);
-            let b = if cyclic { (a + 1) % n } else { (a + 1).min(n - 1) };
-            out.push(CurveSample { a: idx[a], b: idx[b], t: f - a as f32, at: Some(at) });
+            let b = if cyclic {
+                (a + 1) % n
+            } else {
+                (a + 1).min(n - 1)
+            };
+            out.push(CurveSample {
+                a: idx[a],
+                b: idx[b],
+                t: f - a as f32,
+                at: Some(at),
+            });
         }
         out
     }
@@ -222,7 +317,11 @@ impl Curves {
         let idx: Vec<usize> = self.points(k).collect();
         let n = idx.len();
         let p = |j: i64| -> Vector3 {
-            let j = if self.cyclic[k] { j.rem_euclid(n as i64) } else { j.clamp(0, n as i64 - 1) };
+            let j = if self.cyclic[k] {
+                j.rem_euclid(n as i64)
+            } else {
+                j.clamp(0, n as i64 - 1)
+            };
             self.positions[idx[j as usize]]
         };
         let mut left = Vec::with_capacity(n);
@@ -230,7 +329,11 @@ impl Curves {
         for j in 0..n as i64 {
             let (prev, here, next) = (p(j - 1), p(j), p(j + 1));
             let dir = (next - prev).normalize();
-            let dir = if dir.length() > 0.0 { dir } else { Vector3::RIGHT };
+            let dir = if dir.length() > 0.0 {
+                dir
+            } else {
+                Vector3::RIGHT
+            };
             left.push(here - dir * (here.distance_to(prev) / 3.0));
             right.push(here + dir * (here.distance_to(next) / 3.0));
         }
@@ -261,7 +364,8 @@ fn set_curve_int(c: &mut Curves, name: &str, sel: &[bool], value: impl Fn(usize)
             col[k] = value(k);
         }
     }
-    c.curve_attributes.insert(name.into(), Column::Int(col.into()));
+    c.curve_attributes
+        .insert(name.into(), Column::Int(col.into()));
 }
 
 /// Set Spline Type: the selected curves made `kind`. Their control points
@@ -271,11 +375,22 @@ pub fn set_spline_type(geometry: &Geometry, selection: &Field, kind: CurveType) 
     let Some(c) = &mut g.curves else {
         return g;
     };
-    let sel: Vec<bool> = selection.evaluate(&CurveContext { curves: c, domain: Domain::Curve }).iter().map(|v| v.as_bool()).collect();
+    let sel: Vec<bool> = selection
+        .evaluate(&CurveContext {
+            curves: c,
+            domain: Domain::Curve,
+        })
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
     if kind == CurveType::Bezier {
         let n = c.positions.len();
-        let mut left = vec_attr(c, "handle_left").cloned().unwrap_or_else(|| c.positions.to_vec());
-        let mut right = vec_attr(c, "handle_right").cloned().unwrap_or_else(|| c.positions.to_vec());
+        let mut left = vec_attr(c, "handle_left")
+            .cloned()
+            .unwrap_or_else(|| c.positions.to_vec());
+        let mut right = vec_attr(c, "handle_right")
+            .cloned()
+            .unwrap_or_else(|| c.positions.to_vec());
         left.resize(n, Vector3::ZERO);
         right.resize(n, Vector3::ZERO);
         for k in (0..c.curves_len()).filter(|&k| sel[k] && c.curve_type(k) != CurveType::Bezier) {
@@ -285,18 +400,22 @@ pub fn set_spline_type(geometry: &Geometry, selection: &Field, kind: CurveType) 
                 right[i] = r[j];
             }
         }
-        c.point_attributes.insert("handle_left".into(), Column::Vector(left.into()));
-        c.point_attributes.insert("handle_right".into(), Column::Vector(right.into()));
+        c.point_attributes
+            .insert("handle_left".into(), Column::Vector(left.into()));
+        c.point_attributes
+            .insert("handle_right".into(), Column::Vector(right.into()));
         // The new handles are Auto: they follow the points from now on.
         for name in ["handle_type_left", "handle_type_right"] {
             let mut col = int_column(c, name);
             col.resize(n, 0);
-            for k in (0..c.curves_len()).filter(|&k| sel[k] && c.curve_type(k) != CurveType::Bezier) {
+            for k in (0..c.curves_len()).filter(|&k| sel[k] && c.curve_type(k) != CurveType::Bezier)
+            {
                 for i in c.points(k) {
                     col[i] = HandleType::Auto as i32;
                 }
             }
-            c.point_attributes.insert(name.into(), Column::Int(col.into()));
+            c.point_attributes
+                .insert(name.into(), Column::Int(col.into()));
         }
     }
     set_curve_int(c, "curve_type", &sel, |_| kind as i32);
@@ -309,8 +428,15 @@ pub fn set_spline_cyclic(geometry: &Geometry, selection: &Field, cyclic: &Field)
     let Some(c) = &mut g.curves else {
         return g;
     };
-    let ctx = CurveContext { curves: c, domain: Domain::Curve };
-    let sel: Vec<bool> = selection.evaluate(&ctx).iter().map(|v| v.as_bool()).collect();
+    let ctx = CurveContext {
+        curves: c,
+        domain: Domain::Curve,
+    };
+    let sel: Vec<bool> = selection
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
     let new: Vec<bool> = cyclic.evaluate(&ctx).iter().map(|v| v.as_bool()).collect();
     for k in 0..c.cyclic.len() {
         if sel[k] {
@@ -322,14 +448,29 @@ pub fn set_spline_cyclic(geometry: &Geometry, selection: &Field, cyclic: &Field)
 
 /// Set Spline Resolution: evaluated points per segment of the selected
 /// curves.
-pub fn set_spline_resolution(geometry: &Geometry, selection: &Field, resolution: &Field) -> Geometry {
+pub fn set_spline_resolution(
+    geometry: &Geometry,
+    selection: &Field,
+    resolution: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(c) = &mut g.curves else {
         return g;
     };
-    let ctx = CurveContext { curves: c, domain: Domain::Curve };
-    let sel: Vec<bool> = selection.evaluate(&ctx).iter().map(|v| v.as_bool()).collect();
-    let res: Vec<i32> = resolution.evaluate(&ctx).iter().map(|v| v.as_int().clamp(1, 1024)).collect();
+    let ctx = CurveContext {
+        curves: c,
+        domain: Domain::Curve,
+    };
+    let sel: Vec<bool> = selection
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
+    let res: Vec<i32> = resolution
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_int().clamp(1, 1024))
+        .collect();
     set_curve_int(c, "resolution", &sel, |k| res[k]);
     g
 }
@@ -379,13 +520,19 @@ fn int_column(c: &Curves, name: &str) -> Vec<i32> {
 /// Every Bézier curve's Auto, Vector and Align handles placed from its
 /// points (and Align from the opposite handle); Free ones left.
 pub fn update_handles(c: &mut Curves) {
-    if !c.point_attributes.contains_key("handle_type_left") && !c.point_attributes.contains_key("handle_type_right") {
+    if !c.point_attributes.contains_key("handle_type_left")
+        && !c.point_attributes.contains_key("handle_type_right")
+    {
         return;
     }
     let tl = int_column(c, "handle_type_left");
     let tr = int_column(c, "handle_type_right");
-    let mut left = vec_attr(c, "handle_left").cloned().unwrap_or_else(|| c.positions.to_vec());
-    let mut right = vec_attr(c, "handle_right").cloned().unwrap_or_else(|| c.positions.to_vec());
+    let mut left = vec_attr(c, "handle_left")
+        .cloned()
+        .unwrap_or_else(|| c.positions.to_vec());
+    let mut right = vec_attr(c, "handle_right")
+        .cloned()
+        .unwrap_or_else(|| c.positions.to_vec());
     for k in 0..c.curves_len() {
         if c.curve_type(k) != CurveType::Bezier {
             continue;
@@ -395,7 +542,11 @@ pub fn update_handles(c: &mut Curves) {
         let (auto_l, auto_r) = c.auto_handles(k);
         let neighbour = |j: usize, step: i64| -> Vector3 {
             let m = j as i64 + step;
-            let m = if c.cyclic[k] { m.rem_euclid(n as i64) } else { m.clamp(0, n as i64 - 1) };
+            let m = if c.cyclic[k] {
+                m.rem_euclid(n as i64)
+            } else {
+                m.clamp(0, n as i64 - 1)
+            };
             c.positions[idx[m as usize]]
         };
         for (j, &i) in idx.iter().enumerate() {
@@ -428,19 +579,36 @@ pub fn update_handles(c: &mut Curves) {
             }
         }
     }
-    c.point_attributes.insert("handle_left".into(), Column::Vector(left.into()));
-    c.point_attributes.insert("handle_right".into(), Column::Vector(right.into()));
+    c.point_attributes
+        .insert("handle_left".into(), Column::Vector(left.into()));
+    c.point_attributes
+        .insert("handle_right".into(), Column::Vector(right.into()));
 }
 
 /// Set Handle Type: the selected points' left, right or both handles made
 /// `kind`, and placed accordingly.
-pub fn set_handle_type(geometry: &Geometry, selection: &Field, side: HandleSide, kind: HandleType) -> Geometry {
+pub fn set_handle_type(
+    geometry: &Geometry,
+    selection: &Field,
+    side: HandleSide,
+    kind: HandleType,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(c) = &mut g.curves else {
         return g;
     };
-    let sel: Vec<bool> = selection.evaluate(&CurveContext { curves: c, domain: Domain::Point }).iter().map(|v| v.as_bool()).collect();
-    for (name, on) in [("handle_type_left", side != HandleSide::Right), ("handle_type_right", side != HandleSide::Left)] {
+    let sel: Vec<bool> = selection
+        .evaluate(&CurveContext {
+            curves: c,
+            domain: Domain::Point,
+        })
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
+    for (name, on) in [
+        ("handle_type_left", side != HandleSide::Right),
+        ("handle_type_right", side != HandleSide::Left),
+    ] {
         if !on {
             continue;
         }
@@ -450,7 +618,8 @@ pub fn set_handle_type(geometry: &Geometry, selection: &Field, side: HandleSide,
                 col[i] = kind as i32;
             }
         }
-        c.point_attributes.insert(name.into(), Column::Int(col.into()));
+        c.point_attributes
+            .insert(name.into(), Column::Int(col.into()));
     }
     update_handles(c);
     g
@@ -460,11 +629,19 @@ pub fn set_handle_type(geometry: &Geometry, selection: &Field, side: HandleSide,
 /// is `kind`.
 pub fn handle_type_selection(kind: HandleType, side: HandleSide) -> Field {
     use super::field::{Binary, Compare};
-    let is = |name: &str| Field::compare(Compare::Equal, Field::attribute(name), Field::from(kind as i32));
+    let is = |name: &str| {
+        Field::compare(
+            Compare::Equal,
+            Field::attribute(name),
+            Field::from(kind as i32),
+        )
+    };
     match side {
         HandleSide::Left => is("handle_type_left"),
         HandleSide::Right => is("handle_type_right"),
-        HandleSide::Both => Field::binary(Binary::Or, is("handle_type_left"), is("handle_type_right")),
+        HandleSide::Both => {
+            Field::binary(Binary::Or, is("handle_type_left"), is("handle_type_right"))
+        }
     }
 }
 
@@ -478,18 +655,40 @@ pub enum HandleSide {
 
 /// Set Handle Positions: the selected points' handles put at `position`
 /// (when given) and moved by `offset` — the left, the right or both.
-pub fn set_handle_positions(geometry: &Geometry, selection: &Field, side: HandleSide, position: Option<&Field>, offset: &Field) -> Geometry {
+pub fn set_handle_positions(
+    geometry: &Geometry,
+    selection: &Field,
+    side: HandleSide,
+    position: Option<&Field>,
+    offset: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(c) = &mut g.curves else {
         return g;
     };
-    let ctx = CurveContext { curves: c, domain: Domain::Point };
-    let sel: Vec<bool> = selection.evaluate(&ctx).iter().map(|v| v.as_bool()).collect();
-    let target: Option<Vec<Vector3>> = position.map(|p| p.evaluate(&ctx).iter().map(|v| v.as_vector()).collect());
-    let off: Vec<Vector3> = offset.evaluate(&ctx).iter().map(|v| v.as_vector()).collect();
+    let ctx = CurveContext {
+        curves: c,
+        domain: Domain::Point,
+    };
+    let sel: Vec<bool> = selection
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
+    let target: Option<Vec<Vector3>> =
+        position.map(|p| p.evaluate(&ctx).iter().map(|v| v.as_vector()).collect());
+    let off: Vec<Vector3> = offset
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_vector())
+        .collect();
     for (name, type_name, moved) in [
         ("handle_left", "handle_type_left", side != HandleSide::Right),
-        ("handle_right", "handle_type_right", side != HandleSide::Left),
+        (
+            "handle_right",
+            "handle_type_right",
+            side != HandleSide::Left,
+        ),
     ] {
         if !moved {
             continue;
@@ -498,7 +697,11 @@ pub fn set_handle_positions(geometry: &Geometry, selection: &Field, side: Handle
         // Align — and so does an Auto partner, which then turns to face
         // it — and Vector becomes Free, as in Blender.
         if c.point_attributes.contains_key(type_name) {
-            let other_name = if type_name == "handle_type_left" { "handle_type_right" } else { "handle_type_left" };
+            let other_name = if type_name == "handle_type_left" {
+                "handle_type_right"
+            } else {
+                "handle_type_left"
+            };
             let mut types = int_column(c, type_name);
             let mut other = int_column(c, other_name);
             for i in 0..types.len() {
@@ -509,15 +712,22 @@ pub fn set_handle_positions(geometry: &Geometry, selection: &Field, side: Handle
                         HandleType::Vector => HandleType::Free as i32,
                         t => t as i32,
                     };
-                    if was == HandleType::Auto && side != HandleSide::Both && HandleType::from_int(other[i]) == HandleType::Auto {
+                    if was == HandleType::Auto
+                        && side != HandleSide::Both
+                        && HandleType::from_int(other[i]) == HandleType::Auto
+                    {
                         other[i] = HandleType::Align as i32;
                     }
                 }
             }
-            c.point_attributes.insert(type_name.into(), Column::Int(types.into()));
-            c.point_attributes.insert(other_name.into(), Column::Int(other.into()));
+            c.point_attributes
+                .insert(type_name.into(), Column::Int(types.into()));
+            c.point_attributes
+                .insert(other_name.into(), Column::Int(other.into()));
         }
-        let mut h = vec_attr(c, name).cloned().unwrap_or_else(|| c.positions.to_vec());
+        let mut h = vec_attr(c, name)
+            .cloned()
+            .unwrap_or_else(|| c.positions.to_vec());
         for i in 0..h.len() {
             if sel[i] {
                 if let Some(t) = &target {
@@ -526,7 +736,8 @@ pub fn set_handle_positions(geometry: &Geometry, selection: &Field, side: Handle
                 h[i] = h[i] + off[i];
             }
         }
-        c.point_attributes.insert(name.into(), Column::Vector(h.into()));
+        c.point_attributes
+            .insert(name.into(), Column::Vector(h.into()));
     }
     // The opposite handles of aligned pairs follow.
     align_after_move(c, side);
@@ -556,19 +767,44 @@ fn align_after_move(c: &mut Curves, moved: HandleSide) {
             }
         }
     }
-    c.point_attributes.insert(follow.into(), Column::Vector(o.into()));
+    c.point_attributes
+        .insert(follow.into(), Column::Vector(o.into()));
 }
 
 /// Bézier Segment: one Bézier curve from `start` to `end`, its handles at
 /// `start_handle` and `end_handle` (the others mirrored), `resolution`
 /// evaluated points.
-pub fn bezier_segment(resolution: u32, start: Vector3, start_handle: Vector3, end_handle: Vector3, end: Vector3) -> Geometry {
+pub fn bezier_segment(
+    resolution: u32,
+    start: Vector3,
+    start_handle: Vector3,
+    end_handle: Vector3,
+    end: Vector3,
+) -> Geometry {
     let mut c = Curves::single(vec![start, end], false);
-    c.point_attributes.insert("handle_left".into(), Column::Vector(vec![start * 2.0 - start_handle, end_handle].into()));
-    c.point_attributes.insert("handle_right".into(), Column::Vector(vec![start_handle, end * 2.0 - end_handle].into()));
-    c.point_attributes.insert("handle_type_left".into(), Column::Int(vec![HandleType::Align as i32; 2].into()));
-    c.point_attributes.insert("handle_type_right".into(), Column::Int(vec![HandleType::Align as i32; 2].into()));
-    c.curve_attributes.insert("curve_type".into(), Column::Int(vec![CurveType::Bezier as i32].into()));
-    c.curve_attributes.insert("resolution".into(), Column::Int(vec![resolution.max(1) as i32].into()));
+    c.point_attributes.insert(
+        "handle_left".into(),
+        Column::Vector(vec![start * 2.0 - start_handle, end_handle].into()),
+    );
+    c.point_attributes.insert(
+        "handle_right".into(),
+        Column::Vector(vec![start_handle, end * 2.0 - end_handle].into()),
+    );
+    c.point_attributes.insert(
+        "handle_type_left".into(),
+        Column::Int(vec![HandleType::Align as i32; 2].into()),
+    );
+    c.point_attributes.insert(
+        "handle_type_right".into(),
+        Column::Int(vec![HandleType::Align as i32; 2].into()),
+    );
+    c.curve_attributes.insert(
+        "curve_type".into(),
+        Column::Int(vec![CurveType::Bezier as i32].into()),
+    );
+    c.curve_attributes.insert(
+        "resolution".into(),
+        Column::Int(vec![resolution.max(1) as i32].into()),
+    );
     Geometry::from_curves(c)
 }

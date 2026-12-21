@@ -4,9 +4,24 @@
 use super::*;
 use crate::ui::{FixedWidthText, Ui};
 
-const PLAIN: Mods = Mods { shift: false, ctrl: false, alt: false, meta: false };
-const SHIFT: Mods = Mods { shift: true, ctrl: false, alt: false, meta: false };
-const CMD: Mods = Mods { shift: false, ctrl: false, alt: false, meta: true };
+const PLAIN: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    meta: false,
+};
+const SHIFT: Mods = Mods {
+    shift: true,
+    ctrl: false,
+    alt: false,
+    meta: false,
+};
+const CMD: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    meta: true,
+};
 
 fn editor(json: &str) -> NodeEditor {
     let mut e = NodeEditor::load(json).unwrap();
@@ -54,10 +69,21 @@ fn saves_and_loads_its_places_as_the_browser_editor_does() {
 fn a_wire_dragged_from_an_output_to_an_input_links_them() {
     let mut e = editor(TWO);
     let from = e.output_at("grid", 0);
-    let geometry = e.node_type(&e.current().nodes[1].clone()).inputs.iter().position(|(n, _)| n == "Geometry").unwrap();
+    let geometry = e
+        .node_type(&e.current().nodes[1].clone())
+        .inputs
+        .iter()
+        .position(|(n, _)| n == "Geometry")
+        .unwrap();
     let to = e.input_at("up", geometry);
     drag(&mut e, from, to);
-    assert_eq!(e.wires(), [Wire { from: ("grid".into(), 0), to: ("up".into(), geometry) }]);
+    assert_eq!(
+        e.wires(),
+        [Wire {
+            from: ("grid".into(), 0),
+            to: ("up".into(), geometry)
+        }]
+    );
     assert!(e.take_changed());
     let g = e.evaluate().unwrap();
     assert_eq!(g.mesh.unwrap().positions.len(), 16);
@@ -79,7 +105,9 @@ fn join_geometry_takes_several_wires() {
     e.connect(("a", 0), ("j", 0)).unwrap();
     e.connect(("b", 0), ("j", 0)).unwrap();
     assert_eq!(e.wires().len(), 2);
-    assert!(matches!(e.current().nodes[2].inputs.get("Geometry"), Some(Input::Links(l)) if l.len() == 2));
+    assert!(
+        matches!(e.current().nodes[2].inputs.get("Geometry"), Some(Input::Links(l)) if l.len() == 2)
+    );
 }
 
 #[test]
@@ -105,16 +133,27 @@ fn values_are_typed_in_place() {
     let mut e = editor(TWO);
     // The Offset's value box: its input row, right half.
     let n = e.current().nodes[1].clone();
-    let k = e.node_type(&n).inputs.iter().position(|(n, _)| n == "Offset").unwrap();
+    let k = e
+        .node_type(&n)
+        .inputs
+        .iter()
+        .position(|(n, _)| n == "Offset")
+        .unwrap();
     let row = e.input_at("up", k);
     e.pointer_down(row[0] + NODE_WIDTH * 0.8, row[1], 1, PLAIN);
-    assert_eq!(e.editing.as_ref().map(|x| x.text.as_str()), Some("[0, 1, 0]"));
+    assert_eq!(
+        e.editing.as_ref().map(|x| x.text.as_str()),
+        Some("[0, 1, 0]")
+    );
     for _ in 0..12 {
         e.key("Backspace", None, PLAIN);
     }
     typed(&mut e, "[0, 2.5, 0]");
     e.key("Enter", None, PLAIN);
-    assert_eq!(e.current().nodes[1].inputs["Offset"], Input::Value(Value::Vector(Vector3::new(0.0, 2.5, 0.0))));
+    assert_eq!(
+        e.current().nodes[1].inputs["Offset"],
+        Input::Value(Value::Vector(Vector3::new(0.0, 2.5, 0.0)))
+    );
     // `@name` makes the input a group input: a parameter.
     e.set_value("up", "Offset", "@Lift");
     assert_eq!(e.parameters(), [("Lift".to_string(), "—".to_string())]);
@@ -124,7 +163,10 @@ fn values_are_typed_in_place() {
     assert!(e.editing.as_ref().is_some_and(|x| x.node == PARAMETER));
     typed(&mut e, "[0, 4, 0]");
     e.key("Enter", None, PLAIN);
-    assert_eq!(e.modifier.tree.group_inputs["Lift"], Value::Vector(Vector3::new(0.0, 4.0, 0.0)));
+    assert_eq!(
+        e.modifier.tree.group_inputs["Lift"],
+        Value::Vector(Vector3::new(0.0, 4.0, 0.0))
+    );
 }
 
 #[test]
@@ -171,8 +213,14 @@ fn groups_are_edited_where_they_are_called() {
     e.key("Tab", None, PLAIN);
     assert_eq!(e.path, ["g_group"]);
     let id = e.add_node("MeshCube", [0.0, 0.0]);
-    assert!(e.modifier.tree.groups["g_group"].nodes.iter().any(|n| n.id == id));
-    assert!(e.modifier.tree.nodes.iter().all(|n| n.id != id), "not in the tree itself");
+    assert!(e.modifier.tree.groups["g_group"]
+        .nodes
+        .iter()
+        .any(|n| n.id == id));
+    assert!(
+        e.modifier.tree.nodes.iter().all(|n| n.id != id),
+        "not in the tree itself"
+    );
     e.key("Tab", None, PLAIN);
     assert!(e.path.is_empty());
     // Saved, the group keeps its places.
@@ -188,7 +236,10 @@ fn the_viewer_lists_the_geometry_and_times_show() {
     e.set_viewer("grid", 0);
     let (cols, rows) = e.sheet().unwrap();
     assert_eq!(cols[..2], ["#", "position"]);
-    assert!(cols.contains(&"uv".to_string()), "the grid's attributes too: {cols:?}");
+    assert!(
+        cols.contains(&"uv".to_string()),
+        "the grid's attributes too: {cols:?}"
+    );
     assert_eq!(rows.len(), 16);
     assert!(e.time_of("grid").is_some());
     assert!(e.summary("grid", 0).unwrap().contains("16 points"));
@@ -200,7 +251,9 @@ fn the_viewer_lists_the_geometry_and_times_show() {
 
 #[test]
 fn a_failure_is_shown_on_its_node() {
-    let mut e = editor(r#"{"nodes": [{"id": "o", "type": "ObjectInfo", "inputs": {"Object": "nope"}}], "output": {"node": "o", "socket": "Geometry"}}"#);
+    let mut e = editor(
+        r#"{"nodes": [{"id": "o", "type": "ObjectInfo", "inputs": {"Object": "nope"}}], "output": {"node": "o", "socket": "Geometry"}}"#,
+    );
     assert!(e.evaluate().is_err());
     assert_eq!(e.failed(), Some("o"));
 }
@@ -212,15 +265,25 @@ fn opening_a_tree_fits_it_in_view() {
     e.resize(900.0, 700.0);
     for n in e.current().nodes.clone() {
         let a = e.to_screen(e.place(&n.id));
-        let b = e.to_screen([e.place(&n.id)[0] + NODE_WIDTH, e.place(&n.id)[1] + e.height(&n)]);
-        assert!(a[0] >= 0.0 && a[1] >= 0.0 && b[0] <= 900.0 - PANEL_WIDTH && b[1] <= 700.0, "{} at {a:?}–{b:?}", n.id);
+        let b = e.to_screen([
+            e.place(&n.id)[0] + NODE_WIDTH,
+            e.place(&n.id)[1] + e.height(&n),
+        ]);
+        assert!(
+            a[0] >= 0.0 && a[1] >= 0.0 && b[0] <= 900.0 - PANEL_WIDTH && b[1] <= 700.0,
+            "{} at {a:?}–{b:?}",
+            n.id
+        );
     }
     // And no two nodes overlap.
     let nodes = e.current().nodes.clone();
     for (i, a) in nodes.iter().enumerate() {
         for b in &nodes[i + 1..] {
             let (pa, pb) = (e.place(&a.id), e.place(&b.id));
-            let apart = pa[0] + NODE_WIDTH <= pb[0] || pb[0] + NODE_WIDTH <= pa[0] || pa[1] + e.height(a) <= pb[1] || pb[1] + e.height(b) <= pa[1];
+            let apart = pa[0] + NODE_WIDTH <= pb[0]
+                || pb[0] + NODE_WIDTH <= pa[0]
+                || pa[1] + e.height(a) <= pb[1]
+                || pb[1] + e.height(b) <= pa[1];
             assert!(apart, "{} and {} overlap", a.id, b.id);
         }
     }

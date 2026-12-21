@@ -240,9 +240,6 @@ pub mod materials;
 pub mod math;
 #[cfg(feature = "meshlet")]
 pub mod meshlet_lod;
-#[cfg(feature = "virtual_texture")]
-pub mod virtual_texture;
-pub mod profiler;
 pub mod ocio;
 pub mod origami;
 pub mod particles;
@@ -250,6 +247,7 @@ pub mod particles;
 pub mod postprocessing;
 pub mod prelude;
 pub mod probe_volume;
+pub mod profiler;
 pub mod renderers;
 pub mod scene;
 pub mod sculpt;
@@ -264,6 +262,8 @@ pub mod stats;
 pub mod textures;
 pub mod three_shim;
 pub mod utils;
+#[cfg(feature = "virtual_texture")]
+pub mod virtual_texture;
 #[cfg(feature = "render")]
 pub mod volume;
 pub mod wgsl;
@@ -566,8 +566,8 @@ pub use textures::{
     pack_rgba16f, AstcBlock, Compression, CubeTexture, DataTexture, DepthTexture, Texture,
     TextureFilter, TextureFormat, TextureWrap,
 };
-pub use utils::png::{decode_png, encode_png, encode_png_with_dpi, PngImage};
 pub use utils::jpeg_write::encode_jpeg;
+pub use utils::png::{decode_png, encode_png, encode_png_with_dpi, PngImage};
 #[cfg(feature = "render")]
 pub use volume::Data3DTexture;
 

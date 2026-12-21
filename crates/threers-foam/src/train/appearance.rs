@@ -98,7 +98,17 @@ pub struct Params {
 }
 
 const G_MAX: f64 = 0.9;
-const NAMES: [&str; 9] = ["base_logit", "rough_logit", "tilt", "log_sigma_t", "g_raw", "s_logit", "log_gamma", "log_power", "log_exposure"];
+const NAMES: [&str; 9] = [
+    "base_logit",
+    "rough_logit",
+    "tilt",
+    "log_sigma_t",
+    "g_raw",
+    "s_logit",
+    "log_gamma",
+    "log_power",
+    "log_exposure",
+];
 
 fn logit(x: f64) -> f64 {
     let x = x.clamp(1e-4, 1.0 - 1e-4);
@@ -111,9 +121,24 @@ fn sigmoid(x: f64) -> f64 {
 impl Params {
     pub fn from_jade(j: &Jade, n_lights: usize, n_poses: usize) -> Params {
         Params {
-            base_logit: j.surface.base_color.iter().flat_map(|c| c.map(|v| logit(v) as f32)).collect(),
-            rough_logit: j.surface.rough_logits.iter().flat_map(|c| c.map(|v| v as f32)).collect(),
-            tilt: j.surface.tilt.iter().flat_map(|c| c.map(|v| v as f32)).collect(),
+            base_logit: j
+                .surface
+                .base_color
+                .iter()
+                .flat_map(|c| c.map(|v| logit(v) as f32))
+                .collect(),
+            rough_logit: j
+                .surface
+                .rough_logits
+                .iter()
+                .flat_map(|c| c.map(|v| v as f32))
+                .collect(),
+            tilt: j
+                .surface
+                .tilt
+                .iter()
+                .flat_map(|c| c.map(|v| v as f32))
+                .collect(),
             log_sigma_t: j.medium.sigma_t.map(|v| v.ln() as f32),
             g_raw: (j.medium.g / G_MAX).clamp(-0.999, 0.999).atanh() as f32,
             s_logit: logit(j.diffuse_share) as f32,
@@ -170,7 +195,15 @@ struct Dims {
 /// Build the per-batch loss graph. Returns it with the parameter nodes in
 /// [`NAMES`] order followed by the `dterm` pseudo-parameter.
 fn build_graph(d: Dims, tilt_weight: f32) -> (Graph, Vec<NodeId>) {
-    let Dims { r, k, kc, c, uw, l, v } = d;
+    let Dims {
+        r,
+        k,
+        kc,
+        c,
+        uw,
+        l,
+        v,
+    } = d;
     let f = DType::F32;
     let mut g = Graph::new("jade_appearance");
     let sh = |d: &[usize]| Shape::new(d, DType::F32);
@@ -395,7 +428,21 @@ fn build_graph(d: Dims, tilt_weight: f32) -> (Graph, Vec<NodeId>) {
     let treg = g.mul(tsum, tw);
     let loss = g.add(loss, treg);
     g.set_outputs(vec![loss]);
-    (g, vec![base_logit, rough_logit, tilt, log_st, g_raw, s_logit, log_gamma, log_power, log_exp, dterm])
+    (
+        g,
+        vec![
+            base_logit,
+            rough_logit,
+            tilt,
+            log_st,
+            g_raw,
+            s_logit,
+            log_gamma,
+            log_power,
+            log_exp,
+            dterm,
+        ],
+    )
 }
 
 pub struct AppearanceTrainer<'a> {
@@ -417,7 +464,12 @@ pub struct AppearanceTrainer<'a> {
 impl<'a> AppearanceTrainer<'a> {
     /// `train_views` are indices into `data.views`. Light indices and poses
     /// are taken from the views.
-    pub fn new(mut jade: Jade, data: &'a Dataset, train_views: &[usize], cfg: AppearanceConfig) -> AppearanceTrainer<'a> {
+    pub fn new(
+        mut jade: Jade,
+        data: &'a Dataset,
+        train_views: &[usize],
+        cfg: AppearanceConfig,
+    ) -> AppearanceTrainer<'a> {
         assert_eq!(
             jade.multiple_scattering,
             crate::jade::MultipleScattering::VolumeDiffusion,
@@ -427,7 +479,8 @@ impl<'a> AppearanceTrainer<'a> {
             jade.diffuse_share = share.clamp(1e-4, 1.0 - 1e-4);
         }
         if cfg.self_calibrated_albedo {
-            jade.albedo_map = optics::AlbedoMap::self_calibrated(jade.medium.eta, jade.diffusion_model);
+            jade.albedo_map =
+                optics::AlbedoMap::self_calibrated(jade.medium.eta, jade.diffusion_model);
         }
         let n_lights = data.views.iter().map(|v| v.light_index).max().unwrap_or(0) + 1;
         let n_poses = data.views.iter().map(|v| v.pose).max().unwrap_or(0) + 1;
@@ -438,7 +491,12 @@ impl<'a> AppearanceTrainer<'a> {
         // Per-light paths: geometry only, computed once.
         let mut lights = Vec::with_capacity(n_lights);
         for li in 0..n_lights {
-            let light = data.views.iter().find(|v| v.light_index == li).map(|v| v.light).unwrap();
+            let light = data
+                .views
+                .iter()
+                .find(|v| v.light_index == li)
+                .map(|v| v.light)
+                .unwrap();
             lights.push(jade.light_paths(light));
         }
         // Record every masked pixel of every training view.
@@ -457,7 +515,11 @@ impl<'a> AppearanceTrainer<'a> {
                     }
                     let d = cam.ray(x as f64 + 0.5, y as f64 + 0.5);
                     let rec = jade.record(&lights[li], start, cam.position, d, 1e30)?;
-                    Some(Sample { view: vi, rec, target: [px[0], px[1], px[2]] })
+                    Some(Sample {
+                        view: vi,
+                        rec,
+                        target: [px[0], px[1], px[2]],
+                    })
                 };
                 #[cfg(feature = "parallel")]
                 let got: Vec<Sample> = {
@@ -484,7 +546,20 @@ impl<'a> AppearanceTrainer<'a> {
         let params = Params::from_jade(&jade, n_lights, n_poses);
         let rng = Rng::new(cfg.seed);
         let opt = Adam::new(cfg.lr);
-        AppearanceTrainer { jade, params, data, by_light, lights, samples, dims, compiled, opt, cfg, rng, history: Vec::new() }
+        AppearanceTrainer {
+            jade,
+            params,
+            data,
+            by_light,
+            lights,
+            samples,
+            dims,
+            compiled,
+            opt,
+            cfg,
+            rng,
+            history: Vec::new(),
+        }
     }
 
     /// Mean fitted base colour over the corners some training ray blends —
@@ -531,10 +606,13 @@ impl<'a> AppearanceTrainer<'a> {
         for step in 0..self.cfg.steps {
             // Cosine decay to a tenth of the rate: the batches differ in
             // light and pose, and a constant rate keeps the medium wandering.
-            let f = 0.5 * (1.0 + (std::f32::consts::PI * step as f32 / self.cfg.steps.max(1) as f32).cos());
+            let f = 0.5
+                * (1.0 + (std::f32::consts::PI * step as f32 / self.cfg.steps.max(1) as f32).cos());
             self.opt.set_lr(self.cfg.lr * (0.1 + 0.9 * f));
             let loss = self.step();
-            if self.cfg.log_every > 0 && (step % self.cfg.log_every == 0 || step + 1 == self.cfg.steps) {
+            if self.cfg.log_every > 0
+                && (step % self.cfg.log_every == 0 || step + 1 == self.cfg.steps)
+            {
                 let m = &self.jade.medium;
                 println!(
                     "appearance {step:5}: loss {loss:.5}  σt [{:.2} {:.2} {:.2}]  g {:.3}  s {:.3}  γ {:.3}",
@@ -546,7 +624,9 @@ impl<'a> AppearanceTrainer<'a> {
 
     /// One step on one light. Returns the loss.
     pub fn step(&mut self) -> f32 {
-        let lights_with_data: Vec<usize> = (0..self.samples.len()).filter(|&l| !self.samples[l].is_empty()).collect();
+        let lights_with_data: Vec<usize> = (0..self.samples.len())
+            .filter(|&l| !self.samples[l].is_empty())
+            .collect();
         let li = lights_with_data[self.rng.below(lights_with_data.len())];
         let n = self.samples[li].len();
         let picks: Vec<usize> = (0..self.dims.r).map(|_| self.rng.below(n)).collect();
@@ -626,7 +706,11 @@ impl<'a> AppearanceTrainer<'a> {
             for q in 0..rec.corners.len() {
                 ns += j.surface.base_normal[rec.corners[q] as usize] * rec.weights[q];
             }
-            b.front[ri] = if ns.dot(rec.l) > 0.0 && ns.dot(rec.v) > 0.0 { 1.0 } else { 0.0 };
+            b.front[ri] = if ns.dot(rec.l) > 0.0 && ns.dot(rec.v) > 0.0 {
+                1.0
+            } else {
+                0.0
+            };
             let hv = (rec.l + rec.v).normalize();
             b.fres_vh[ri] = optics::fresnel_schlick(rec.v.dot(hv), eta) as f32;
             b.shadow_len[ri] = rec.shadow_len as f32;
@@ -760,7 +844,13 @@ impl<'a> AppearanceTrainer<'a> {
     /// Gradient of the loss with respect to σ_t, g and the base colours that
     /// reaches them through the diffusion fluence, given `∂L/∂dterm` for
     /// the batch. Adjoint method, per channel.
-    fn diffusion_gradient(&self, ls: &LightState, picks: &[usize], li: usize, d_dterm: &[f32]) -> ExtraGrad {
+    fn diffusion_gradient(
+        &self,
+        ls: &LightState,
+        picks: &[usize],
+        li: usize,
+        d_dterm: &[f32],
+    ) -> ExtraGrad {
         let j = &self.jade;
         let gamma = j.gamma;
         let kc = self.dims.kc;
@@ -775,7 +865,8 @@ impl<'a> AppearanceTrainer<'a> {
             for q in 0..ncorner {
                 let wq = rec.weights[q] / wsum;
                 for ch in 0..3 {
-                    d_corner[rec.corners[q] as usize][ch] += d_dterm[ri * 3 + ch] as f64 / gamma * scale * wq;
+                    d_corner[rec.corners[q] as usize][ch] +=
+                        d_dterm[ri * 3 + ch] as f64 / gamma * scale * wq;
                 }
             }
         }
@@ -785,7 +876,12 @@ impl<'a> AppearanceTrainer<'a> {
                 corner_area[cid as usize] += wall.area;
             }
         }
-        let mut out = ExtraGrad { adjoint: [Vec::new(), Vec::new(), Vec::new()], base_logit: vec![0.0; nc * 3], log_sigma_t: [0.0; 3], g_raw: 0.0 };
+        let mut out = ExtraGrad {
+            adjoint: [Vec::new(), Vec::new(), Vec::new()],
+            base_logit: vec![0.0; nc * 3],
+            log_sigma_t: [0.0; 3],
+            g_raw: 0.0,
+        };
         let g = j.medium.g;
         let a_bc = optics::diffuse_fresnel_a(j.medium.eta);
         // One channel's adjoint: (∂L/∂log σ_t, ∂L/∂g, ∂L/∂albedo per cell).
@@ -821,7 +917,11 @@ impl<'a> AppearanceTrainer<'a> {
             let n = sys.len();
             let mut d_r = vec![0.0; n];
             let mut d_sa = vec![0.0; n];
-            let coef: Vec<_> = sys.cells.iter().map(|&cell| cell_coef_with(j.diffusion_model, st, j.albedo(cell)[ch], g)).collect();
+            let coef: Vec<_> = sys
+                .cells
+                .iter()
+                .map(|&cell| cell_coef_with(j.diffusion_model, st, j.albedo(cell)[ch], g))
+                .collect();
             let rinv: Vec<f64> = coef.iter().map(|c| 1.0 / c.d).collect();
             for (row, &cell) in sys.cells.iter().enumerate() {
                 let i = cell as usize;
@@ -871,7 +971,10 @@ impl<'a> AppearanceTrainer<'a> {
                 let (_, dr_dst, dr_da, dr_dg) = inv_d(j.diffusion_model, st, a, g);
                 d_st += d_r[row] * dr_dst + d_sa[row] * (1.0 - a) + dq * dq_dst;
                 d_g_total += d_r[row] * dr_dg + dq * (-a * st * v * e);
-                d_alb.push((cell, d_r[row] * dr_da - d_sa[row] * st + dq * st * (1.0 - g) * v * e));
+                d_alb.push((
+                    cell,
+                    d_r[row] * dr_da - d_sa[row] * st + dq * st * (1.0 - g) * v * e,
+                ));
             }
             (d_st * st, d_g_total, d_alb, lambda)
         };
@@ -928,11 +1031,14 @@ impl<'a> AppearanceTrainer<'a> {
         let ls = self.jade.light(v.light);
         let (img, _) = self.jade.render(&ls, &v.camera);
         let gain = self.gain(v.light_index, v.pose);
-        img.iter().map(|c| [0, 1, 2].map(|k| c[k] * gain[k])).collect()
+        img.iter()
+            .map(|c| [0, 1, 2].map(|k| c[k] * gain[k]))
+            .collect()
     }
 
     pub fn gain(&self, light: usize, pose: usize) -> [f32; 3] {
-        [0, 1, 2].map(|k| (self.params.log_power[light * 3 + k] + self.params.log_exposure[pose]).exp())
+        [0, 1, 2]
+            .map(|k| (self.params.log_power[light * 3 + k] + self.params.log_exposure[pose]).exp())
     }
 
     /// Mean gain over lights (held-out lights have no fitted power of their
@@ -940,7 +1046,13 @@ impl<'a> AppearanceTrainer<'a> {
     pub fn mean_power(&self) -> [f32; 3] {
         let l = self.dims.l;
         let trained: Vec<usize> = (0..l).filter(|&x| !self.by_light[x].is_empty()).collect();
-        [0, 1, 2].map(|k| trained.iter().map(|&x| self.params.log_power[x * 3 + k]).sum::<f32>() / trained.len().max(1) as f32)
+        [0, 1, 2].map(|k| {
+            trained
+                .iter()
+                .map(|&x| self.params.log_power[x * 3 + k])
+                .sum::<f32>()
+                / trained.len().max(1) as f32
+        })
     }
 
     pub fn into_jade(mut self) -> Jade {
@@ -1009,7 +1121,6 @@ impl Batch {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::tests_support::setup;
@@ -1017,7 +1128,10 @@ mod tests {
 
     #[test]
     fn diffusion_adjoint_matches_finite_differences() {
-        for model in [crate::jade::diffusion::DiffusionModel::Classical, crate::jade::diffusion::DiffusionModel::Grosjean] {
+        for model in [
+            crate::jade::diffusion::DiffusionModel::Classical,
+            crate::jade::diffusion::DiffusionModel::Grosjean,
+        ] {
             adjoint_case(model);
         }
     }
@@ -1026,32 +1140,50 @@ mod tests {
         let (mut j, data) = setup();
         j.diffusion_model = model;
         let train: Vec<usize> = (0..data.views.len()).collect();
-        let cfg = AppearanceConfig { rays_per_step: 96, max_segments: 32, max_corners: 16, steps: 0, log_every: 0, ..Default::default() };
+        let cfg = AppearanceConfig {
+            rays_per_step: 96,
+            max_segments: 32,
+            max_corners: 16,
+            steps: 0,
+            log_every: 0,
+            ..Default::default()
+        };
         let mut t = AppearanceTrainer::new(j, &data, &train, cfg);
         let li = 1;
         let n = t.samples_for(li);
         assert!(n > 50);
         let picks: Vec<usize> = (0..96).map(|i| (i * 7) % n).collect();
         let (_, grads) = t.loss_and_grad(li, &picks, 1e-12);
-        let mut check = |name: &str, get: &dyn Fn(&mut Params) -> &mut f32, analytic: f32, h: f32| {
-            let x0 = *get(&mut t.params);
-            *get(&mut t.params) = x0 + h;
-            let (lp, _) = t.loss_and_grad(li, &picks, 1e-12);
-            *get(&mut t.params) = x0 - h;
-            let (lm, _) = t.loss_and_grad(li, &picks, 1e-12);
-            *get(&mut t.params) = x0;
-            let fd = (lp - lm) / (2.0 * h);
-            println!("{model:?} {name}: analytic {analytic:.6e} fd {fd:.6e}");
-            assert!((fd - analytic).abs() <= 0.05 * fd.abs().max(analytic.abs()) + 1e-6, "{name}: analytic {analytic} vs fd {fd}");
-        };
+        let mut check =
+            |name: &str, get: &dyn Fn(&mut Params) -> &mut f32, analytic: f32, h: f32| {
+                let x0 = *get(&mut t.params);
+                *get(&mut t.params) = x0 + h;
+                let (lp, _) = t.loss_and_grad(li, &picks, 1e-12);
+                *get(&mut t.params) = x0 - h;
+                let (lm, _) = t.loss_and_grad(li, &picks, 1e-12);
+                *get(&mut t.params) = x0;
+                let fd = (lp - lm) / (2.0 * h);
+                println!("{model:?} {name}: analytic {analytic:.6e} fd {fd:.6e}");
+                assert!(
+                    (fd - analytic).abs() <= 0.05 * fd.abs().max(analytic.abs()) + 1e-6,
+                    "{name}: analytic {analytic} vs fd {fd}"
+                );
+            };
         check("log σt[0]", &|p| &mut p.log_sigma_t[0], grads[3][0], 1e-2);
         check("log σt[2]", &|p| &mut p.log_sigma_t[2], grads[3][2], 1e-2);
         check("g_raw", &|p| &mut p.g_raw, grads[4][0], 1e-2);
         check("log γ", &|p| &mut p.log_gamma, grads[6][0], 1e-2);
         // The base colour with the largest gradient: reaches the loss through
         // the surface, single scattering and the diffusion albedo at once.
-        let q = (0..grads[0].len()).max_by(|&a, &b| grads[0][a].abs().partial_cmp(&grads[0][b].abs()).unwrap()).unwrap();
-        check("base logit", &move |p| &mut p.base_logit[q], grads[0][q], 5e-2);
+        let q = (0..grads[0].len())
+            .max_by(|&a, &b| grads[0][a].abs().partial_cmp(&grads[0][b].abs()).unwrap())
+            .unwrap();
+        check(
+            "base logit",
+            &move |p| &mut p.base_logit[q],
+            grads[0][q],
+            5e-2,
+        );
     }
 }
 
@@ -1064,29 +1196,56 @@ mod tests_support {
     pub fn setup() -> (Jade, Dataset) {
         let sdf = |p: V3| p.length() - 1.0;
         let sites = sample_sites(sdf, V3::splat(-1.3), V3::splat(1.3), 2500, 3500, 0.1, 21);
-        let mut j = from_sdf(sdf, &sites, Medium { sigma_t: [4.0, 7.0, 12.0], g: 0.2, eta: 1.4 });
+        let mut j = from_sdf(
+            sdf,
+            &sites,
+            Medium {
+                sigma_t: [4.0, 7.0, 12.0],
+                g: 0.2,
+                eta: 1.4,
+            },
+        );
         for (c, b) in j.surface.base_color.iter_mut().enumerate() {
             *b = [0.8, 0.6 + 0.2 * ((c % 7) as f64 / 7.0), 0.4];
         }
         j.diffuse_share = 0.2;
         let (w, h) = (24u32, 24u32);
-        let mut data = Dataset { width: w, height: h, views: Vec::new() };
+        let mut data = Dataset {
+            width: w,
+            height: h,
+            views: Vec::new(),
+        };
         for pose in 0..2 {
             let a = pose as f64 * 2.0;
             let pos = V3::new(3.5 * a.cos(), 0.8, 3.5 * a.sin());
             let cam = Camera::look_at(pos, V3::ZERO, V3::new(0.0, 1.0, 0.0), 40.0, w, h);
             for li in 0..2 {
-                let light = PointLight { position: V3::new(-3.0 + 6.0 * li as f64, 2.0, -2.0), intensity: [15.0; 3] };
+                let light = PointLight {
+                    position: V3::new(-3.0 + 6.0 * li as f64, 2.0, -2.0),
+                    intensity: [15.0; 3],
+                };
                 let ls = j.light(light);
                 let (img, mask) = j.render(&ls, &cam);
                 // Targets off the model so the loss has a gradient.
-                let rgba = img.iter().zip(&mask).flat_map(|(c, m)| [c[0] * 0.7, c[1] * 1.2, c[2] * 0.9, *m]).collect();
-                data.views.push(View { file: String::new(), pose, light_index: li, camera: cam, target: V3::ZERO, fov_y: 40.0, light, rgba });
+                let rgba = img
+                    .iter()
+                    .zip(&mask)
+                    .flat_map(|(c, m)| [c[0] * 0.7, c[1] * 1.2, c[2] * 0.9, *m])
+                    .collect();
+                data.views.push(View {
+                    file: String::new(),
+                    pose,
+                    light_index: li,
+                    camera: cam,
+                    target: V3::ZERO,
+                    fov_y: 40.0,
+                    light,
+                    rgba,
+                });
             }
         }
         (j, data)
     }
-
 }
 
 #[cfg(all(test, feature = "metal"))]
@@ -1103,20 +1262,51 @@ mod metal_tests {
         }
         let (j, data) = setup();
         let train: Vec<usize> = (0..data.views.len()).collect();
-        let base = AppearanceConfig { rays_per_step: 96, max_segments: 32, max_corners: 16, steps: 0, log_every: 0, ..Default::default() };
+        let base = AppearanceConfig {
+            rays_per_step: 96,
+            max_segments: 32,
+            max_corners: 16,
+            steps: 0,
+            log_every: 0,
+            ..Default::default()
+        };
         let mut cpu = AppearanceTrainer::new(j, &data, &train, base.clone());
         let (j2, _) = setup();
-        let mut gpu = AppearanceTrainer::new(j2, &data, &train, AppearanceConfig { device: rlx::Device::Metal, ..base });
-        assert_eq!(gpu.device(), rlx::Device::Metal, "compiled for {:?}, not Metal", gpu.device());
+        let mut gpu = AppearanceTrainer::new(
+            j2,
+            &data,
+            &train,
+            AppearanceConfig {
+                device: rlx::Device::Metal,
+                ..base
+            },
+        );
+        assert_eq!(
+            gpu.device(),
+            rlx::Device::Metal,
+            "compiled for {:?}, not Metal",
+            gpu.device()
+        );
         let n = cpu.samples_for(1);
         let picks: Vec<usize> = (0..96).map(|i| (i * 7) % n).collect();
         let (lc, gc) = cpu.loss_and_grad(1, &picks, 1e-10);
         let (lg, gg) = gpu.loss_and_grad(1, &picks, 1e-10);
-        assert!((lc - lg).abs() <= 1e-4 * lc.abs().max(1e-3), "loss cpu {lc} metal {lg}");
+        assert!(
+            (lc - lg).abs() <= 1e-4 * lc.abs().max(1e-3),
+            "loss cpu {lc} metal {lg}"
+        );
         for (q, (a, b)) in gc.iter().zip(&gg).enumerate() {
             let scale = a.iter().map(|v| v.abs()).fold(0.0f32, f32::max).max(1e-6);
-            let err = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
-            assert!(err <= 2e-3 * scale, "{}: max |Δ| {err} vs scale {scale}", NAMES[q]);
+            let err = a
+                .iter()
+                .zip(b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                err <= 2e-3 * scale,
+                "{}: max |Δ| {err} vs scale {scale}",
+                NAMES[q]
+            );
         }
     }
 }

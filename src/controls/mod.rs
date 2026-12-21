@@ -20,7 +20,9 @@ pub use fly::FlyControls;
 pub use globe::GlobeControls;
 pub use input::PointerEvent;
 pub use map::MapControls;
-pub use navigator::{direction, heading_pitch, HeightField, MapNavigator, NavMode, NavPose, Station};
+pub use navigator::{
+    direction, heading_pitch, HeightField, MapNavigator, NavMode, NavPose, Station,
+};
 pub use orbit::OrbitControls;
 pub use pointer_lock::PointerLockControls;
 pub use trackball::TrackballControls;

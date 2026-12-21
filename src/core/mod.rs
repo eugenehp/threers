@@ -8,8 +8,8 @@ mod flicker;
 mod infer_quads;
 mod instanced_mesh;
 mod layers;
-mod lod;
 mod line_segments;
+mod lod;
 mod mesh;
 mod object3d;
 mod path_trace;
@@ -25,11 +25,13 @@ pub use derived::DerivedCache;
 pub use infer_quads::DEFAULT_INFER_QUADS_ANGLE;
 pub use instanced_mesh::InstancedMesh;
 pub use layers::Layers;
-pub use lod::{Lod, LodLevel};
 pub use line_segments::{LineSegments, LineStrip};
+pub use lod::{Lod, LodLevel};
 pub use mesh::{mesh_draws, Mesh, MeshDraw};
 pub use object3d::{Object3D, ObjectArena, ObjectId, ObjectKind};
-pub use path_trace::{Decal, DecalProjection, Flakes, LightLinking, PathTraceOptions, RayVisibility, Wear};
+pub use path_trace::{
+    Decal, DecalProjection, Flakes, LightLinking, PathTraceOptions, RayVisibility, Wear,
+};
 pub use points::Points;
 pub use raycaster::{
     Face, Intersection, RaycastCamera, Raycaster, RaycasterParams, ThresholdParams,

@@ -53,7 +53,13 @@ pub enum Damage {
 pub fn collect(ui: &Ui) -> Vec<Node> {
     /// `clip`: where the clipping boxes around `id` let it show (`None`:
     /// anywhere), as painting cuts it.
-    fn walk(ui: &Ui, out: &mut Vec<Node>, id: NodeId, clip: Option<Rect>, turned: Option<[f32; 9]>) {
+    fn walk(
+        ui: &Ui,
+        out: &mut Vec<Node>,
+        id: NodeId,
+        clip: Option<Rect>,
+        turned: Option<[f32; 9]>,
+    ) {
         // Deferred nodes are painted outside their ancestors' clips.
         let clip = if ui.deferred_priority(id).is_some() {
             None
@@ -70,14 +76,17 @@ pub fn collect(ui: &Ui) -> Vec<Node> {
         let rect = ui.rect(id);
         let own = ui.paint_transform(id).map(|(h, _)| h);
         let turned = match (turned, own) {
-            (Some(a), Some(b)) => Some(std::array::from_fn(|i| (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum())),
+            (Some(a), Some(b)) => Some(std::array::from_fn(|i| {
+                (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum()
+            })),
             (a, b) => a.or(b),
         };
         let seen = match turned {
             // its own shadow, on what is behind, is not turned with it
             Some(h) => {
                 let r = seen_through(h, rect);
-                own.and_then(|_| ui.lift_shadow_box(id)).map_or(r, |s| union(r, s))
+                own.and_then(|_| ui.lift_shadow_box(id))
+                    .map_or(r, |s| union(r, s))
             }
             None => rect,
         };
@@ -163,16 +172,31 @@ pub fn collect(ui: &Ui) -> Vec<Node> {
 /// the eye.
 fn seen_through(h: [f32; 9], r: Rect) -> Rect {
     let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
-    for (x, y) in [(r.x, r.y), (r.x + r.width, r.y), (r.x, r.y + r.height), (r.x + r.width, r.y + r.height)] {
+    for (x, y) in [
+        (r.x, r.y),
+        (r.x + r.width, r.y),
+        (r.x, r.y + r.height),
+        (r.x + r.width, r.y + r.height),
+    ] {
         let w = h[6] * x + h[7] * y + h[8];
         if w <= 1e-6 {
-            return Rect { x: -1e6, y: -1e6, width: 2e6, height: 2e6 };
+            return Rect {
+                x: -1e6,
+                y: -1e6,
+                width: 2e6,
+                height: 2e6,
+            };
         }
         let (px, py) = crate::depth::apply_homography(h, x, y);
         lo = (lo.0.min(px), lo.1.min(py));
         hi = (hi.0.max(px), hi.1.max(py));
     }
-    Rect { x: lo.0, y: lo.1, width: hi.0 - lo.0, height: hi.1 - lo.1 }
+    Rect {
+        x: lo.0,
+        y: lo.1,
+        width: hi.0 - lo.0,
+        height: hi.1 - lo.1,
+    }
 }
 
 /// Where `a` and `b` overlap; an empty rectangle where they do not.
@@ -245,12 +269,13 @@ fn changed(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option<Vec<
     let mut seen = Vec::new();
     for b in next {
         if let Some(area) = b.magnifies
-            && rects.iter().any(|r| intersects(*r, area)) {
-                let r = snap(b.visible, width, height);
-                if r.width > 0.0 && r.height > 0.0 {
-                    seen.push(r);
-                }
+            && rects.iter().any(|r| intersects(*r, area))
+        {
+            let r = snap(b.visible, width, height);
+            if r.width > 0.0 && r.height > 0.0 {
+                seen.push(r);
             }
+        }
     }
     rects.extend(seen);
     Some(rects)
@@ -321,14 +346,82 @@ fn looks_the_same(a: &Node, b: &Style) -> bool {
         return true;
     }
     let mut x = b.clone();
-    (x.position, x.box_sizing, x.flex_direction, x.flex_grow, x.flex_shrink, x.flex_basis) =
-        (s.position, s.box_sizing, s.flex_direction, s.flex_grow, s.flex_shrink, s.flex_basis);
-    (x.align_items, x.align_self, x.justify_content, x.gap, x.flex_wrap, x.flex_reverse, x.order, x.align_content) =
-        (s.align_items, s.align_self, s.justify_content, s.gap, s.flex_wrap, s.flex_reverse, s.order, s.align_content);
-    (x.column_gap, x.row_gap, x.width, x.height, x.min_width, x.min_height, x.max_width, x.max_height) =
-        (s.column_gap, s.row_gap, s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height);
-    (x.margin, x.margin_auto, x.left, x.top, x.right, x.bottom, x.aspect_ratio) = (s.margin, s.margin_auto, s.left, s.top, s.right, s.bottom, s.aspect_ratio);
-    (x.grid_columns, x.grid_rows, x.grid_column, x.grid_row) = (s.grid_columns.clone(), s.grid_rows.clone(), s.grid_column, s.grid_row);
+    (
+        x.position,
+        x.box_sizing,
+        x.flex_direction,
+        x.flex_grow,
+        x.flex_shrink,
+        x.flex_basis,
+    ) = (
+        s.position,
+        s.box_sizing,
+        s.flex_direction,
+        s.flex_grow,
+        s.flex_shrink,
+        s.flex_basis,
+    );
+    (
+        x.align_items,
+        x.align_self,
+        x.justify_content,
+        x.gap,
+        x.flex_wrap,
+        x.flex_reverse,
+        x.order,
+        x.align_content,
+    ) = (
+        s.align_items,
+        s.align_self,
+        s.justify_content,
+        s.gap,
+        s.flex_wrap,
+        s.flex_reverse,
+        s.order,
+        s.align_content,
+    );
+    (
+        x.column_gap,
+        x.row_gap,
+        x.width,
+        x.height,
+        x.min_width,
+        x.min_height,
+        x.max_width,
+        x.max_height,
+    ) = (
+        s.column_gap,
+        s.row_gap,
+        s.width,
+        s.height,
+        s.min_width,
+        s.min_height,
+        s.max_width,
+        s.max_height,
+    );
+    (
+        x.margin,
+        x.margin_auto,
+        x.left,
+        x.top,
+        x.right,
+        x.bottom,
+        x.aspect_ratio,
+    ) = (
+        s.margin,
+        s.margin_auto,
+        s.left,
+        s.top,
+        s.right,
+        s.bottom,
+        s.aspect_ratio,
+    );
+    (x.grid_columns, x.grid_rows, x.grid_column, x.grid_row) = (
+        s.grid_columns.clone(),
+        s.grid_rows.clone(),
+        s.grid_column,
+        s.grid_row,
+    );
     (x.cursor, x.pointer_events, x.user_select) = (s.cursor, s.pointer_events, s.user_select);
     if a.text.is_none() && !s.background_clip_content {
         x.padding = s.padding;
@@ -339,20 +432,34 @@ fn looks_the_same(a: &Node, b: &Style) -> bool {
 /// Whether `a` and `b` are in the same place.
 fn at_once(a: &Node, b: &Node) -> bool {
     let near = |x: f32, y: f32| (x - y).abs() < 1e-3;
-    near(a.rect.y, b.rect.y) && near(a.rect.x, b.rect.x) && near(a.rect.width, b.rect.width) && near(a.rect.height, b.rect.height)
+    near(a.rect.y, b.rect.y)
+        && near(a.rect.x, b.rect.x)
+        && near(a.rect.width, b.rect.width)
+        && near(a.rect.height, b.rect.height)
 }
 
 /// Whether a list's children (each further down than the one before) are in
 /// other places than those that came in their order before.
 fn slid(prev: &[Node], next: &[Node], pk: &[usize], nk: &[usize]) -> bool {
-    let down = |nodes: &[Node], k: &[usize]| k.windows(2).all(|w| nodes[w[0]].rect.y <= nodes[w[1]].rect.y);
-    (pk.len() != nk.len() || pk.iter().zip(nk).any(|(&i, &j)| !at_once(&prev[i], &next[j]))) && down(prev, pk) && down(next, nk)
+    let down = |nodes: &[Node], k: &[usize]| {
+        k.windows(2)
+            .all(|w| nodes[w[0]].rect.y <= nodes[w[1]].rect.y)
+    };
+    (pk.len() != nk.len()
+        || pk
+            .iter()
+            .zip(nk)
+            .any(|(&i, &j)| !at_once(&prev[i], &next[j])))
+        && down(prev, pk)
+        && down(next, nk)
 }
 
 /// The nodes of the first scrolling box at `rect`: where it is, and how
 /// many it and what it holds are.
 pub fn scroll_box(nodes: &[Node], rect: Rect) -> Option<(usize, usize)> {
-    let at = nodes.iter().position(|n| n.style.scroll && n.rect == rect)?;
+    let at = nodes
+        .iter()
+        .position(|n| n.style.scroll && n.rect == rect)?;
     Some((at, sizes(&nodes[at..])[0]))
 }
 
@@ -377,7 +484,13 @@ fn changed_tree(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option
         }
     };
     // a subtree's nodes, all damaged where they show
-    fn all(nodes: &[Node], at: usize, size: usize, out: &mut Vec<Rect>, damage: &mut dyn FnMut(Rect, &mut Vec<Rect>)) {
+    fn all(
+        nodes: &[Node],
+        at: usize,
+        size: usize,
+        out: &mut Vec<Rect>,
+        damage: &mut dyn FnMut(Rect, &mut Vec<Rect>),
+    ) {
         for n in nodes[at..at + size].iter().filter(|n| !paints_nothing(n)) {
             if let Some(r) = shown(n) {
                 damage(r, out);
@@ -438,9 +551,19 @@ fn changed_tree(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option
         // children came or went: paired from the front while their subtrees
         // are the same size, and from the back; those between, damaged
         let shape = |x: usize, y: usize| ps[x] == ns[y];
-        let head = pk.iter().zip(&nk).take_while(|(x, y)| shape(**x, **y)).count();
+        let head = pk
+            .iter()
+            .zip(&nk)
+            .take_while(|(x, y)| shape(**x, **y))
+            .count();
         let room = pk.len().min(nk.len()) - head;
-        let tail = pk.iter().rev().zip(nk.iter().rev()).take(room).take_while(|(x, y)| shape(**x, **y)).count();
+        let tail = pk
+            .iter()
+            .rev()
+            .zip(nk.iter().rev())
+            .take(room)
+            .take_while(|(x, y)| shape(**x, **y))
+            .count();
         for k in 0..head {
             stack.push((pk[k], nk[k]));
         }
@@ -492,7 +615,11 @@ pub fn moved_blocks(prev: &[Node], next: &[Node]) -> Vec<Moved> {
         }
         v
     };
-    let shift = |r: Rect, dx: f32, dy: f32| Rect { x: r.x + dx, y: r.y + dy, ..r };
+    let shift = |r: Rect, dx: f32, dy: f32| Rect {
+        x: r.x + dx,
+        y: r.y + dy,
+        ..r
+    };
     // node for node the same, `dx, dy` further
     let same_moved = |p: usize, n: usize, dx: f32, dy: f32| -> bool {
         ps[p] == ns[n]
@@ -525,16 +652,32 @@ pub fn moved_blocks(prev: &[Node], next: &[Node]) -> Vec<Moved> {
         let (a, b) = (&prev[p], &next[n]);
         let (dx, dy) = (b.rect.x - a.rect.x, b.rect.y - a.rect.y);
         if (dx != 0.0 || dy != 0.0) && solid(a) && solid(b) && same_moved(p, n, dx, dy) {
-            found.push(Moved { prev: p, next: n, size: ps[p], dx, dy });
+            found.push(Moved {
+                prev: p,
+                next: n,
+                size: ps[p],
+                dx,
+                dy,
+            });
             continue;
         }
         let (pk, nk) = (kids(prev, &ps, p), kids(next, &ns, n));
         if pk.len() == nk.len() {
             stack.extend(pk.into_iter().zip(nk));
         } else {
-            let head = pk.iter().zip(&nk).take_while(|(x, y)| ps[**x] == ns[**y]).count();
+            let head = pk
+                .iter()
+                .zip(&nk)
+                .take_while(|(x, y)| ps[**x] == ns[**y])
+                .count();
             let room = pk.len().min(nk.len()) - head;
-            let tail = pk.iter().rev().zip(nk.iter().rev()).take(room).take_while(|(x, y)| ps[**x] == ns[**y]).count();
+            let tail = pk
+                .iter()
+                .rev()
+                .zip(nk.iter().rev())
+                .take(room)
+                .take_while(|(x, y)| ps[**x] == ns[**y])
+                .count();
             for k in 0..head {
                 stack.push((pk[k], nk[k]));
             }
@@ -546,7 +689,11 @@ pub fn moved_blocks(prev: &[Node], next: &[Node]) -> Vec<Moved> {
     // nothing painted over one, where it was or is: what's painted after it
     // (later in the tree, or deferred) mustn't reach either place
     let over = |nodes: &[Node], from: usize, r: Rect, own: (usize, usize)| {
-        nodes.iter().enumerate().any(|(i, m)| (i >= from || m.deferred.is_some()) && !(own.0..own.1).contains(&i) && intersects(m.visible, r))
+        nodes.iter().enumerate().any(|(i, m)| {
+            (i >= from || m.deferred.is_some())
+                && !(own.0..own.1).contains(&i)
+                && intersects(m.visible, r)
+        })
     };
     found.retain(|m| {
         let (old, new) = (prev[m.prev].visible, next[m.next].visible);
@@ -556,18 +703,28 @@ pub fn moved_blocks(prev: &[Node], next: &[Node]) -> Vec<Moved> {
             && !over(next, m.next + m.size, new, (m.next, m.next + m.size))
     });
     // nor one moved where another was or is
-    let places: Vec<(Rect, Rect)> = found.iter().map(|m| (prev[m.prev].visible, next[m.next].visible)).collect();
+    let places: Vec<(Rect, Rect)> = found
+        .iter()
+        .map(|m| (prev[m.prev].visible, next[m.next].visible))
+        .collect();
     let alone: Vec<bool> = (0..found.len())
         .map(|i| {
             (0..found.len()).all(|j| {
                 j == i || {
                     let (a, b) = (places[i], places[j]);
-                    !(intersects(a.0, b.0) || intersects(a.0, b.1) || intersects(a.1, b.0) || intersects(a.1, b.1))
+                    !(intersects(a.0, b.0)
+                        || intersects(a.0, b.1)
+                        || intersects(a.1, b.0)
+                        || intersects(a.1, b.1))
                 }
             })
         })
         .collect();
-    found.into_iter().zip(alone).filter_map(|(m, ok)| ok.then_some(m)).collect()
+    found
+        .into_iter()
+        .zip(alone)
+        .filter_map(|(m, ok)| ok.then_some(m))
+        .collect()
 }
 
 /// Two styles alike but for where they put the box (its offsets: a box
@@ -589,17 +746,37 @@ pub fn subtract(a: Rect, b: Rect) -> Vec<Rect> {
     let (ax1, ay1, bx1, by1) = (a.x + a.width, a.y + a.height, b.x + b.width, b.y + b.height);
     let mut out = Vec::new();
     if b.y > a.y {
-        out.push(Rect { x: a.x, y: a.y, width: a.width, height: b.y - a.y });
+        out.push(Rect {
+            x: a.x,
+            y: a.y,
+            width: a.width,
+            height: b.y - a.y,
+        });
     }
     if by1 < ay1 {
-        out.push(Rect { x: a.x, y: by1, width: a.width, height: ay1 - by1 });
+        out.push(Rect {
+            x: a.x,
+            y: by1,
+            width: a.width,
+            height: ay1 - by1,
+        });
     }
     let (y0, y1) = (a.y.max(b.y), ay1.min(by1));
     if b.x > a.x {
-        out.push(Rect { x: a.x, y: y0, width: b.x - a.x, height: y1 - y0 });
+        out.push(Rect {
+            x: a.x,
+            y: y0,
+            width: b.x - a.x,
+            height: y1 - y0,
+        });
     }
     if bx1 < ax1 {
-        out.push(Rect { x: bx1, y: y0, width: ax1 - bx1, height: y1 - y0 });
+        out.push(Rect {
+            x: bx1,
+            y: y0,
+            width: ax1 - bx1,
+            height: y1 - y0,
+        });
     }
     out.retain(|r| r.width > 0.0 && r.height > 0.0);
     out
@@ -613,13 +790,23 @@ pub fn subtract(a: Rect, b: Rect) -> Vec<Rect> {
 fn changed_aligned(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option<Vec<Rect>> {
     let n = prev.len().min(next.len());
     let same = |a: &Node, b: &Node| a.children == b.children;
-    let mut head = prev.iter().zip(next).take_while(|(a, b)| same(a, b)).count();
+    let mut head = prev
+        .iter()
+        .zip(next)
+        .take_while(|(a, b)| same(a, b))
+        .count();
     if head == prev.len() && head == next.len() {
         return changed(prev, next, width, height);
     }
     // the first that differs in what it holds is the same node, its contents not
     head = (head + 1).min(n);
-    let tail = prev.iter().rev().zip(next.iter().rev()).take(n - head).take_while(|(a, b)| same(a, b)).count();
+    let tail = prev
+        .iter()
+        .rev()
+        .zip(next.iter().rev())
+        .take(n - head)
+        .take_while(|(a, b)| same(a, b))
+        .count();
     if head == 0 && tail == 0 {
         return None;
     }
@@ -630,13 +817,20 @@ fn changed_aligned(prev: &[Node], next: &[Node], width: f32, height: f32) -> Opt
             rects.push(r);
         }
     };
-    let paired = prev[..head].iter().zip(&next[..head]).chain(prev[prev.len() - tail..].iter().zip(&next[next.len() - tail..]));
+    let paired = prev[..head].iter().zip(&next[..head]).chain(
+        prev[prev.len() - tail..]
+            .iter()
+            .zip(&next[next.len() - tail..]),
+    );
     for (a, b) in paired {
         if a != b {
             shown(a).into_iter().chain(shown(b)).for_each(&mut damage);
         }
     }
-    for a in prev[head..prev.len() - tail].iter().chain(&next[head..next.len() - tail]) {
+    for a in prev[head..prev.len() - tail]
+        .iter()
+        .chain(&next[head..next.len() - tail])
+    {
         shown(a).into_iter().for_each(&mut damage);
     }
     Some(rects)
@@ -649,7 +843,9 @@ fn changed_aligned(prev: &[Node], next: &[Node], width: f32, height: f32) -> Opt
 /// small change grown to the keys it touches reaches their neighbours,
 /// and theirs, until it covers the grid. Overlapping pieces are joined.
 pub fn diff_cropped(prev: &[Node], next: &[Node], width: f32, height: f32) -> Damage {
-    let mut rects = match changed_tree(prev, next, width, height).or_else(|| changed_aligned(prev, next, width, height)) {
+    let mut rects = match changed_tree(prev, next, width, height)
+        .or_else(|| changed_aligned(prev, next, width, height))
+    {
         Some(r) if r.is_empty() => return Damage::None,
         Some(r) => r,
         None => return Damage::Full,
@@ -667,7 +863,12 @@ pub fn diff_cropped(prev: &[Node], next: &[Node], width: f32, height: f32) -> Da
         // down, is most of the window)
         rects = bands(rects);
         if rects.len() > MOST_PIECES {
-            let whole = rects.iter().copied().reduce(union).unwrap_or(Rect { x: 0.0, y: 0.0, width, height });
+            let whole = rects.iter().copied().reduce(union).unwrap_or(Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            });
             return Damage::Regions(vec![whole]);
         }
     }
@@ -745,11 +946,21 @@ pub fn merge(rects: &mut Vec<Rect>) {
 pub fn reach(n: &Node) -> Rect {
     if n.path.is_some() {
         let by = 1.0;
-        return Rect { x: n.visible.x - by, y: n.visible.y - by, width: n.visible.width + 2.0 * by, height: n.visible.height + 2.0 * by };
+        return Rect {
+            x: n.visible.x - by,
+            y: n.visible.y - by,
+            width: n.visible.width + 2.0 * by,
+            height: n.visible.height + 2.0 * by,
+        };
     }
     if n.text.is_some() {
         let by = n.style.font_size * 0.5;
-        Rect { x: n.visible.x - by, y: n.visible.y - by, width: n.visible.width + 2.0 * by, height: n.visible.height + 2.0 * by }
+        Rect {
+            x: n.visible.x - by,
+            y: n.visible.y - by,
+            width: n.visible.width + 2.0 * by,
+            height: n.visible.height + 2.0 * by,
+        }
     } else {
         n.visible
     }
@@ -766,9 +977,17 @@ pub fn widen_for_text(nodes: &[Node], mut rects: Vec<Rect>, width: f32, height: 
         merge(&mut rects);
         let mut grown = false;
         for region in rects.iter_mut() {
-            for n in nodes.iter().filter(|n| (n.text.is_some() || n.path.is_some()) && n.visible.width > 0.0 && n.visible.height > 0.0) {
+            for n in nodes.iter().filter(|n| {
+                (n.text.is_some() || n.path.is_some())
+                    && n.visible.width > 0.0
+                    && n.visible.height > 0.0
+            }) {
                 let r = snap(reach(n), width, height);
-                if r.width > 0.0 && r.height > 0.0 && intersects(*region, r) && !contains(*region, r) {
+                if r.width > 0.0
+                    && r.height > 0.0
+                    && intersects(*region, r)
+                    && !contains(*region, r)
+                {
                     *region = snap(union(*region, r), width, height);
                     grown = true;
                 }
@@ -906,8 +1125,14 @@ mod tests {
             ui.layout(100.0, 100.0, &mut crate::FixedWidthText(7.0));
             collect(&ui)
         };
-        assert_eq!(diff(&icon("#ff0000"), &icon("#ff0000"), 100.0, 100.0), Damage::None);
-        assert_ne!(diff(&icon("#ff0000"), &icon("#0000ff"), 100.0, 100.0), Damage::None);
+        assert_eq!(
+            diff(&icon("#ff0000"), &icon("#ff0000"), 100.0, 100.0),
+            Damage::None
+        );
+        assert_ne!(
+            diff(&icon("#ff0000"), &icon("#0000ff"), 100.0, 100.0),
+            Damage::None
+        );
     }
 
     #[test]
@@ -926,7 +1151,10 @@ mod tests {
         let ui = |toast: bool| {
             let mut ui = Ui::new();
             let root = ui.root();
-            let side = ui.add_box(root, crate::style! { width: 100px; height: 300px; background: #ff0000; });
+            let side = ui.add_box(
+                root,
+                crate::style! { width: 100px; height: 300px; background: #ff0000; },
+            );
             ui.add_text(side, "sidebar");
             let main = ui.add_box(root, crate::style! { position: absolute; left: 100px; top: 0px; width: 300px; height: 300px; background: #00ff00; });
             ui.add_text(main, "main");
@@ -938,9 +1166,14 @@ mod tests {
             collect(&ui)
         };
         for (a, b) in [(ui(false), ui(true)), (ui(true), ui(false))] {
-            let Damage::Regions(rs) = diff_cropped(&a, &b, 400.0, 300.0) else { panic!("regions, not everything") };
+            let Damage::Regions(rs) = diff_cropped(&a, &b, 400.0, 300.0) else {
+                panic!("regions, not everything")
+            };
             let all = rs.iter().copied().reduce(union).unwrap();
-            assert!(all.width <= 104.0 && all.height <= 24.0 && all.y >= 248.0, "the toast only: {all:?}");
+            assert!(
+                all.width <= 104.0 && all.height <= 24.0 && all.y >= 248.0,
+                "the toast only: {all:?}"
+            );
         }
     }
 
@@ -966,10 +1199,37 @@ mod tests {
         let m = moved_blocks(&ui(500.0, false), &ui(300.0, false));
         assert_eq!(m.len(), 1);
         assert_eq!((m[0].dx, m[0].dy, m[0].size), (0.0, -200.0, 2));
-        assert!(moved_blocks(&ui(500.0, true), &ui(300.0, true)).is_empty(), "rounded: not its own corners");
-        assert!(moved_blocks(&ui(500.0, false), &ui(500.0, false)).is_empty(), "not moved");
-        let left = subtract(Rect { x: 0.0, y: 500.0, width: 400.0, height: 40.0 }, Rect { x: 0.0, y: 520.0, width: 400.0, height: 40.0 });
-        assert_eq!(left, vec![Rect { x: 0.0, y: 500.0, width: 400.0, height: 20.0 }]);
+        assert!(
+            moved_blocks(&ui(500.0, true), &ui(300.0, true)).is_empty(),
+            "rounded: not its own corners"
+        );
+        assert!(
+            moved_blocks(&ui(500.0, false), &ui(500.0, false)).is_empty(),
+            "not moved"
+        );
+        let left = subtract(
+            Rect {
+                x: 0.0,
+                y: 500.0,
+                width: 400.0,
+                height: 40.0,
+            },
+            Rect {
+                x: 0.0,
+                y: 520.0,
+                width: 400.0,
+                height: 40.0,
+            },
+        );
+        assert_eq!(
+            left,
+            vec![Rect {
+                x: 0.0,
+                y: 500.0,
+                width: 400.0,
+                height: 20.0
+            }]
+        );
     }
 
     /// Cropped, many small changes far apart (a strip at the top, a line
@@ -990,9 +1250,14 @@ mod tests {
             ui.layout(800.0, 600.0, &mut crate::FixedWidthText(7.0));
             collect(&ui)
         };
-        let Damage::Regions(rs) = diff_cropped(&ui(0), &ui(1), 800.0, 600.0) else { panic!("regions") };
+        let Damage::Regions(rs) = diff_cropped(&ui(0), &ui(1), 800.0, 600.0) else {
+            panic!("regions")
+        };
         let painted: f32 = rs.iter().map(|r| r.width * r.height).sum();
-        assert!(painted < 800.0 * 600.0 * 0.2, "two bands, not the window: {rs:?}");
+        assert!(
+            painted < 800.0 * 600.0 * 0.2,
+            "two bands, not the window: {rs:?}"
+        );
     }
 
     /// Cropped, a tree that grew a row is damaged where the row came and
@@ -1008,7 +1273,10 @@ mod tests {
                 ui.add_box(side, crate::style! { height: 20px; background: #ff0000; });
             }
             ui.add_box(side, crate::style! { height: 20px; background: #0000ff; });
-            let other = ui.add_box(root, crate::style! { width: 100px; height: 300px; background: #00ff00; });
+            let other = ui.add_box(
+                root,
+                crate::style! { width: 100px; height: 300px; background: #00ff00; },
+            );
             ui.add_text(other, "beside");
             ui.layout(400.0, 300.0, &mut crate::FixedWidthText(7.0));
             collect(&ui)
@@ -1017,7 +1285,10 @@ mod tests {
             panic!("regions, not everything")
         };
         let all = rs.iter().copied().reduce(union).unwrap();
-        assert!(all.x <= 0.0 && all.y <= 60.0 && all.y + all.height >= 100.0, "the new row and the blue moved below it: {all:?}");
+        assert!(
+            all.x <= 0.0 && all.y <= 60.0 && all.y + all.height >= 100.0,
+            "the new row and the blue moved below it: {all:?}"
+        );
         assert!(all.x + all.width <= 102.0, "not the box beside: {all:?}");
     }
 

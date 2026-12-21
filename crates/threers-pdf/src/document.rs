@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::filter;
-use crate::object::{Dict, Lexer, Obj, Parser, Ref, Stream, Tok, find, rfind};
+use crate::object::{find, rfind, Dict, Lexer, Obj, Parser, Ref, Stream, Tok};
 
 #[derive(Clone, Copy, Debug)]
 enum Entry {
@@ -50,7 +50,9 @@ pub enum Error {
     /// Encrypted in a way this doesn't read.
     Encrypted,
     /// It needs a password (and this one, if one was given, isn't it).
-    Password { given: bool },
+    Password {
+        given: bool,
+    },
     NoPages,
     Damaged(String),
 }
@@ -75,7 +77,12 @@ fn rect(o: &Obj) -> Option<[f64; 4]> {
     if v.len() < 4 {
         return None;
     }
-    let r = [v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])];
+    let r = [
+        v[0].min(v[2]),
+        v[1].min(v[3]),
+        v[0].max(v[2]),
+        v[1].max(v[3]),
+    ];
     (r[2] - r[0] > 0.0 && r[3] - r[1] > 0.0).then_some(r)
 }
 
@@ -88,7 +95,8 @@ impl Document {
 
     pub fn open(data: Vec<u8>, password: &[u8]) -> Result<Document, Error> {
         let head = &data[..data.len().min(1024)];
-        if find(head, b"%PDF").is_none() && find(&data[..data.len().min(1 << 20)], b"obj").is_none() {
+        if find(head, b"%PDF").is_none() && find(&data[..data.len().min(1 << 20)], b"obj").is_none()
+        {
             return Err(Error::NotPdf);
         }
         let mut doc = Document {
@@ -113,14 +121,20 @@ impl Document {
                 _ => u32::MAX,
             };
             let id0 = match doc.get(&doc.trailer, "ID") {
-                Obj::Array(a) => a.first().and_then(Obj::as_str).map(<[u8]>::to_vec).unwrap_or_default(),
+                Obj::Array(a) => a
+                    .first()
+                    .and_then(Obj::as_str)
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_default(),
                 _ => Vec::new(),
             };
             let e = e.as_dict().cloned().unwrap_or_default();
             if !crate::crypt::Crypt::supported(&e) {
                 return Err(Error::Encrypted);
             }
-            let c = crate::crypt::Crypt::new(&e, &id0, password).ok_or(Error::Password { given: !password.is_empty() })?;
+            let c = crate::crypt::Crypt::new(&e, &id0, password).ok_or(Error::Password {
+                given: !password.is_empty(),
+            })?;
             doc.crypt = Some((c, own));
             doc.cache.lock().unwrap().clear();
             doc.objstm.lock().unwrap().clear();
@@ -146,7 +160,9 @@ impl Document {
         let tail = self.data.len().saturating_sub(2048);
         let at = rfind(&self.data[tail..], b"startxref").ok_or("no startxref")? + tail;
         let mut l = Lexer::new(&self.data, at + 9);
-        let Tok::Int(mut off) = l.next() else { return Err("no offset".into()) };
+        let Tok::Int(mut off) = l.next() else {
+            return Err("no offset".into());
+        };
         let mut seen = Vec::new();
         let mut first = true;
         while off >= 0 && !seen.contains(&off) {
@@ -154,7 +170,11 @@ impl Document {
             let trailer = self.read_section(off as usize).or_else(|e| {
                 // (offsets counted from a header that isn't at 0)
                 let shift = find(&self.data[..self.data.len().min(1024)], b"%PDF").unwrap_or(0);
-                if shift > 0 { self.read_section(off as usize + shift) } else { Err(e) }
+                if shift > 0 {
+                    self.read_section(off as usize + shift)
+                } else {
+                    Err(e)
+                }
             })?;
             if let Some(Obj::Int(x)) = trailer.get("XRefStm") {
                 let _ = self.read_section(*x as usize);
@@ -215,26 +235,37 @@ impl Document {
                 }
             }
             Tok::Int(_) => {
-                let (Tok::Int(_), Tok::Word(b"obj")) = (l.next(), l.next()) else { return Err("not an object".into()) };
+                let (Tok::Int(_), Tok::Word(b"obj")) = (l.next(), l.next()) else {
+                    return Err("not an object".into());
+                };
                 let mut p = Parser { lex: l, refs: true };
-                let Some(Obj::Dict(d)) = p.object() else { return Err("not a dictionary".into()) };
+                let Some(Obj::Dict(d)) = p.object() else {
+                    return Err("not a dictionary".into());
+                };
                 let len = d.get("Length").and_then(Obj::as_i64).map(|n| n as usize);
                 let raw = p.stream_after(len).ok_or("no stream")?;
                 if d.name("Type") != Some("XRef") {
                     return Err("not an xref stream".into());
                 }
                 let bytes = filter::decode(&d, &raw, &|o| o.clone())?.data;
-                let w: Vec<usize> = d.get("W").map(|o| o.numbers().into_iter().map(|n| n as usize).collect()).unwrap_or_default();
+                let w: Vec<usize> = d
+                    .get("W")
+                    .map(|o| o.numbers().into_iter().map(|n| n as usize).collect())
+                    .unwrap_or_default();
                 if w.len() < 3 || w.iter().sum::<usize>() == 0 {
                     return Err("a bad W".into());
                 }
                 let size = d.get("Size").and_then(Obj::as_i64).unwrap_or(0);
-                let index = d.get("Index").map(|o| o.numbers()).unwrap_or_else(|| vec![0.0, size as f64]);
+                let index = d
+                    .get("Index")
+                    .map(|o| o.numbers())
+                    .unwrap_or_else(|| vec![0.0, size as f64]);
                 let field = |b: &[u8]| b.iter().fold(0usize, |a, &c| a << 8 | c as usize);
                 let stride: usize = w.iter().sum();
                 let mut rows = bytes.chunks_exact(stride);
                 for pair in index.chunks(2) {
-                    let (start, count) = (pair[0] as u32, pair.get(1).copied().unwrap_or(0.0) as u32);
+                    let (start, count) =
+                        (pair[0] as u32, pair.get(1).copied().unwrap_or(0.0) as u32);
                     for i in 0..count {
                         let Some(row) = rows.next() else { break };
                         let kind = if w[0] == 0 { 1 } else { field(&row[..w[0]]) };
@@ -307,7 +338,9 @@ impl Document {
         for n in nums {
             if let Obj::Stream(s) = self.object(n) {
                 match s.dict.name("Type") {
-                    Some("XRef") if !trailer.has("Root") && s.dict.has("Root") => trailer = s.dict.clone(),
+                    Some("XRef") if !trailer.has("Root") && s.dict.has("Root") => {
+                        trailer = s.dict.clone()
+                    }
                     Some("ObjStm") => {
                         if let Some(objs) = self.objstm_objects(n) {
                             for (k, (num, _)) in objs.iter().enumerate() {
@@ -322,7 +355,11 @@ impl Document {
         if !trailer.has("Root") {
             let mut keys: Vec<u32> = self.xref.keys().copied().collect();
             keys.sort();
-            if let Some(&n) = keys.iter().find(|&&n| self.object(n).as_dict().is_some_and(|d| d.name("Type") == Some("Catalog"))) {
+            if let Some(&n) = keys.iter().find(|&&n| {
+                self.object(n)
+                    .as_dict()
+                    .is_some_and(|d| d.name("Type") == Some("Catalog"))
+            }) {
                 trailer.set("Root", Obj::Ref(Ref(n, 0)));
             }
         }
@@ -338,19 +375,35 @@ impl Document {
         if let Some(v) = self.objstm.lock().unwrap().get(&n) {
             return Some(v.clone());
         }
-        let Obj::Stream(s) = self.object(n) else { return None };
+        let Obj::Stream(s) = self.object(n) else {
+            return None;
+        };
         let data = self.decode(&s).ok()?.data;
         let count = s.dict.get("N").and_then(Obj::as_i64).unwrap_or(0).max(0) as usize;
-        let first = s.dict.get("First").and_then(Obj::as_i64).unwrap_or(0).max(0) as usize;
+        let first = s
+            .dict
+            .get("First")
+            .and_then(Obj::as_i64)
+            .unwrap_or(0)
+            .max(0) as usize;
         let mut l = Lexer::new(&data, 0);
         let mut heads = Vec::new();
         for _ in 0..count {
-            let (Tok::Int(num), Tok::Int(off)) = (l.next(), l.next()) else { break };
+            let (Tok::Int(num), Tok::Int(off)) = (l.next(), l.next()) else {
+                break;
+            };
             heads.push((num as u32, off as usize));
         }
         let objs: Vec<(u32, Obj)> = heads
             .iter()
-            .map(|&(num, off)| (num, Parser::new(&data, first + off, true).object().unwrap_or(Obj::Null)))
+            .map(|&(num, off)| {
+                (
+                    num,
+                    Parser::new(&data, first + off, true)
+                        .object()
+                        .unwrap_or(Obj::Null),
+                )
+            })
             .collect();
         let objs = Arc::new(objs);
         self.objstm.lock().unwrap().insert(n, objs.clone());
@@ -366,7 +419,12 @@ impl Document {
             Some(&Entry::At(at)) => self.read_at(at, n).unwrap_or(Obj::Null),
             Some(&Entry::In(s, k)) if s != n => self
                 .objstm_objects(s)
-                .and_then(|v| v.get(k as usize).filter(|(num, _)| *num == n).or_else(|| v.iter().find(|(num, _)| *num == n)).map(|x| x.1.clone()))
+                .and_then(|v| {
+                    v.get(k as usize)
+                        .filter(|(num, _)| *num == n)
+                        .or_else(|| v.iter().find(|(num, _)| *num == n))
+                        .map(|x| x.1.clone())
+                })
                 .unwrap_or(Obj::Null),
             _ => Obj::Null,
         };
@@ -376,7 +434,11 @@ impl Document {
 
     fn read_at(&self, at: usize, n: u32) -> Option<Obj> {
         let mut l = Lexer::new(&self.data, at);
-        let (Tok::Int(num), Tok::Int(generation), Tok::Word(b"obj")) = (l.next(), l.next(), l.next()) else { return None };
+        let (Tok::Int(num), Tok::Int(generation), Tok::Word(b"obj")) =
+            (l.next(), l.next(), l.next())
+        else {
+            return None;
+        };
         if num as u32 != n {
             return None;
         }
@@ -395,10 +457,15 @@ impl Document {
             };
             if let Some(data) = p.stream_after(len) {
                 let data = match crypt {
-                    Some(c) if d.name("Type") != Some("XRef") => c.stream(n, generation as u16, &data),
+                    Some(c) if d.name("Type") != Some("XRef") => {
+                        c.stream(n, generation as u16, &data)
+                    }
                     _ => data,
                 };
-                return Some(Obj::Stream(Stream { dict: d.clone(), data: Arc::new(data) }));
+                return Some(Obj::Stream(Stream {
+                    dict: d.clone(),
+                    data: Arc::new(data),
+                }));
             }
         }
         Some(o)
@@ -449,8 +516,12 @@ impl Document {
 
     fn collect_pages(&self) -> Vec<PageInfo> {
         let mut out = Vec::new();
-        let Some(cat) = self.catalog() else { return self.scan_pages() };
-        let Some(root) = cat.get("Pages").cloned() else { return self.scan_pages() };
+        let Some(cat) = self.catalog() else {
+            return self.scan_pages();
+        };
+        let Some(root) = cat.get("Pages").cloned() else {
+            return self.scan_pages();
+        };
         let inherit = (None, None, None, None);
         let mut seen = Vec::new();
         self.walk(&root, inherit, &mut out, &mut seen, 0);
@@ -462,7 +533,19 @@ impl Document {
 
     /// (Media box, crop box, rotation, resources) as inherited.
     #[allow(clippy::type_complexity)]
-    fn walk(&self, node: &Obj, inh: (Option<[f64; 4]>, Option<[f64; 4]>, Option<i64>, Option<Dict>), out: &mut Vec<PageInfo>, seen: &mut Vec<u32>, depth: u32) {
+    fn walk(
+        &self,
+        node: &Obj,
+        inh: (
+            Option<[f64; 4]>,
+            Option<[f64; 4]>,
+            Option<i64>,
+            Option<Dict>,
+        ),
+        out: &mut Vec<PageInfo>,
+        seen: &mut Vec<u32>,
+        depth: u32,
+    ) {
         if depth > 64 {
             return;
         }
@@ -472,27 +555,57 @@ impl Document {
             }
             seen.push(r.0);
         }
-        let Some(d) = self.resolve(node).as_dict().cloned() else { return };
+        let Some(d) = self.resolve(node).as_dict().cloned() else {
+            return;
+        };
         let media = self.get(&d, "MediaBox");
-        let media = rect(&Obj::Array(self.numbers(&media).into_iter().map(Obj::Real).collect())).or(inh.0);
-        let crop = rect(&Obj::Array(self.numbers(&self.get(&d, "CropBox")).into_iter().map(Obj::Real).collect())).or(inh.1);
+        let media = rect(&Obj::Array(
+            self.numbers(&media).into_iter().map(Obj::Real).collect(),
+        ))
+        .or(inh.0);
+        let crop = rect(&Obj::Array(
+            self.numbers(&self.get(&d, "CropBox"))
+                .into_iter()
+                .map(Obj::Real)
+                .collect(),
+        ))
+        .or(inh.1);
         let rotate = self.get(&d, "Rotate").as_i64().or(inh.2);
         let resources = self.get_dict(&d, "Resources").or(inh.3.clone());
         let kids = self.get(&d, "Kids");
-        let is_page = d.name("Type") == Some("Page") || (d.name("Type").is_none() && !d.has("Kids"));
+        let is_page =
+            d.name("Type") == Some("Page") || (d.name("Type").is_none() && !d.has("Kids"));
         if is_page {
             let media = media.unwrap_or([0.0, 0.0, 612.0, 792.0]);
             // the crop box, within the media box
             let crop = crop
-                .map(|c| [c[0].max(media[0]), c[1].max(media[1]), c[2].min(media[2]), c[3].min(media[3])])
+                .map(|c| {
+                    [
+                        c[0].max(media[0]),
+                        c[1].max(media[1]),
+                        c[2].min(media[2]),
+                        c[3].min(media[3]),
+                    ]
+                })
                 .filter(|c| c[2] > c[0] && c[3] > c[1])
                 .unwrap_or(media);
-            out.push(PageInfo { dict: d, crop, rotate: rotate.unwrap_or(0).rem_euclid(360) / 90 * 90, resources: resources.unwrap_or_default() });
+            out.push(PageInfo {
+                dict: d,
+                crop,
+                rotate: rotate.unwrap_or(0).rem_euclid(360) / 90 * 90,
+                resources: resources.unwrap_or_default(),
+            });
             return;
         }
         if let Obj::Array(kids) = kids {
             for k in &kids {
-                self.walk(k, (media, crop, rotate, resources.clone()), out, seen, depth + 1);
+                self.walk(
+                    k,
+                    (media, crop, rotate, resources.clone()),
+                    out,
+                    seen,
+                    depth + 1,
+                );
             }
         }
     }
@@ -507,7 +620,13 @@ impl Document {
                 && d.name("Type") == Some("Page")
             {
                 let mut seen = Vec::new();
-                self.walk(&Obj::Ref(Ref(n, 0)), (None, None, None, None), &mut out, &mut seen, 0);
+                self.walk(
+                    &Obj::Ref(Ref(n, 0)),
+                    (None, None, None, None),
+                    &mut out,
+                    &mut seen,
+                    0,
+                );
             }
         }
         out

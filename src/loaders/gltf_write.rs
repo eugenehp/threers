@@ -303,7 +303,10 @@ impl Writer {
         let mut ext = vec![
             ("buffer".to_string(), Value::number(0.0)),
             ("byteOffset".to_string(), Value::number(offset as f64)),
-            ("byteLength".to_string(), Value::number(encoded.len() as f64)),
+            (
+                "byteLength".to_string(),
+                Value::number(encoded.len() as f64),
+            ),
             ("byteStride".to_string(), Value::number(stride as f64)),
             ("count".to_string(), Value::number(count as f64)),
             ("mode".to_string(), Value::string(mode)),
@@ -313,12 +316,18 @@ impl Writer {
         }
         let mut pairs = vec![
             ("buffer".to_string(), Value::number(1.0)),
-            ("byteOffset".to_string(), Value::number(self.fallback_len as f64)),
+            (
+                "byteOffset".to_string(),
+                Value::number(self.fallback_len as f64),
+            ),
             ("byteLength".to_string(), Value::number(raw_len as f64)),
             ("target".to_string(), Value::number(target as f64)),
             (
                 "extensions".to_string(),
-                Value::object([("EXT_meshopt_compression", Value::Object(ext.into_iter().collect()))]),
+                Value::object([(
+                    "EXT_meshopt_compression",
+                    Value::Object(ext.into_iter().collect()),
+                )]),
             ),
         ];
         if target == 34962 {
@@ -326,23 +335,37 @@ impl Writer {
         }
         self.fallback_len += raw_len.next_multiple_of(4);
         self.views.push(Value::Object(pairs.into_iter().collect()));
-        self.extensions_used.insert("EXT_meshopt_compression".to_string());
-        self.extensions_required.insert("EXT_meshopt_compression".to_string());
+        self.extensions_used
+            .insert("EXT_meshopt_compression".to_string());
+        self.extensions_required
+            .insert("EXT_meshopt_compression".to_string());
         self.views.len() - 1
     }
 
     /// A vertex attribute's bytes as a view: compressed when asked to be.
-    fn vertex_view(&mut self, bytes: &[u8], stride: usize, filter: Option<&str>, strided: bool) -> usize {
+    fn vertex_view(
+        &mut self,
+        bytes: &[u8],
+        stride: usize,
+        filter: Option<&str>,
+        strided: bool,
+    ) -> usize {
         let count = bytes.len() / stride;
         if self.meshopt
             && let Ok(encoded) = super::meshopt::encode_vertex_buffer(bytes, count, stride)
         {
-            return self.compressed_view(bytes.len(), &encoded, count, stride, "ATTRIBUTES", filter, 34962);
+            return self.compressed_view(
+                bytes.len(),
+                &encoded,
+                count,
+                stride,
+                "ATTRIBUTES",
+                filter,
+                34962,
+            );
         }
         let view = self.view(bytes, Some(34962));
-        if strided
-            && let Some(Value::Object(v)) = self.views.last_mut()
-        {
+        if strided && let Some(Value::Object(v)) = self.views.last_mut() {
             v.insert("byteStride".to_string(), Value::number(stride as f64));
         }
         view
@@ -356,12 +379,24 @@ impl Writer {
 
     /// [`floats`](Self::floats), on the position grid when `quantize` and
     /// the writer compresses with a position precision set.
-    fn floats_as(&mut self, data: &[f32], components: usize, bounds: bool, quantize: bool) -> usize {
-        let quantized = (quantize && self.meshopt && (1..=24).contains(&self.position_bits))
-            .then(|| super::meshopt::encode_filter_exp(data, components, self.position_bits as u32));
+    fn floats_as(
+        &mut self,
+        data: &[f32],
+        components: usize,
+        bounds: bool,
+        quantize: bool,
+    ) -> usize {
+        let quantized =
+            (quantize && self.meshopt && (1..=24).contains(&self.position_bits)).then(|| {
+                super::meshopt::encode_filter_exp(data, components, self.position_bits as u32)
+            });
         let (bytes, filter, decoded) = match quantized {
             Some((words, decoded)) => (words, Some("EXPONENTIAL"), Some(decoded)),
-            None => (data.iter().flat_map(|v| v.to_le_bytes()).collect(), None, None),
+            None => (
+                data.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                None,
+                None,
+            ),
         };
         // Bounds are of what a loader will read back.
         let data = decoded.as_deref().unwrap_or(data);
@@ -415,11 +450,16 @@ impl Writer {
             bytes.resize(bytes.len().next_multiple_of(stride), 0);
         }
         let view = self.vertex_view(&bytes, stride, None, true);
-        self.extensions_used.insert("KHR_mesh_quantization".to_string());
-        self.extensions_required.insert("KHR_mesh_quantization".to_string());
+        self.extensions_used
+            .insert("KHR_mesh_quantization".to_string());
+        self.extensions_required
+            .insert("KHR_mesh_quantization".to_string());
         self.accessor(Value::object([
             ("bufferView", Value::number(view as f64)),
-            ("componentType", Value::number(if bits == 8 { 5120.0 } else { 5122.0 })),
+            (
+                "componentType",
+                Value::number(if bits == 8 { 5120.0 } else { 5122.0 }),
+            ),
             ("normalized", Value::Bool(true)),
             ("count", Value::number((data.len() / 3) as f64)),
             ("type", Value::string("VEC3")),
@@ -444,13 +484,24 @@ impl Writer {
         let view = match encoded {
             Some(encoded) => {
                 let stride = if short { 2 } else { 4 };
-                self.compressed_view(bytes.len(), &encoded, data.len(), stride, "TRIANGLES", None, 34963)
+                self.compressed_view(
+                    bytes.len(),
+                    &encoded,
+                    data.len(),
+                    stride,
+                    "TRIANGLES",
+                    None,
+                    34963,
+                )
             }
             None => self.view(&bytes, Some(34963)),
         };
         self.accessor(Value::object([
             ("bufferView", Value::number(view as f64)),
-            ("componentType", Value::number(if short { 5123.0 } else { 5125.0 })),
+            (
+                "componentType",
+                Value::number(if short { 5123.0 } else { 5125.0 }),
+            ),
             ("count", Value::number(data.len() as f64)),
             ("type", Value::string("SCALAR")),
         ]))
@@ -476,7 +527,10 @@ fn build(arena: &ObjectArena, roots: &[ObjectId], options: &GltfExportOptions) -
     if let Some(name) = &options.scene_name {
         scene.push(("name".to_string(), Value::string(name.clone())));
     }
-    let mut buffers = vec![Value::object([("byteLength", Value::number(w.bin.len() as f64))])];
+    let mut buffers = vec![Value::object([(
+        "byteLength",
+        Value::number(w.bin.len() as f64),
+    )])];
     if w.fallback_len > 0 {
         // No bytes behind it: every view on it is compressed, and a loader
         // that cannot decode them was told to stop by `extensionsRequired`.
@@ -521,7 +575,12 @@ fn build(arena: &ObjectArena, roots: &[ObjectId], options: &GltfExportOptions) -
     if !w.extensions_required.is_empty() {
         json.push((
             "extensionsRequired".to_string(),
-            Value::Array(w.extensions_required.iter().map(|e| Value::string(e.clone())).collect()),
+            Value::Array(
+                w.extensions_required
+                    .iter()
+                    .map(|e| Value::string(e.clone()))
+                    .collect(),
+            ),
         ));
     }
     // Empty arrays are invalid in glTF, so each is written only if used.
@@ -705,14 +764,20 @@ fn write_mesh(
             // Triangle order is free to change only when no group spans it.
             let one_piece = prims.iter().all(|p| p.1.is_none());
             match (even, one_piece) {
-                (true, true) => first_use_order(&super::meshopt::optimize_vertex_cache(index, count, 16), count),
+                (true, true) => first_use_order(
+                    &super::meshopt::optimize_vertex_cache(index, count, 16),
+                    count,
+                ),
                 (true, false) => first_use_order(index, count),
                 _ => None,
             }
         }
         _ => None,
     };
-    fn reordered<'a>(a: &'a crate::core::BufferAttribute, order: Option<&[u32]>) -> std::borrow::Cow<'a, [f32]> {
+    fn reordered<'a>(
+        a: &'a crate::core::BufferAttribute,
+        order: Option<&[u32]>,
+    ) -> std::borrow::Cow<'a, [f32]> {
         match order {
             Some(order) => order
                 .iter()
@@ -1156,13 +1221,26 @@ const DEFAULT_SAMPLER: [u32; 4] = [9729, 9987, 33071, 33071];
 /// sampled as `sampler` says (see [`sampler_of`]).
 /// An image and a texture over it: PNG, or JPEG for an opaque `colour` map
 /// when the writer has a JPEG quality.
-fn write_image(w: &mut Writer, width: u32, height: u32, pixels: &[u8], sampler: [u32; 4], colour: bool) -> usize {
+fn write_image(
+    w: &mut Writer,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    sampler: [u32; 4],
+    colour: bool,
+) -> usize {
     let opaque = pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let (bytes, mime) = if colour && opaque && w.jpeg_quality > 0 {
         // Full colour resolution: texture maps carry thin coloured lines.
-        (crate::utils::jpeg_write::encode_jpeg(width, height, pixels, w.jpeg_quality, true), "image/jpeg")
+        (
+            crate::utils::jpeg_write::encode_jpeg(width, height, pixels, w.jpeg_quality, true),
+            "image/jpeg",
+        )
     } else {
-        (crate::utils::png::encode_png(width, height, pixels), "image/png")
+        (
+            crate::utils::png::encode_png(width, height, pixels),
+            "image/png",
+        )
     };
     let view = w.view(&bytes, None);
     w.images.push(Value::object([
@@ -1205,7 +1283,14 @@ fn write_texture(
         return Some(*found);
     }
     let pixels = gltf_rows(texture)?;
-    let at = write_image(w, texture.width, texture.height, &pixels, sampler_of(texture), colour);
+    let at = write_image(
+        w,
+        texture.width,
+        texture.height,
+        &pixels,
+        sampler_of(texture),
+        colour,
+    );
     w.interned_textures.insert(key, at);
     Some(at)
 }
@@ -1531,16 +1616,32 @@ mod tests {
     fn quantized_normals_round_trip() {
         let (arena, root) = scene();
         for (bits, tol) in [(8u8, 1.0 / 127.0), (16, 1.0 / 32767.0)] {
-            let options = GltfExportOptions { normal_bits: bits, ..Default::default() };
+            let options = GltfExportOptions {
+                normal_bits: bits,
+                ..Default::default()
+            };
             let glb = scene_to_glb_with(&arena, &[root], &options);
             let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
             let json = std::str::from_utf8(&glb[20..20 + n]).unwrap();
-            assert!(json.contains("\"extensionsRequired\":[\"KHR_mesh_quantization\"]"), "{json}");
+            assert!(
+                json.contains("\"extensionsRequired\":[\"KHR_mesh_quantization\"]"),
+                "{json}"
+            );
             let back = GltfLoader::parse_glb(&glb).expect("reads");
-            let (_, object) = back.arena.nodes.iter().find(|(_, o)| o.name == "Parent").unwrap();
-            let ObjectKind::Mesh(mesh) = &object.kind else { panic!("not a mesh") };
+            let (_, object) = back
+                .arena
+                .nodes
+                .iter()
+                .find(|(_, o)| o.name == "Parent")
+                .unwrap();
+            let ObjectKind::Mesh(mesh) = &object.kind else {
+                panic!("not a mesh")
+            };
             let a = quad();
-            let (a, b) = (a.get_attribute("normal").unwrap(), mesh.geometry.get_attribute("normal").unwrap());
+            let (a, b) = (
+                a.get_attribute("normal").unwrap(),
+                mesh.geometry.get_attribute("normal").unwrap(),
+            );
             assert_eq!(a.array.len(), b.array.len());
             for (x, y) in a.array.iter().zip(&b.array) {
                 assert!((x - y).abs() <= tol, "{bits} bits: {x} vs {y}");
@@ -1570,11 +1671,21 @@ mod tests {
             }
         }
         // Back to front, so the writer's reordering has something to do.
-        let index: Vec<u32> = index.as_chunks::<3>().0.iter().rev().flatten().copied().collect();
+        let index: Vec<u32> = index
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .rev()
+            .flatten()
+            .copied()
+            .collect();
         let mut g = BufferGeometry::new();
         let count = position.len() / 3;
         g.set_attribute("position", BufferAttribute::new(position.clone(), 3));
-        g.set_attribute("normal", BufferAttribute::new([0.0, 0.6, 0.8].repeat(count), 3));
+        g.set_attribute(
+            "normal",
+            BufferAttribute::new([0.0, 0.6, 0.8].repeat(count), 3),
+        );
         g.set_index(index.clone());
         let mut arena = ObjectArena::new();
         let id = arena.insert(Object3D::mesh(Mesh::new(
@@ -1589,8 +1700,20 @@ mod tests {
                 ..Default::default()
             };
             let glb = scene_to_glb_with(&arena, &[id], &options);
-            let plain = scene_to_glb_with(&arena, &[id], &GltfExportOptions { normal_bits: 8, ..Default::default() });
-            assert!(glb.len() * 2 < plain.len(), "{bits} bits: {} vs {}", glb.len(), plain.len());
+            let plain = scene_to_glb_with(
+                &arena,
+                &[id],
+                &GltfExportOptions {
+                    normal_bits: 8,
+                    ..Default::default()
+                },
+            );
+            assert!(
+                glb.len() * 2 < plain.len(),
+                "{bits} bits: {} vs {}",
+                glb.len(),
+                plain.len()
+            );
             let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
             let json = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
             assert!(json.contains("\"fallback\":true"), "{json}");
@@ -1609,7 +1732,11 @@ mod tests {
             assert_eq!(got.len(), position.len(), "the unused vertex is kept");
             assert_eq!(got_index.len(), index.len());
             // Half a step of a grid of 2^17 steps over the largest coordinate, 99.
-            let tol = if bits == 0 { 0.0 } else { 99.0 / (1 << 17) as f32 };
+            let tol = if bits == 0 {
+                0.0
+            } else {
+                99.0 / (1 << 17) as f32
+            };
             // Each vertex is named by its grid cell (x and y are thirds), so
             // the triangles compare as sets — the writer reorders them —
             // with each corner's position checked against the original.
@@ -1631,11 +1758,22 @@ mod tests {
                 out.sort();
                 out
             };
-            assert_eq!(triangles(&position, &index), triangles(got, got_index), "{bits} bits");
+            assert_eq!(
+                triangles(&position, &index),
+                triangles(got, got_index),
+                "{bits} bits"
+            );
             for v in 0..got.len() / 3 {
                 let (x, y) = cell(got, v as u32);
-                let want = if x == 297 { 99.0 } else { (x as f32 / 3.0 * 0.7).sin() * (y as f32 / 3.0 * 0.4).cos() * 2.5 };
-                assert!((got[v * 3 + 2] - want).abs() <= tol + 1e-6, "{bits} bits: vertex {v}");
+                let want = if x == 297 {
+                    99.0
+                } else {
+                    (x as f32 / 3.0 * 0.7).sin() * (y as f32 / 3.0 * 0.4).cos() * 2.5
+                };
+                assert!(
+                    (got[v * 3 + 2] - want).abs() <= tol + 1e-6,
+                    "{bits} bits: vertex {v}"
+                );
             }
         }
     }
@@ -1646,7 +1784,12 @@ mod tests {
     fn samplers_follow_the_texture() {
         use crate::textures::{TextureFilter, TextureWrap};
         let tex = |mipmaps: bool| {
-            let mut t = crate::textures::Texture::new(2, 2, crate::textures::TextureFormat::Rgba8UnormSrgb, vec![255u8; 16]);
+            let mut t = crate::textures::Texture::new(
+                2,
+                2,
+                crate::textures::TextureFormat::Rgba8UnormSrgb,
+                vec![255u8; 16],
+            );
             if !mipmaps {
                 t.mipmap_filter = None;
                 t.mag_filter = TextureFilter::Nearest;
@@ -1658,7 +1801,11 @@ mod tests {
         let mut arena = ObjectArena::new();
         let mut roots = Vec::new();
         for (i, mip) in [true, false, true].into_iter().enumerate() {
-            let material: Material = StandardMaterial { map: Some(tex(mip)), ..StandardMaterial::new(Color::new(1.0, 1.0, 1.0)) }.into();
+            let material: Material = StandardMaterial {
+                map: Some(tex(mip)),
+                ..StandardMaterial::new(Color::new(1.0, 1.0, 1.0))
+            }
+            .into();
             let mut o = Object3D::mesh(Mesh::new(quad(), material));
             o.name = format!("M{i}");
             roots.push(arena.insert(o));
@@ -1666,13 +1813,21 @@ mod tests {
         let glb = scene_to_glb(&arena, &roots);
         let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let json = std::str::from_utf8(&glb[20..20 + n]).unwrap();
-        assert_eq!(json.matches("\"minFilter\"").count(), 2, "two distinct samplers: {json}");
+        assert_eq!(
+            json.matches("\"minFilter\"").count(),
+            2,
+            "two distinct samplers: {json}"
+        );
         assert!(json.contains("\"minFilter\":9987"), "{json}");
         assert!(json.contains("\"minFilter\":9728"), "{json}");
         let back = GltfLoader::parse_glb(&glb).expect("reads");
         for (_, o) in back.arena.nodes.iter() {
-            let ObjectKind::Mesh(mesh) = &o.kind else { continue };
-            let Material::Standard(m) = &*mesh.material else { continue };
+            let ObjectKind::Mesh(mesh) = &o.kind else {
+                continue;
+            };
+            let Material::Standard(m) = &*mesh.material else {
+                continue;
+            };
             let t = m.map.as_ref().expect("a map");
             let mipmapped = o.name != "M1";
             assert_eq!(t.mipmap_filter.is_some(), mipmapped, "{}", o.name);
@@ -1688,7 +1843,10 @@ mod tests {
         let mut roots = Vec::new();
         for i in 0..3 {
             // separate `Arc`s, the same look
-            let mut object = Object3D::mesh(Mesh::new(quad(), StandardMaterial::new(Color::new(0.5, 0.2, 0.1)).into()));
+            let mut object = Object3D::mesh(Mesh::new(
+                quad(),
+                StandardMaterial::new(Color::new(0.5, 0.2, 0.1)).into(),
+            ));
             object.name = format!("Copy{i}");
             roots.push(arena.insert(object));
         }
@@ -1699,11 +1857,19 @@ mod tests {
         let plain = json_of(&scene_to_glb(&arena, &roots));
         assert_eq!(plain.matches("\"pbrMetallicRoughness\"").count(), 3);
         assert!(plain.contains("\"componentType\":5123"), "16-bit indices");
-        let options = GltfExportOptions { share_materials: true, ..Default::default() };
+        let options = GltfExportOptions {
+            share_materials: true,
+            ..Default::default()
+        };
         let glb = scene_to_glb_with(&arena, &roots, &options);
         assert_eq!(json_of(&glb).matches("\"pbrMetallicRoughness\"").count(), 1);
         let back = GltfLoader::parse_glb(&glb).expect("reads");
-        let meshes = back.arena.nodes.values().filter(|o| matches!(o.kind, ObjectKind::Mesh(_))).count();
+        let meshes = back
+            .arena
+            .nodes
+            .values()
+            .filter(|o| matches!(o.kind, ObjectKind::Mesh(_)))
+            .count();
         assert_eq!(meshes, 3);
     }
 
@@ -1769,14 +1935,43 @@ mod tests {
     #[cfg(feature = "jpeg")]
     fn opaque_colour_maps_can_be_jpeg() {
         let texture = |alpha: u8| {
-            let data: Vec<u8> = (0..32 * 32).flat_map(|i| [(i % 32 * 8) as u8, (i / 32 * 8) as u8, 120, alpha]).collect();
-            Arc::new(crate::textures::Texture::new(32, 32, crate::textures::TextureFormat::Rgba8UnormSrgb, data))
+            let data: Vec<u8> = (0..32 * 32)
+                .flat_map(|i| [(i % 32 * 8) as u8, (i / 32 * 8) as u8, 120, alpha])
+                .collect();
+            Arc::new(crate::textures::Texture::new(
+                32,
+                32,
+                crate::textures::TextureFormat::Rgba8UnormSrgb,
+                data,
+            ))
         };
         let (opaque, clear) = (texture(255), texture(128));
         let mut arena = ObjectArena::new();
-        let a = arena.insert(Object3D::mesh(Mesh::new(quad(), StandardMaterial { map: Some(opaque.clone()), normal_map: Some(texture(255)), ..StandardMaterial::new(Color::new(1.0, 1.0, 1.0)) }.into())));
-        let b = arena.insert(Object3D::mesh(Mesh::new(quad(), StandardMaterial { map: Some(clear), ..StandardMaterial::new(Color::new(1.0, 1.0, 1.0)) }.into())));
-        let glb = scene_to_glb_with(&arena, &[a, b], &GltfExportOptions { jpeg_quality: 90, ..Default::default() });
+        let a = arena.insert(Object3D::mesh(Mesh::new(
+            quad(),
+            StandardMaterial {
+                map: Some(opaque.clone()),
+                normal_map: Some(texture(255)),
+                ..StandardMaterial::new(Color::new(1.0, 1.0, 1.0))
+            }
+            .into(),
+        )));
+        let b = arena.insert(Object3D::mesh(Mesh::new(
+            quad(),
+            StandardMaterial {
+                map: Some(clear),
+                ..StandardMaterial::new(Color::new(1.0, 1.0, 1.0))
+            }
+            .into(),
+        )));
+        let glb = scene_to_glb_with(
+            &arena,
+            &[a, b],
+            &GltfExportOptions {
+                jpeg_quality: 90,
+                ..Default::default()
+            },
+        );
         let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let json = std::str::from_utf8(&glb[20..20 + n]).unwrap();
         assert_eq!(json.matches("image/jpeg").count(), 1, "{json}");
@@ -1800,7 +1995,13 @@ mod tests {
         let map = map_of(&glb);
         let png = map_of(&scene_to_glb(&arena, &[a, b]));
         assert_eq!((map.width, map.height), (32, 32));
-        let worst = map.data.iter().zip(png.data.iter()).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap();
+        let worst = map
+            .data
+            .iter()
+            .zip(png.data.iter())
+            .map(|(x, y)| (*x as i32 - *y as i32).abs())
+            .max()
+            .unwrap();
         assert!(worst <= 8, "off by {worst}");
     }
 

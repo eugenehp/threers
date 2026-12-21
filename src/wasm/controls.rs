@@ -135,7 +135,8 @@ impl WebTransformControls {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WebTransformControls {
         let inner = TransformControls::new();
-        let (groups, handle_group) = crate::three_shim::controls::gizmo::gizmo_groups(inner.handles());
+        let (groups, handle_group) =
+            crate::three_shim::controls::gizmo::gizmo_groups(inner.handles());
         WebTransformControls {
             inner,
             groups,
@@ -180,12 +181,20 @@ impl WebTransformControls {
     pub fn handle_changes(&mut self) -> js_sys::Array {
         let s = self.handle_states();
         let out = js_sys::Array::new();
-        for i in crate::three_shim::controls::gizmo::changed_records(self.sent_handles.as_deref(), &s, 11) {
+        for i in crate::three_shim::controls::gizmo::changed_records(
+            self.sent_handles.as_deref(),
+            &s,
+            11,
+        ) {
             let r = &s[i * 11..i * 11 + 11];
             let o = js_sys::Object::new();
             js_set(&o, "index", &JsValue::from_f64(i as f64));
             js_set(&o, "position", &js_sys::Float64Array::from(&r[0..3]).into());
-            js_set(&o, "quaternion", &js_sys::Float64Array::from(&r[3..7]).into());
+            js_set(
+                &o,
+                "quaternion",
+                &js_sys::Float64Array::from(&r[3..7]).into(),
+            );
             js_set(&o, "scale", &js_sys::Float64Array::from(&r[7..10]).into());
             js_set(&o, "visible", &JsValue::from_bool(r[10] != 0.0));
             out.push(&o.into());
@@ -200,7 +209,9 @@ impl WebTransformControls {
     pub fn material_changes(&mut self) -> js_sys::Array {
         let m = self.material_states();
         let out = js_sys::Array::new();
-        for i in crate::three_shim::controls::gizmo::changed_records(Some(&self.sent_materials), &m, 2) {
+        for i in
+            crate::three_shim::controls::gizmo::changed_records(Some(&self.sent_materials), &m, 2)
+        {
             let o = js_sys::Object::new();
             js_set(&o, "index", &JsValue::from_f64(i as f64));
             js_set(&o, "color", &JsValue::from_f64(m[i * 2]));
@@ -503,7 +514,12 @@ pub fn shim_control_pointer_ndc(
     width: f64,
     height: f64,
 ) -> Vec<f64> {
-    crate::three_shim::controls::gizmo::pointer_ndc([client_x, client_y], [left, top], [width, height]).to_vec()
+    crate::three_shim::controls::gizmo::pointer_ndc(
+        [client_x, client_y],
+        [left, top],
+        [width, height],
+    )
+    .to_vec()
 }
 
 /// three.js r165 `FlyControls`.

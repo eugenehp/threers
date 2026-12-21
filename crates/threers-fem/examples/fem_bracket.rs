@@ -53,7 +53,10 @@ fn main() {
     println!("static solve: {:.2} s", t.elapsed().as_secs_f64());
     println!("  tip deflection     {:.3} mm", s.max_displacement());
     println!("  peak von Mises     {:.0} MPa", s.max_von_mises());
-    println!("  safety factor      {:.2} against 235 MPa", s.safety_factor(235.0));
+    println!(
+        "  safety factor      {:.2} against 235 MPa",
+        s.safety_factor(235.0)
+    );
     println!(
         "  wall reaction      [{:.1}, {:.1}, {:.1}] N",
         s.reaction[0], s.reaction[1], s.reaction[2]
@@ -71,7 +74,11 @@ fn main() {
     let mode1 = modes.modes[0].geometry(&mesh, 8.0, &ramp);
     std::fs::create_dir_all("out").expect("out/");
     for (name, g) in [("fem_bracket_stress", stress), ("fem_bracket_mode1", mode1)] {
-        let ply = write_ply(&[ExportObject::mesh(name, Arc::new(g))], &PlyOptions::default()).expect("ply");
+        let ply = write_ply(
+            &[ExportObject::mesh(name, Arc::new(g))],
+            &PlyOptions::default(),
+        )
+        .expect("ply");
         let path = format!("out/{name}.ply");
         std::fs::write(&path, ply).expect("write");
         println!("wrote {path}");

@@ -38,7 +38,11 @@ fn scene() -> Scene {
 
 fn frames(filter: PixelFilter, samples: u32) -> Vec<Vec<u8>> {
     let mut scene = scene();
-    let mut hr = HeadlessRenderer::builder().size(N, N).pixel_filter(filter).build().unwrap();
+    let mut hr = HeadlessRenderer::builder()
+        .size(N, N)
+        .pixel_filter(filter)
+        .build()
+        .unwrap();
     // A pixel is 2·3·tan(25°)/128 ≈ 0.0219 units across at the wires.
     let px = 2.0 * 3.0 * 25f32.to_radians().tan() / N as f32;
     (0..FRAMES)
@@ -53,7 +57,12 @@ fn frames(filter: PixelFilter, samples: u32) -> Vec<Vec<u8>> {
 }
 
 fn mean_abs(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).step_by(4).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / (a.len() / 4) as f64
+    a.iter()
+        .zip(b)
+        .step_by(4)
+        .map(|(x, y)| x.abs_diff(*y) as f64)
+        .sum::<f64>()
+        / (a.len() / 4) as f64
 }
 
 fn shimmer(f: &[Vec<u8>], r: &[Vec<u8>]) -> f64 {
@@ -73,17 +82,33 @@ fn shimmer(f: &[Vec<u8>], r: &[Vec<u8>]) -> f64 {
 fn main() {
     let filters = [
         ("box", PixelFilter::Box),
-        ("blackman-harris 1.5", PixelFilter::BlackmanHarris { width: 1.5 }),
-        ("blackman-harris 2.0", PixelFilter::BlackmanHarris { width: 2.0 }),
+        (
+            "blackman-harris 1.5",
+            PixelFilter::BlackmanHarris { width: 1.5 },
+        ),
+        (
+            "blackman-harris 2.0",
+            PixelFilter::BlackmanHarris { width: 2.0 },
+        ),
     ];
     let converged: Vec<Vec<Vec<u8>>> = filters.iter().map(|(_, f)| frames(*f, 256)).collect();
-    println!("{:<22}{:>8}{:>10}{:>10}{:>10}", "filter", "samples", "noise", "shimmer", "softness");
+    println!(
+        "{:<22}{:>8}{:>10}{:>10}{:>10}",
+        "filter", "samples", "noise", "shimmer", "softness"
+    );
     for ((name, f), conv) in filters.iter().zip(&converged) {
-        let soft = (0..FRAMES).map(|k| mean_abs(&conv[k], &converged[0][k])).sum::<f64>() / FRAMES as f64;
+        let soft = (0..FRAMES)
+            .map(|k| mean_abs(&conv[k], &converged[0][k]))
+            .sum::<f64>()
+            / FRAMES as f64;
         for samples in [8, 16] {
             let fr = frames(*f, samples);
-            let noise = (0..FRAMES).map(|k| mean_abs(&fr[k], &conv[k])).sum::<f64>() / FRAMES as f64;
-            println!("{name:<22}{samples:>8}{noise:>10.2}{:>10.2}{soft:>10.2}", shimmer(&fr, conv));
+            let noise =
+                (0..FRAMES).map(|k| mean_abs(&fr[k], &conv[k])).sum::<f64>() / FRAMES as f64;
+            println!(
+                "{name:<22}{samples:>8}{noise:>10.2}{:>10.2}{soft:>10.2}",
+                shimmer(&fr, conv)
+            );
         }
     }
 }

@@ -98,7 +98,14 @@ pub struct Impact {
 impl Default for Impact {
     /// A 4 mm drop of water at 3 m/s, 4 ms after it hits.
     fn default() -> Self {
-        Self { diameter: 0.004, speed: 3.0, time: 0.004, density: 1000.0, surface_tension: 0.072, viscosity: 0.001 }
+        Self {
+            diameter: 0.004,
+            speed: 3.0,
+            time: 0.004,
+            density: 1000.0,
+            surface_tension: 0.072,
+            viscosity: 0.001,
+        }
     }
 }
 
@@ -137,7 +144,9 @@ impl CrownSplash {
         let crown = d * (0.5 + 0.9 * tau.sqrt());
         let base = d * (0.5 + 0.6 * tau.sqrt());
         let height = 0.6 * u * i.time;
-        let jets = ((std::f32::consts::TAU * crown) / (9.02 * rim.max(1e-7))).round().clamp(6.0, 64.0) as u32;
+        let jets = ((std::f32::consts::TAU * crown) / (9.02 * rim.max(1e-7)))
+            .round()
+            .clamp(6.0, 64.0) as u32;
         let grown = (tau - 2.7).max(0.0);
         let jet_length = (rim * 4.0 * grown).min(height * 0.8);
         let chain = (grown * 1.2).ceil().min(3.0) as u32;
@@ -165,7 +174,9 @@ impl CrownSplash {
 pub fn crown_splash(s: &CrownSplash) -> BufferGeometry {
     let field = SplashField::crown(s);
     let (lo, hi) = field.bounds(s.cell * 2.0);
-    field.to_surface_nets_par(s.cell.max(1e-5), lo, hi).to_geometry()
+    field
+        .to_surface_nets_par(s.cell.max(1e-5), lo, hi)
+        .to_geometry()
 }
 
 /// A liquid surface round simulated particles — a fluid solver's points
@@ -180,7 +191,9 @@ pub fn liquid_from_particles(points: &[Vector3], radius: f32, cell: f32) -> Buff
     }
     let field = ParticleField::new(points, radius.max(1e-6));
     let (lo, hi) = field.bounds();
-    field.to_surface_nets_par(cell.max(1e-6), lo, hi).to_geometry()
+    field
+        .to_surface_nets_par(cell.max(1e-6), lo, hi)
+        .to_geometry()
 }
 
 /// Spheres binned in cubes, smoothly joined.
@@ -197,15 +210,28 @@ impl ParticleField {
         let k = radius;
         // A bin holds what can reach a sample in it: a sphere plus the fillet.
         let bin = (radius + k) * 2.0;
-        let mut bins: std::collections::HashMap<(i32, i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        let mut bins: std::collections::HashMap<(i32, i32, i32), Vec<u32>> =
+            std::collections::HashMap::new();
         for (i, p) in points.iter().enumerate() {
-            bins.entry(Self::key_of(*p, bin)).or_default().push(i as u32);
+            bins.entry(Self::key_of(*p, bin))
+                .or_default()
+                .push(i as u32);
         }
-        Self { points: points.to_vec(), radius, k, bin, bins }
+        Self {
+            points: points.to_vec(),
+            radius,
+            k,
+            bin,
+            bins,
+        }
     }
 
     fn key_of(p: Vector3, bin: f32) -> (i32, i32, i32) {
-        ((p.x / bin).floor() as i32, (p.y / bin).floor() as i32, (p.z / bin).floor() as i32)
+        (
+            (p.x / bin).floor() as i32,
+            (p.y / bin).floor() as i32,
+            (p.z / bin).floor() as i32,
+        )
     }
 
     fn bounds(&self) -> (Vector3, Vector3) {
@@ -227,15 +253,28 @@ impl Sdf3 for ParticleField {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    for &i in self.bins.get(&(cx + dx, cy + dy, cz + dz)).into_iter().flatten() {
+                    for &i in self
+                        .bins
+                        .get(&(cx + dx, cy + dy, cz + dz))
+                        .into_iter()
+                        .flatten()
+                    {
                         let s = (p - self.points[i as usize]).length() - self.radius;
-                        d = if d == f32::MAX { s } else { smooth_union(d, s, self.k) };
+                        d = if d == f32::MAX {
+                            s
+                        } else {
+                            smooth_union(d, s, self.k)
+                        };
                     }
                 }
             }
         }
         // Nothing near: at least a bin away.
-        if d == f32::MAX { self.bin } else { d.min(self.bin) }
+        if d == f32::MAX {
+            self.bin
+        } else {
+            d.min(self.bin)
+        }
     }
 }
 
@@ -243,7 +282,12 @@ impl Sdf3 for ParticleField {
 #[derive(Debug, Clone, Copy)]
 enum Piece {
     /// A capsule from `a` to `b`, radius `ra` at `a` and `rb` at `b`.
-    Capsule { a: Vector3, b: Vector3, ra: f32, rb: f32 },
+    Capsule {
+        a: Vector3,
+        b: Vector3,
+        ra: f32,
+        rb: f32,
+    },
     /// A sphere.
     Ball { c: Vector3, r: f32 },
     /// An ellipsoid with radii `r` along the axes, at `c`.
@@ -293,7 +337,8 @@ impl SplashField {
             })
             .collect();
         let bin = (k * 4.0).max(1e-5);
-        let mut bins: std::collections::HashMap<(i32, i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        let mut bins: std::collections::HashMap<(i32, i32, i32), Vec<u32>> =
+            std::collections::HashMap::new();
         for (i, &(_, c, r)) in pieces.iter().enumerate() {
             let reach = r + k + bin;
             let lo = |v: f32| ((v - reach) / bin).floor() as i32;
@@ -306,12 +351,22 @@ impl SplashField {
                 }
             }
         }
-        Self { pieces, k, bin, bins, ripple }
+        Self {
+            pieces,
+            k,
+            bin,
+            bins,
+            ripple,
+        }
     }
 
     /// The union of the pieces near `p`, filleted, before the ripple.
     fn body(&self, p: Vector3) -> f32 {
-        let key = ((p.x / self.bin).floor() as i32, (p.y / self.bin).floor() as i32, (p.z / self.bin).floor() as i32);
+        let key = (
+            (p.x / self.bin).floor() as i32,
+            (p.y / self.bin).floor() as i32,
+            (p.z / self.bin).floor() as i32,
+        );
         let Some(list) = self.bins.get(&key) else {
             return self.bin;
         };
@@ -323,7 +378,11 @@ impl SplashField {
             if (p - c).length() - r > d + self.k {
                 continue;
             }
-            d = if d == f32::MAX { piece.distance(p) } else { smooth_union(d, piece.distance(p), self.k) };
+            d = if d == f32::MAX {
+                piece.distance(p)
+            } else {
+                smooth_union(d, piece.distance(p), self.k)
+            };
         }
         d.min(self.bin)
     }
@@ -353,7 +412,12 @@ impl SplashField {
         };
         // A slow wobble of the whole crown: no two splashes are lathes.
         let phases: Vec<f32> = (0..3).map(|_| rng.unit() * tau).collect();
-        let wobble = |a: f32| 0.035 * ((2.0 * a + phases[0]).sin() + 0.6 * (3.0 * a + phases[1]).sin() + 0.4 * (5.0 * a + phases[2]).sin());
+        let wobble = |a: f32| {
+            0.035
+                * ((2.0 * a + phases[0]).sin()
+                    + 0.6 * (3.0 * a + phases[1]).sin()
+                    + 0.4 * (5.0 * a + phases[2]).sin())
+        };
         let at = |a: f32, z: f32| {
             let r = wall_radius(z) * (1.0 + wobble(a) * z / h);
             Vector3::new(a.sin() * r, z * (1.0 + wobble(a)), a.cos() * r)
@@ -361,11 +425,16 @@ impl SplashField {
         // The jets' angles: the fastest-growing Rayleigh–Plateau mode, the
         // crests not quite even.
         let n = s.jets.max(3);
-        let crests: Vec<f32> = (0..n).map(|j| (j as f32 + (rng.unit() - 0.5) * 0.3) / n as f32 * tau).collect();
+        let crests: Vec<f32> = (0..n)
+            .map(|j| (j as f32 + (rng.unit() - 0.5) * 0.3) / n as f32 * tau)
+            .collect();
         // The rim's corrugation at angle `a`: swollen at the crests, thinned
         // between them.
         let corrugated = |a: f32| {
-            let phase = crests.iter().map(|&c| ((a - c + tau * 1.5) % tau - tau * 0.5).abs()).fold(f32::MAX, f32::min);
+            let phase = crests
+                .iter()
+                .map(|&c| ((a - c + tau * 1.5) % tau - tau * 0.5).abs())
+                .fold(f32::MAX, f32::min);
             let k = (phase / (tau / n as f32) * std::f32::consts::PI * 2.0).cos();
             1.0 + s.corrugation * k
         };
@@ -377,14 +446,27 @@ impl SplashField {
             let zs = [0.0, h * 0.4, h * 0.75, h];
             for k in 0..3 {
                 let thin = |z: f32| t * (1.0 - 0.45 * z / h);
-                pieces.push(Piece::Capsule { a: at(a, zs[k]), b: at(a, zs[k + 1]), ra: thin(zs[k]), rb: thin(zs[k + 1]) });
+                pieces.push(Piece::Capsule {
+                    a: at(a, zs[k]),
+                    b: at(a, zs[k + 1]),
+                    ra: thin(zs[k]),
+                    rb: thin(zs[k + 1]),
+                });
             }
         }
         // The rim: a corrugated bead along the top.
         let beads = walls * 2;
         for i in 0..beads {
-            let (a0, a1) = (i as f32 / beads as f32 * tau, (i + 1) as f32 / beads as f32 * tau);
-            pieces.push(Piece::Capsule { a: at(a0, h), b: at(a1, h), ra: rim * corrugated(a0), rb: rim * corrugated(a1) });
+            let (a0, a1) = (
+                i as f32 / beads as f32 * tau,
+                (i + 1) as f32 / beads as f32 * tau,
+            );
+            pieces.push(Piece::Capsule {
+                a: at(a0, h),
+                b: at(a1, h),
+                ra: rim * corrugated(a0),
+                rb: rim * corrugated(a1),
+            });
         }
         // The jets, from the crests: out along the flare and up, thinning;
         // their tips broken into drops about 1.89 jet diameters across
@@ -398,14 +480,25 @@ impl SplashField {
             // The jet leaves along the wall's own slope at the top.
             let slope = (wall_radius(h) - wall_radius(h * 0.9)) / (h * 0.1);
             let dir = (out * slope + Vector3::new(0.0, 1.0, 0.0)).normalize();
-            let dir = (dir + Vector3::new((rng.unit() - 0.5) * 0.2, 0.0, (rng.unit() - 0.5) * 0.2)).normalize();
+            let dir = (dir + Vector3::new((rng.unit() - 0.5) * 0.2, 0.0, (rng.unit() - 0.5) * 0.2))
+                .normalize();
             let len = s.jet_length * (0.55 + rng.unit() * 0.8);
             let tip = root + dir * len;
             let r_jet = rim * (0.45 + rng.unit() * 0.25);
-            pieces.push(Piece::Capsule { a: root, b: tip, ra: rim * (1.0 + s.corrugation), rb: r_jet });
+            pieces.push(Piece::Capsule {
+                a: root,
+                b: tip,
+                ra: rim * (1.0 + s.corrugation),
+                rb: r_jet,
+            });
             let mut at_tip = tip;
             let mut r = r_jet * 1.89;
-            let chain = if s.chain == 0 { 0 } else { 1 + (rng.unit() * s.chain as f32) as u32 }.min(s.chain);
+            let chain = if s.chain == 0 {
+                0
+            } else {
+                1 + (rng.unit() * s.chain as f32) as u32
+            }
+            .min(s.chain);
             for k in 0..chain {
                 let gap = r * (if k == 0 { 0.3 } else { 1.0 } + rng.unit() * 1.2);
                 let c = at_tip + dir * (gap + r);
@@ -416,18 +509,27 @@ impl SplashField {
         }
         // Spray: small drops flung beyond the jets, along their headings.
         for _ in 0..s.spray {
-            let a = crests[(rng.unit() * n as f32) as usize % n as usize] + (rng.unit() - 0.5) * 0.25;
+            let a =
+                crests[(rng.unit() * n as f32) as usize % n as usize] + (rng.unit() - 0.5) * 0.25;
             let out = Vector3::new(a.sin(), 0.0, a.cos());
             let reach = rim_r + s.jet_length * (0.8 + rng.unit() * 1.6);
             let y = h + s.jet_length * (0.6 + rng.unit() * 1.2);
             let c = out * reach + Vector3::new(0.0, y, 0.0);
             let r = rim * (0.25 + rng.unit().powi(2) * 0.8);
             let dir = (out * 0.6 + Vector3::new(0.0, 1.0, 0.0)).normalize();
-            pieces.push(Piece::Capsule { a: c - dir * r * 0.6, b: c + dir * r * 0.6, ra: r, rb: r * 0.85 });
+            pieces.push(Piece::Capsule {
+                a: c - dir * r * 0.6,
+                b: c + dir * r * 0.6,
+                ra: r,
+                rb: r * 0.85,
+            });
         }
         // The pool: a shallow disc of liquid the crown rises from.
         if s.pool > 0.0 {
-            pieces.push(Piece::Flat { c: Vector3::new(0.0, -t * 0.5, 0.0), r: Vector3::new(s.pool, t * 1.5, s.pool) });
+            pieces.push(Piece::Flat {
+                c: Vector3::new(0.0, -t * 0.5, 0.0),
+                r: Vector3::new(s.pool, t * 1.5, s.pool),
+            });
         }
         Self::new(pieces, t.min(rim) * 0.9, (t * 0.12, t * 2.5))
     }
@@ -457,7 +559,9 @@ fn value_noise3(p: Vector3) -> f32 {
     let c = [p.x.floor(), p.y.floor(), p.z.floor()];
     let f = [p.x - c[0], p.y - c[1], p.z - c[2]].map(|t| t * t * (3.0 - 2.0 * t));
     let h = |x: i32, y: i32, z: i32| {
-        let mut v = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+        let mut v = (x as u32).wrapping_mul(0x8da6_b343)
+            ^ (y as u32).wrapping_mul(0xd816_3841)
+            ^ (z as u32).wrapping_mul(0xcb1a_b31f);
         v ^= v >> 16;
         v = v.wrapping_mul(0x7feb_352d);
         v ^= v >> 15;
@@ -477,7 +581,10 @@ struct Rng(u64);
 
 impl Rng {
     fn unit(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.0 >> 40) as f32 + 0.5) / (1u64 << 24) as f32
     }
 }
@@ -487,7 +594,11 @@ mod tests {
     use super::*;
 
     fn small() -> CrownSplash {
-        CrownSplash { cell: 0.0012, spray: 12, ..Default::default() }
+        CrownSplash {
+            cell: 0.0012,
+            spray: 12,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -498,7 +609,10 @@ mod tests {
         assert!(g.index.as_ref().unwrap().len() / 3 > 2000);
         let ys: Vec<f32> = pos.chunks(3).map(|v| v[1]).collect();
         let top = ys.iter().cloned().fold(f32::MIN, f32::max);
-        assert!(top > s.height * 1.2, "jets should rise above the rim: {top}");
+        assert!(
+            top > s.height * 1.2,
+            "jets should rise above the rim: {top}"
+        );
         // The middle is open: the crown is a ring, not a column.
         let field = SplashField::crown(&s);
         assert!(field.distance(Vector3::new(0.0, s.height * 0.5, 0.0)) > 0.0);
@@ -515,7 +629,9 @@ mod tests {
     fn close_particles_flow_into_one_body_and_far_ones_stay_drops() {
         let r = 0.01;
         // A line of particles a radius apart, and one far off.
-        let mut pts: Vec<Vector3> = (0..10).map(|i| Vector3::new(i as f32 * r, 0.0, 0.0)).collect();
+        let mut pts: Vec<Vector3> = (0..10)
+            .map(|i| Vector3::new(i as f32 * r, 0.0, 0.0))
+            .collect();
         pts.push(Vector3::new(0.0, 0.2, 0.0));
         let field = ParticleField::new(&pts, r);
         // Between neighbours the field is inside: joined.
@@ -544,7 +660,13 @@ mod tests {
         assert_eq!(c.jets, n);
         assert!((12..=40).contains(&c.jets), "{} jets", c.jets);
         // Before τ = 2.7 the jets have not grown; after it they have.
-        let early = CrownSplash::from_impact(&Impact { time: 0.003, ..Impact::default() }, 1.0);
+        let early = CrownSplash::from_impact(
+            &Impact {
+                time: 0.003,
+                ..Impact::default()
+            },
+            1.0,
+        );
         assert_eq!(early.jet_length, 0.0);
         assert!(c.jet_length > 0.0);
         // Scaled, every length scales and nothing else.
@@ -557,12 +679,17 @@ mod tests {
         let field = SplashField::crown(&small());
         let full = |p: Vector3| {
             field.pieces.iter().fold(f32::MAX, |d, (piece, _, _)| {
-                if d == f32::MAX { piece.distance(p) } else { smooth_union(d, piece.distance(p), field.k) }
+                if d == f32::MAX {
+                    piece.distance(p)
+                } else {
+                    smooth_union(d, piece.distance(p), field.k)
+                }
             }) + field.ripple_at(p)
         };
         let mut rng = Rng(5);
         for _ in 0..2000 {
-            let p = Vector3::new(rng.unit() - 0.5, rng.unit() * 0.1 - 0.01, rng.unit() - 0.5) * 0.12;
+            let p =
+                Vector3::new(rng.unit() - 0.5, rng.unit() * 0.1 - 0.01, rng.unit() - 0.5) * 0.12;
             let (a, b) = (field.distance(p), full(p));
             // Near the surface, where it matters, they agree.
             if b.abs() < field.bin * 0.9 {
@@ -638,7 +765,9 @@ impl ParticleSplash {
         let r = self.particle.max(1e-5);
         let spacing = r * 0.9;
         let n = self.jets.max(3);
-        let crests: Vec<f32> = (0..n).map(|j| (j as f32 + (rng.unit() - 0.5) * 0.45) / n as f32 * tau).collect();
+        let crests: Vec<f32> = (0..n)
+            .map(|j| (j as f32 + (rng.unit() - 0.5) * 0.45) / n as f32 * tau)
+            .collect();
         // Each crest's own strength: how far its scallop stands up, how long
         // its jet is (some have none yet).
         let vigour: Vec<f32> = (0..n).map(|_| 0.4 + rng.unit() * 0.6).collect();
@@ -655,7 +784,9 @@ impl ParticleSplash {
         // side (a drop never falls quite straight) and uneven round the ring.
         let phases: Vec<f32> = (0..4).map(|_| rng.unit() * tau).collect();
         let uneven = |a: f32| {
-            1.0 + 0.07 * (a + phases[0]).sin() + 0.045 * (2.0 * a + phases[1]).sin() + 0.03 * (3.0 * a + phases[2]).sin()
+            1.0 + 0.07 * (a + phases[0]).sin()
+                + 0.045 * (2.0 * a + phases[1]).sin()
+                + 0.03 * (3.0 * a + phases[2]).sin()
         };
         let lean = Vector3::new(phases[3].sin(), 0.0, phases[3].cos()) * 0.06;
         let mut out = Vec::new();
@@ -712,7 +843,8 @@ impl ParticleSplash {
         }
         // The rim: the liquid the sheet sheds rolls up into a bead along its
         // top edge, swelling into each crest, where the jets start.
-        let around = ((tau * fly(0.0, 0.0, 1.0, self.angle).length() / (spacing * 0.5)) as usize).max(48);
+        let around =
+            ((tau * fly(0.0, 0.0, 1.0, self.angle).length() / (spacing * 0.5)) as usize).max(48);
         for i in 0..around {
             let a = i as f32 / around as f32 * tau;
             let (k, c) = crest(a);
@@ -735,7 +867,11 @@ impl ParticleSplash {
             let root = 1.0 + 0.07 * vigour[k];
             let lig = r * (0.9 + rng.unit() * 0.3);
             let tilt = self.angle - 0.05 - rng.unit() * 0.1;
-            let step = |k0: f32, k1: f32| ((fly(a, 0.0, k1, tilt) - fly(a, 0.0, k0, tilt)).length() / (lig * 0.35)).ceil().max(2.0) as usize;
+            let step = |k0: f32, k1: f32| {
+                ((fly(a, 0.0, k1, tilt) - fly(a, 0.0, k0, tilt)).length() / (lig * 0.35))
+                    .ceil()
+                    .max(2.0) as usize
+            };
             let steps = step(root, reach);
             for s in 0..=steps {
                 let t = s as f32 / steps as f32;
@@ -756,8 +892,14 @@ impl ParticleSplash {
         }
         // Spray: fine drops shed earlier from the crests, flying ahead.
         for _ in 0..(n * 3) {
-            let a = crests[(rng.unit() * n as f32) as usize % n as usize] + (rng.unit() - 0.5) * 0.15;
-            let p = fly(a, 0.0, 1.5 + rng.unit() * 0.5, self.angle - 0.2 + rng.unit() * 0.3);
+            let a =
+                crests[(rng.unit() * n as f32) as usize % n as usize] + (rng.unit() - 0.5) * 0.15;
+            let p = fly(
+                a,
+                0.0,
+                1.5 + rng.unit() * 0.5,
+                self.angle - 0.2 + rng.unit() * 0.3,
+            );
             out.push((p, r * (0.5 + rng.unit().powi(2) * 1.1)));
         }
         // The pool: a puddle, not a disc — its edge uneven, its film thinning
@@ -768,7 +910,11 @@ impl ParticleSplash {
             let wave_at = self.radius + 0.35 * (self.pool - self.radius);
             let edge_phase: Vec<f32> = (0..3).map(|_| rng.unit() * tau).collect();
             let edge = |a: f32| {
-                self.pool * (1.0 + 0.08 * (2.0 * a + edge_phase[0]).sin() + 0.05 * (3.0 * a + edge_phase[1]).sin() + 0.03 * (5.0 * a + edge_phase[2]).sin())
+                self.pool
+                    * (1.0
+                        + 0.08 * (2.0 * a + edge_phase[0]).sin()
+                        + 0.05 * (3.0 * a + edge_phase[1]).sin()
+                        + 0.03 * (5.0 * a + edge_phase[2]).sin())
             };
             for i in -rows..=rows {
                 for j in -rows..=rows {
@@ -783,7 +929,10 @@ impl ParticleSplash {
                     let inside = d < self.radius * 0.9;
                     let wave = r * 2.0 * (-((d - wave_at) / (r * 6.0)).powi(2)).exp();
                     let size = if inside { 0.75 } else { 1.1 } * (0.55 + 0.45 * to_edge);
-                    out.push((Vector3::new(x, wave * to_edge - r * (1.0 - size) - r * 0.4, z), r * size));
+                    out.push((
+                        Vector3::new(x, wave * to_edge - r * (1.0 - size) - r * 0.4, z),
+                        r * size,
+                    ));
                 }
             }
         }
@@ -796,7 +945,12 @@ impl ParticleSplash {
 /// particles blend into one smooth surface instead of a pebbled one — a cell
 /// of 0.55 radii and its smoothing.
 pub fn particle_splash(s: &ParticleSplash) -> BufferGeometry {
-    particle_surface(&s.particles(), s.particle * 2.5, s.particle * 0.55, s.smoothing)
+    particle_surface(
+        &s.particles(),
+        s.particle * 2.5,
+        s.particle * 0.55,
+        s.smoothing,
+    )
 }
 
 /// A liquid surface round particles (centre, radius), as fluid simulators
@@ -807,7 +961,12 @@ pub fn particle_splash(s: &ParticleSplash) -> BufferGeometry {
 /// the kernel's radius (about two particle radii), `cell` the grid's.
 /// Then `smoothing` passes of Taubin's smoothing, which evens the surface
 /// without shrinking it, as Blender's mesh smoothing does.
-pub fn particle_surface(particles: &[(Vector3, f32)], support: f32, cell: f32, smoothing: u32) -> BufferGeometry {
+pub fn particle_surface(
+    particles: &[(Vector3, f32)],
+    support: f32,
+    cell: f32,
+    smoothing: u32,
+) -> BufferGeometry {
     if particles.is_empty() {
         return BufferGeometry::new();
     }
@@ -826,15 +985,26 @@ struct LevelSet {
 
 impl LevelSet {
     fn new(particles: &[(Vector3, f32)], support: f32) -> Self {
-        let mut bins: std::collections::HashMap<(i32, i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        let mut bins: std::collections::HashMap<(i32, i32, i32), Vec<u32>> =
+            std::collections::HashMap::new();
         for (i, (p, _)) in particles.iter().enumerate() {
-            bins.entry(Self::key(*p, support)).or_default().push(i as u32);
+            bins.entry(Self::key(*p, support))
+                .or_default()
+                .push(i as u32);
         }
-        Self { particles: particles.to_vec(), support, bins }
+        Self {
+            particles: particles.to_vec(),
+            support,
+            bins,
+        }
     }
 
     fn key(p: Vector3, bin: f32) -> (i32, i32, i32) {
-        ((p.x / bin).floor() as i32, (p.y / bin).floor() as i32, (p.z / bin).floor() as i32)
+        (
+            (p.x / bin).floor() as i32,
+            (p.y / bin).floor() as i32,
+            (p.z / bin).floor() as i32,
+        )
     }
 
     fn bounds(&self) -> (Vector3, Vector3) {
@@ -856,7 +1026,12 @@ impl Sdf3 for LevelSet {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    for &i in self.bins.get(&(cx + dx, cy + dy, cz + dz)).into_iter().flatten() {
+                    for &i in self
+                        .bins
+                        .get(&(cx + dx, cy + dy, cz + dz))
+                        .into_iter()
+                        .flatten()
+                    {
                         let (p, r) = self.particles[i as usize];
                         let s2 = (x - p).length_sq() / (self.support * self.support);
                         if s2 >= 1.0 {
@@ -905,7 +1080,10 @@ fn taubin(nets: &mut crate::sdf::SurfaceNets, passes: u32) {
                     if nb.is_empty() {
                         return nets.position[i];
                     }
-                    let mean = nb.iter().fold(Vector3::ZERO, |s, &j| s + nets.position[j as usize]) * (1.0 / nb.len() as f32);
+                    let mean = nb
+                        .iter()
+                        .fold(Vector3::ZERO, |s, &j| s + nets.position[j as usize])
+                        * (1.0 / nb.len() as f32);
                     nets.position[i] + (mean - nets.position[i]) * factor
                 })
                 .collect();
@@ -914,13 +1092,26 @@ fn taubin(nets: &mut crate::sdf::SurfaceNets, passes: u32) {
     }
     let mut normals = vec![Vector3::ZERO; n];
     for t in nets.index.chunks(3) {
-        let (a, b, c) = (nets.position[t[0] as usize], nets.position[t[1] as usize], nets.position[t[2] as usize]);
+        let (a, b, c) = (
+            nets.position[t[0] as usize],
+            nets.position[t[1] as usize],
+            nets.position[t[2] as usize],
+        );
         let f = (b - a).cross(c - a);
         for &k in t {
             normals[k as usize] = normals[k as usize] + f;
         }
     }
-    nets.normal = normals.into_iter().map(|v| if v.length_sq() > 0.0 { v.normalize() } else { v }).collect();
+    nets.normal = normals
+        .into_iter()
+        .map(|v| {
+            if v.length_sq() > 0.0 {
+                v.normalize()
+            } else {
+                v
+            }
+        })
+        .collect();
 }
 
 #[cfg(test)]
@@ -945,13 +1136,19 @@ mod particle_tests {
         let field = LevelSet::new(&pts, r * 2.0);
         for (x, z) in [(0.1, 0.1), (0.18, 0.18), (0.3, 0.25)] {
             let above = field.distance(Vector3::new(x, r * 1.0, z));
-            assert!(above.abs() < r * 0.15, "surface at one radius over ({x}, {z}): {above}");
+            assert!(
+                above.abs() < r * 0.15,
+                "surface at one radius over ({x}, {z}): {above}"
+            );
         }
     }
 
     #[test]
     fn a_particle_splash_is_a_crown_with_jets_above_its_pool() {
-        let s = ParticleSplash { particle: 0.0016, ..Default::default() };
+        let s = ParticleSplash {
+            particle: 0.0016,
+            ..Default::default()
+        };
         let pts = s.particles();
         assert!(pts.len() > 1000);
         let top = pts.iter().map(|(p, _)| p.y).fold(f32::MIN, f32::max);

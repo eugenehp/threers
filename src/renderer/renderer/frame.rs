@@ -1846,12 +1846,19 @@ impl Renderer {
                     // per vertex version, and shared with the device's other
                     // renderers).
                     let ver = sm.geometry.vertex_version;
-                    if !self.skin_attr_cache.get(&key).is_some_and(|(v, _)| *v == ver)
+                    if !self
+                        .skin_attr_cache
+                        .get(&key)
+                        .is_some_and(|(v, _)| *v == ver)
                         && let Some(b) = self.shared.skin_attrs(&sm.geometry)
                     {
                         self.skin_attr_cache.insert(key, (ver, b));
                     }
-                    if !self.skin_attr_cache.get(&key).is_some_and(|(v, _)| *v == ver) {
+                    if !self
+                        .skin_attr_cache
+                        .get(&key)
+                        .is_some_and(|(v, _)| *v == ver)
+                    {
                         let joints = sm.geometry.get_attribute("joint");
                         let weights = sm.geometry.get_attribute("weight");
                         let (Some(j), Some(w)) = (joints, weights) else {
@@ -4906,7 +4913,10 @@ impl Renderer {
                         },
                     }
                 } else {
-                    (gm.index_buffer.as_deref(), draw_span(d.range, gm.index_count))
+                    (
+                        gm.index_buffer.as_deref(),
+                        draw_span(d.range, gm.index_count),
+                    )
                 };
                 if let Some(ib) = ib_opt {
                     enc!(set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32));

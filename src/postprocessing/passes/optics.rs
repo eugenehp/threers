@@ -521,8 +521,18 @@ impl Pass for HalationPass {
         let step = (self.radius / 8.0).max(0.25);
         for _ in 0..2 {
             for (input, output, kind, unit) in [
-                (&bright, &tmp, kinds::HORIZONTAL_BLUR, step / read.width() as f32),
-                (&tmp, &bright, kinds::VERTICAL_BLUR, step / read.height() as f32),
+                (
+                    &bright,
+                    &tmp,
+                    kinds::HORIZONTAL_BLUR,
+                    step / read.width() as f32,
+                ),
+                (
+                    &tmp,
+                    &bright,
+                    kinds::VERTICAL_BLUR,
+                    step / read.height() as f32,
+                ),
             ] {
                 ctx.fx(
                     Fx::new(kind)
@@ -650,11 +660,20 @@ impl Pass for StarburstPass {
             Dest::Target(&bright),
         );
         let blades = (p.f("blades").round() as u32).max(2);
-        let spikes = if blades.is_multiple_of(2) { blades } else { blades * 2 };
+        let spikes = if blades.is_multiple_of(2) {
+            blades
+        } else {
+            blades * 2
+        };
         ctx.fx(
             Fx::new(kinds::STARBURST)
                 .input(&bright)
-                .p2([spikes as f32, p.f("length"), p.f("falloff"), p.f("rotation")])
+                .p2([
+                    spikes as f32,
+                    p.f("length"),
+                    p.f("falloff"),
+                    p.f("rotation"),
+                ])
                 .p3([p.f("chroma"), 0.0, 0.0, 0.0])
                 .blend(over),
             Dest::Target(&rays),

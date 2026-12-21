@@ -70,7 +70,9 @@ pub struct PageText {
 /// The part of the UI whose text goes with `node`'s: the scrolling box or
 /// the overlay it is in, else the window.
 pub fn scope_of(ui: &Ui, node: NodeId) -> NodeId {
-    ui.ancestors(node).find(|&n| own_scope(ui, n)).unwrap_or(ui.root())
+    ui.ancestors(node)
+        .find(|&n| own_scope(ui, n))
+        .unwrap_or(ui.root())
 }
 
 fn own_scope(ui: &Ui, n: NodeId) -> bool {
@@ -81,7 +83,12 @@ fn own_scope(ui: &Ui, n: NodeId) -> bool {
 fn path_of(ui: &Ui, node: NodeId) -> Vec<usize> {
     let up: Vec<NodeId> = ui.ancestors(node).collect();
     up.windows(2)
-        .map(|w| ui.children(w[1]).iter().position(|&c| c == w[0]).unwrap_or(0))
+        .map(|w| {
+            ui.children(w[1])
+                .iter()
+                .position(|&c| c == w[0])
+                .unwrap_or(0)
+        })
         .collect()
 }
 
@@ -89,16 +96,31 @@ fn path_of(ui: &Ui, node: NodeId) -> Vec<usize> {
 /// it, or the window.
 fn clip_of(ui: &Ui, node: NodeId) -> Rect {
     let mut r = ui.rect(ui.root());
-    for a in ui.ancestors(node).filter(|&a| ui.style(a).clip || ui.style(a).scroll) {
-        r = meet(r, ui.rect(a)).unwrap_or(Rect { width: 0.0, height: 0.0, ..r });
+    for a in ui
+        .ancestors(node)
+        .filter(|&a| ui.style(a).clip || ui.style(a).scroll)
+    {
+        r = meet(r, ui.rect(a)).unwrap_or(Rect {
+            width: 0.0,
+            height: 0.0,
+            ..r
+        });
     }
     r
 }
 
 fn meet(a: Rect, b: Rect) -> Option<Rect> {
     let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
-    let (x1, y1) = ((a.x + a.width).min(b.x + b.width), (a.y + a.height).min(b.y + b.height));
-    (x1 > x0 && y1 > y0).then_some(Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+    let (x1, y1) = (
+        (a.x + a.width).min(b.x + b.width),
+        (a.y + a.height).min(b.y + b.height),
+    );
+    (x1 > x0 && y1 > y0).then_some(Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
 }
 
 impl PageText {
@@ -120,7 +142,9 @@ impl PageText {
         let (mut pieces, mut text): (Vec<Piece>, String) = (vec![], String::new());
         let mut from = 0;
         for node in nodes {
-            let NodeKind::Text(t) = ui.kind(node) else { continue };
+            let NodeKind::Text(t) = ui.kind(node) else {
+                continue;
+            };
             if let Some(p) = pieces.last() {
                 let (a, b) = (ui.rect(p.node), ui.rect(node));
                 let beside = b.y < a.y + a.height / 2.0 && b.y + b.height > a.y && b.x >= a.x;
@@ -129,10 +153,20 @@ impl PageText {
             }
             let len = t.chars().count();
             text.push_str(t);
-            pieces.push(Piece { node, text: t.clone(), from, len });
+            pieces.push(Piece {
+                node,
+                text: t.clone(),
+                from,
+                len,
+            });
             from += len;
         }
-        PageText { scope, path: path_of(ui, scope), pieces, text }
+        PageText {
+            scope,
+            path: path_of(ui, scope),
+            pieces,
+            text,
+        }
     }
 
     /// The whole text.
@@ -146,7 +180,10 @@ impl PageText {
 
     /// Where `node`'s text is in the whole, if it is in it.
     pub fn span(&self, node: NodeId) -> Option<(usize, usize)> {
-        self.pieces.iter().find(|p| p.node == node).map(|p| (p.from, p.from + p.len))
+        self.pieces
+            .iter()
+            .find(|p| p.node == node)
+            .map(|p| (p.from, p.from + p.len))
     }
 
     /// The span of the node the caret before character `i` is in.
@@ -161,7 +198,9 @@ impl PageText {
 
     /// The caret before character `i`.
     pub fn caret(&self, ui: &Ui, i: usize, measure: &mut dyn TextMeasure) -> Rect {
-        self.piece(i).map_or(Rect::default(), |p| ui.text_caret(p.node, i.saturating_sub(p.from).min(p.len), measure))
+        self.piece(i).map_or(Rect::default(), |p| {
+            ui.text_caret(p.node, i.saturating_sub(p.from).min(p.len), measure)
+        })
     }
 
     /// The character nearest `(x, y)`: in the node whose lines are beside
@@ -177,7 +216,9 @@ impl PageText {
                 let (a, b) = (d(a), d(b));
                 a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
             })
-            .map_or(0, |(p, _)| p.from + ui.text_index_at(p.node, x, y, measure).min(p.len))
+            .map_or(0, |(p, _)| {
+                p.from + ui.text_index_at(p.node, x, y, measure).min(p.len)
+            })
     }
 
     /// The boxes characters `lo..hi` cover, as they show.
@@ -203,10 +244,9 @@ impl PageText {
     /// Whether `ui` still has it as it is.
     pub fn holds(&self, ui: &Ui) -> bool {
         ui.contains(self.scope)
-            && self
-                .pieces
-                .iter()
-                .all(|p| ui.contains(p.node) && matches!(ui.kind(p.node), NodeKind::Text(t) if *t == p.text))
+            && self.pieces.iter().all(|p| {
+                ui.contains(p.node) && matches!(ui.kind(p.node), NodeKind::Text(t) if *t == p.text)
+            })
     }
 
     /// The place `i` in `new` (this text as it has become): in the node with
@@ -215,14 +255,21 @@ impl PageText {
     pub(crate) fn place_in(&self, new: &PageText, i: usize) -> Option<usize> {
         let p = self.piece(i)?;
         let local = i.saturating_sub(p.from).min(p.len);
-        let nth = self.pieces.iter().filter(|q| q.from < p.from && q.text == p.text).count();
+        let nth = self
+            .pieces
+            .iter()
+            .filter(|q| q.from < p.from && q.text == p.text)
+            .count();
         if let Some(q) = new.pieces.iter().filter(|q| q.text == p.text).nth(nth) {
             return Some(q.from + local);
         }
         // text that's added to: the one in its place that goes on from it
         let head: String = p.text.chars().take(local).collect();
         let k = self.pieces.iter().position(|q| q.from == p.from)?;
-        new.pieces.get(k).filter(|q| local > 0 && q.text.starts_with(&head)).map(|q| q.from + local)
+        new.pieces
+            .get(k)
+            .filter(|q| local > 0 && q.text.starts_with(&head))
+            .map(|q| q.from + local)
     }
 }
 
@@ -240,7 +287,13 @@ pub struct PageRange {
 
 impl PageRange {
     /// Begun at `(x, y)`, empty, if there is text there to select.
-    pub fn begin(ui: &Ui, x: f32, y: f32, skip: Skip, measure: &mut dyn TextMeasure) -> Option<PageRange> {
+    pub fn begin(
+        ui: &Ui,
+        x: f32,
+        y: f32,
+        skip: Skip,
+        measure: &mut dyn TextMeasure,
+    ) -> Option<PageRange> {
         let node = ui.selectable_text_at(x, y)?;
         if ui.ancestors(node).any(|n| skip(ui, n)) {
             return None;
@@ -248,7 +301,13 @@ impl PageRange {
         let page = PageText::of(ui, scope_of(ui, node), skip);
         let (from, to) = page.span(node)?;
         let i = (from + ui.text_index_at(node, x, y, measure)).min(to);
-        Some(PageRange { page, anchor: i, caret: i, from: (i, i), unit: Granularity::Character })
+        Some(PageRange {
+            page,
+            anchor: i,
+            caret: i,
+            from: (i, i),
+            unit: Granularity::Character,
+        })
     }
 
     /// From here on by words or lines, beginning with the one it is at.
@@ -331,7 +390,11 @@ impl PageRange {
     }
 
     /// Its ends' carets, none for one scrolled out of view; `None` empty.
-    pub fn ends(&self, ui: &Ui, measure: &mut dyn TextMeasure) -> Option<(Option<Rect>, Option<Rect>)> {
+    pub fn ends(
+        &self,
+        ui: &Ui,
+        measure: &mut dyn TextMeasure,
+    ) -> Option<(Option<Rect>, Option<Rect>)> {
         if self.is_empty() {
             return None;
         }
@@ -362,11 +425,23 @@ impl PageRange {
         let was = self.text();
         for scope in scopes {
             let new = PageText::of(ui, scope, skip);
-            let places = [self.anchor, self.caret, self.from.0, self.from.1].map(|i| self.page.place_in(&new, i));
-            let [Some(anchor), Some(caret), from, to] = places else { continue };
-            let found = PageRange { from: (from.unwrap_or(anchor), to.unwrap_or(anchor)), anchor, caret, page: new, unit: self.unit };
+            let places = [self.anchor, self.caret, self.from.0, self.from.1]
+                .map(|i| self.page.place_in(&new, i));
+            let [Some(anchor), Some(caret), from, to] = places else {
+                continue;
+            };
+            let found = PageRange {
+                from: (from.unwrap_or(anchor), to.unwrap_or(anchor)),
+                anchor,
+                caret,
+                page: new,
+                unit: self.unit,
+            };
             // the same selected: what's between may have been added to, no more
-            if self.is_empty() || found.text() == was || (!found.is_empty() && found.text().len() > was.len()) {
+            if self.is_empty()
+                || found.text() == was
+                || (!found.is_empty() && found.text().len() > was.len())
+            {
                 *self = found;
                 return true;
             }
@@ -375,8 +450,16 @@ impl PageRange {
     }
 
     /// It, as [`RangeSelect`](crate::range_drag::RangeSelect)'s content.
-    pub fn content<'a>(&'a mut self, ui: &'a mut Ui, measure: &'a mut dyn TextMeasure) -> PageContent<'a> {
-        PageContent { range: self, ui, measure: std::cell::RefCell::new(measure) }
+    pub fn content<'a>(
+        &'a mut self,
+        ui: &'a mut Ui,
+        measure: &'a mut dyn TextMeasure,
+    ) -> PageContent<'a> {
+        PageContent {
+            range: self,
+            ui,
+            measure: std::cell::RefCell::new(measure),
+        }
     }
 }
 
@@ -413,15 +496,25 @@ impl RangeContent for PageContent<'_> {
         if self.range.is_empty() {
             return false;
         }
-        let i = self.range.page.index(self.ui, x, y, *self.measure.borrow_mut());
+        let i = self
+            .range
+            .page
+            .index(self.ui, x, y, *self.measure.borrow_mut());
         let (lo, hi) = self.range.selection();
-        self.hold(if i.abs_diff(hi) <= i.abs_diff(lo) { RangeEnd::Finish } else { RangeEnd::Start });
+        self.hold(if i.abs_diff(hi) <= i.abs_diff(lo) {
+            RangeEnd::Finish
+        } else {
+            RangeEnd::Start
+        });
         true
     }
 
     fn move_held(&mut self, x: f32, y: f32) {
         let (x, y) = self.inside(x, y);
-        let i = self.range.page.index(self.ui, x, y, *self.measure.borrow_mut());
+        let i = self
+            .range
+            .page
+            .index(self.ui, x, y, *self.measure.borrow_mut());
         if i != self.range.anchor {
             self.range.caret = i;
         }
@@ -429,7 +522,8 @@ impl RangeContent for PageContent<'_> {
 
     fn select_to(&mut self, x: f32, y: f32) {
         let (x, y) = self.inside(x, y);
-        self.range.select_to(self.ui, x, y, *self.measure.borrow_mut());
+        self.range
+            .select_to(self.ui, x, y, *self.measure.borrow_mut());
     }
 
     fn let_go(&mut self) {}
@@ -484,7 +578,10 @@ mod tests {
             ui.add_text(b, *l);
         }
         ui.style_mut(list).scroll_top = scrolled;
-        let over = ui.add_box(root, style! { position: absolute; left: 200px; top: 150px; width: 150px; height: 40px; });
+        let over = ui.add_box(
+            root,
+            style! { position: absolute; left: 200px; top: 150px; width: 150px; height: 40px; },
+        );
         ui.add_text(over, "In a dialog");
         ui.layout(400.0, 300.0, &mut FixedWidthText(10.0));
         (ui, list)
@@ -526,7 +623,10 @@ mod tests {
         assert_eq!(all(11.0, 30.0, m), "a line\nb line");
         assert_eq!(all(11.0, 10.0, m), "Heading");
         assert_eq!(all(211.0, 155.0, m), "In a dialog");
-        assert!(PageRange::begin(&ui, 11.0, 30.0, &|ui: &Ui, n| ui.style(n).scroll, m).is_none(), "left out");
+        assert!(
+            PageRange::begin(&ui, 11.0, 30.0, &|ui: &Ui, n| ui.style(n).scroll, m).is_none(),
+            "left out"
+        );
     }
 
     #[test]
@@ -554,6 +654,9 @@ mod tests {
         assert!(ui.style(list).scroll_top > 100.0);
         assert!(r.text().lines().count() > 8, "{}", r.text());
         assert!(s.release(&mut r.content(&mut ui, m)));
-        assert!(r.ends(&ui, m).unwrap().0.is_none(), "its first end is out of view");
+        assert!(
+            r.ends(&ui, m).unwrap().0.is_none(),
+            "its first end is out of view"
+        );
     }
 }

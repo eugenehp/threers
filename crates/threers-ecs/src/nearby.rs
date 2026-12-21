@@ -60,7 +60,7 @@ mod apple {
     use block2::DynBlock;
     use objc2::rc::{Allocated, Retained};
     use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol};
-    use objc2::{AnyThread, DefinedClass, define_class, msg_send};
+    use objc2::{define_class, msg_send, AnyThread, DefinedClass};
     use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::sync::{Arc, Mutex};
@@ -119,7 +119,9 @@ mod apple {
             if utf8.is_null() {
                 return String::new();
             }
-            std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
+            std::ffi::CStr::from_ptr(utf8)
+                .to_string_lossy()
+                .into_owned()
         }
     }
 
@@ -269,7 +271,8 @@ mod apple {
             let none: *mut AnyObject = std::ptr::null_mut();
             unsafe {
                 let peer: Allocated<AnyObject> = msg_send![peer_class, alloc];
-                let peer: Option<Retained<AnyObject>> = msg_send![peer, initWithDisplayName: &*string(&name)];
+                let peer: Option<Retained<AnyObject>> =
+                    msg_send![peer, initWithDisplayName: &*string(&name)];
                 let peer = peer?;
                 let session: Allocated<AnyObject> = msg_send![session_class, alloc];
                 let session: Option<Retained<AnyObject>> = msg_send![
@@ -310,7 +313,6 @@ mod apple {
                 })
             }
         }
-
     }
 
     impl Nearby {
@@ -357,7 +359,10 @@ mod apple {
 
         /// The names of the devices joined now.
         fn peers(&self) -> Vec<String> {
-            self.heard.lock().map(|h| h.peers.clone()).unwrap_or_default()
+            self.heard
+                .lock()
+                .map(|h| h.peers.clone())
+                .unwrap_or_default()
         }
     }
 

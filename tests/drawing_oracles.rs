@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use threers::exporters::{
     rasterize_svg, write_pdf, write_svg, PathCommand, RasterOptions, SvgDocument, SvgFillRule,
-    SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgNode, SvgPath, SvgStop,
-    SvgStyle, SvgTextAnchor, SvgUnit,
+    SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgNode, SvgPath, SvgStop, SvgStyle,
+    SvgTextAnchor, SvgUnit,
 };
 use threers::utils::png::{decode_png, PngImage};
 
@@ -78,7 +78,11 @@ fn blurred(px: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
 /// RMS difference (0–1), and the share of pixels off by more than a quarter
 /// in some channel; blurred first when `blur`.
 fn compare(ours: &PngImage, theirs: &PngImage, blur: bool) -> (f32, f32) {
-    assert_eq!((ours.width, ours.height), (theirs.width, theirs.height), "sizes");
+    assert_eq!(
+        (ours.width, ours.height),
+        (theirs.width, theirs.height),
+        "sizes"
+    );
     let (mut a, mut b) = (over_white(ours), over_white(theirs));
     if blur {
         let (w, h) = (ours.width as usize, ours.height as usize);
@@ -97,7 +101,10 @@ fn compare(ours: &PngImage, theirs: &PngImage, blur: bool) -> (f32, f32) {
             far += 1;
         }
     }
-    (((sum / (a.len() * 3) as f64).sqrt()) as f32, far as f32 / a.len() as f32)
+    (
+        ((sum / (a.len() * 3) as f64).sqrt()) as f32,
+        far as f32 / a.len() as f32,
+    )
 }
 
 /// Writes both images and a difference image next to each other for a
@@ -119,8 +126,17 @@ fn via_rsvg(name: &str, doc: &SvgDocument) -> Option<PngImage> {
     let svg = scratch(&format!("{name}.svg"));
     let png = scratch(&format!("{name}-rsvg.png"));
     std::fs::write(&svg, write_svg(doc)).unwrap();
-    let out = Command::new("rsvg-convert").arg("-o").arg(&png).arg(&svg).output().unwrap();
-    assert!(out.status.success(), "rsvg-convert: {}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new("rsvg-convert")
+        .arg("-o")
+        .arg(&png)
+        .arg(&svg)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "rsvg-convert: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     Some(decode_png(&std::fs::read(&png).unwrap()).unwrap())
 }
 
@@ -132,12 +148,25 @@ fn via_poppler(name: &str, doc: &SvgDocument) -> Option<PngImage> {
     std::fs::write(&pdf, write_pdf(doc)).unwrap();
     let stem = scratch(&format!("{name}-poppler"));
     let out = Command::new("pdftoppm")
-        .args(["-png", "-r", "96", "-singlefile", "-aa", "yes", "-aaVector", "yes"])
+        .args([
+            "-png",
+            "-r",
+            "96",
+            "-singlefile",
+            "-aa",
+            "yes",
+            "-aaVector",
+            "yes",
+        ])
         .arg(&pdf)
         .arg(&stem)
         .output()
         .unwrap();
-    assert!(out.status.success(), "pdftoppm: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "pdftoppm: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let png = stem.with_extension("png");
     Some(decode_png(&std::fs::read(&png).unwrap()).unwrap())
 }
@@ -153,13 +182,24 @@ fn via_ghostscript(name: &str, doc: &SvgDocument) -> Option<PngImage> {
         // At 4× and averaged down: at 1× its 4-bit anti-aliasing and its
         // fill adjustment (shapes grown by a fraction of a pixel) differ from
         // every other reader at every edge.
-        .args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pngalpha", "-r384"])
+        .args([
+            "-q",
+            "-dNOPAUSE",
+            "-dBATCH",
+            "-dSAFER",
+            "-sDEVICE=pngalpha",
+            "-r384",
+        ])
         .args(["-dTextAlphaBits=1", "-dGraphicsAlphaBits=1"])
         .arg(format!("-sOutputFile={}", png.display()))
         .arg(&pdf)
         .output()
         .unwrap();
-    assert!(out.status.success(), "gs: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "gs: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     Some(quarter(&decode_png(&std::fs::read(&png).unwrap()).unwrap()))
 }
 
@@ -181,11 +221,21 @@ fn quarter(img: &PngImage) -> PngImage {
                 }
             }
             let a = sum[3] / 16.0;
-            let c = |v: f32| if sum[3] > 0.0 { (v / sum[3]).round() as u8 } else { 0 };
+            let c = |v: f32| {
+                if sum[3] > 0.0 {
+                    (v / sum[3]).round() as u8
+                } else {
+                    0
+                }
+            };
             rgba.extend_from_slice(&[c(sum[0]), c(sum[1]), c(sum[2]), (a * 255.0).round() as u8]);
         }
     }
-    PngImage { width: w, height: h, rgba }
+    PngImage {
+        width: w,
+        height: h,
+        rgba,
+    }
 }
 
 fn qpdf_check(name: &str, doc: &SvgDocument) {
@@ -194,9 +244,17 @@ fn qpdf_check(name: &str, doc: &SvgDocument) {
     }
     let pdf = scratch(&format!("{name}-check.pdf"));
     std::fs::write(&pdf, write_pdf(doc)).unwrap();
-    let out = Command::new("qpdf").arg("--check").arg(&pdf).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success() && !text.contains("WARNING"), "qpdf --check {name}:\n{text}");
+    let out = Command::new("qpdf")
+        .arg("--check")
+        .arg(&pdf)
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && !text.contains("WARNING"),
+        "qpdf --check {name}:\n{text}"
+    );
 }
 
 /// How close each reader must come: RMS difference and share of pixels far
@@ -226,17 +284,38 @@ fn check(name: &str, doc: &SvgDocument, limits: Limits) {
     let mine = ours(doc);
     qpdf_check(name, doc);
     let readers = [
-        ("librsvg", limits.librsvg.and_then(|l| via_rsvg(name, doc).map(|t| (l, t)))),
-        ("ghostscript", via_ghostscript(name, doc).map(|t| (limits.ghostscript, t))),
-        ("poppler", via_poppler(name, doc).map(|t| (limits.poppler, t))),
+        (
+            "librsvg",
+            limits
+                .librsvg
+                .and_then(|l| via_rsvg(name, doc).map(|t| (l, t))),
+        ),
+        (
+            "ghostscript",
+            via_ghostscript(name, doc).map(|t| (limits.ghostscript, t)),
+        ),
+        (
+            "poppler",
+            via_poppler(name, doc).map(|t| (limits.poppler, t)),
+        ),
     ];
     for (reader, got) in readers {
-        let Some(((max_rmse, max_far), theirs)) = got else { continue };
+        let Some(((max_rmse, max_far), theirs)) = got else {
+            continue;
+        };
         let (rmse, far) = compare(&mine, &theirs, limits.blur);
-        eprintln!("{name} vs {reader}: rmse {:.3}%, far {:.3}%", rmse * 100.0, far * 100.0);
+        eprintln!(
+            "{name} vs {reader}: rmse {:.3}%, far {:.3}%",
+            rmse * 100.0,
+            far * 100.0
+        );
         if rmse > max_rmse || far > max_far {
             keep(&format!("{name}-{reader}"), &mine, &theirs);
-            panic!("{name}: {reader} differs: rmse {:.3}%, {:.3}% of pixels far off", rmse * 100.0, far * 100.0);
+            panic!(
+                "{name}: {reader} differs: rmse {:.3}%, {:.3}% of pixels far off",
+                rmse * 100.0,
+                far * 100.0
+            );
         }
     }
 }
@@ -260,10 +339,25 @@ fn star(c: [f64; 2], r: f64) -> SvgPath {
 #[test]
 fn basics_fills_strokes_dashes_and_opacity() {
     let mut doc = page();
-    doc.rect([10.0, 10.0], [80.0, 50.0], 8.0, SvgStyle::fill([200, 60, 40]));
-    doc.circle([150.0, 40.0], 30.0, SvgStyle::fill([40, 120, 200]).with_opacity(0.6));
-    doc.path(star([250.0, 45.0], 35.0), SvgStyle::fill([30, 160, 80]).with_fill_rule(SvgFillRule::EvenOdd));
-    doc.path(star([250.0, 45.0], 35.0), SvgStyle::stroke([20, 20, 20], 2.0));
+    doc.rect(
+        [10.0, 10.0],
+        [80.0, 50.0],
+        8.0,
+        SvgStyle::fill([200, 60, 40]),
+    );
+    doc.circle(
+        [150.0, 40.0],
+        30.0,
+        SvgStyle::fill([40, 120, 200]).with_opacity(0.6),
+    );
+    doc.path(
+        star([250.0, 45.0], 35.0),
+        SvgStyle::fill([30, 160, 80]).with_fill_rule(SvgFillRule::EvenOdd),
+    );
+    doc.path(
+        star([250.0, 45.0], 35.0),
+        SvgStyle::stroke([20, 20, 20], 2.0),
+    );
     for (i, (cap, join)) in [
         (SvgLineCap::Butt, SvgLineJoin::Miter),
         (SvgLineCap::Round, SvgLineJoin::Round),
@@ -276,11 +370,22 @@ fn basics_fills_strokes_dashes_and_opacity() {
         let mut style = SvgStyle::stroke([60, 60, 160], 10.0);
         style.line_cap = Some(cap);
         style.line_join = Some(join);
-        doc.polyline(&[[x, 150.0], [x + 30.0, 100.0], [x + 60.0, 150.0]], false, style);
+        doc.polyline(
+            &[[x, 150.0], [x + 30.0, 100.0], [x + 60.0, 150.0]],
+            false,
+            style,
+        );
     }
-    doc.line([20.0, 200.0], [300.0, 200.0], SvgStyle::stroke([180, 40, 120], 4.0).with_dash(&[12.0, 6.0, 2.0, 6.0]));
+    doc.line(
+        [20.0, 200.0],
+        [300.0, 200.0],
+        SvgStyle::stroke([180, 40, 120], 4.0).with_dash(&[12.0, 6.0, 2.0, 6.0]),
+    );
     let mut curve = SvgPath::new();
-    curve.move_to([20.0, 225.0]).cubic_to([90.0, 180.0], [160.0, 260.0], [230.0, 215.0]).quad_to([270.0, 190.0], [300.0, 230.0]);
+    curve
+        .move_to([20.0, 225.0])
+        .cubic_to([90.0, 180.0], [160.0, 260.0], [230.0, 215.0])
+        .quad_to([270.0, 190.0], [300.0, 230.0]);
     doc.path(curve, SvgStyle::stroke([0, 0, 0], 1.5).with_opacity(0.8));
     check("basics", &doc, SHAPES);
 }
@@ -289,33 +394,94 @@ fn basics_fills_strokes_dashes_and_opacity() {
 fn gradients_linear_radial_and_stop_opacity() {
     let mut doc = page();
     let lin = doc.gradient(SvgGradient {
-        kind: SvgGradientKind::Linear { start: [10.0, 0.0], end: [150.0, 0.0] },
+        kind: SvgGradientKind::Linear {
+            start: [10.0, 0.0],
+            end: [150.0, 0.0],
+        },
         stops: vec![
-            SvgStop { offset: 0.0, color: [255, 0, 0], opacity: 1.0 },
-            SvgStop { offset: 0.5, color: [255, 255, 0], opacity: 0.5 },
-            SvgStop { offset: 1.0, color: [0, 0, 255], opacity: 1.0 },
+            SvgStop {
+                offset: 0.0,
+                color: [255, 0, 0],
+                opacity: 1.0,
+            },
+            SvgStop {
+                offset: 0.5,
+                color: [255, 255, 0],
+                opacity: 0.5,
+            },
+            SvgStop {
+                offset: 1.0,
+                color: [0, 0, 255],
+                opacity: 1.0,
+            },
         ],
         transform: None,
     });
-    doc.rect([10.0, 10.0], [140.0, 100.0], 0.0, SvgStyle { fill: Some(lin), ..SvgStyle::default() });
+    doc.rect(
+        [10.0, 10.0],
+        [140.0, 100.0],
+        0.0,
+        SvgStyle {
+            fill: Some(lin),
+            ..SvgStyle::default()
+        },
+    );
     let rad = doc.gradient(SvgGradient {
-        kind: SvgGradientKind::Radial { center: [240.0, 60.0], radius: 55.0, focus: Some([220.0, 45.0]) },
+        kind: SvgGradientKind::Radial {
+            center: [240.0, 60.0],
+            radius: 55.0,
+            focus: Some([220.0, 45.0]),
+        },
         stops: vec![
-            SvgStop { offset: 0.0, color: [255, 255, 255], opacity: 1.0 },
-            SvgStop { offset: 1.0, color: [20, 80, 40], opacity: 1.0 },
+            SvgStop {
+                offset: 0.0,
+                color: [255, 255, 255],
+                opacity: 1.0,
+            },
+            SvgStop {
+                offset: 1.0,
+                color: [20, 80, 40],
+                opacity: 1.0,
+            },
         ],
         transform: None,
     });
-    doc.circle([240.0, 60.0], 50.0, SvgStyle { fill: Some(rad), ..SvgStyle::default() });
+    doc.circle(
+        [240.0, 60.0],
+        50.0,
+        SvgStyle {
+            fill: Some(rad),
+            ..SvgStyle::default()
+        },
+    );
     let turned = doc.gradient(SvgGradient {
-        kind: SvgGradientKind::Linear { start: [0.0, 0.0], end: [60.0, 0.0] },
+        kind: SvgGradientKind::Linear {
+            start: [0.0, 0.0],
+            end: [60.0, 0.0],
+        },
         stops: vec![
-            SvgStop { offset: 0.0, color: [0, 0, 0], opacity: 0.0 },
-            SvgStop { offset: 1.0, color: [120, 0, 160], opacity: 1.0 },
+            SvgStop {
+                offset: 0.0,
+                color: [0, 0, 0],
+                opacity: 0.0,
+            },
+            SvgStop {
+                offset: 1.0,
+                color: [120, 0, 160],
+                opacity: 1.0,
+            },
         ],
         transform: Some([0.5, 0.866, -0.866, 0.5, 60.0, 130.0]),
     });
-    doc.rect([20.0, 130.0], [120.0, 90.0], 10.0, SvgStyle { fill: Some(turned), ..SvgStyle::default() });
+    doc.rect(
+        [20.0, 130.0],
+        [120.0, 90.0],
+        10.0,
+        SvgStyle {
+            fill: Some(turned),
+            ..SvgStyle::default()
+        },
+    );
     let mut stroked = SvgStyle::stroke([0, 0, 0], 14.0);
     stroked.stroke = Some(lin);
     doc.circle([240.0, 175.0], 40.0, stroked);
@@ -331,31 +497,62 @@ fn test_image() -> Arc<PngImage> {
             rgba.extend_from_slice(&[(x * 10) as u8, (y * 15) as u8, 180, a]);
         }
     }
-    Arc::new(PngImage { width: w, height: h, rgba })
+    Arc::new(PngImage {
+        width: w,
+        height: h,
+        rgba,
+    })
 }
 
 #[test]
 fn images_with_alpha_transform_and_opacity() {
     let mut doc = page();
-    doc.rect([0.0, 0.0], [320.0, 240.0], 0.0, SvgStyle::fill([230, 230, 200]));
+    doc.rect(
+        [0.0, 0.0],
+        [320.0, 240.0],
+        0.0,
+        SvgStyle::fill([230, 230, 200]),
+    );
     let image = test_image();
     // Whole texels: 24×16 drawn at 10× and 5×, so filtering doesn't decide.
-    doc.children.push(SvgNode::Image { origin: [10.0, 10.0], size: [240.0, 160.0], image: image.clone(), style: SvgStyle::default() });
+    doc.children.push(SvgNode::Image {
+        origin: [10.0, 10.0],
+        size: [240.0, 160.0],
+        image: image.clone(),
+        style: SvgStyle::default(),
+    });
     doc.children.push(SvgNode::Image {
         origin: [180.0, 120.0],
         size: [120.0, 80.0],
         image,
-        style: SvgStyle { opacity: Some(0.5), ..SvgStyle::default() },
+        style: SvgStyle {
+            opacity: Some(0.5),
+            ..SvgStyle::default()
+        },
     });
     // poppler grows image edges out to whole pixels; the others agree.
-    check("images", &doc, Limits { poppler: (0.05, 0.006), ..SHAPES });
+    check(
+        "images",
+        &doc,
+        Limits {
+            poppler: (0.05, 0.006),
+            ..SHAPES
+        },
+    );
 }
 
 #[test]
 fn clips_nested_group_opacity_and_transforms() {
     let mut doc = page();
     let clip = doc.clip_path(star([160.0, 120.0], 110.0), SvgFillRule::EvenOdd);
-    let g = doc.group(Some("clipped"), None, SvgStyle { clip: Some(clip), ..SvgStyle::default() });
+    let g = doc.group(
+        Some("clipped"),
+        None,
+        SvgStyle {
+            clip: Some(clip),
+            ..SvgStyle::default()
+        },
+    );
     for i in 0..8 {
         g.push(SvgNode::Rect {
             origin: [0.0, i as f64 * 30.0],
@@ -366,14 +563,37 @@ fn clips_nested_group_opacity_and_transforms() {
     }
     // Overlapping children composited once at the group's opacity: no
     // darker lens where they cross.
-    let g = doc.group(Some("faded"), Some([0.866, 0.5, -0.5, 0.866, 60.0, -10.0]), SvgStyle { opacity: Some(0.5), ..SvgStyle::default() });
-    g.push(SvgNode::Circle { center: [100.0, 120.0], radius: 45.0, style: SvgStyle::fill([220, 30, 30]) });
-    g.push(SvgNode::Circle { center: [150.0, 120.0], radius: 45.0, style: SvgStyle::fill([220, 30, 30]) });
+    let g = doc.group(
+        Some("faded"),
+        Some([0.866, 0.5, -0.5, 0.866, 60.0, -10.0]),
+        SvgStyle {
+            opacity: Some(0.5),
+            ..SvgStyle::default()
+        },
+    );
+    g.push(SvgNode::Circle {
+        center: [100.0, 120.0],
+        radius: 45.0,
+        style: SvgStyle::fill([220, 30, 30]),
+    });
+    g.push(SvgNode::Circle {
+        center: [150.0, 120.0],
+        radius: 45.0,
+        style: SvgStyle::fill([220, 30, 30]),
+    });
     g.push(SvgNode::Group {
         id: None,
         transform: Some([1.5, 0.0, 0.0, 0.5, 0.0, 150.0]),
-        style: SvgStyle { opacity: Some(0.5), ..SvgStyle::default() },
-        children: vec![SvgNode::Rect { origin: [40.0, 0.0], size: [80.0, 80.0], corner_radius: 20.0, style: SvgStyle::fill([0, 0, 0]) }],
+        style: SvgStyle {
+            opacity: Some(0.5),
+            ..SvgStyle::default()
+        },
+        children: vec![SvgNode::Rect {
+            origin: [40.0, 0.0],
+            size: [80.0, 80.0],
+            corner_radius: 20.0,
+            style: SvgStyle::fill([0, 0, 0]),
+        }],
     });
     check("clips_groups", &doc, SHAPES);
 }
@@ -382,10 +602,21 @@ fn clips_nested_group_opacity_and_transforms() {
 fn y_up_documents_flip_alike() {
     let mut doc = page();
     doc.y_up = true;
-    doc.rect([10.0, 10.0], [100.0, 40.0], 0.0, SvgStyle::fill([200, 0, 0]));
+    doc.rect(
+        [10.0, 10.0],
+        [100.0, 40.0],
+        0.0,
+        SvgStyle::fill([200, 0, 0]),
+    );
     let mut arc = SvgPath::new();
     arc.move_to([200.0, 50.0]);
-    arc.commands.push(PathCommand::ArcTo { radii: [60.0, 30.0], rotation: 30.0, large_arc: true, sweep: false, to: [280.0, 150.0] });
+    arc.commands.push(PathCommand::ArcTo {
+        radii: [60.0, 30.0],
+        rotation: 30.0,
+        large_arc: true,
+        sweep: false,
+        to: [280.0, 150.0],
+    });
     doc.path(arc, SvgStyle::stroke([0, 0, 200], 3.0));
     check("y_up", &doc, SHAPES);
 }
@@ -393,7 +624,12 @@ fn y_up_documents_flip_alike() {
 #[test]
 fn text_in_the_pdf_is_the_text_rasterized_and_extracts() {
     let mut doc = page();
-    let mut put = |pos: [f64; 2], text: &str, size: f64, anchor: SvgTextAnchor, rotation: f64, family: Option<&str>| {
+    let mut put = |pos: [f64; 2],
+                   text: &str,
+                   size: f64,
+                   anchor: SvgTextAnchor,
+                   rotation: f64,
+                   family: Option<&str>| {
         doc.children.push(SvgNode::Text {
             pos,
             text: text.into(),
@@ -404,20 +640,63 @@ fn text_in_the_pdf_is_the_text_rasterized_and_extracts() {
             style: SvgStyle::fill([10, 10, 60]),
         });
     };
-    put([10.0, 30.0], "Start AV Wavy Täxt", 22.0, SvgTextAnchor::Start, 0.0, None);
-    put([160.0, 70.0], "Middle — ünïcödé ✓", 18.0, SvgTextAnchor::Middle, 0.0, Some("sans-serif"));
-    put([310.0, 110.0], "End 0123", 16.0, SvgTextAnchor::End, 0.0, Some("monospace"));
-    put([60.0, 220.0], "Turned", 20.0, SvgTextAnchor::Start, -30.0, Some("serif"));
-    let text = Limits { librsvg: None, ghostscript: (0.015, 0.002), poppler: (0.015, 0.002), blur: true };
+    put(
+        [10.0, 30.0],
+        "Start AV Wavy Täxt",
+        22.0,
+        SvgTextAnchor::Start,
+        0.0,
+        None,
+    );
+    put(
+        [160.0, 70.0],
+        "Middle — ünïcödé ✓",
+        18.0,
+        SvgTextAnchor::Middle,
+        0.0,
+        Some("sans-serif"),
+    );
+    put(
+        [310.0, 110.0],
+        "End 0123",
+        16.0,
+        SvgTextAnchor::End,
+        0.0,
+        Some("monospace"),
+    );
+    put(
+        [60.0, 220.0],
+        "Turned",
+        20.0,
+        SvgTextAnchor::Start,
+        -30.0,
+        Some("serif"),
+    );
+    let text = Limits {
+        librsvg: None,
+        ghostscript: (0.015, 0.002),
+        poppler: (0.015, 0.002),
+        blur: true,
+    };
     check("text", &doc, text);
     if tool("pdftotext") {
         let pdf = scratch("text-extract.pdf");
         std::fs::write(&pdf, write_pdf(&doc)).unwrap();
         // `-raw`: in content-stream order. Without it pdftotext cuts text at
         // angles other than right ones into letters, from any producer (cairo too).
-        let out = Command::new("pdftotext").arg("-raw").arg(&pdf).arg("-").output().unwrap();
+        let out = Command::new("pdftotext")
+            .arg("-raw")
+            .arg(&pdf)
+            .arg("-")
+            .output()
+            .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
-        for want in ["Start AV Wavy Täxt", "Middle — ünïcödé ✓", "End 0123", "Turned"] {
+        for want in [
+            "Start AV Wavy Täxt",
+            "Middle — ünïcödé ✓",
+            "End 0123",
+            "Turned",
+        ] {
             assert!(text.contains(want), "pdftotext lacks {want:?}:\n{text}");
         }
     }
@@ -432,12 +711,30 @@ fn multi_page_pdfs_check_clean() {
     let mut a = page();
     a.circle([100.0, 100.0], 50.0, SvgStyle::fill([0, 100, 0]));
     let mut b = SvgDocument::new(210.0, 297.0, SvgUnit::Millimeters);
-    b.text([20.0, 20.0], "A4 page", 10.0, SvgTextAnchor::Start, SvgStyle::fill([0, 0, 0]));
+    b.text(
+        [20.0, 20.0],
+        "A4 page",
+        10.0,
+        SvgTextAnchor::Start,
+        SvgStyle::fill([0, 0, 0]),
+    );
     let pdf = scratch("pages.pdf");
     std::fs::write(&pdf, threers::exporters::write_pdf_pages(&[a, b])).unwrap();
-    let out = Command::new("qpdf").arg("--check").arg(&pdf).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
-    let out = Command::new("qpdf").args(["--show-npages"]).arg(&pdf).output().unwrap();
+    let out = Command::new("qpdf")
+        .arg("--check")
+        .arg(&pdf)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let out = Command::new("qpdf")
+        .args(["--show-npages"])
+        .arg(&pdf)
+        .output()
+        .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "2");
 }
 
@@ -479,11 +776,20 @@ fn a_lit_scene_through_every_reader() {
         let svg = scratch("scene-own.svg");
         let png = scratch("scene-own-rsvg.png");
         std::fs::write(&svg, renderer.render_to_string(&mut scene, &camera)).unwrap();
-        let out = Command::new("rsvg-convert").arg("-o").arg(&png).arg(&svg).output().unwrap();
+        let out = Command::new("rsvg-convert")
+            .arg("-o")
+            .arg(&png)
+            .arg(&svg)
+            .output()
+            .unwrap();
         assert!(out.status.success());
         let theirs = decode_png(&std::fs::read(&png).unwrap()).unwrap();
         let (rmse, far) = compare(&mine, &theirs, false);
-        eprintln!("scene: its own markup through librsvg vs our PNG: rmse {:.3}%, far {:.3}%", rmse * 100.0, far * 100.0);
+        eprintln!(
+            "scene: its own markup through librsvg vs our PNG: rmse {:.3}%, far {:.3}%",
+            rmse * 100.0,
+            far * 100.0
+        );
         if rmse > 0.006 || far > 0.001 {
             keep("scene-own-rsvg", &mine, &theirs);
             panic!("scene: librsvg on the renderer's markup differs from our PNG of its document");

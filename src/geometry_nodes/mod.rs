@@ -48,56 +48,58 @@ pub mod bake;
 pub mod curve_types;
 pub mod data_tree;
 pub mod deform;
-pub mod elements;
 #[cfg(feature = "ui")]
 pub mod editor;
+pub mod elements;
 pub mod eval;
 pub mod expr;
 pub mod field;
 pub mod fields_more;
 pub mod functions;
-pub mod mograph;
-pub mod modeling;
-pub mod modifier;
 pub mod geometry;
 pub mod houdini;
 pub mod image;
+pub mod modeling;
+pub mod modifier;
+pub mod mograph;
 pub mod nodes;
 pub mod particles;
 pub mod pcg;
-pub mod sample;
-pub mod sdf;
 #[cfg(feature = "render")]
 pub mod render;
+pub mod sample;
+pub mod sdf;
 pub mod terrain;
 pub mod texture;
 pub mod topology;
-pub mod uv;
-pub mod volume;
 pub mod tree;
+pub mod uv;
 pub mod vex;
+pub mod volume;
 
-pub use field::{Binary, Compare, Field, FieldContext, RandomKind, Unary};
-pub use geometry::{Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value};
-pub use sample::{AccumulateMode, ProximityOutput, ProximityTarget, RaycastOutput, Statistics};
-pub use texture::{InputKind, RotateMode, TextureKind, TextureOutput};
-pub use volume::{GridKind, Volume};
-pub use sdf::SdfOp;
-pub use deform::{Axis, FalloffShape};
-pub use mograph::{Change, ClonerMode};
-pub use fields_more::CurveSampleOutput;
 pub use bake::BakedFrames;
-#[cfg(feature = "render")]
-pub use render::{volume_mesh, volume_objects, volume_shadow_casters, VolumeLook};
 pub use curve_types::{CurveType, HandleSide, HandleType};
-pub use tree::{EvalCache, Input, Node, NodeStats, NodeTree, SceneObject, Simulator, Socket};
-pub use modifier::{GeometryNodesModifier, ModifierInput};
+pub use deform::{Axis, FalloffShape};
 #[cfg(feature = "ui")]
 pub use editor::NodeEditor;
+pub use field::{Binary, Compare, Field, FieldContext, RandomKind, Unary};
+pub use fields_more::CurveSampleOutput;
+pub use geometry::{
+    Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value,
+};
+pub use modifier::{GeometryNodesModifier, ModifierInput};
+pub use mograph::{Change, ClonerMode};
+#[cfg(feature = "render")]
+pub use render::{volume_mesh, volume_objects, volume_shadow_casters, VolumeLook};
+pub use sample::{AccumulateMode, ProximityOutput, ProximityTarget, RaycastOutput, Statistics};
+pub use sdf::SdfOp;
+pub use texture::{InputKind, RotateMode, TextureKind, TextureOutput};
+pub use tree::{EvalCache, Input, Node, NodeStats, NodeTree, SceneObject, Simulator, Socket};
+pub use volume::{GridKind, Volume};
 
+#[cfg(test)]
+mod parity_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vex_tests;
-#[cfg(test)]
-mod parity_tests;

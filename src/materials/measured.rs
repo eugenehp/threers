@@ -30,7 +30,14 @@ impl MeasuredBrdf {
         if bytes.len() < 12 {
             return Err("too short for a MERL header".into());
         }
-        let dim = |k: usize| i32::from_le_bytes([bytes[k * 4], bytes[k * 4 + 1], bytes[k * 4 + 2], bytes[k * 4 + 3]]);
+        let dim = |k: usize| {
+            i32::from_le_bytes([
+                bytes[k * 4],
+                bytes[k * 4 + 1],
+                bytes[k * 4 + 2],
+                bytes[k * 4 + 3],
+            ])
+        };
         let dims = [dim(0), dim(1), dim(2)];
         if dims != [90, 90, 180] {
             return Err(format!("MERL sizes {dims:?}, expected [90, 90, 180]"));
@@ -128,8 +135,15 @@ mod tests {
     fn a_lambertian_table_round_trips_through_the_merl_format() {
         let t = MeasuredBrdf::lambertian(Vector3::new(0.5, 0.25, 0.125));
         let back = MeasuredBrdf::parse_merl(&t.to_merl()).expect("parse");
-        let f = back.eval(Vector3::new(0.3, 0.1, 0.95).normalize(), Vector3::new(-0.5, 0.2, 0.8).normalize());
-        assert!((f.x - 0.5 / std::f32::consts::PI).abs() < 1e-6 && (f.z - 0.125 / std::f32::consts::PI).abs() < 1e-6, "{f:?}");
+        let f = back.eval(
+            Vector3::new(0.3, 0.1, 0.95).normalize(),
+            Vector3::new(-0.5, 0.2, 0.8).normalize(),
+        );
+        assert!(
+            (f.x - 0.5 / std::f32::consts::PI).abs() < 1e-6
+                && (f.z - 0.125 / std::f32::consts::PI).abs() < 1e-6,
+            "{f:?}"
+        );
         assert!(MeasuredBrdf::parse_merl(&[0; 8]).is_err());
     }
 
@@ -147,7 +161,10 @@ mod tests {
         assert_eq!(i / (180 * 90), 0);
         assert_eq!((i / 180) % 90, 50);
         // Reciprocity: swapping the directions lands in the same cell.
-        let (u, v) = (Vector3::new(0.3, 0.4, 0.866).normalize(), Vector3::new(-0.2, 0.1, 0.97).normalize());
+        let (u, v) = (
+            Vector3::new(0.3, 0.4, 0.866).normalize(),
+            Vector3::new(-0.2, 0.1, 0.97).normalize(),
+        );
         let (p, q) = (merl_index(u, v), merl_index(v, u));
         assert_eq!(p / 180, q / 180);
     }

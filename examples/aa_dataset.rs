@@ -63,13 +63,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use threers::helpers::quad_view::scene_bounds;
-use threers::loaders::{GltfLoader, GltfOptions, StlLoader, gltf_add_to_scene};
+use threers::loaders::{gltf_add_to_scene, GltfLoader, GltfOptions, StlLoader};
 use threers::prelude::*;
 
 const PLANES: u32 = 11;
 
 fn env_or(name: &str, default: u32) -> u32 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 /// xorshift, so a run is reproducible.
@@ -110,7 +113,9 @@ enum Source {
 }
 
 fn find(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.flatten() {
         let p = e.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -118,7 +123,11 @@ fn find(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
             if name != "node_modules" && !name.starts_with('.') {
                 find(&p, ext, out);
             }
-        } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case(ext)) {
+        } else if p
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+        {
             out.push(p);
         }
     }
@@ -127,7 +136,11 @@ fn find(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 fn checker(t: u32, cell: u32) -> Arc<Texture> {
     let data: Vec<u8> = (0..t * t)
         .flat_map(|i| {
-            let v = if ((i % t) / cell + (i / t) / cell).is_multiple_of(2) { 230 } else { 25 };
+            let v = if ((i % t) / cell + (i / t) / cell).is_multiple_of(2) {
+                230
+            } else {
+                25
+            };
             [v, v, v, 255]
         })
         .collect();
@@ -150,7 +163,11 @@ fn fine_texture(rng: &mut Rng) -> Arc<Texture> {
     let data: Vec<u8> = (0..t * t)
         .flat_map(|i| {
             let v = if kind < 0.66 {
-                if ((i % t) / cell + (i / t) / cell).is_multiple_of(2) { 230 } else { 25 }
+                if ((i % t) / cell + (i / t) / cell).is_multiple_of(2) {
+                    230
+                } else {
+                    25
+                }
             } else {
                 (25.0 + noise.next() * 205.0) as u8
             };
@@ -169,7 +186,10 @@ fn procedural(seed: u32, s: &mut Scene) {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64 * 0x2545_f491));
     let mut floor_m = BasicMaterial::new(Color::WHITE);
     floor_m.map = Some(fine_texture(&mut rng));
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(8.0, 8.0), Material::Basic(floor_m)));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(8.0, 8.0),
+        Material::Basic(floor_m),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position.y = -0.6;
     s.add(floor);
@@ -178,12 +198,23 @@ fn procedural(seed: u32, s: &mut Scene) {
         m.roughness = rng.range(0.1, 0.9);
         m.metalness = if rng.next() < 0.3 { 1.0 } else { 0.0 };
         let geom = if rng.next() < 0.5 {
-            Mesh::new(BoxGeometry::new(rng.range(0.1, 0.8), rng.range(0.1, 0.8), rng.range(0.1, 0.8)), m.into())
+            Mesh::new(
+                BoxGeometry::new(
+                    rng.range(0.1, 0.8),
+                    rng.range(0.1, 0.8),
+                    rng.range(0.1, 0.8),
+                ),
+                m.into(),
+            )
         } else {
             Mesh::new(SphereGeometry::new(rng.range(0.1, 0.5), 32, 16), m.into())
         };
         let mut o = Object3D::mesh(geom);
-        o.position = Vector3::new(rng.range(-1.5, 1.5), rng.range(-0.4, 0.6), rng.range(-1.5, 1.5));
+        o.position = Vector3::new(
+            rng.range(-1.5, 1.5),
+            rng.range(-0.4, 0.6),
+            rng.range(-1.5, 1.5),
+        );
         o.rotate_y(rng.range(0.0, 3.0));
         o.rotate_z(rng.range(-0.5, 0.5));
         o.cast_shadow = true;
@@ -204,17 +235,36 @@ fn procedural(seed: u32, s: &mut Scene) {
 
 fn gallery_like(seed: u32, s: &mut Scene) {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d ^ (seed as u64 * 0x9e37_79b9));
-    let mut floor_m = BasicMaterial::new(Color::new(rng.range(0.6, 1.0), rng.range(0.6, 1.0), rng.range(0.6, 1.0)));
+    let mut floor_m = BasicMaterial::new(Color::new(
+        rng.range(0.6, 1.0),
+        rng.range(0.6, 1.0),
+        rng.range(0.6, 1.0),
+    ));
     floor_m.map = Some(fine_texture(&mut rng));
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(12.0, 12.0), Material::Basic(floor_m)));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(12.0, 12.0),
+        Material::Basic(floor_m),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position = Vector3::new(0.0, -0.8, -3.0);
     s.add(floor);
     let mut cube = Object3D::mesh(Mesh::new(
-        BoxGeometry::new(rng.range(0.5, 1.1), rng.range(0.5, 1.1), rng.range(0.5, 1.1)),
-        Material::Basic(BasicMaterial::new(Color::new(rng.next(), rng.next(), rng.next()))),
+        BoxGeometry::new(
+            rng.range(0.5, 1.1),
+            rng.range(0.5, 1.1),
+            rng.range(0.5, 1.1),
+        ),
+        Material::Basic(BasicMaterial::new(Color::new(
+            rng.next(),
+            rng.next(),
+            rng.next(),
+        ))),
     ));
-    cube.position = Vector3::new(rng.range(-1.4, -0.4), rng.range(-0.3, 0.4), rng.range(-0.5, 0.5));
+    cube.position = Vector3::new(
+        rng.range(-1.4, -0.4),
+        rng.range(-0.3, 0.4),
+        rng.range(-0.5, 0.5),
+    );
     cube.rotate_z(rng.range(-0.6, 0.6));
     cube.rotate_y(rng.range(0.0, 1.5));
     s.add(cube);
@@ -223,7 +273,10 @@ fn gallery_like(seed: u32, s: &mut Scene) {
     let colour = Color::new(rng.next(), rng.next(), rng.range(0.5, 1.0));
     for i in 0..n {
         let w = rng.range(0.003, 0.012);
-        let mut wire = Object3D::mesh(Mesh::new(BoxGeometry::new(w, rng.range(1.0, 2.0), w), Material::Basic(BasicMaterial::new(colour))));
+        let mut wire = Object3D::mesh(Mesh::new(
+            BoxGeometry::new(w, rng.range(1.0, 2.0), w),
+            Material::Basic(BasicMaterial::new(colour)),
+        ));
         wire.position = Vector3::new(cx, cy, rng.range(-0.3, 0.3));
         wire.rotate_z(i as f32 * std::f32::consts::PI / n as f32);
         s.add(wire);
@@ -234,7 +287,11 @@ fn gallery_like(seed: u32, s: &mut Scene) {
 fn scene_for(source: &Source, rng: &mut Rng) -> Option<Scene> {
     let mut s = Scene::new();
     let g = rng.range(0.0, 0.25);
-    s.background = if rng.next() < 0.3 { Color::new(0.8, 0.82, 0.85) } else { Color::new(g, g, g * 1.2) };
+    s.background = if rng.next() < 0.3 {
+        Color::new(0.8, 0.82, 0.85)
+    } else {
+        Color::new(g, g, g * 1.2)
+    };
     s.add_light(AmbientLight::new(Color::WHITE, rng.range(0.3, 0.8)));
     let mut sun = DirectionalLight::new(Color::WHITE, rng.range(1.5, 3.0));
     sun.direction = Vector3::new(rng.range(-1.0, 1.0), -1.0, rng.range(-1.0, 1.0)).normalize();
@@ -245,13 +302,20 @@ fn scene_for(source: &Source, rng: &mut Rng) -> Option<Scene> {
         Source::GalleryLike(seed) => gallery_like(*seed, &mut s),
         Source::Gltf(p) => {
             let bytes = std::fs::read(p).ok()?;
-            let options = GltfOptions { max_texture_size: Some(1024), ..Default::default() };
+            let options = GltfOptions {
+                max_texture_size: Some(1024),
+                ..Default::default()
+            };
             let loaded = GltfLoader::parse_glb_with_options(&bytes, options).ok()?;
             gltf_add_to_scene(&mut s, loaded);
         }
         Source::Stl(p) => {
             let geom = StlLoader::parse(&std::fs::read(p).ok()?);
-            let mut m = PhysicalMaterial::new(Color::new(rng.range(0.5, 0.9), rng.range(0.5, 0.9), rng.range(0.5, 0.9)));
+            let mut m = PhysicalMaterial::new(Color::new(
+                rng.range(0.5, 0.9),
+                rng.range(0.5, 0.9),
+                rng.range(0.5, 0.9),
+            ));
             m.metalness = rng.range(0.0, 1.0);
             m.roughness = rng.range(0.2, 0.7);
             let mut o = Object3D::mesh(Mesh::new(geom, m.into()));
@@ -288,13 +352,24 @@ fn read_depth(hr: &mut HeadlessRenderer, w: u32, h: u32) -> Vec<f32> {
         },
         threers::wgpu::TexelCopyBufferInfo {
             buffer: &buf,
-            layout: threers::wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            layout: threers::wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(h),
+            },
         },
-        threers::wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        threers::wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
     );
     queue.submit([enc.finish()]);
-    buf.slice(..).map_async(threers::wgpu::MapMode::Read, |_| {});
-    device.poll(threers::wgpu::PollType::wait_indefinitely()).expect("depth readback");
+    buf.slice(..)
+        .map_async(threers::wgpu::MapMode::Read, |_| {});
+    device
+        .poll(threers::wgpu::PollType::wait_indefinitely())
+        .expect("depth readback");
     let bytes = buf.slice(..).get_mapped_range().expect("mapped").to_vec();
     let mut out = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
@@ -340,7 +415,11 @@ fn motion(
             let (px, py) = (x as f32 + 0.5 + ox, y as f32 + 0.5 - oy);
             let ndc = [px / w as f32 * 2.0 - 1.0, 1.0 - py / h as f32 * 2.0];
             let world = mul(inv_vp, [ndc[0], ndc[1], depth[i], 1.0]);
-            let p = [world[0] / world[3], world[1] / world[3], world[2] / world[3]];
+            let p = [
+                world[0] / world[3],
+                world[1] / world[3],
+                world[2] / world[3],
+            ];
             // A pixel on an object that moved by `delta` since last frame
             // was at `p - delta` then.
             let was = match moved {
@@ -349,7 +428,10 @@ fn motion(
             };
             let prev = mul(prev_vp, [was[0], was[1], was[2], 1.0]);
             if prev[3].abs() > 1e-6 {
-                let (qx, qy) = ((prev[0] / prev[3] + 1.0) * 0.5 * w as f32, (1.0 - prev[1] / prev[3]) * 0.5 * h as f32);
+                let (qx, qy) = (
+                    (prev[0] / prev[3] + 1.0) * 0.5 * w as f32,
+                    (1.0 - prev[1] / prev[3]) * 0.5 * h as f32,
+                );
                 mx[i] = qx - px;
                 my[i] = qy - py;
             }
@@ -367,7 +449,10 @@ fn motion(
 /// is stored after a plain render.
 fn check_jitter_convention(hr: &mut HeadlessRenderer, n: u32) {
     let mut s = Scene::new();
-    let mut plane = Object3D::mesh(Mesh::new(PlaneGeometry::new(20.0, 20.0), Material::Basic(BasicMaterial::new(Color::WHITE))));
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(20.0, 20.0),
+        Material::Basic(BasicMaterial::new(Color::WHITE)),
+    ));
     plane.rotate_y(0.9);
     plane.rotate_x(-0.7);
     s.add(plane);
@@ -404,11 +489,19 @@ fn check_jitter_convention(hr: &mut HeadlessRenderer, n: u32) {
             }
         }
     }
-    let spread = d0.iter().fold((1.0f32, 0.0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    assert!(cnt > 100 && spread.1 - spread.0 > 1e-3, "the depth buffer holds the plane ({spread:?}, {cnt} pixels)");
+    let spread = d0
+        .iter()
+        .fold((1.0f32, 0.0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    assert!(
+        cnt > 100 && spread.1 - spread.0 > 1e-3,
+        "the depth buffer holds the plane ({spread:?}, {cnt} pixels)"
+    );
     // The fitted shift along each axis, in pixels: +ox along x, -oy along y.
     let (sx, sy) = (fx / gxx, fy / gyy);
-    eprintln!("jitter ({ox}, {oy}) shifted depth by ({sx:.3}, {sy:.3}) px; expected ({ox}, {})", -oy);
+    eprintln!(
+        "jitter ({ox}, {oy}) shifted depth by ({sx:.3}, {sy:.3}) px; expected ({ox}, {})",
+        -oy
+    );
     assert!(
         (sx - ox as f64).abs() < 0.05 && (sy + oy as f64).abs() < 0.05,
         "jitter moves the image the way `motion` assumes"
@@ -425,10 +518,16 @@ fn slider(rng: &mut Rng, px: f32, radius: f32) -> Object3D {
         let r = radius * rng.range(0.08, 0.3);
         Mesh::new(BoxGeometry::new(r, r * rng.range(0.5, 2.0), r), m.into())
     } else if kind < 0.6 {
-        Mesh::new(SphereGeometry::new(radius * rng.range(0.05, 0.2), 32, 16), m.into())
+        Mesh::new(
+            SphereGeometry::new(radius * rng.range(0.05, 0.2), 32, 16),
+            m.into(),
+        )
     } else {
         let w = px * rng.range(0.5, 2.0);
-        Mesh::new(BoxGeometry::new(w, radius * rng.range(0.6, 1.5), w), Material::Basic(BasicMaterial::new(Color::new(rng.next(), rng.next(), 1.0))))
+        Mesh::new(
+            BoxGeometry::new(w, radius * rng.range(0.6, 1.5), w),
+            Material::Basic(BasicMaterial::new(Color::new(rng.next(), rng.next(), 1.0))),
+        )
     };
     let mut o = Object3D::mesh(mesh);
     o.rotate_z(rng.range(-0.8, 0.8));
@@ -440,11 +539,22 @@ fn slider(rng: &mut Rng, px: f32, radius: f32) -> Object3D {
 /// Which pixels of the frame whose depth is `depth` show the object `solo`
 /// holds alone: where it, drawn alone with the same camera and jitter, is
 /// in front and at the same depth.
-fn object_mask(hr: &mut HeadlessRenderer, solo: &mut Scene, cam: &PerspectiveCamera, j: (f32, f32), depth: &[f32], n: u32) -> Vec<bool> {
+fn object_mask(
+    hr: &mut HeadlessRenderer,
+    solo: &mut Scene,
+    cam: &PerspectiveCamera,
+    j: (f32, f32),
+    depth: &[f32],
+    n: u32,
+) -> Vec<bool> {
     hr.renderer().set_jitter_override(Some(j));
     hr.render(solo, cam);
     let alone = read_depth(hr, n, n);
-    alone.iter().zip(depth).map(|(a, d)| *a < 1.0 && (a - d).abs() <= 1e-6 * a.max(1e-3)).collect()
+    alone
+        .iter()
+        .zip(depth)
+        .map(|(a, d)| *a < 1.0 && (a - d).abs() <= 1e-6 * a.max(1e-3))
+        .collect()
 }
 
 /// An object's motion: a sphere slid sideways in front of a still camera
@@ -458,15 +568,24 @@ fn check_object_motion(n: u32) {
         let mut sun = DirectionalLight::new(Color::WHITE, 2.0);
         sun.direction = Vector3::new(-0.5, -1.0, -0.3).normalize();
         s.add_light(sun);
-        let id = s.add(Object3D::mesh(Mesh::new(SphereGeometry::new(0.9, 64, 32), PhysicalMaterial::new(Color::new(0.9, 0.3, 0.2)).into())));
+        let id = s.add(Object3D::mesh(Mesh::new(
+            SphereGeometry::new(0.9, 64, 32),
+            PhysicalMaterial::new(Color::new(0.9, 0.3, 0.2)).into(),
+        )));
         (s, id)
     };
     let (mut s, id) = build();
     let (mut solo, solo_id) = build();
-    let mut wall = Object3D::mesh(Mesh::new(PlaneGeometry::new(30.0, 30.0), PhysicalMaterial::new(Color::new(0.6, 0.5, 0.4)).into()));
+    let mut wall = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(30.0, 30.0),
+        PhysicalMaterial::new(Color::new(0.6, 0.5, 0.4)).into(),
+    ));
     wall.position.z = -3.0;
     s.add(wall);
-    let mut hr = HeadlessRenderer::builder().size(n, n).build().expect("a GPU adapter");
+    let mut hr = HeadlessRenderer::builder()
+        .size(n, n)
+        .build()
+        .expect("a GPU adapter");
     let mut solo_hr = HeadlessRenderer::builder().size(n, n).build().unwrap();
     hr.renderer().set_jitter_override(Some((0.0, 0.0)));
     let mut cam = PerspectiveCamera::new(45.0, 1.0, 0.1, 100.0);
@@ -483,7 +602,16 @@ fn check_object_motion(n: u32) {
         let depth = read_depth(&mut hr, n, n);
         let (inv_vp, prev_vp) = hr.renderer().reprojection();
         let mask = object_mask(&mut solo_hr, &mut solo, &cam, (0.0, 0.0), &depth, n);
-        let (mx, my, _) = motion(&depth, (n, n), (0.0, 0.0), &inv_vp, &prev_vp, cam.position, 1.0, Some((&mask, delta)));
+        let (mx, my, _) = motion(
+            &depth,
+            (n, n),
+            (0.0, 0.0),
+            &inv_vp,
+            &prev_vp,
+            cam.position,
+            1.0,
+            Some((&mask, delta)),
+        );
         frames.push((px, mx, my, mask));
     }
     let (prev, (cur, mx, my, mask)) = (&frames[0].0, &frames[1]);
@@ -492,8 +620,14 @@ fn check_object_motion(n: u32) {
     let error = |k: f32| {
         let (mut e, mut cnt) = (0.0f64, 0usize);
         for i in (0..(n * n) as usize).filter(|i| mask[*i]) {
-            let (x, y) = ((i as u32 % n) as f32 + mx[i] * k, (i as u32 / n) as f32 + my[i] * k);
-            let (x, y) = (x.round().clamp(0.0, n as f32 - 1.0) as u32, y.round().clamp(0.0, n as f32 - 1.0) as u32);
+            let (x, y) = (
+                (i as u32 % n) as f32 + mx[i] * k,
+                (i as u32 / n) as f32 + my[i] * k,
+            );
+            let (x, y) = (
+                x.round().clamp(0.0, n as f32 - 1.0) as u32,
+                y.round().clamp(0.0, n as f32 - 1.0) as u32,
+            );
             for c in 0..3 {
                 e += (prev[c][(y * n + x) as usize] - cur[c][i]).abs() as f64;
             }
@@ -502,11 +636,21 @@ fn check_object_motion(n: u32) {
         e / cnt.max(1) as f64
     };
     let object = mask.iter().filter(|m| **m).count();
-    let mean = mx.iter().zip(my).zip(mask).filter(|(_, m)| **m).map(|((a, b), _)| a.hypot(*b) as f64).sum::<f64>() / object.max(1) as f64;
+    let mean = mx
+        .iter()
+        .zip(my)
+        .zip(mask)
+        .filter(|(_, m)| **m)
+        .map(|((a, b), _)| a.hypot(*b) as f64)
+        .sum::<f64>()
+        / object.max(1) as f64;
     let (still, warped) = (error(0.0), error(1.0));
     eprintln!("object motion check: {object} object pixels moving {mean:.2} px; off by {still:.4} unwarped, {warped:.4} warped");
     assert!(object > 100 && mean > 1.0, "the object is seen and moves");
-    assert!(warped < still * 0.5, "warping along the object's motion rebuilds it");
+    assert!(
+        warped < still * 0.5,
+        "warping along the object's motion rebuilds it"
+    );
 }
 
 /// Warping the previous frame along the motion must rebuild the current
@@ -519,17 +663,30 @@ fn check_motion_vectors(n: u32) {
     let mut sun = DirectionalLight::new(Color::WHITE, 2.0);
     sun.direction = Vector3::new(-0.5, -1.0, -0.3).normalize();
     s.add_light(sun);
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(30.0, 30.0), PhysicalMaterial::new(Color::new(0.6, 0.5, 0.4)).into()));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(30.0, 30.0),
+        PhysicalMaterial::new(Color::new(0.6, 0.5, 0.4)).into(),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position.y = -1.0;
     s.add(floor);
     for (k, x) in [-1.6f32, 0.0, 1.6].into_iter().enumerate() {
-        let c = [Color::new(0.9, 0.3, 0.2), Color::new(0.2, 0.8, 0.3), Color::new(0.3, 0.4, 0.9)][k];
-        let mut o = Object3D::mesh(Mesh::new(SphereGeometry::new(0.7, 64, 32), PhysicalMaterial::new(c).into()));
+        let c = [
+            Color::new(0.9, 0.3, 0.2),
+            Color::new(0.2, 0.8, 0.3),
+            Color::new(0.3, 0.4, 0.9),
+        ][k];
+        let mut o = Object3D::mesh(Mesh::new(
+            SphereGeometry::new(0.7, 64, 32),
+            PhysicalMaterial::new(c).into(),
+        ));
         o.position = Vector3::new(x, -0.3, x * 0.4);
         s.add(o);
     }
-    let mut hr = HeadlessRenderer::builder().size(n, n).build().expect("a GPU adapter");
+    let mut hr = HeadlessRenderer::builder()
+        .size(n, n)
+        .build()
+        .expect("a GPU adapter");
     hr.renderer().set_jitter_override(Some((0.0, 0.0)));
     let cam = |t: f32| {
         let mut c = PerspectiveCamera::new(45.0, 1.0, 0.1, 100.0);
@@ -543,18 +700,33 @@ fn check_motion_vectors(n: u32) {
         let px = split_rgb(&hr.read_rgba());
         let depth = read_depth(hr, n, n);
         let (inv_vp, prev_vp) = hr.renderer().reprojection();
-        let (mx, my, _) = motion(&depth, (n, n), (0.0, 0.0), &inv_vp, &prev_vp, c.position, 1.0, None);
+        let (mx, my, _) = motion(
+            &depth,
+            (n, n),
+            (0.0, 0.0),
+            &inv_vp,
+            &prev_vp,
+            c.position,
+            1.0,
+            None,
+        );
         (px, mx, my)
     };
     let (prev, _, _) = frame(&mut hr, &mut s, 0.0);
     let (cur, mx, my) = frame(&mut hr, &mut s, 1.0);
     check_object_motion(n);
     let sample = |img: &[f32], x: f32, y: f32| {
-        let (x, y) = (x.clamp(0.0, n as f32 - 1.001), y.clamp(0.0, n as f32 - 1.001));
+        let (x, y) = (
+            x.clamp(0.0, n as f32 - 1.001),
+            y.clamp(0.0, n as f32 - 1.001),
+        );
         let (x0, y0) = (x as u32, y as u32);
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let at = |x: u32, y: u32| img[(y * n + x) as usize];
-        at(x0, y0) * (1.0 - fx) * (1.0 - fy) + at(x0 + 1, y0) * fx * (1.0 - fy) + at(x0, y0 + 1) * (1.0 - fx) * fy + at(x0 + 1, y0 + 1) * fx * fy
+        at(x0, y0) * (1.0 - fx) * (1.0 - fy)
+            + at(x0 + 1, y0) * fx * (1.0 - fy)
+            + at(x0, y0 + 1) * (1.0 - fx) * fy
+            + at(x0 + 1, y0 + 1) * fx * fy
     };
     // Error of the previous frame warped by the motion scaled by `k` and
     // shifted by `(dx, dy)` pixels.
@@ -575,14 +747,29 @@ fn check_motion_vectors(n: u32) {
         }
         e / cnt.max(1) as f64
     };
-    let moved = mx.iter().zip(&my).map(|(a, b)| a.hypot(*b) as f64).sum::<f64>() / (n * n) as f64;
+    let moved = mx
+        .iter()
+        .zip(&my)
+        .map(|(a, b)| a.hypot(*b) as f64)
+        .sum::<f64>()
+        / (n * n) as f64;
     let (still, warped) = (warp_error(0.0, 0.0, 0.0), warp_error(1.0, 0.0, 0.0));
     eprintln!("motion check: {moved:.2} px mean motion; previous frame off by {still:.4} unwarped, {warped:.4} warped");
     assert!(moved > 2.0, "the camera moved");
-    assert!(warped < still * 0.5, "warping along the motion rebuilds most of the frame");
+    assert!(
+        warped < still * 0.5,
+        "warping along the motion rebuilds most of the frame"
+    );
     // What warping leaves is shading and aliased edges, not the motion: any
     // change to the motion makes it worse.
-    for (k, dx, dy) in [(0.9, 0.0, 0.0), (1.1, 0.0, 0.0), (1.0, 0.25, 0.0), (1.0, -0.25, 0.0), (1.0, 0.0, 0.25), (1.0, 0.0, -0.25)] {
+    for (k, dx, dy) in [
+        (0.9, 0.0, 0.0),
+        (1.1, 0.0, 0.0),
+        (1.0, 0.25, 0.0),
+        (1.0, -0.25, 0.0),
+        (1.0, 0.0, 0.25),
+        (1.0, 0.0, -0.25),
+    ] {
         let e = warp_error(k, dx, dy);
         assert!(e > warped, "motion ×{k} shifted ({dx}, {dy}) warps better ({e:.5}) than the motion itself ({warped:.5})");
     }
@@ -599,12 +786,17 @@ struct Writer {
 impl Writer {
     fn create(path: PathBuf, size: u32, frames: u32) -> Self {
         use std::io::Write;
-        let mut file = std::io::BufWriter::new(std::fs::File::create(&path).expect("create the split file"));
+        let mut file =
+            std::io::BufWriter::new(std::fs::File::create(&path).expect("create the split file"));
         file.write_all(b"RLXAA001").unwrap();
         for v in [size, frames, 0, PLANES] {
             file.write_all(&v.to_le_bytes()).unwrap();
         }
-        Writer { file, count: 0, path }
+        Writer {
+            file,
+            count: 0,
+            path,
+        }
     }
     fn plane(&mut self, v: &[f32]) {
         use std::io::Write;
@@ -633,14 +825,23 @@ fn split_rgb(px: &[u8]) -> [Vec<f32>; 3] {
 }
 
 fn sequence(w: &mut Writer, source: &Source, rng: &mut Rng, size: u32, frames: u32) -> bool {
-    let Some(mut scene) = scene_for(source, rng) else { return false };
+    let Some(mut scene) = scene_for(source, rng) else {
+        return false;
+    };
     let b = scene_bounds(&mut scene).expect("bounds");
     let centre = (b.min + b.max) * 0.5;
     let radius = ((b.max - b.min).length() * 0.5).max(1e-3);
-    let mut raw = HeadlessRenderer::builder().size(size, size).build().expect("a GPU adapter");
+    let mut raw = HeadlessRenderer::builder()
+        .size(size, size)
+        .build()
+        .expect("a GPU adapter");
     let mut reference = HeadlessRenderer::builder()
         .size(size, size)
-        .antialias(Antialias::Custom { supersample: 4, msaa: 4, samples: 16 })
+        .antialias(Antialias::Custom {
+            supersample: 4,
+            msaa: 4,
+            samples: 16,
+        })
         .build()
         .unwrap();
     reference.set_accumulation_replay(true);
@@ -653,22 +854,49 @@ fn sequence(w: &mut Writer, source: &Source, rng: &mut Rng, size: u32, frames: u
     // `MOTION=orbit` keeps the first dataset's motion: orbits only. The
     // default mixes in what a flicker test does — a camera creeping a
     // fraction of a pixel a frame — and a still one.
-    let mode = if std::env::var("MOTION").is_ok_and(|m| m == "orbit") { 0.0 } else { rng.next() };
+    let mode = if std::env::var("MOTION").is_ok_and(|m| m == "orbit") {
+        0.0
+    } else {
+        rng.next()
+    };
     let (speed, dolly) = if mode < 0.4 {
-        (if rng.next() < 0.2 { 0.0 } else { rng.range(-0.035, 0.035) }, if rng.next() < 0.5 { 0.0 } else { rng.range(-0.01, 0.01) })
+        (
+            if rng.next() < 0.2 {
+                0.0
+            } else {
+                rng.range(-0.035, 0.035)
+            },
+            if rng.next() < 0.5 {
+                0.0
+            } else {
+                rng.range(-0.01, 0.01)
+            },
+        )
     } else {
         (0.0, 0.0)
     };
     // A creep: a sideways step of 0.1–0.6 pixel a frame at the aim; none for
     // a still camera (the last fifth).
     let pixel = 2.0 * dist * (fov.to_radians() * 0.5).tan() / size as f32;
-    let creep = if (0.4..0.8).contains(&mode) { rng.range(0.1, 0.6) * pixel * if rng.next() < 0.5 { -1.0 } else { 1.0 } } else { 0.0 };
-    let aim = centre + Vector3::new(rng.range(-0.3, 0.3), rng.range(-0.3, 0.3), rng.range(-0.3, 0.3)) * radius;
+    let creep = if (0.4..0.8).contains(&mode) {
+        rng.range(0.1, 0.6) * pixel * if rng.next() < 0.5 { -1.0 } else { 1.0 }
+    } else {
+        0.0
+    };
+    let aim = centre
+        + Vector3::new(
+            rng.range(-0.3, 0.3),
+            rng.range(-0.3, 0.3),
+            rng.range(-0.3, 0.3),
+        ) * radius;
     let jitter_base = (rng.next() * 64.0) as u32;
     // An object sliding across in front of the scene, in `SLIDE` of the
     // sequences (0.35; none with `MOTION=orbit`): what a camera-only dataset
     // never shows, a surface moving against its background and uncovering it.
-    let slide_share = std::env::var("SLIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.35f32);
+    let slide_share = std::env::var("SLIDE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.35f32);
     let mut slide = None;
     if std::env::var("MOTION").map_or(true, |m| m != "orbit") && rng.next() < slide_share {
         let eye0 = aim + Vector3::new(a0.sin() * el.cos(), el.sin(), a0.cos() * el.cos()) * dist;
@@ -679,14 +907,23 @@ fn sequence(w: &mut Writer, source: &Source, rng: &mut Rng, size: u32, frames: u
         let px = 2.0 * depth * (fov.to_radians() * 0.5).tan() / size as f32;
         // 0.2–3 pixels a frame, mostly sideways.
         let speed = rng.range(0.2, 3.0) * px;
-        let angle = rng.range(-0.5, 0.5) + if rng.next() < 0.5 { 0.0 } else { std::f32::consts::PI };
+        let angle = rng.range(-0.5, 0.5)
+            + if rng.next() < 0.5 {
+                0.0
+            } else {
+                std::f32::consts::PI
+            };
         let vel = (right * angle.cos() + up * angle.sin()) * speed;
-        let start = eye0 + forward * depth - vel * (frames as f32 * 0.5) + up * (rng.range(-0.25, 0.25) * px * size as f32);
+        let start = eye0 + forward * depth - vel * (frames as f32 * 0.5)
+            + up * (rng.range(-0.25, 0.25) * px * size as f32);
         let seed = rng.0;
         let mut solo = Scene::new();
         let id = scene.add(slider(&mut Rng(seed), px, radius));
         let solo_id = solo.add(slider(&mut Rng(seed), px, radius));
-        let solo_hr = HeadlessRenderer::builder().size(size, size).build().unwrap();
+        let solo_hr = HeadlessRenderer::builder()
+            .size(size, size)
+            .build()
+            .unwrap();
         slide = Some((id, solo_id, solo, solo_hr, start, vel));
     }
     for t in 0..frames {
@@ -694,9 +931,13 @@ fn sequence(w: &mut Writer, source: &Source, rng: &mut Rng, size: u32, frames: u
         let d = dist * (1.0 + dolly * t as f32);
         let mut cam = PerspectiveCamera::new(fov, 1.0, radius * 0.01, radius * 50.0);
         let side = Vector3::new(a.cos(), 0.0, -a.sin()) * (creep * t as f32);
-        cam.position = aim + side + Vector3::new(a.sin() * el.cos(), el.sin(), a.cos() * el.cos()) * d;
+        cam.position =
+            aim + side + Vector3::new(a.sin() * el.cos(), el.sin(), a.cos() * el.cos()) * d;
         cam.look_at(aim + side);
-        let j = (halton(jitter_base + t + 1, 2) - 0.5, halton(jitter_base + t + 1, 3) - 0.5);
+        let j = (
+            halton(jitter_base + t + 1, 2) - 0.5,
+            halton(jitter_base + t + 1, 3) - 0.5,
+        );
         if let Some((id, solo_id, solo, _, start, vel)) = &mut slide {
             let at = *start + *vel * t as f32;
             scene.arena.get_mut(*id).unwrap().position = at;
@@ -707,9 +948,20 @@ fn sequence(w: &mut Writer, source: &Source, rng: &mut Rng, size: u32, frames: u
         let color = raw.read_rgba();
         let depth = read_depth(&mut raw, size, size);
         let (inv_vp, prev_vp) = raw.renderer().reprojection();
-        let mask = slide.as_mut().map(|(_, _, solo, solo_hr, _, vel)| (object_mask(solo_hr, solo, &cam, j, &depth, size), *vel));
+        let mask = slide.as_mut().map(|(_, _, solo, solo_hr, _, vel)| {
+            (object_mask(solo_hr, solo, &cam, j, &depth, size), *vel)
+        });
         let moved = mask.as_ref().map(|(m, v)| (m.as_slice(), *v));
-        let (mut mx, mut my, dist_plane) = motion(&depth, (size, size), j, &inv_vp, &prev_vp, cam.position, d, moved);
+        let (mut mx, mut my, dist_plane) = motion(
+            &depth,
+            (size, size),
+            j,
+            &inv_vp,
+            &prev_vp,
+            cam.position,
+            d,
+            moved,
+        );
         if t == 0 {
             mx.iter_mut().chain(my.iter_mut()).for_each(|v| *v = 0.0);
         }
@@ -763,14 +1015,23 @@ fn main() {
     let all = [
         ("train", train),
         ("val", glb("luma.gl")),
-        ("valg", (1000..1000 + gallery_like).map(Source::GalleryLike).collect()),
+        (
+            "valg",
+            (1000..1000 + gallery_like)
+                .map(Source::GalleryLike)
+                .collect(),
+        ),
         ("test", stl.into_iter().map(Source::Stl).collect()),
     ];
     // `SPLITS=train,valg` writes only those.
     let wanted = std::env::var("SPLITS").ok();
     let splits: Vec<(&str, Vec<Source>)> = all
         .into_iter()
-        .filter(|(n, _)| wanted.as_ref().is_none_or(|w| w.split(',').any(|x| x == *n)))
+        .filter(|(n, _)| {
+            wanted
+                .as_ref()
+                .is_none_or(|w| w.split(',').any(|x| x == *n))
+        })
         .collect();
 
     let mut rng = Rng(0x1234_5678_9abc_def1);

@@ -121,7 +121,8 @@ impl TetMesh {
 
     /// Faces that belong to exactly one tetrahedron, wound outward.
     pub fn boundary_faces(&self) -> Vec<BoundaryFace> {
-        let mut seen: HashMap<[u32; 3], (u32, u8, bool)> = HashMap::with_capacity(self.tets.len() * 2);
+        let mut seen: HashMap<[u32; 3], (u32, u8, bool)> =
+            HashMap::with_capacity(self.tets.len() * 2);
         for (t, tet) in self.tets.iter().enumerate() {
             for (k, f) in TET_FACES.iter().enumerate() {
                 let mut key = f.map(|i| tet[i]);
@@ -236,7 +237,11 @@ pub fn dihedral_range(p: [V3; 4]) -> (f64, f64) {
     let mut hi: f64 = 0.0;
     for i in 0..4 {
         for j in i + 1..4 {
-            let a = 180.0 - dot(normals[i], normals[j]).clamp(-1.0, 1.0).acos().to_degrees();
+            let a = 180.0
+                - dot(normals[i], normals[j])
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees();
             lo = lo.min(a);
             hi = hi.max(a);
         }
@@ -276,7 +281,11 @@ mod tests {
         let m = TetMesh::box_grid([0.0; 3], [2.0, 1.0, 3.0], [4, 3, 5]);
         assert_eq!(m.tets.len(), 6 * 4 * 3 * 5);
         assert!((m.volume() - 6.0).abs() < 1e-12);
-        assert!(m.tets.iter().enumerate().all(|(t, _)| m.tet_volume(t) > 0.0));
+        assert!(m
+            .tets
+            .iter()
+            .enumerate()
+            .all(|(t, _)| m.tet_volume(t) > 0.0));
         assert_eq!(m.defects(), 0);
         let (s, _) = m.boundary_surface();
         assert!((s.area() - 2.0 * (2.0 + 6.0 + 3.0)).abs() < 1e-12);

@@ -254,8 +254,8 @@ pub fn chol_solve(mat: &[f64], vec: &[f64], n: usize) -> Vec<f64> {
         let x0 = b[0] * inv[0];
         let x1 = (b[1] - mat[r[1] + i] * x0) * inv[1];
         let x2 = (b[2] - mat[r[2] + i] * x0 - mat[r[2] + i + 1] * x1) * inv[2];
-        let x3 = (b[3] - mat[r[3] + i] * x0 - mat[r[3] + i + 1] * x1 - mat[r[3] + i + 2] * x2)
-            * inv[3];
+        let x3 =
+            (b[3] - mat[r[3] + i] * x0 - mat[r[3] + i + 1] * x1 - mat[r[3] + i + 2] * x2) * inv[3];
         res[i] = x0;
         res[i + 1] = x1;
         res[i + 2] = x2;
@@ -265,8 +265,13 @@ pub fn chol_solve(mat: &[f64], vec: &[f64], n: usize) -> Vec<f64> {
     // The last one to three rows, forward then backward.
     if rem > 0 {
         let r: [usize; 3] = std::array::from_fn(|l| (n4 + l) * n);
-        let inv: [f64; 3] =
-            std::array::from_fn(|l| if l < rem { 1.0 / mat[r[l] + n4 + l] } else { 1.0 });
+        let inv: [f64; 3] = std::array::from_fn(|l| {
+            if l < rem {
+                1.0 / mat[r[l] + n4 + l]
+            } else {
+                1.0
+            }
+        });
         let mut b: [f64; 3] = std::array::from_fn(|l| if l < rem { res[n4 + l] } else { 0.0 });
         if n4 > 0 {
             for l in 0..rem {
@@ -289,7 +294,13 @@ pub fn chol_solve(mat: &[f64], vec: &[f64], n: usize) -> Vec<f64> {
             res[n4 + 2] = x2;
         }
         if rem > 1 {
-            x1 = (res[n4 + 1] - if rem > 2 { mat[r[2] + n4 + 1] * x2 } else { 0.0 }) * inv[1];
+            x1 = (res[n4 + 1]
+                - if rem > 2 {
+                    mat[r[2] + n4 + 1] * x2
+                } else {
+                    0.0
+                })
+                * inv[1];
             res[n4 + 1] = x1;
         }
         let x0 = (res[n4]
@@ -887,7 +898,13 @@ pub fn mju_eig3(mat: &M3) -> (V3, Q4) {
     eig3_by(mat, 0.0, quat_to_mat, quat_mul, normalize)
 }
 
-fn eig3_by(mat: &M3, reltol: f64, to_mat: fn(Q4) -> M3, mul: fn(Q4, Q4) -> Q4, normalize: fn(&mut Q4)) -> (V3, Q4) {
+fn eig3_by(
+    mat: &M3,
+    reltol: f64,
+    to_mat: fn(Q4) -> M3,
+    mul: fn(Q4, Q4) -> Q4,
+    normalize: fn(&mut Q4),
+) -> (V3, Q4) {
     const EIG_TOL: f64 = 4e-15;
     const EIG_EPS: f64 = 1e-12;
     let mut scale = 0.0f64;

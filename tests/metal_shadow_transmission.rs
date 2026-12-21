@@ -13,7 +13,10 @@
 
 use threers::lights::{DirectionalLight, Light};
 use threers::materials::{Material, PhysicalMaterial};
-use threers::{Color, HeadlessRenderer, Mesh, Object3D, PerspectiveCamera, PlaneGeometry, RenderBackend, Scene, StandardMaterial, Vector3};
+use threers::{
+    Color, HeadlessRenderer, Mesh, Object3D, PerspectiveCamera, PlaneGeometry, RenderBackend,
+    Scene, StandardMaterial, Vector3,
+};
 
 const W: u32 = 96;
 const H: u32 = 96;
@@ -29,7 +32,12 @@ fn scene(transmission: Option<f32>) -> Scene {
     let mut light = Object3D::light(Light::Directional(sun));
     light.position = Vector3::new(0.0, 6.0, 0.001);
     s.add(light);
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(8.0, 8.0), StandardMaterial::new(Color::from_hex(0xb0b0b0)).with_roughness(1.0).into()));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(8.0, 8.0),
+        StandardMaterial::new(Color::from_hex(0xb0b0b0))
+            .with_roughness(1.0)
+            .into(),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.receive_shadow = true;
     s.add(floor);
@@ -42,7 +50,10 @@ fn scene(transmission: Option<f32>) -> Scene {
         // Shadow only, as the volume shells are: the camera sees the floor.
         glass.render_state.color_write = false;
         glass.render_state.depth_write = Some(false);
-        let mut caster = Object3D::mesh(Mesh::new(PlaneGeometry::new(3.0, 3.0), Material::Physical(glass)));
+        let mut caster = Object3D::mesh(Mesh::new(
+            PlaneGeometry::new(3.0, 3.0),
+            Material::Physical(glass),
+        ));
         caster.rotate_x(-std::f32::consts::FRAC_PI_2);
         caster.position.y = 1.5;
         caster.cast_shadow = true;
@@ -55,7 +66,11 @@ fn scene(transmission: Option<f32>) -> Scene {
 /// caster, in linear light (the frame is sRGB-encoded) scaled to 0–255.
 fn shade(metal: bool, transmission: Option<f32>) -> f64 {
     let mut hr = HeadlessRenderer::builder()
-        .backend(if metal { RenderBackend::Metal } else { RenderBackend::Wgpu })
+        .backend(if metal {
+            RenderBackend::Metal
+        } else {
+            RenderBackend::Wgpu
+        })
         .size(W, H)
         .build()
         .expect("headless renderer");
@@ -71,7 +86,12 @@ fn shade(metal: bool, transmission: Option<f32>) -> f64 {
             let i = ((y * W + x) * 4) as usize;
             let linear = |c: u8| {
                 let c = c as f64 / 255.0;
-                255.0 * if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+                255.0
+                    * if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    }
             };
             sum += (linear(px[i]) + linear(px[i + 1]) + linear(px[i + 2])) / 3.0;
         }
@@ -91,11 +111,21 @@ fn thin_glass_casts_a_partial_shadow_on_metal_as_on_wgpu() {
         let half = shade(metal, Some(0.5));
         let backend = if metal { "Metal" } else { "wgpu" };
         eprintln!("{backend}: lit {lit:.1}, opaque caster {dark:.1}, half-transmitting {half:.1}");
-        assert!(lit - dark > 15.0, "{backend}: the opaque caster casts no shadow ({lit:.1} vs {dark:.1})");
+        assert!(
+            lit - dark > 15.0,
+            "{backend}: the opaque caster casts no shadow ({lit:.1} vs {dark:.1})"
+        );
         // Half the light through: well between, not solid and not gone.
         let t = (half - dark) / (lit - dark);
-        assert!((0.35..0.65).contains(&t), "{backend}: thin glass passing half the light leaves {:.0}% of it", t * 100.0);
+        assert!(
+            (0.35..0.65).contains(&t),
+            "{backend}: thin glass passing half the light leaves {:.0}% of it",
+            t * 100.0
+        );
     }
     let (w, m) = (shade(false, Some(0.5)), shade(true, Some(0.5)));
-    assert!((w - m).abs() < 3.0, "the partial shadow is {w:.1} on wgpu and {m:.1} on Metal");
+    assert!(
+        (w - m).abs() < 3.0,
+        "the partial shadow is {w:.1} on wgpu and {m:.1} on Metal"
+    );
 }

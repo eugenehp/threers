@@ -86,7 +86,9 @@ impl Ui {
             stack.extend(n.children.iter().rev().copied());
         }
         for id in sticky {
-            let Some(parent) = self.nodes[id.0].parent else { continue };
+            let Some(parent) = self.nodes[id.0].parent else {
+                continue;
+            };
             let (vw, vh) = self.viewport;
             // what it stays in view of: its scrolling box's padding box, or
             // the window's
@@ -100,7 +102,12 @@ impl Ui {
                         height: (r.height - s.border.vertical()).max(0.0),
                     }
                 }
-                None => Rect { x: 0.0, y: 0.0, width: vw, height: vh },
+                None => Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: vw,
+                    height: vh,
+                },
             };
             let (p, ps) = (self.nodes[parent.0].rect, &self.nodes[parent.0].style);
             let (lo, hi) = (
@@ -109,7 +116,10 @@ impl Ui {
             );
             let s = &self.nodes[id.0].style;
             let r = self.nodes[id.0].rect;
-            let (top, bottom) = (s.top.resolve(Some(view.height)), s.bottom.resolve(Some(view.height)));
+            let (top, bottom) = (
+                s.top.resolve(Some(view.height)),
+                s.bottom.resolve(Some(view.height)),
+            );
             let (above, below) = (s.margin.top, s.margin.bottom);
             let mut dy = 0.0f32;
             if let Some(t) = top {

@@ -9,7 +9,11 @@ fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
         for &x in b {
             c ^= x as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
         }
         !c
@@ -33,7 +37,11 @@ fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     ihdr.extend(h.to_be_bytes());
     ihdr.extend([8, 2, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6));
+    chunk(
+        &mut out,
+        b"IDAT",
+        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6),
+    );
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -50,16 +58,27 @@ fn main() {
             return;
         }
     };
-    println!("{input}: {} pages, opened in {:?}", doc.page_count(), t.elapsed());
+    println!(
+        "{input}: {} pages, opened in {:?}",
+        doc.page_count(),
+        t.elapsed()
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let first: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let last: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(first + 2).min(doc.page_count().saturating_sub(1));
+    let last: usize = args
+        .get(5)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(first + 2)
+        .min(doc.page_count().saturating_sub(1));
     for i in first..=last {
         let t = std::time::Instant::now();
         let p = doc.render(i, scale).unwrap();
         let took = t.elapsed();
         let path = dir.join(format!("page-{i:03}.png"));
-        std::fs::File::create(&path).unwrap().write_all(&png(p.width, p.height, &p.rgba)).unwrap();
+        std::fs::File::create(&path)
+            .unwrap()
+            .write_all(&png(p.width, p.height, &p.rgba))
+            .unwrap();
         println!("  page {i}: {}×{} in {took:?}", p.width, p.height);
     }
 }

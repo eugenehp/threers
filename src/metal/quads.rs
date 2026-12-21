@@ -9,7 +9,10 @@ use std::collections::HashMap;
 
 use super::device::{compile_library, MetalDevice, MetalError};
 use super::enums::*;
-use super::objc::{alloc_init, class, error_message, msg0, msg1, msg2, msg3, msg4, sel, AutoreleasePool, Id, Owned, NIL, YES};
+use super::objc::{
+    alloc_init, class, error_message, msg0, msg1, msg2, msg3, msg4, sel, AutoreleasePool, Id,
+    Owned, NIL, YES,
+};
 use super::pass::new_texture_2d;
 use super::renderer::PassAttachments;
 use super::resources::{cpu_writable_storage, library_function};
@@ -83,7 +86,12 @@ const KEEP: u64 = 90;
 impl MetalQuads {
     /// Draws `quads` over the frame in `pass`, in order (it is not
     /// presented: the overlay goes over them).
-    pub(crate) fn draw(&mut self, device: &MetalDevice, quads: &[Quad], pass: &PassAttachments) -> Result<(), MetalError> {
+    pub(crate) fn draw(
+        &mut self,
+        device: &MetalDevice,
+        quads: &[Quad],
+        pass: &PassAttachments,
+    ) -> Result<(), MetalError> {
         self.frame += 1;
         if quads.is_empty() {
             self.evict();
@@ -95,7 +103,11 @@ impl MetalQuads {
         for q in quads {
             textures.push(self.texture(device, &q.image)?);
         }
-        let dst = if pass.resolve.is_null() { pass.color } else { pass.resolve };
+        let dst = if pass.resolve.is_null() {
+            pass.color
+        } else {
+            pass.resolve
+        };
         let (fw, fh) = (pass.width.max(1) as f32, pass.height.max(1) as f32);
         unsafe {
             let cmd = device.command_buffer();
@@ -108,7 +120,9 @@ impl MetalQuads {
             let _: () = msg1(color, sel!("setLoadAction:"), load_action::LOAD);
             let enc: Id = msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), desc);
             if enc.is_null() {
-                return Err(MetalError::Unsupported("image quads render encoder failed".into()));
+                return Err(MetalError::Unsupported(
+                    "image quads render encoder failed".into(),
+                ));
             }
             let _: () = msg1(enc, sel!("setRenderPipelineState:"), pipeline);
             for (q, tex) in quads.iter().zip(textures) {
@@ -118,20 +132,48 @@ impl MetalQuads {
                 if cw == 0 || ch == 0 {
                     continue;
                 }
-                let scissor = MTLScissorRect { x: cx as NSUInteger, y: cy as NSUInteger, width: cw as NSUInteger, height: ch as NSUInteger };
+                let scissor = MTLScissorRect {
+                    x: cx as NSUInteger,
+                    y: cy as NSUInteger,
+                    width: cw as NSUInteger,
+                    height: ch as NSUInteger,
+                };
                 let _: () = msg1(enc, sel!("setScissorRect:"), scissor);
                 let [x, y, w, h] = q.dest;
                 let params = QuadParams {
-                    rect: [x / fw * 2.0 - 1.0, 1.0 - y / fh * 2.0, (x + w) / fw * 2.0 - 1.0, 1.0 - (y + h) / fh * 2.0],
+                    rect: [
+                        x / fw * 2.0 - 1.0,
+                        1.0 - y / fh * 2.0,
+                        (x + w) / fw * 2.0 - 1.0,
+                        1.0 - (y + h) / fh * 2.0,
+                    ],
                     opacity: q.opacity,
                     pad: [0.0; 3],
                 };
                 let bytes = &params as *const QuadParams as *const std::ffi::c_void;
                 let len = std::mem::size_of::<QuadParams>();
-                let _: () = msg3(enc, sel!("setVertexBytes:length:atIndex:"), bytes, len, 0usize);
-                let _: () = msg3(enc, sel!("setFragmentBytes:length:atIndex:"), bytes, len, 0usize);
+                let _: () = msg3(
+                    enc,
+                    sel!("setVertexBytes:length:atIndex:"),
+                    bytes,
+                    len,
+                    0usize,
+                );
+                let _: () = msg3(
+                    enc,
+                    sel!("setFragmentBytes:length:atIndex:"),
+                    bytes,
+                    len,
+                    0usize,
+                );
                 let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), tex, 0usize);
-                let _: () = msg3(enc, sel!("drawPrimitives:vertexStart:vertexCount:"), primitive::TRIANGLE_STRIP, 0usize, 4usize);
+                let _: () = msg3(
+                    enc,
+                    sel!("drawPrimitives:vertexStart:vertexCount:"),
+                    primitive::TRIANGLE_STRIP,
+                    0usize,
+                    4usize,
+                );
             }
             let _: () = msg0(enc, sel!("endEncoding"));
             let _: () = msg0(cmd, sel!("commit"));
@@ -147,16 +189,36 @@ impl MetalQuads {
     }
 
     /// `image`'s texture: made and filled the first time it is drawn.
-    fn texture(&mut self, device: &MetalDevice, image: &threers_ui::image::ImageRef) -> Result<Id, MetalError> {
+    fn texture(
+        &mut self,
+        device: &MetalDevice,
+        image: &threers_ui::image::ImageRef,
+    ) -> Result<Id, MetalError> {
         let frame = self.frame;
         if let Some((t, last)) = self.textures.get_mut(&image.id()) {
             *last = frame;
             return Ok(t.id());
         }
         let (w, h) = (image.width.max(1), image.height.max(1));
-        let tex = new_texture_2d(device, w, h, pixel_format::RGBA8_UNORM_SRGB, texture_usage::SHADER_READ, cpu_writable_storage(device), 1, 1)?;
+        let tex = new_texture_2d(
+            device,
+            w,
+            h,
+            pixel_format::RGBA8_UNORM_SRGB,
+            texture_usage::SHADER_READ,
+            cpu_writable_storage(device),
+            1,
+            1,
+        )?;
         if image.rgba.len() >= w as usize * h as usize * 4 {
-            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w as NSUInteger, height: h as NSUInteger, depth: 1 } };
+            let region = MTLRegion {
+                origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                size: MTLSize {
+                    width: w as NSUInteger,
+                    height: h as NSUInteger,
+                    depth: 1,
+                },
+            };
             unsafe {
                 let _: () = msg4(
                     tex.id(),
@@ -180,7 +242,11 @@ impl MetalQuads {
         if self.library.is_none() {
             self.library = Some(unsafe { compile_library(device.device_id(), SOURCE)? });
         }
-        let library = self.library.as_ref().map(|l| l.id()).expect("just compiled");
+        let library = self
+            .library
+            .as_ref()
+            .map(|l| l.id())
+            .expect("just compiled");
         let vs = library_function(library, "vs_ui_quad")?;
         let fs = library_function(library, "fs_ui_quad")?;
         let state = unsafe {
@@ -196,12 +262,26 @@ impl MetalQuads {
             let _: () = msg1(color, sel!("setRgbBlendOperation:"), blend_op::ADD);
             let _: () = msg1(color, sel!("setAlphaBlendOperation:"), blend_op::ADD);
             let _: () = msg1(color, sel!("setSourceRGBBlendFactor:"), blend_factor::ONE);
-            let _: () = msg1(color, sel!("setDestinationRGBBlendFactor:"), blend_factor::ONE_MINUS_SOURCE_ALPHA);
+            let _: () = msg1(
+                color,
+                sel!("setDestinationRGBBlendFactor:"),
+                blend_factor::ONE_MINUS_SOURCE_ALPHA,
+            );
             let _: () = msg1(color, sel!("setSourceAlphaBlendFactor:"), blend_factor::ONE);
-            let _: () = msg1(color, sel!("setDestinationAlphaBlendFactor:"), blend_factor::ONE_MINUS_SOURCE_ALPHA);
+            let _: () = msg1(
+                color,
+                sel!("setDestinationAlphaBlendFactor:"),
+                blend_factor::ONE_MINUS_SOURCE_ALPHA,
+            );
             let mut err: Id = NIL;
-            let state: Id = msg2(device.device_id(), sel!("newRenderPipelineStateWithDescriptor:error:"), desc.id(), &mut err as *mut Id);
-            Owned::from_retained(state).ok_or_else(|| MetalError::PipelineCreation(error_message(err)))?
+            let state: Id = msg2(
+                device.device_id(),
+                sel!("newRenderPipelineStateWithDescriptor:error:"),
+                desc.id(),
+                &mut err as *mut Id,
+            );
+            Owned::from_retained(state)
+                .ok_or_else(|| MetalError::PipelineCreation(error_message(err)))?
         };
         let id = state.id();
         self.pipelines.insert(format, state);

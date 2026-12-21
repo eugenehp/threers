@@ -26,10 +26,10 @@
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use crate::environment::LayoutDirection;
 use crate::a11y::RangeValue;
 use crate::animation::{Animation, Property, Repeat, Value};
 use crate::binding::Binding;
+use crate::environment::LayoutDirection;
 use crate::environment::Token;
 use crate::input::{Event, Input, Phase};
 use crate::matched::MatchShape;
@@ -345,7 +345,13 @@ pub fn knob<S: 'static>(
         (s.width, s.height) = (Length::Px(size), Length::Px(size));
         s.border_radius = Length::Px(size / 2.0);
     });
-    ui.token_style(b, &[("background", Token::Surface), ("border-color", Token::Track)]);
+    ui.token_style(
+        b,
+        &[
+            ("background", Token::Surface),
+            ("border-color", Token::Track),
+        ],
+    );
     ui.focus_visible_style(b, "box-shadow: 0 0 0 2px var(--focus)");
     // its mark: a dot near the rim, where it points
     let dot = (size * 0.16).max(6.0);
@@ -356,10 +362,18 @@ pub fn knob<S: 'static>(
     });
     ui.token_style(mark, &[("background", Token::Accent)]);
     let mut sem = Semantics::new(Role::Slider).label(label);
-    sem.range = Some(RangeValue { min: lo, max: hi, now: lo });
+    sem.range = Some(RangeValue {
+        min: lo,
+        max: hi,
+        now: lo,
+    });
     ui.set_semantics(b, sem);
     let snap = move |v: f32| {
-        let v = if step > 0.0 { lo + ((v - lo) / step).round() * step } else { v };
+        let v = if step > 0.0 {
+            lo + ((v - lo) / step).round() * step
+        } else {
+            v
+        };
         v.clamp(lo, hi)
     };
     // a drag: from where it was, a full turn's worth in 200 px
@@ -404,7 +418,10 @@ pub fn knob<S: 'static>(
         let turn = (t - 0.5) * KNOB_SWEEP.to_radians();
         // (the dot's middle on a circle inside the rim)
         let r = size / 2.0 - 2.0 - dot * 0.9;
-        let (cx, cy) = (size / 2.0 - 2.0 + turn.sin() * r, size / 2.0 - 2.0 - turn.cos() * r);
+        let (cx, cy) = (
+            size / 2.0 - 2.0 + turn.sin() * r,
+            size / 2.0 - 2.0 - turn.cos() * r,
+        );
         ui.update_style(mark, |s| {
             s.left = Length::Px(cx - dot / 2.0);
             s.top = Length::Px(cy - dot / 2.0);
@@ -435,29 +452,54 @@ pub fn xy_pad<S: 'static>(
 ) -> NodeId {
     let size = size.max(60.0);
     let b = ui.add_box(parent, style! { position: relative; flex-shrink: 0; cursor: crosshair; border-radius: 12px; box-sizing: border-box; border: 1px solid; });
-    ui.update_style(b, |s| (s.width, s.height) = (Length::Px(size), Length::Px(size)));
-    ui.token_style(b, &[("background", Token::Separator), ("border-color", Token::Track)]);
+    ui.update_style(b, |s| {
+        (s.width, s.height) = (Length::Px(size), Length::Px(size))
+    });
+    ui.token_style(
+        b,
+        &[
+            ("background", Token::Separator),
+            ("border-color", Token::Track),
+        ],
+    );
     ui.focus_visible_style(b, "box-shadow: 0 0 0 2px var(--focus)");
     // the cross through the middle
     for vertical in [false, true] {
         let line = ui.add_box(b, style! { position: absolute; });
         ui.update_style(line, |s| {
             if vertical {
-                (s.left, s.top, s.width, s.height) = (Length::Percent(50.0), Length::Px(8.0), Length::Px(1.0), Length::Px(size - 18.0));
+                (s.left, s.top, s.width, s.height) = (
+                    Length::Percent(50.0),
+                    Length::Px(8.0),
+                    Length::Px(1.0),
+                    Length::Px(size - 18.0),
+                );
             } else {
-                (s.left, s.top, s.width, s.height) = (Length::Px(8.0), Length::Percent(50.0), Length::Px(size - 18.0), Length::Px(1.0));
+                (s.left, s.top, s.width, s.height) = (
+                    Length::Px(8.0),
+                    Length::Percent(50.0),
+                    Length::Px(size - 18.0),
+                    Length::Px(1.0),
+                );
             }
         });
         ui.token_style(line, &[("background", Token::Separator)]);
     }
     let dot = slider_thumb(ui, b);
     let mut sem = Semantics::new(Role::Slider).label(label);
-    sem.range = Some(RangeValue { min: 0.0, max: 1.0, now: 0.0 });
+    sem.range = Some(RangeValue {
+        min: 0.0,
+        max: 1.0,
+        now: 0.0,
+    });
     ui.set_semantics(b, sem);
     let at = move |ui: &Ui, x: f32, y: f32| {
         let r = ui.rect(b);
         let usable = (size - 20.0).max(1.0);
-        (((x - r.x - 10.0) / usable).clamp(0.0, 1.0), ((y - r.y - 10.0) / usable).clamp(0.0, 1.0))
+        (
+            ((x - r.x - 10.0) / usable).clamp(0.0, 1.0),
+            ((y - r.y - 10.0) / usable).clamp(0.0, 1.0),
+        )
     };
     let held = Rc::new(std::cell::Cell::new(None::<(f32, f32)>));
     let (v, h) = (value.clone(), held.clone());
@@ -575,7 +617,10 @@ pub fn range_slider<S: 'static>(
             now: lo,
         });
         ui.set_semantics(hit, sem);
-        ui.focus_visible_style(hit, "border-radius: 12px; box-shadow: 0 0 0 2px var(--focus)");
+        ui.focus_visible_style(
+            hit,
+            "border-radius: 12px; box-shadow: 0 0 0 2px var(--focus)",
+        );
         hit
     });
     let drawn = thumbs.map(|t| ui.parent(t).unwrap_or(t));
@@ -601,7 +646,14 @@ pub fn range_slider<S: 'static>(
         let value = value.clone();
         Rc::new(move |s: &mut S, end: usize, to: f32| {
             let (a, b) = value.get(s);
-            value.set(s, if end == 0 { (to.min(b), b) } else { (a, to.max(a)) });
+            value.set(
+                s,
+                if end == 0 {
+                    (to.min(b), b)
+                } else {
+                    (a, to.max(a))
+                },
+            );
         })
     };
     let held = Rc::new(std::cell::Cell::new(None::<usize>));
@@ -936,7 +988,10 @@ fn area_rows(ui: &Ui, shown: NodeId, text: &str) -> Vec<crate::fields::WrappedRo
 
 /// How many of `shown`'s rows the box `b` shows at once.
 fn rows_shown(ui: &Ui, b: NodeId, shown: NodeId) -> usize {
-    let row = ui.children(shown).first().map_or(0.0, |&r| ui.rect(r).height);
+    let row = ui
+        .children(shown)
+        .first()
+        .map_or(0.0, |&r| ui.rect(r).height);
     if row <= 0.0 {
         return 1;
     }
@@ -947,7 +1002,9 @@ fn rows_shown(ui: &Ui, b: NodeId, shown: NodeId) -> usize {
 /// The row of `rows` the caret at `i` is drawn in (where a line broke to
 /// fit, at the start of the next).
 fn row_of(rows: &[crate::fields::WrappedRow], i: usize) -> usize {
-    rows.iter().rposition(|(start, ..)| *start <= i).unwrap_or(0)
+    rows.iter()
+        .rposition(|(start, ..)| *start <= i)
+        .unwrap_or(0)
 }
 
 /// A text box of several lines (HTML's `<textarea>`): `rows` lines tall,
@@ -990,9 +1047,7 @@ pub fn text_area<S: 'static>(
     let b = ui.add_box(parent, style! { display: flex; padding: 7px 8px; border-radius: 7px; cursor: text; overflow-y: auto; });
     let line = 12.0 * 1.4;
     // (the content's height: the padding is outside it)
-    ui.update_style(b, |s| {
-        s.min_height = Length::Px(rows.max(1) as f32 * line)
-    });
+    ui.update_style(b, |s| s.min_height = Length::Px(rows.max(1) as f32 * line));
     ui.token_style(b, &[("background", Token::Separator)]);
     ui.focus_style(b, "box-shadow: 0 0 0 2px var(--accent)");
     ui.set_semantics(b, Semantics::new(Role::TextArea).label(placeholder));
@@ -1022,7 +1077,11 @@ pub fn text_area<S: 'static>(
         // line's too, as near across as where they began; Home and End to
         // the ends of the row.
         let command = m.control || m.meta || m.alt;
-        if matches!(key, "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End") && !command {
+        if matches!(
+            key,
+            "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End"
+        ) && !command
+        {
             let rows = area_rows(ui, shown, &now);
             let k = row_of(&rows, field.caret);
             let (start, ref words, soft) = rows[k];
@@ -1036,7 +1095,9 @@ pub fn text_area<S: 'static>(
             }
             let font = area_font();
             let before: String = words.chars().take(field.caret - start).collect();
-            let x = g.get().unwrap_or_else(|| crate::fields::text_width(&before, &font));
+            let x = g
+                .get()
+                .unwrap_or_else(|| crate::fields::text_width(&before, &font));
             // (a page: as many rows as the box shows)
             let page = rows_shown(ui, b, shown).max(1) as isize;
             let by = match key {
@@ -1057,7 +1118,11 @@ pub fn text_area<S: 'static>(
                 let n = words.chars().count() - usize::from(soft);
                 let mut prefix = String::new();
                 let mut best = (0, f32::MAX);
-                for (c, ch) in std::iter::once(None).chain(words.chars().map(Some)).enumerate().take(n + 1) {
+                for (c, ch) in std::iter::once(None)
+                    .chain(words.chars().map(Some))
+                    .enumerate()
+                    .take(n + 1)
+                {
                     if let Some(ch) = ch {
                         prefix.push(ch);
                     }
@@ -1127,7 +1192,13 @@ pub fn text_area<S: 'static>(
             let Some(k) = (0..rows.len().min(lines.len())).min_by(|&a, &b| {
                 let d = |i: usize| {
                     let r = ui.rect(rows[i].row());
-                    if y < r.y { r.y - y } else if y > r.y + r.height { y - r.y - r.height } else { 0.0 }
+                    if y < r.y {
+                        r.y - y
+                    } else if y > r.y + r.height {
+                        y - r.y - r.height
+                    } else {
+                        0.0
+                    }
                 };
                 d(a).total_cmp(&d(b))
             }) else {
@@ -1180,7 +1251,9 @@ pub fn text_area<S: 'static>(
             return;
         }
         // (moved by a key or typing, not the first drawing or a resize)
-        let moved = drawn.as_ref().is_some_and(|d: &(String, usize, usize, bool, i32)| (&d.0, d.2) != (&now, f.caret));
+        let moved = drawn
+            .as_ref()
+            .is_some_and(|d: &(String, usize, usize, bool, i32)| (&d.0, d.2) != (&now, f.caret));
         let (a, z) = (f.anchor.min(f.caret), f.anchor.max(f.caret));
         let caret = f.caret;
         drop(f);
@@ -1214,7 +1287,9 @@ pub fn text_area<S: 'static>(
                 (0, 0)
             };
             // (a caret where a row broke is at the start of the next)
-            let here = (focused && a == z && (*start..=end).contains(&caret) && !(*soft && caret == end)).then(|| caret - start);
+            let here =
+                (focused && a == z && (*start..=end).contains(&caret) && !(*soft && caret == end))
+                    .then(|| caret - start);
             row.show_row(ui, words, sel, here);
         }
         ui.semantics_mut(b).value = Some(now.clone());

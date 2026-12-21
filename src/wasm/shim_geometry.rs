@@ -18,9 +18,23 @@ fn err(e: &str) -> JsError {
     JsError::new(e)
 }
 
-fn layout(item_size: u32, stride: u32, offset: u32, count: f64, normalized: bool, kind: u32) -> Result<Layout, JsError> {
+fn layout(
+    item_size: u32,
+    stride: u32,
+    offset: u32,
+    count: f64,
+    normalized: bool,
+    kind: u32,
+) -> Result<Layout, JsError> {
     let kind = ArrayKind::from_code(kind).ok_or_else(|| err(g::INVALID_COMPONENT))?;
-    Ok(Layout { item_size: item_size as usize, stride: stride as usize, offset: offset as usize, count, normalized, kind })
+    Ok(Layout {
+        item_size: item_size as usize,
+        stride: stride as usize,
+        offset: offset as usize,
+        count,
+        normalized,
+        kind,
+    })
 }
 
 macro_rules! attr_kernels {
@@ -108,20 +122,37 @@ pub fn shimNextVersion(v: f64) -> f64 {
 /// `computeVertexNormals` into `normals` (packed f32, 3 a vertex) from packed
 /// positions. Not indexed when `index` is `undefined`.
 #[wasm_bindgen]
-pub fn shimGeomComputeVertexNormals(positions: &[f32], item_size: u32, index: Option<Vec<u32>>, normals: &mut [f32]) {
+pub fn shimGeomComputeVertexNormals(
+    positions: &[f32],
+    item_size: u32,
+    index: Option<Vec<u32>>,
+    normals: &mut [f32],
+) {
     g::compute_vertex_normals(positions, item_size as usize, index.as_deref(), normals);
 }
 
 /// The same from `f64` positions (a Float64Array position attribute).
 #[wasm_bindgen]
-pub fn shimGeomComputeVertexNormalsF64(positions: &[f64], item_size: u32, index: Option<Vec<u32>>, normals: &mut [f32]) {
+pub fn shimGeomComputeVertexNormalsF64(
+    positions: &[f64],
+    item_size: u32,
+    index: Option<Vec<u32>>,
+    normals: &mut [f32],
+) {
     g::compute_vertex_normals(positions, item_size as usize, index.as_deref(), normals);
 }
 
 /// `computeTangents` into `tangents` (packed f32, 4 a vertex); `groups` is
 /// `start, count` pairs.
 #[wasm_bindgen]
-pub fn shimGeomComputeTangents(positions: &[f64], normals: &[f64], uvs: &[f64], index: &[u32], groups: &[u32], tangents: &mut [f32]) {
+pub fn shimGeomComputeTangents(
+    positions: &[f64],
+    normals: &[f64],
+    uvs: &[f64],
+    index: &[u32],
+    groups: &[u32],
+    tangents: &mut [f32],
+) {
     g::compute_tangents(positions, normals, uvs, index, groups, tangents);
 }
 
@@ -181,7 +212,9 @@ pub fn shimGeomParametric(points: &[f64], slices: f64, stacks: f64) -> WebBuffer
         .set_attribute("normal", crate::BufferAttribute::new(p.normals, 3))
         .set_attribute("uv", crate::BufferAttribute::new(p.uvs, 2))
         .set_index(p.index);
-    WebBufferGeometry { inner: std::sync::Arc::new(geometry) }
+    WebBufferGeometry {
+        inner: std::sync::Arc::new(geometry),
+    }
 }
 
 /// `ParametricGeometry`'s default surface's `z`.

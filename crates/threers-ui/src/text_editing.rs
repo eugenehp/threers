@@ -24,13 +24,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::input::{Event, Gesture, Input, Phase, PointerButton, TouchPhase};
+use crate::magnifier::Magnifier;
 use crate::page_range::{scope_of, PageText};
 use crate::range_drag::{EdgeConfig, EdgeScroll};
 use crate::rich_text::TextRun;
 use crate::text_field::{KeyModifiers, TextField};
 use crate::text_touch::{EditAction, Request, TouchConfig, TouchSelection};
 use crate::tree::{NodeId, Rect, Ui};
-use crate::magnifier::Magnifier;
 use crate::{style, Display, Length, Role, Semantics, TextMeasure};
 
 /// The magnifier's size, as iOS's loupe: a capsule over the text.
@@ -139,7 +139,11 @@ impl<S: 'static> TextEditing<S> {
             root,
             style! { display: none; position: absolute; pointer-events: none; background: #ffffff; border: 1px solid rgba(0,0,0,0.12); box-shadow: 0 4px 14px rgba(0,0,0,0.3); },
         );
-        ui.appearance_style(loupe, crate::states::Appearance::Dark, "background: #1c1c1e; border: 1px solid rgba(255,255,255,0.18)");
+        ui.appearance_style(
+            loupe,
+            crate::states::Appearance::Dark,
+            "background: #1c1c1e; border: 1px solid rgba(255,255,255,0.18)",
+        );
         ui.defer(loupe, 30);
         let menu = ui.add_box(
             root,
@@ -884,7 +888,9 @@ impl<S: 'static> TextEditing<S> {
     /// they were in their nodes, if those are there still and say the same
     /// up to there (text that's added to grows); else put away.
     fn keep_page(&mut self, ui: &Ui) {
-        let Some(mut old) = self.page.take() else { return };
+        let Some(mut old) = self.page.take() else {
+            return;
+        };
         if !old.page.holds(ui) {
             if !ui.contains(old.page.scope()) {
                 return;
@@ -946,33 +952,32 @@ impl<S: 'static> TextEditing<S> {
         measure: &mut dyn TextMeasure,
     ) {
         let field_model;
-        let (text, model, sel, area, editing): (Option<NodeId>, &TextField, &TouchSelection, Rect, bool) =
-            match &self.page {
-                Some(p) => (
-                    None,
-                    &p.model,
-                    &p.touch,
-                    p.page.view(ui),
-                    self.touch_mode,
-                ),
-                None => match focused {
-                    Some(k) if !self.native => {
-                        let f = &self.fields[k];
-                        field_model = (f.model)(state).clone();
-                        (
-                            Some(f.text),
-                            &field_model,
-                            &self.field_touch,
-                            ui.rect(f.boxed),
-                            self.touch_mode,
-                        )
-                    }
-                    _ => {
-                        self.hide(ui);
-                        return;
-                    }
-                },
-            };
+        let (text, model, sel, area, editing): (
+            Option<NodeId>,
+            &TextField,
+            &TouchSelection,
+            Rect,
+            bool,
+        ) = match &self.page {
+            Some(p) => (None, &p.model, &p.touch, p.page.view(ui), self.touch_mode),
+            None => match focused {
+                Some(k) if !self.native => {
+                    let f = &self.fields[k];
+                    field_model = (f.model)(state).clone();
+                    (
+                        Some(f.text),
+                        &field_model,
+                        &self.field_touch,
+                        ui.rect(f.boxed),
+                        self.touch_mode,
+                    )
+                }
+                _ => {
+                    self.hide(ui);
+                    return;
+                }
+            },
+        };
         let m = RefCell::new(&mut *measure);
         let page_of = self.page.as_ref();
         let mut caret_at = |i: usize| match (text, page_of) {
@@ -996,27 +1001,49 @@ impl<S: 'static> TextEditing<S> {
                 (clamp(h.end.x), h.end.y, h.end.height),
             ]
             // (a page's end scrolled out of view has none)
-            .map(|at| (text.is_some() || (at.1 + at.2 > area.y && at.1 < area.y + area.height)).then_some(at))
+            .map(|at| {
+                (text.is_some() || (at.1 + at.2 > area.y && at.1 < area.y + area.height))
+                    .then_some(at)
+            })
         });
-        let menu_at = page
-            .as_ref()
-            .map(|_| {
-                // (a selection larger than its view: the menu inside that)
-                let inside = |y: f32| if text.is_some() { y } else { y.clamp(area.y, area.y + area.height) };
-                ((clamp(a.x) + clamp(b.x)) / 2.0, inside(a.y), inside(a.y + a.height))
-            });
+        let menu_at = page.as_ref().map(|_| {
+            // (a selection larger than its view: the menu inside that)
+            let inside = |y: f32| {
+                if text.is_some() {
+                    y
+                } else {
+                    y.clamp(area.y, area.y + area.height)
+                }
+            };
+            (
+                (clamp(a.x) + clamp(b.x)) / 2.0,
+                inside(a.y),
+                inside(a.y + a.height),
+            )
+        });
         // The magnifier: above the caret's line (below it at the window's
         // top), across from the finger, larger for smaller text.
         let window = ui.rect(ui.root());
-        let loupe_at = sel.magnifier_focus(model, &mut caret_at).filter(|_| editing).map(|f| {
-            let zoom = (MAGNIFIED_LINE / f.line.height.max(1.0)).clamp(LOUPE_ZOOM.0, LOUPE_ZOOM.1);
-            let (w, h) = LOUPE_SIZE;
-            let left = (f.finger.0 - w / 2.0).clamp(window.x + 4.0, (window.x + window.width - w - 4.0).max(window.x + 4.0));
-            let above = f.line.y - LOUPE_GAP - h;
-            let top = if above >= window.y + 4.0 { above } else { f.line.y + f.line.height + LOUPE_GAP };
-            let focus = (clamp(f.focus.0), f.focus.1);
-            (left, top, focus, zoom)
-        });
+        let loupe_at = sel
+            .magnifier_focus(model, &mut caret_at)
+            .filter(|_| editing)
+            .map(|f| {
+                let zoom =
+                    (MAGNIFIED_LINE / f.line.height.max(1.0)).clamp(LOUPE_ZOOM.0, LOUPE_ZOOM.1);
+                let (w, h) = LOUPE_SIZE;
+                let left = (f.finger.0 - w / 2.0).clamp(
+                    window.x + 4.0,
+                    (window.x + window.width - w - 4.0).max(window.x + 4.0),
+                );
+                let above = f.line.y - LOUPE_GAP - h;
+                let top = if above >= window.y + 4.0 {
+                    above
+                } else {
+                    f.line.y + f.line.height + LOUPE_GAP
+                };
+                let focus = (clamp(f.focus.0), f.focus.1);
+                (left, top, focus, zoom)
+            });
         self.menu_field = if self.page.is_some() { None } else { focused };
         let root = ui.root();
         match loupe_at {
@@ -1033,7 +1060,14 @@ impl<S: 'static> TextEditing<S> {
                 if &s != ui.style(self.loupe) {
                     ui.set_style(self.loupe, s);
                 }
-                ui.set_magnifier(self.loupe, Some(Magnifier { source: root, focus, zoom }));
+                ui.set_magnifier(
+                    self.loupe,
+                    Some(Magnifier {
+                        source: root,
+                        focus,
+                        zoom,
+                    }),
+                );
             }
             None => {
                 if ui.style(self.loupe).display != Display::None {

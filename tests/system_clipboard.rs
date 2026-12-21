@@ -20,7 +20,10 @@ fn copy_and_paste_go_through_the_system_clipboard() {
     let mut a = TextField::selected("threers clipboard probe 7d1c");
     a.command(TextCommand::Copy, |_| true);
     // Another reader of the system clipboard sees it.
-    assert_eq!(system.read().as_deref(), Some("threers clipboard probe 7d1c"));
+    assert_eq!(
+        system.read().as_deref(),
+        Some("threers clipboard probe 7d1c")
+    );
     system.write("pasted from elsewhere 41b9");
     let mut b = TextField::new("");
     b.command(TextCommand::Paste, |_| true);

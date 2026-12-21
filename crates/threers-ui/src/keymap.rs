@@ -190,7 +190,9 @@ impl Keystroke {
                 "secondary" => {
                     // As text inputs read it: settable for a browser build
                     // (`text_shortcuts::set_platform`, before binding).
-                    if crate::text_shortcuts::Platform::current() == crate::text_shortcuts::Platform::Mac {
+                    if crate::text_shortcuts::Platform::current()
+                        == crate::text_shortcuts::Platform::Mac
+                    {
                         modifiers.meta = true
                     } else {
                         modifiers.control = true

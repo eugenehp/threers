@@ -2415,11 +2415,16 @@ fn copy_frame_hands_back_the_finished_frame() {
         let copy = MetalRenderTarget::new(&device, w, h, format, 1).unwrap();
         let mut scene = Scene::new();
         scene.background = Color::from_hex(0xff0000);
-        renderer.render(&mut scene, &unit_camera(), &frame.attachments()).unwrap();
+        renderer
+            .render(&mut scene, &unit_camera(), &frame.attachments())
+            .unwrap();
         scene.background = Color::from_hex(0x00ff00);
-        renderer.render(&mut scene, &unit_camera(), &copy.attachments()).unwrap();
+        renderer
+            .render(&mut scene, &unit_camera(), &copy.attachments())
+            .unwrap();
 
-        let cmd = unsafe { renderer.copy_frame(&frame.attachments(), copy.color_texture()) }.unwrap();
+        let cmd =
+            unsafe { renderer.copy_frame(&frame.attachments(), copy.color_texture()) }.unwrap();
         unsafe {
             let _: () = msg0(cmd.id(), get_sel("commit\0"));
             let _: () = msg0(cmd.id(), get_sel("waitUntilCompleted\0"));
@@ -2464,20 +2469,43 @@ fn a_volume_renders_over_a_scene() {
     };
     let mut fluid = MetalFluid3d::new(&device, config).unwrap();
 
-    renderer.render(&mut scene, &camera, &target.attachments()).unwrap();
+    renderer
+        .render(&mut scene, &camera, &target.attachments())
+        .unwrap();
     let before = target.read_rgba(&device).unwrap();
-    renderer.render(&mut scene, &camera, &target.attachments()).unwrap();
-    fluid.render_over(&mut renderer, &camera, &target.attachments()).unwrap();
+    renderer
+        .render(&mut scene, &camera, &target.attachments())
+        .unwrap();
+    fluid
+        .render_over(&mut renderer, &camera, &target.attachments())
+        .unwrap();
     let empty = target.read_rgba(&device).unwrap();
-    let worst = before.iter().zip(&empty).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+    let worst = before
+        .iter()
+        .zip(&empty)
+        .map(|(a, b)| (*a as i32 - *b as i32).abs())
+        .max()
+        .unwrap();
     assert!(worst <= 1, "an empty volume changed the frame by {worst}");
 
-    fluid.splat(&device, [0.5, 0.5, 0.5], [0.0; 3], [1.0, 0.6, 0.0]).unwrap();
+    fluid
+        .splat(&device, [0.5, 0.5, 0.5], [0.0; 3], [1.0, 0.6, 0.0])
+        .unwrap();
     fluid.step(&device, 1.0 / 60.0).unwrap();
-    renderer.render(&mut scene, &camera, &target.attachments()).unwrap();
-    fluid.render_over(&mut renderer, &camera, &target.attachments()).unwrap();
+    renderer
+        .render(&mut scene, &camera, &target.attachments())
+        .unwrap();
+    fluid
+        .render_over(&mut renderer, &camera, &target.attachments())
+        .unwrap();
     let dyed = target.read_rgba(&device).unwrap();
     let (mid, corner) = (center(&dyed), pixel_at(&dyed, 0.02, 0.02));
-    assert!(mid[0] as i32 > center(&before)[0] as i32 + 40, "the dye shows in the middle: {mid:?}");
-    assert!(close(corner, pixel_at(&before, 0.02, 0.02), 1), "the scene round it is untouched: {corner:?}");
+    assert!(
+        mid[0] as i32 > center(&before)[0] as i32 + 40,
+        "the dye shows in the middle: {mid:?}"
+    );
+    assert!(
+        close(corner, pixel_at(&before, 0.02, 0.02), 1),
+        "the scene round it is untouched: {corner:?}"
+    );
 }

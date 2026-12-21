@@ -1,0 +1,26 @@
+<mujoco model="frame_scale_dcmotor">
+  <!-- A DC motor on a slide in a frame scaled by geometry (forces kept):
+       only what is a coordinate or its rate is resized — the controller's
+       slew and integral limits, the cogging's period, the Stribeck
+       velocity, the velocity range and the position input's range. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <frame pos="0 0 .5" scale="1.7" scaling="geometry">
+      <body name="carriage">
+        <joint name="x" type="slide" axis="1 0 0" damping=".2" range="-.3 .3"/>
+        <geom type="box" size=".05 .04 .03"/>
+      </body>
+      <body name="wheel" pos="0 .3 0">
+        <joint name="w" type="hinge" axis="0 1 0"/>
+        <geom type="cylinder" size=".05 .02" euler="90 0 0"/>
+      </body>
+    </frame>
+  </worldbody>
+  <actuator>
+    <dcmotor name="drive" joint="x" input="pos vel" motorconst="0.05" resistance="2"
+             controller="5 1 .5 2 .3 0" cogging="0.01 6 0.2" lugre="200 0.5 0.02 0.03 0.1"
+             ctrlrange="-.2 .2"/>
+    <dcmotor name="spin" joint="w" motorconst="0.05" resistance="2" ctrlrange="-6 6"/>
+  </actuator>
+  <keyframe><key qpos=".05 0" ctrl=".1 .02 3"/></keyframe>
+</mujoco>

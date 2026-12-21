@@ -43,7 +43,16 @@ pub const VERSION: f64 = 4.6;
 pub const GENERATOR: &str = "Object3D.toJSON";
 
 /// The libraries a root call collects into, in the order r165 writes them.
-pub const LIBRARIES: [&str; 8] = ["geometries", "materials", "textures", "images", "shapes", "skeletons", "animations", "nodes"];
+pub const LIBRARIES: [&str; 8] = [
+    "geometries",
+    "materials",
+    "textures",
+    "images",
+    "shapes",
+    "skeletons",
+    "animations",
+    "nodes",
+];
 
 /// The keys of r165's `object`, in its order, for an object with `facts`
 /// (`fact::LEN` slots; missing ones read as 0). `type` is written once even
@@ -73,8 +82,14 @@ pub fn object_keys(facts: &[f64]) -> Vec<&'static str> {
     when(instanced, "instanceMatrix");
     when(instanced && on(fact::INSTANCE_COLOR), "instanceColor");
     let scene = on(fact::SCENE);
-    when(scene && (on(fact::BACKGROUND_COLOR) || on(fact::BACKGROUND_TEXTURE)), "background");
-    when(scene && on(fact::ENVIRONMENT_TEXTURE) && !on(fact::ENVIRONMENT_RENDER_TARGET), "environment");
+    when(
+        scene && (on(fact::BACKGROUND_COLOR) || on(fact::BACKGROUND_TEXTURE)),
+        "background",
+    );
+    when(
+        scene && on(fact::ENVIRONMENT_TEXTURE) && !on(fact::ENVIRONMENT_RENDER_TARGET),
+        "environment",
+    );
     when(!scene && on(fact::DRAWABLE), "geometry");
     let skinned = on(fact::SKINNED_MESH);
     when(skinned, "bindMode");
@@ -89,7 +104,12 @@ pub fn object_keys(facts: &[f64]) -> Vec<&'static str> {
 /// The library sections a root call writes: those with entries, in
 /// [`LIBRARIES`] order. `counts` are the entries in each, in that order.
 pub fn library_keys(counts: &[f64]) -> Vec<&'static str> {
-    LIBRARIES.iter().zip(counts).filter(|&(_, &n)| n > 0.0).map(|(&k, _)| k).collect()
+    LIBRARIES
+        .iter()
+        .zip(counts)
+        .filter(|&(_, &n)| n > 0.0)
+        .map(|(&k, _)| k)
+        .collect()
 }
 
 #[cfg(test)]
@@ -108,7 +128,10 @@ mod tests {
 
     #[test]
     fn a_default_object_writes_only_the_fixed_keys() {
-        assert_eq!(object_keys(&plain()), ["uuid", "type", "layers", "matrix", "up"]);
+        assert_eq!(
+            object_keys(&plain()),
+            ["uuid", "type", "layers", "matrix", "up"]
+        );
     }
 
     #[test]
@@ -129,8 +152,22 @@ mod tests {
         assert_eq!(
             object_keys(&f),
             [
-                "uuid", "type", "name", "castShadow", "receiveShadow", "visible", "frustumCulled", "renderOrder",
-                "userData", "layers", "matrix", "up", "matrixAutoUpdate", "geometry", "material", "children",
+                "uuid",
+                "type",
+                "name",
+                "castShadow",
+                "receiveShadow",
+                "visible",
+                "frustumCulled",
+                "renderOrder",
+                "userData",
+                "layers",
+                "matrix",
+                "up",
+                "matrixAutoUpdate",
+                "geometry",
+                "material",
+                "children",
                 "animations",
             ]
         );
@@ -156,7 +193,10 @@ mod tests {
         f[fact::INSTANCED_MESH] = 1.0;
         f[fact::DRAWABLE] = 1.0;
         f[fact::MATERIAL] = 1.0;
-        assert_eq!(object_keys(&f)[5..], ["count", "instanceMatrix", "geometry", "material"]);
+        assert_eq!(
+            object_keys(&f)[5..],
+            ["count", "instanceMatrix", "geometry", "material"]
+        );
         f[fact::INSTANCE_COLOR] = 1.0;
         assert_eq!(object_keys(&f)[7], "instanceColor");
         let mut f = plain();
@@ -168,6 +208,9 @@ mod tests {
     #[test]
     fn only_libraries_with_entries_are_written() {
         assert!(library_keys(&[0.0; 8]).is_empty());
-        assert_eq!(library_keys(&[2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]), ["geometries", "materials", "animations"]);
+        assert_eq!(
+            library_keys(&[2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+            ["geometries", "materials", "animations"]
+        );
     }
 }

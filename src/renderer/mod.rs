@@ -20,8 +20,8 @@ pub mod light_clusters;
 pub mod graph;
 // Which pages of a virtual shadow map a view needs (no GPU types).
 pub(crate) mod virtual_shadow;
-pub use virtual_shadow::VirtualShadowStats;
 pub use light_clusters::{LightClusterConfig, LightClusterError, LightClustering, LightStats};
+pub use virtual_shadow::VirtualShadowStats;
 // No outer doc comments on these three: each carries `//!` docs of its own,
 // and an outer `///` here makes the intra-doc links inside them resolve in
 // *this* scope instead of the module's. The warning for that names no file.
@@ -195,16 +195,16 @@ pub(crate) fn clear_value(
 pub use downsample::{DownsampleFilter, Downsampler};
 pub use gpu_texture::GpuCubeTexture;
 #[cfg(not(target_arch = "wasm32"))]
-pub use headless::{Antialias, HeadlessBuilder, PixelFilter, HeadlessConfig, HeadlessRenderer};
+pub use headless::{Antialias, HeadlessBuilder, HeadlessConfig, HeadlessRenderer, PixelFilter};
 cfg_apple! {
     pub use layer::{LayerGpu, LayerRenderer};
 }
 pub use render_target::{CubeRenderTarget, RenderTarget};
 #[allow(unused_imports)] // only the Metal backend reads it from outside
 pub(crate) use renderer::stored_clear;
-pub use renderer::{halton, stratified_jitter, DEFAULT_CACHE_RETENTION};
 #[cfg(feature = "metal")]
 pub(crate) use renderer::MEDIUM_STEPS;
+pub use renderer::{halton, stratified_jitter, DEFAULT_CACHE_RETENTION};
 pub use renderer::{OverlayInfo, PostFxCamera, Renderer, RendererOptions, ToneMapping};
 pub use renderer::{PostFxBlend, PostFxNoise, PostFxOp, PostFxOutput};
 pub use viewport::{PixelRect, ShadowMap, ViewportRect};

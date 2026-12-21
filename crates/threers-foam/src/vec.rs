@@ -51,7 +51,11 @@ impl V3 {
     #[inline]
     pub fn normalize(self) -> V3 {
         let l = self.length();
-        if l > 0.0 { self / l } else { self }
+        if l > 0.0 {
+            self / l
+        } else {
+            self
+        }
     }
     #[inline]
     pub fn mul_elem(self, o: V3) -> V3 {
@@ -59,11 +63,19 @@ impl V3 {
     }
     #[inline]
     pub fn min(self, o: V3) -> V3 {
-        V3([self.0[0].min(o.0[0]), self.0[1].min(o.0[1]), self.0[2].min(o.0[2])])
+        V3([
+            self.0[0].min(o.0[0]),
+            self.0[1].min(o.0[1]),
+            self.0[2].min(o.0[2]),
+        ])
     }
     #[inline]
     pub fn max(self, o: V3) -> V3 {
-        V3([self.0[0].max(o.0[0]), self.0[1].max(o.0[1]), self.0[2].max(o.0[2])])
+        V3([
+            self.0[0].max(o.0[0]),
+            self.0[1].max(o.0[1]),
+            self.0[2].max(o.0[2]),
+        ])
     }
     #[inline]
     pub fn max_elem(self) -> f64 {

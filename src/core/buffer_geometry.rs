@@ -362,7 +362,11 @@ impl BufferGeometry {
                 key.clear();
                 for a in &attrs {
                     let s = v as usize * a.item_size;
-                    key.extend(a.array[s..s + a.item_size].iter().map(|&x| (x as f64 * scale).round() as i64));
+                    key.extend(
+                        a.array[s..s + a.item_size]
+                            .iter()
+                            .map(|&x| (x as f64 * scale).round() as i64),
+                    );
                 }
                 *seen.entry(key.clone()).or_insert_with(|| {
                     kept.push(v);
@@ -377,7 +381,8 @@ impl BufferGeometry {
             for &v in &kept {
                 data.extend_from_slice(&a.array[v as usize * size..(v as usize + 1) * size]);
             }
-            out.attributes.insert((*name).clone(), BufferAttribute::new(data, size));
+            out.attributes
+                .insert((*name).clone(), BufferAttribute::new(data, size));
         }
         // the same triangles in the same order: what is counted per triangle
         // (polygons, surfaces) still holds

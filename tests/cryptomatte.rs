@@ -23,7 +23,11 @@ fn scene() -> Scene {
     let mut s = Scene::new();
     s.background = Color::BLACK;
     s.add_light(AmbientLight::new(Color::WHITE, 1.0));
-    let m = |c: u32| -> Material { StandardMaterial::new(Color::from_hex(c)).with_roughness(0.8).into() };
+    let m = |c: u32| -> Material {
+        StandardMaterial::new(Color::from_hex(c))
+            .with_roughness(0.8)
+            .into()
+    };
     let mut props = Object3D::group();
     props.name = "props".into();
     let props = s.add(props);
@@ -70,7 +74,11 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
     let ranks = objects.len() / (N * N) as usize;
     let pixel = |all: &[[f32; 2]], i: usize| all[i * ranks..(i + 1) * ranks].to_vec();
     let coverage_of = |all: &[[f32; 2]], i: usize, id: f32| -> f32 {
-        pixel(all, i).iter().filter(|r| r[0].to_bits() == id.to_bits() && r[1] > 0.0).map(|r| r[1]).sum()
+        pixel(all, i)
+            .iter()
+            .filter(|r| r[0].to_bits() == id.to_bits() && r[1] > 0.0)
+            .map(|r| r[1])
+            .sum()
     };
 
     // The matte for "left", from the ranks, against the one kept by name.
@@ -84,17 +92,26 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
         let p = pixel(&objects, i);
         let total: f32 = p.iter().map(|r| r[1]).sum();
         assert!(total <= 1.0 + 1e-5, "{backend}: pixel {i} covered {total}");
-        assert!(p.windows(2).all(|w| w[0][1] >= w[1][1]), "{backend}: ranks out of order at {i}");
+        assert!(
+            p.windows(2).all(|w| w[0][1] >= w[1][1]),
+            "{backend}: ranks out of order at {i}"
+        );
         if c > 0.999 {
             inside += 1;
-            assert!(coverage_of(&assets, i, crypto_id("props")) > 0.999, "{backend}: left's asset is not props");
+            assert!(
+                coverage_of(&assets, i, crypto_id("props")) > 0.999,
+                "{backend}: left's asset is not props"
+            );
         } else if c > 0.05 && total > 0.999 {
             edge += 1;
             assert!(p[1][1] > 0.0, "{backend}: an edge pixel with one ID");
         }
     }
     eprintln!("{backend}: matte from the ranks within {worst:.1e} of the named one; {inside} inside, {edge} along the edge");
-    assert!(worst < 1e-5, "{backend}: the Cryptomatte matte differs from the named matte by {worst}");
+    assert!(
+        worst < 1e-5,
+        "{backend}: the Cryptomatte matte differs from the named matte by {worst}"
+    );
     assert!(inside > 100 && edge > 10);
 
     // The unnamed cap is "right" as an object, "props" as an asset; the
@@ -108,21 +125,42 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
             floor += (coverage_of(&assets, i, crypto_id("floor")) > 0.999) as usize;
         }
     }
-    assert!(cap > 50 && floor > 200, "{backend}: {cap} cap pixels, {floor} floor pixels with the right asset");
-    assert!(objects.iter().all(|r| r[1] == 0.0 || r[0].is_normal()), "{backend}: an ID that is not a normal float");
+    assert!(
+        cap > 50 && floor > 200,
+        "{backend}: {cap} cap pixels, {floor} floor pixels with the right asset"
+    );
+    assert!(
+        objects.iter().all(|r| r[1] == 0.0 || r[0].is_normal()),
+        "{backend}: an ID that is not a normal float"
+    );
 
     // The EXR: the layers, full floats, and the metadata.
     let exr = r.encode_exr().unwrap();
     let text = String::from_utf8_lossy(&exr);
-    for layer in ["CryptoObject00", "CryptoObject01", "CryptoObject02", "CryptoAsset00", "CryptoAsset02"] {
-        assert!(text.contains(&format!("{layer}.R")), "{backend}: no {layer} in the EXR");
+    for layer in [
+        "CryptoObject00",
+        "CryptoObject01",
+        "CryptoObject02",
+        "CryptoAsset00",
+        "CryptoAsset02",
+    ] {
+        assert!(
+            text.contains(&format!("{layer}.R")),
+            "{backend}: no {layer} in the EXR"
+        );
     }
     let key = layer_key("CryptoObject");
     for field in ["name", "hash", "conversion", "manifest"] {
-        assert!(text.contains(&format!("cryptomatte/{key}/{field}")), "{backend}: no {field} metadata");
+        assert!(
+            text.contains(&format!("cryptomatte/{key}/{field}")),
+            "{backend}: no {field} metadata"
+        );
     }
     assert!(text.contains("MurmurHash3_32") && text.contains("uint32_to_float32"));
-    assert!(text.contains(&format!("\"left\":\"{:08x}\"", left.to_bits())), "{backend}: left is not in the manifest");
+    assert!(
+        text.contains(&format!("\"left\":\"{:08x}\"", left.to_bits())),
+        "{backend}: left is not in the manifest"
+    );
 }
 
 #[test]

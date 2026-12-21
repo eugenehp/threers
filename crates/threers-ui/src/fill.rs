@@ -234,12 +234,10 @@ impl Ui {
         while let Some(n) = stack.pop() {
             stack.extend_from_slice(self.children(n));
             let has = self.nodes[n.0].states.as_ref().is_some_and(|s| {
-                s.tokens
-                    .iter()
-                    .any(|(p, t)| {
-                        p == "background"
-                            && (*t == token || (token, *t) == (Token::Accent, Token::AccentText))
-                    })
+                s.tokens.iter().any(|(p, t)| {
+                    p == "background"
+                        && (*t == token || (token, *t) == (Token::Accent, Token::AccentText))
+                })
             });
             if has
                 && self.nodes[n.0]

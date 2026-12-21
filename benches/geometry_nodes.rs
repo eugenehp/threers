@@ -61,7 +61,11 @@ fn cpu(clock: i32) -> f64 {
 fn time(f: &dyn Fn()) -> [f64; 3] {
     let (w, t, p) = (Instant::now(), cpu(THREAD), cpu(PROCESS));
     f();
-    [w.elapsed().as_secs_f64() * 1e3, (cpu(THREAD) - t) * 1e3, (cpu(PROCESS) - p) * 1e3]
+    [
+        w.elapsed().as_secs_f64() * 1e3,
+        (cpu(THREAD) - t) * 1e3,
+        (cpu(PROCESS) - p) * 1e3,
+    ]
 }
 
 /// Runs a case under the reference evaluator and the current one in turn,
@@ -82,7 +86,12 @@ fn run(name: &str, runs: usize, f: &dyn Fn()) {
     let show = |s: &[[f64; 3]], c: usize| {
         let mut v: Vec<f64> = s.iter().map(|x| x[c]).collect();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        format!("{:8.1} [{:7.1} – {:7.1}]", v[v.len() / 2], v[0], v[v.len() - 1])
+        format!(
+            "{:8.1} [{:7.1} – {:7.1}]",
+            v[v.len() / 2],
+            v[0],
+            v[v.len() - 1]
+        )
     };
     let median = |s: &[[f64; 3]]| {
         let mut v: Vec<f64> = s.iter().map(|x| x[1]).collect();
@@ -90,15 +99,26 @@ fn run(name: &str, runs: usize, f: &dyn Fn()) {
         v[v.len() / 2]
     };
     for (k, label) in ["reference", "current"].into_iter().enumerate() {
-        println!("{name:16} {label:9} wall {}  thread {}  process {}  ms", show(&samples[k], 0), show(&samples[k], 1), show(&samples[k], 2));
+        println!(
+            "{name:16} {label:9} wall {}  thread {}  process {}  ms",
+            show(&samples[k], 0),
+            show(&samples[k], 1),
+            show(&samples[k], 2)
+        );
     }
-    println!("{name:16} thread CPU {:+.0}%", (median(&samples[1]) / median(&samples[0]) - 1.0) * 100.0);
+    println!(
+        "{name:16} thread CPU {:+.0}%",
+        (median(&samples[1]) / median(&samples[0]) - 1.0) * 100.0
+    );
 }
 
 const GRID: &str = r#"{"id": "grid", "type": "MeshGrid", "inputs": {"Size X": 10, "Size Y": 10, "Vertices X": 1000, "Vertices Y": 1000}}"#;
 
 fn tree(nodes: &str, output: &str) -> NodeTree {
-    NodeTree::from_json(&format!(r#"{{"nodes": [{GRID}, {nodes}], "output": {{"node": "{output}"}}}}"#)).expect("the tree")
+    NodeTree::from_json(&format!(
+        r#"{{"nodes": [{GRID}, {nodes}], "output": {{"node": "{output}"}}}}"#
+    ))
+    .expect("the tree")
 }
 
 fn main() {
@@ -165,19 +185,47 @@ fn main() {
         ], "output": {"node": "real"}}"#,
     )
     .expect("the scatter tree");
-    let cloud = PointCloud { positions: (0..16).map(|i| threers::math::Vector3::new(i as f32, 0.0, 0.0)).collect(), ..Default::default() };
+    let cloud = PointCloud {
+        positions: (0..16)
+            .map(|i| threers::math::Vector3::new(i as f32, 0.0, 0.0))
+            .collect(),
+        ..Default::default()
+    };
     let noise = Field::noise(Field::Position, 2.0);
-    let tiny = Field::Position.add(Field::random_vector(-0.1, 0.1, 4)).mul(noise.clone().add(noise));
+    let tiny = Field::Position
+        .add(Field::random_vector(-0.1, 0.1, 4))
+        .mul(noise.clone().add(noise));
 
-    let runs = std::env::var("RUNS").ok().and_then(|r| r.parse().ok()).unwrap_or(5);
-    let filter = std::env::args().skip(1).find(|a| !a.starts_with('-')).unwrap_or_default();
+    let runs = std::env::var("RUNS")
+        .ok()
+        .and_then(|r| r.parse().ok())
+        .unwrap_or(5);
+    let filter = std::env::args()
+        .skip(1)
+        .find(|a| !a.starts_with('-'))
+        .unwrap_or_default();
     type Case<'a> = (&'a str, Box<dyn Fn() + 'a>);
     let cases: [Case; 6] = [
-        ("shared", Box::new(|| drop(black_box(shared.evaluate().unwrap())))),
-        ("switch", Box::new(|| drop(black_box(per_point.evaluate().unwrap())))),
-        ("constant switch", Box::new(|| drop(black_box(constant.evaluate().unwrap())))),
-        ("chain", Box::new(|| drop(black_box(chain.evaluate().unwrap())))),
-        ("scatter", Box::new(|| drop(black_box(scatter.evaluate().unwrap())))),
+        (
+            "shared",
+            Box::new(|| drop(black_box(shared.evaluate().unwrap()))),
+        ),
+        (
+            "switch",
+            Box::new(|| drop(black_box(per_point.evaluate().unwrap()))),
+        ),
+        (
+            "constant switch",
+            Box::new(|| drop(black_box(constant.evaluate().unwrap()))),
+        ),
+        (
+            "chain",
+            Box::new(|| drop(black_box(chain.evaluate().unwrap()))),
+        ),
+        (
+            "scatter",
+            Box::new(|| drop(black_box(scatter.evaluate().unwrap()))),
+        ),
         (
             "tiny",
             Box::new(|| {
@@ -195,17 +243,45 @@ fn main() {
     // What each case made, bit for bit: a faster evaluator must make the
     // same geometry.
     if std::env::var("CHECKSUM").is_ok() {
-        let fnv = |bits: &mut dyn Iterator<Item = u32>| bits.fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-        for (name, t) in [("shared", &shared), ("switch", &per_point), ("constant switch", &constant), ("chain", &chain), ("scatter", &scatter)] {
+        let fnv = |bits: &mut dyn Iterator<Item = u32>| {
+            bits.fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+            })
+        };
+        for (name, t) in [
+            ("shared", &shared),
+            ("switch", &per_point),
+            ("constant switch", &constant),
+            ("chain", &chain),
+            ("scatter", &scatter),
+        ] {
             set_reference(true);
             let a = t.evaluate().unwrap();
             set_reference(false);
             let g = t.evaluate().unwrap();
-            assert_eq!(a, g, "{name}: the current evaluator differs from the reference");
+            assert_eq!(
+                a, g,
+                "{name}: the current evaluator differs from the reference"
+            );
             let m = g.mesh.expect("a mesh");
-            println!("checksum {name:16} {:016x}", fnv(&mut m.positions.iter().flat_map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])));
+            println!(
+                "checksum {name:16} {:016x}",
+                fnv(&mut m.positions.iter().flat_map(|p| [
+                    p.x.to_bits(),
+                    p.y.to_bits(),
+                    p.z.to_bits()
+                ]))
+            );
         }
         let v = tiny.evaluate(&PointContext(&cloud));
-        println!("checksum {:16} {:016x}", "tiny", fnv(&mut v.iter().map(|x| x.as_vector()).flat_map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])));
+        println!(
+            "checksum {:16} {:016x}",
+            "tiny",
+            fnv(&mut v.iter().map(|x| x.as_vector()).flat_map(|p| [
+                p.x.to_bits(),
+                p.y.to_bits(),
+                p.z.to_bits()
+            ]))
+        );
     }
 }

@@ -24,33 +24,90 @@ use threers::foam::V3;
 fn tonemap(v: f32) -> u8 {
     let x = v.max(0.0);
     let x = x / (1.0 + x);
-    let s = if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+    let s = if x <= 0.0031308 {
+        12.92 * x
+    } else {
+        1.055 * x.powf(1.0 / 2.4) - 0.055
+    };
     (s * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 fn main() {
     let (w, h) = (320u32, 240u32);
     let t = Instant::now();
-    let sites = sample_sites(jade_shapes::soap, jade_shapes::SOAP_LO, jade_shapes::SOAP_HI, 30_000, 60_000, 0.05, 3);
-    let mut j = from_sdf(jade_shapes::soap, &sites, Medium { sigma_t: [6.0, 12.0, 30.0], g: 0.2, eta: 1.4 });
+    let sites = sample_sites(
+        jade_shapes::soap,
+        jade_shapes::SOAP_LO,
+        jade_shapes::SOAP_HI,
+        30_000,
+        60_000,
+        0.05,
+        3,
+    );
+    let mut j = from_sdf(
+        jade_shapes::soap,
+        &sites,
+        Medium {
+            sigma_t: [6.0, 12.0, 30.0],
+            g: 0.2,
+            eta: 1.4,
+        },
+    );
     j.surface.base_color.fill([0.85, 0.7, 0.45]);
-    j.surface.rough_logits.iter_mut().for_each(|l| *l = [2.0, 0.0, 0.0, 0.0]);
+    j.surface
+        .rough_logits
+        .iter_mut()
+        .for_each(|l| *l = [2.0, 0.0, 0.0, 0.0]);
     j.diffuse_share = 0.1;
-    println!("foam {} cells, {} inside, {} walls, built in {:.1?}", j.foam.len(), j.num_inside(), j.walls.len(), t.elapsed());
-    let cam = Camera::look_at(V3::new(0.6, 1.4, 3.4), V3::new(0.0, 0.15, 0.0), V3::new(0.0, 1.0, 0.0), 35.0, w, h);
-    let front = PointLight { position: V3::new(2.0, 3.0, 3.0), intensity: [20.0; 3] };
-    let back = PointLight { position: V3::new(-0.5, 1.2, -3.0), intensity: [20.0; 3] };
+    println!(
+        "foam {} cells, {} inside, {} walls, built in {:.1?}",
+        j.foam.len(),
+        j.num_inside(),
+        j.walls.len(),
+        t.elapsed()
+    );
+    let cam = Camera::look_at(
+        V3::new(0.6, 1.4, 3.4),
+        V3::new(0.0, 0.15, 0.0),
+        V3::new(0.0, 1.0, 0.0),
+        35.0,
+        w,
+        h,
+    );
+    let front = PointLight {
+        position: V3::new(2.0, 3.0, 3.0),
+        intensity: [20.0; 3],
+    };
+    let back = PointLight {
+        position: V3::new(-0.5, 1.2, -3.0),
+        intensity: [20.0; 3],
+    };
     let base = j.medium.sigma_t;
 
     let mut frames = Vec::new();
-    let inside = PointLight { position: V3::new(0.35, 0.0, 0.1), intensity: [0.6; 3] };
-    for (light, scale, ruby) in [(front, 1.0, false), (back, 0.25, false), (back, 1.0, false), (back, 4.0, false), (back, 1.0, true), (inside, 1.0, false)] {
+    let inside = PointLight {
+        position: V3::new(0.35, 0.0, 0.1),
+        intensity: [0.6; 3],
+    };
+    for (light, scale, ruby) in [
+        (front, 1.0, false),
+        (back, 0.25, false),
+        (back, 1.0, false),
+        (back, 4.0, false),
+        (back, 1.0, true),
+        (inside, 1.0, false),
+    ] {
         j.medium.sigma_t = base.map(|v| v * scale);
         j.albedo_override = ruby.then(|| vec![[0.95, 0.35, 0.3]; j.foam.len()]);
         let t = Instant::now();
         let ls = j.light(light);
         let (img, _) = j.render_spp(&ls, &cam, 4);
-        println!("σt ×{scale}{}: {:.1?} ({} CG iterations)", if ruby { ", inside recoloured" } else { "" }, t.elapsed(), ls.cg_iterations);
+        println!(
+            "σt ×{scale}{}: {:.1?} ({} CG iterations)",
+            if ruby { ", inside recoloured" } else { "" },
+            t.elapsed(),
+            ls.cg_iterations
+        );
         frames.push(img);
     }
 
@@ -76,7 +133,10 @@ fn main() {
     j.medium.sigma_t = base;
     j.albedo_override = None;
     let mut models = Vec::new();
-    for model in [MultipleScattering::VolumeDiffusion, MultipleScattering::Dipole] {
+    for model in [
+        MultipleScattering::VolumeDiffusion,
+        MultipleScattering::Dipole,
+    ] {
         j.multiple_scattering = model;
         for light in [front, back] {
             let t = Instant::now();

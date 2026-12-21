@@ -53,7 +53,13 @@ impl Foam {
             }
         }
         let m = sites.len() as u32;
-        let map = |v: u32| if (v as usize) < n { cell_of[v as usize] } else { m + (v - n as u32) };
+        let map = |v: u32| {
+            if (v as usize) < n {
+                cell_of[v as usize]
+            } else {
+                m + (v - n as u32)
+            }
+        };
         let input_cell: Vec<u32> = (0..n).map(|i| cell_of[d.remap()[i] as usize]).collect();
 
         let mut slot = vec![NONE; d.tets.len()];
@@ -65,7 +71,10 @@ impl Foam {
         let mut tet_nb = Vec::with_capacity(tets.len());
         let mut corners = Vec::with_capacity(tets.len());
         for (t, tet) in d.live_tets() {
-            tet_nb.push(tet.n.map(|x| if x == NONE { NONE } else { slot[x as usize] }));
+            tet_nb.push(
+                tet.n
+                    .map(|x| if x == NONE { NONE } else { slot[x as usize] }),
+            );
             corners.push(d.circumcenter(t));
         }
 
@@ -121,7 +130,18 @@ impl Foam {
                         }
                     }
                 }
-                Foam { sites, adj_ptr, adj, unbounded, tets, tet_nb, edge_tet, corners, cell_corner_ptr, cell_corners }
+                Foam {
+                    sites,
+                    adj_ptr,
+                    adj,
+                    unbounded,
+                    tets,
+                    tet_nb,
+                    edge_tet,
+                    corners,
+                    cell_corner_ptr,
+                    cell_corners,
+                }
             },
             input_cell,
         )
@@ -192,7 +212,15 @@ impl Foam {
     /// Walk a ray from `t0` to `t1`, starting in `cell` (which must contain
     /// `o + t0·d`). `visit(cell, t_in, t_out)` returns `false` to stop.
     /// Returns the cell the walk ended in.
-    pub fn walk(&self, cell: u32, o: V3, d: V3, t0: f64, t1: f64, mut visit: impl FnMut(u32, f64, f64) -> bool) -> u32 {
+    pub fn walk(
+        &self,
+        cell: u32,
+        o: V3,
+        d: V3,
+        t0: f64,
+        t1: f64,
+        mut visit: impl FnMut(u32, f64, f64) -> bool,
+    ) -> u32 {
         let mut c = cell;
         let mut t = t0;
         // A ray grazing a Voronoi edge can bounce between two cells with zero
@@ -222,7 +250,9 @@ impl Foam {
     /// Corners are tetrahedron indices into [`Foam::corners`].
     pub fn face_ring(&self, i: u32, j: u32, out: &mut Vec<u32>) {
         out.clear();
-        let Some(e) = self.edge_index(i, j) else { return };
+        let Some(e) = self.edge_index(i, j) else {
+            return;
+        };
         let t0 = self.edge_tet[e];
         let others = |t: u32| -> [u32; 2] {
             let mut o = [NONE; 2];
@@ -275,13 +305,16 @@ impl Foam {
     /// Whether tetrahedron `t` has a super-vertex (its circumcentre is then
     /// far outside the sites and only bounds an unbounded cell).
     pub fn corner_is_far(&self, t: u32) -> bool {
-        self.tets[t as usize].iter().any(|&v| v as usize >= self.sites.len())
+        self.tets[t as usize]
+            .iter()
+            .any(|&v| v as usize >= self.sites.len())
     }
 
     /// The Voronoi vertices of cell `i`, as tetrahedron indices into
     /// [`Foam::corners`].
     pub fn cell_corner_ids(&self, i: u32) -> &[u32] {
-        &self.cell_corners[self.cell_corner_ptr[i as usize] as usize..self.cell_corner_ptr[i as usize + 1] as usize]
+        &self.cell_corners[self.cell_corner_ptr[i as usize] as usize
+            ..self.cell_corner_ptr[i as usize + 1] as usize]
     }
 
     pub fn num_corners(&self) -> usize {
@@ -308,7 +341,11 @@ impl Foam {
                 vol += a * h / 3.0;
             }
             let _ = s;
-            if self.unbounded[i] { 0.0 } else { vol }
+            if self.unbounded[i] {
+                0.0
+            } else {
+                vol
+            }
         };
         #[cfg(feature = "parallel")]
         {
@@ -321,7 +358,11 @@ impl Foam {
                 chunks.push(a);
                 rest = b;
             }
-            volume.par_iter_mut().zip(chunks.into_par_iter()).enumerate().for_each(|(i, (v, a))| *v = compute(i, a));
+            volume
+                .par_iter_mut()
+                .zip(chunks.into_par_iter())
+                .enumerate()
+                .for_each(|(i, (v, a))| *v = compute(i, a));
         }
         #[cfg(not(feature = "parallel"))]
         for i in 0..n {
@@ -353,7 +394,15 @@ pub fn polygon_area(pts: impl Iterator<Item = V3>) -> f64 {
 
 /// Volume rendering of a foam with one density and colour per cell:
 /// `C = Σ T_k (1 − e^{−σ_k δ_k}) c_k`, `T_k = e^{−Σ_{j<k} σ_j δ_j}`.
-pub fn render_ray(foam: &Foam, density: &[f32], color: &[[f32; 3]], start: u32, o: V3, d: V3, t_max: f64) -> ([f32; 3], f32) {
+pub fn render_ray(
+    foam: &Foam,
+    density: &[f32],
+    color: &[[f32; 3]],
+    start: u32,
+    o: V3,
+    d: V3,
+    t_max: f64,
+) -> ([f32; 3], f32) {
     let mut c = [0.0f32; 3];
     let mut tr = 1.0f64;
     foam.walk(start, o, d, 0.0, t_max, |cell, t0, t1| {
@@ -403,7 +452,10 @@ mod tests {
             let m = o + d * (0.5 * (t0 + t1));
             let near = (0..foam.len())
                 .min_by(|&a, &b| {
-                    (foam.sites[a] - m).length_sq().partial_cmp(&(foam.sites[b] - m).length_sq()).unwrap()
+                    (foam.sites[a] - m)
+                        .length_sq()
+                        .partial_cmp(&(foam.sites[b] - m).length_sq())
+                        .unwrap()
                 })
                 .unwrap();
             if t1 - t0 > 1e-9 {
@@ -429,8 +481,15 @@ mod tests {
         let g = foam.geometry();
         // Sum of volumes of cells whose sites are well inside, versus the
         // volume their Voronoi regions cover estimated by sampling.
-        let inner: Vec<bool> = foam.sites.iter().map(|p| p.0.iter().all(|c| c.abs() < 0.6)).collect();
-        let vsum: f64 = (0..foam.len()).filter(|&i| inner[i]).map(|i| g.volume[i]).sum();
+        let inner: Vec<bool> = foam
+            .sites
+            .iter()
+            .map(|p| p.0.iter().all(|c| c.abs() < 0.6))
+            .collect();
+        let vsum: f64 = (0..foam.len())
+            .filter(|&i| inner[i])
+            .map(|i| g.volume[i])
+            .sum();
         let mut hits = 0usize;
         let samples = 200_000usize;
         let mut sp = rand_points(samples, 99);
@@ -443,7 +502,10 @@ mod tests {
             }
         }
         let est = 8.0 * hits as f64 / samples as f64;
-        assert!((vsum - est).abs() / est < 0.02, "volume {vsum} vs sampled {est}");
+        assert!(
+            (vsum - est).abs() / est < 0.02,
+            "volume {vsum} vs sampled {est}"
+        );
         // Face area is symmetric.
         for i in 0..foam.len() as u32 {
             for &j in foam.neighbors(i) {

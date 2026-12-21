@@ -79,7 +79,11 @@ pub fn boundaries(text: &str) -> Vec<usize> {
         if start > 0 && out.last() != Some(&start) {
             out.push(start);
         }
-        out.extend(segment(&text[start..end], script).into_iter().map(|b| start + b));
+        out.extend(
+            segment(&text[start..end], script)
+                .into_iter()
+                .map(|b| start + b),
+        );
         i = j;
     }
     out
@@ -138,7 +142,9 @@ fn segment(run: &str, script: Script) -> Vec<usize> {
                 }
             }
         }
-        if words.contains(&run[at[k]..at[k + 1]]) && (unknown, count + 1) < (best[k + 1].0, best[k + 1].1) {
+        if words.contains(&run[at[k]..at[k + 1]])
+            && (unknown, count + 1) < (best[k + 1].0, best[k + 1].1)
+        {
             best[k + 1] = (unknown, count + 1, k);
         }
     }
@@ -174,7 +180,10 @@ mod tests {
 
     #[test]
     fn words_are_found_in_each_script() {
-        assert_eq!(words("ภาษาไทยง่ายนิดเดียว"), ["ภาษา", "ไทย", "ง่าย", "นิด", "เดียว"]);
+        assert_eq!(
+            words("ภาษาไทยง่ายนิดเดียว"),
+            ["ภาษา", "ไทย", "ง่าย", "นิด", "เดียว"]
+        );
         assert_eq!(words("สวัสดีครับ"), ["สวัสดี", "ครับ"]);
         // other text between: as it is
         assert_eq!(words("abc ภาษาไทย."), ["abc ", "ภาษา", "ไทย", "."]);

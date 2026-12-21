@@ -30,12 +30,25 @@ fn horizontal(a: Vector3, b: Vector3) -> f32 {
 /// Thermal erosion: `iterations` rounds in which, wherever the ground
 /// between two neighbours is steeper than `talus` radians, `strength` of
 /// the excess moves downhill — screes and rounded ridges.
-pub fn thermal_erosion(geometry: &Geometry, iterations: u32, talus: f32, strength: f32, mask: &Field) -> Geometry {
+pub fn thermal_erosion(
+    geometry: &Geometry,
+    iterations: u32,
+    talus: f32,
+    strength: f32,
+    mask: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = &mut g.mesh else {
         return g;
     };
-    let w: Vec<f32> = mask.evaluate(&MeshContext { mesh: m, domain: Domain::Point }).iter().map(|v| v.as_float().clamp(0.0, 1.0)).collect();
+    let w: Vec<f32> = mask
+        .evaluate(&MeshContext {
+            mesh: m,
+            domain: Domain::Point,
+        })
+        .iter()
+        .map(|v| v.as_float().clamp(0.0, 1.0))
+        .collect();
     let nb = neighbours(m);
     let tan = talus.tan();
     let original: Vec<f32> = m.positions.iter().map(|p| p.y).collect();
@@ -51,7 +64,8 @@ pub fn thermal_erosion(geometry: &Geometry, iterations: u32, talus: f32, strengt
                 let diff = pi.y - pj.y;
                 if diff.abs() > limit {
                     let (hi, lo) = if diff > 0.0 { (i, j) } else { (j, i) };
-                    let amount = (diff.abs() - limit) * 0.5 * strength * w[hi].min(w[lo]).max(w[hi] * 0.5);
+                    let amount =
+                        (diff.abs() - limit) * 0.5 * strength * w[hi].min(w[lo]).max(w[hi] * 0.5);
                     delta[hi] -= amount / nb[hi].len().max(1) as f32;
                     delta[lo] += amount / nb[lo].len().max(1) as f32;
                 }
@@ -61,8 +75,14 @@ pub fn thermal_erosion(geometry: &Geometry, iterations: u32, talus: f32, strengt
             p.y += d;
         }
     }
-    let deposit: Vec<f32> = m.positions.iter().zip(&original).map(|(p, o)| p.y - o).collect();
-    m.point_attributes.insert("deposit".into(), Column::Float(deposit.into()));
+    let deposit: Vec<f32> = m
+        .positions
+        .iter()
+        .zip(&original)
+        .map(|(p, o)| p.y - o)
+        .collect();
+    m.point_attributes
+        .insert("deposit".into(), Column::Float(deposit.into()));
     g
 }
 
@@ -93,19 +113,30 @@ fn as_grid(m: &super::geometry::Mesh) -> Option<Grid> {
         return None;
     }
     let cell = xs[1] - xs[0];
-    let even = |v: &[f32]| v.windows(2).all(|w| ((w[1] - w[0]) - cell).abs() < 1e-4 * cell.max(1e-6));
+    let even = |v: &[f32]| {
+        v.windows(2)
+            .all(|w| ((w[1] - w[0]) - cell).abs() < 1e-4 * cell.max(1e-6))
+    };
     if cell <= 0.0 || !even(&xs) || !even(&zs) {
         return None;
     }
     let mut point = vec![usize::MAX; n];
     for (i, p) in m.positions.iter().enumerate() {
-        let (cx, cz) = (((p.x - xs[0]) / cell).round() as usize, ((p.z - zs[0]) / cell).round() as usize);
+        let (cx, cz) = (
+            ((p.x - xs[0]) / cell).round() as usize,
+            ((p.z - zs[0]) / cell).round() as usize,
+        );
         if cx >= nx || cz >= nz || point[cz * nx + cx] != usize::MAX {
             return None;
         }
         point[cz * nx + cx] = i;
     }
-    Some(Grid { nx, nz, point, cell })
+    Some(Grid {
+        nx,
+        nz,
+        point,
+        cell,
+    })
 }
 
 /// Droplet erosion on a heightfield (Hans Theobald Beyer's method, as
@@ -113,9 +144,21 @@ fn as_grid(m: &super::geometry::Mesh) -> Option<Grid> {
 /// cells, its height and slope read bilinearly, turning with some inertia;
 /// it erodes over a brush `radius` cells wide and lays silt bilinearly
 /// into the cell it leaves, so sediment travels from cell to cell.
-fn grid_erosion(m: &mut super::geometry::Mesh, grid: &Grid, droplets: u32, erosion: f32, deposition: f32, evaporation: f32, seed: u32) -> Vec<f32> {
+fn grid_erosion(
+    m: &mut super::geometry::Mesh,
+    grid: &Grid,
+    droplets: u32,
+    erosion: f32,
+    deposition: f32,
+    evaporation: f32,
+    seed: u32,
+) -> Vec<f32> {
     let (nx, nz) = (grid.nx, grid.nz);
-    let mut h: Vec<f32> = grid.point.iter().map(|&i| m.positions[i].y / grid.cell).collect();
+    let mut h: Vec<f32> = grid
+        .point
+        .iter()
+        .map(|&i| m.positions[i].y / grid.cell)
+        .collect();
     let mut flow = vec![0.0f32; nx * nz];
     let radius = 2.5f32;
     // The brush: cells within the radius, weighted by closeness.
@@ -134,10 +177,16 @@ fn grid_erosion(m: &mut super::geometry::Mesh, grid: &Grid, droplets: u32, erosi
         let (ix, iz) = (x.floor() as usize, z.floor() as usize);
         let (u, v) = (x - ix as f32, z - iz as f32);
         let at = |a: usize, b: usize| h[b.min(nz - 1) * nx + a.min(nx - 1)];
-        let (h00, h10, h01, h11) = (at(ix, iz), at(ix + 1, iz), at(ix, iz + 1), at(ix + 1, iz + 1));
+        let (h00, h10, h01, h11) = (
+            at(ix, iz),
+            at(ix + 1, iz),
+            at(ix, iz + 1),
+            at(ix + 1, iz + 1),
+        );
         let gx = (h10 - h00) * (1.0 - v) + (h11 - h01) * v;
         let gz = (h01 - h00) * (1.0 - u) + (h11 - h10) * u;
-        let height = h00 * (1.0 - u) * (1.0 - v) + h10 * u * (1.0 - v) + h01 * (1.0 - u) * v + h11 * u * v;
+        let height =
+            h00 * (1.0 - u) * (1.0 - v) + h10 * u * (1.0 - v) + h01 * (1.0 - u) * v + h11 * u * v;
         (height, gx, gz)
     };
     let (inertia, capacity_k, min_capacity, gravity) = (0.05f32, 4.0f32, 0.01f32, 4.0f32);
@@ -169,7 +218,11 @@ fn grid_erosion(m: &mut super::geometry::Mesh, grid: &Grid, droplets: u32, erosi
             let capacity = (-dh * speed * water * capacity_k).max(min_capacity);
             if sediment > capacity || dh > 0.0 {
                 // Silt into the four corners of the cell left.
-                let amount = if dh > 0.0 { dh.min(sediment) } else { (sediment - capacity) * deposition };
+                let amount = if dh > 0.0 {
+                    dh.min(sediment)
+                } else {
+                    (sediment - capacity) * deposition
+                };
                 sediment -= amount;
                 let k = iz * nx + ix;
                 h[k] += amount * (1.0 - u) * (1.0 - v);
@@ -213,7 +266,14 @@ fn grid_erosion(m: &mut super::geometry::Mesh, grid: &Grid, droplets: u32, erosi
 /// droplets move continuously across the cells and sediment travels
 /// between them. On any other mesh the droplets run from point to point
 /// along its edges.
-pub fn hydraulic_erosion(geometry: &Geometry, droplets: u32, erosion: f32, deposition: f32, evaporation: f32, seed: u32) -> Geometry {
+pub fn hydraulic_erosion(
+    geometry: &Geometry,
+    droplets: u32,
+    erosion: f32,
+    deposition: f32,
+    evaporation: f32,
+    seed: u32,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = &mut g.mesh else {
         return g;
@@ -222,9 +282,18 @@ pub fn hydraulic_erosion(geometry: &Geometry, droplets: u32, erosion: f32, depos
         let original: Vec<f32> = m.positions.iter().map(|p| p.y).collect();
         let flow = grid_erosion(m, &grid, droplets, erosion, deposition, evaporation, seed);
         let most = flow.iter().cloned().fold(0.0f32, f32::max).max(1e-6);
-        let deposit: Vec<f32> = m.positions.iter().zip(&original).map(|(p, o)| p.y - o).collect();
-        m.point_attributes.insert("flow".into(), Column::Float(flow.iter().map(|f| (f / most).sqrt()).collect()));
-        m.point_attributes.insert("deposit".into(), Column::Float(deposit.into()));
+        let deposit: Vec<f32> = m
+            .positions
+            .iter()
+            .zip(&original)
+            .map(|(p, o)| p.y - o)
+            .collect();
+        m.point_attributes.insert(
+            "flow".into(),
+            Column::Float(flow.iter().map(|f| (f / most).sqrt()).collect()),
+        );
+        m.point_attributes
+            .insert("deposit".into(), Column::Float(deposit.into()));
         return g;
     }
     let nb = neighbours(m);
@@ -237,7 +306,10 @@ pub fn hydraulic_erosion(geometry: &Geometry, droplets: u32, erosion: f32, depos
     // A step's length scales the carrying capacity: the mean edge.
     let mean_edge = {
         let e = m.edges();
-        e.iter().map(|e| m.positions[e[0] as usize].distance_to(m.positions[e[1] as usize])).sum::<f32>() / e.len().max(1) as f32
+        e.iter()
+            .map(|e| m.positions[e[0] as usize].distance_to(m.positions[e[1] as usize]))
+            .sum::<f32>()
+            / e.len().max(1) as f32
     };
     // Soil taken or laid at a point is spread over it and its neighbours
     // (half there, half shared out) — a brush, as droplet erosion uses, so
@@ -258,7 +330,12 @@ pub fn hydraulic_erosion(geometry: &Geometry, droplets: u32, erosion: f32, depos
             let here = m.positions[at];
             let next = nb[at]
                 .iter()
-                .map(|&j| (j, (here.y - m.positions[j].y) / horizontal(here, m.positions[j])))
+                .map(|&j| {
+                    (
+                        j,
+                        (here.y - m.positions[j].y) / horizontal(here, m.positions[j]),
+                    )
+                })
                 .max_by(|a, b| a.1.total_cmp(&b.1));
             let Some((j, slope)) = next else {
                 break;
@@ -288,10 +365,19 @@ pub fn hydraulic_erosion(geometry: &Geometry, droplets: u32, erosion: f32, depos
             at = j;
         }
     }
-    let deposit: Vec<f32> = m.positions.iter().zip(&original).map(|(p, o)| p.y - o).collect();
+    let deposit: Vec<f32> = m
+        .positions
+        .iter()
+        .zip(&original)
+        .map(|(p, o)| p.y - o)
+        .collect();
     let most = flow.iter().cloned().fold(0.0f32, f32::max).max(1e-6);
-    m.point_attributes.insert("flow".into(), Column::Float(flow.iter().map(|f| (f / most).sqrt()).collect()));
-    m.point_attributes.insert("deposit".into(), Column::Float(deposit.into()));
+    m.point_attributes.insert(
+        "flow".into(),
+        Column::Float(flow.iter().map(|f| (f / most).sqrt()).collect()),
+    );
+    m.point_attributes
+        .insert("deposit".into(), Column::Float(deposit.into()));
     g
 }
 
@@ -304,7 +390,11 @@ pub fn terrace(geometry: &Geometry, steps: f32, smoothness: f32, mask: &Field) -
         let x = p.y * k;
         let f = x - x.floor();
         // A smoothstep riser of width `s` at the end of each shelf.
-        let t = if s > 0.0 { ((f - (1.0 - s)) / s).clamp(0.0, 1.0) } else { 0.0 };
+        let t = if s > 0.0 {
+            ((f - (1.0 - s)) / s).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let shelf = (x.floor() + t * t * (3.0 - 2.0 * t)) / k;
         Vector3::new(p.x, p.y + (shelf - p.y) * w, p.z)
     })

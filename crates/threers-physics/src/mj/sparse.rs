@@ -370,7 +370,8 @@ impl Factor {
                     res[i] = (res[i] - s0) / row0[nob];
                     res[i + 1] = (res[i + 1] - s1 - row1[nob] * res[i]) / row1[nob + 1];
                     res[i + 2] =
-                        (res[i + 2] - s2 - row2[nob] * res[i] - row2[nob + 1] * res[i + 1]) / row2[nob + 2];
+                        (res[i + 2] - s2 - row2[nob] * res[i] - row2[nob + 1] * res[i + 1])
+                            / row2[nob + 2];
                     i += 3;
                     continue;
                 }
@@ -578,7 +579,12 @@ pub fn upper_of(lower: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// degree buckets; `bperm[v]` is block v's place in the reverse-Cholesky
 /// order, and with it the factor's flops. None as soon as the flops reach
 /// four fifths of `max_flops`.
-pub fn min_degree(adj: &mut [u64], nb: usize, bsz: &[usize], max_flops: i64) -> Option<(Vec<usize>, i64)> {
+pub fn min_degree(
+    adj: &mut [u64],
+    nb: usize,
+    bsz: &[usize],
+    max_flops: i64,
+) -> Option<(Vec<usize>, i64)> {
     let words = nb.div_ceil(64);
     let mut deg = vec![0isize; nb];
     let mut head = vec![-1isize; nb];
@@ -586,7 +592,15 @@ pub fn min_degree(adj: &mut [u64], nb: usize, bsz: &[usize], max_flops: i64) -> 
     let mut prev = vec![-1isize; nb];
     let mut bperm = vec![0usize; nb];
     let mut mindeg = nb;
-    fn insert(v: usize, dg: usize, deg: &mut [isize], head: &mut [isize], prev: &mut [isize], next: &mut [isize], mindeg: &mut usize) {
+    fn insert(
+        v: usize,
+        dg: usize,
+        deg: &mut [isize],
+        head: &mut [isize],
+        prev: &mut [isize],
+        next: &mut [isize],
+        mindeg: &mut usize,
+    ) {
         deg[v] = dg as isize;
         let h = head[dg];
         prev[v] = -1;
@@ -602,8 +616,19 @@ pub fn min_degree(adj: &mut [u64], nb: usize, bsz: &[usize], max_flops: i64) -> 
     // Buckets filled from the last block down, so their heads ascend.
     for k in (0..nb).rev() {
         adj[k * words + (k >> 6)] &= !(1u64 << (k & 63));
-        let dg: usize = adj[k * words..(k + 1) * words].iter().map(|w| w.count_ones() as usize).sum();
-        insert(k, dg, &mut deg, &mut head, &mut prev, &mut next, &mut mindeg);
+        let dg: usize = adj[k * words..(k + 1) * words]
+            .iter()
+            .map(|w| w.count_ones() as usize)
+            .sum();
+        insert(
+            k,
+            dg,
+            &mut deg,
+            &mut head,
+            &mut prev,
+            &mut next,
+            &mut mindeg,
+        );
     }
     let mut flops: i64 = 0;
     for step in 0..nb {
@@ -669,7 +694,15 @@ pub fn min_degree(adj: &mut [u64], nb: usize, bsz: &[usize], max_flops: i64) -> 
                     dg += add.count_ones() as usize;
                 }
             }
-            insert(u, dg, &mut deg, &mut head, &mut prev, &mut next, &mut mindeg);
+            insert(
+                u,
+                dg,
+                &mut deg,
+                &mut head,
+                &mut prev,
+                &mut next,
+                &mut mindeg,
+            );
         }
     }
     Some((bperm, flops))

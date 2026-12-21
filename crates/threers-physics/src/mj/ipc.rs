@@ -89,7 +89,10 @@ pub fn check(m: &Model) -> Result<(), String> {
         return Err("IPC flex contact requires solver='Newton' or 'CG'".into());
     }
     if o.fwdinv {
-        return Err("IPC flex contact does not support flag fwdinv: inverse dynamics is not available".into());
+        return Err(
+            "IPC flex contact does not support flag fwdinv: inverse dynamics is not available"
+                .into(),
+        );
     }
     if o.sleep {
         return Err("IPC flex contact does not support flag sleep".into());
@@ -132,7 +135,9 @@ struct Layout {
 
 impl Layout {
     fn new(m: &Model) -> Result<Layout, String> {
-        let flist: Vec<usize> = (0..m.flexes.len()).filter(|&f| ccd::owns_flex(m, f)).collect();
+        let flist: Vec<usize> = (0..m.flexes.len())
+            .filter(|&f| ccd::owns_flex(m, f))
+            .collect();
         let (mut fxadr, mut fnadr) = (Vec::new(), Vec::new());
         let (mut pt2flex, mut ptlocal, mut pt2vg) = (Vec::new(), Vec::new(), Vec::new());
         let mut nfn = 0;
@@ -160,8 +165,11 @@ impl Layout {
         // its joints.
         let (mut nvertbody, mut nnodebody) = (vec![0; nb], vec![0; nb]);
         for f in &m.flexes {
-            let (bodies, count) =
-                if f.order > 0 { (&f.nodebody, &mut nnodebody) } else { (&f.vertbody, &mut nvertbody) };
+            let (bodies, count) = if f.order > 0 {
+                (&f.nodebody, &mut nnodebody)
+            } else {
+                (&f.vertbody, &mut nvertbody)
+            };
             for &b in bodies {
                 count[m.bodies[b].weldid] += 1;
             }
@@ -276,7 +284,9 @@ impl Layout {
             let nn = m.flexes[l.flist[k]].nodebody.len();
             for ni in n0..n0 + nn {
                 let t = m.body_treeid[l.nbody[ni]].filter(|&t| artic[t]);
-                let (None, Some(t)) = (l.ndofadr[ni], t) else { continue };
+                let (None, Some(t)) = (l.ndofadr[ni], t) else {
+                    continue;
+                };
                 l.npj[ni] = chain(l.nbody[ni], l.flist[k], "has a node on")?;
                 if !l.npj[ni].is_empty() {
                     l.apinned[t] = true;
@@ -321,7 +331,17 @@ struct Con {
 
 impl Con {
     fn new(p: Pair, cnt: i32) -> Con {
-        Con { p, lam: 0.0, mu: 0.0, delta: 0.0, ld0: 0.0, ln: [0.0; 3], lcw: [0.0; 4], cnt, dup: None }
+        Con {
+            p,
+            lam: 0.0,
+            mu: 0.0,
+            delta: 0.0,
+            ld0: 0.0,
+            ln: [0.0; 3],
+            lcw: [0.0; 4],
+            cnt,
+            dup: None,
+        }
     }
 
     /// `base` with the gap's linear change from `x0` to `x` summed on.
@@ -342,10 +362,18 @@ impl Con {
 
 /// C's `mju_max` and `mju_min`.
 fn mx(a: f64, b: f64) -> f64 {
-    if a > b { a } else { b }
+    if a > b {
+        a
+    } else {
+        b
+    }
 }
 fn mn(a: f64, b: f64) -> f64 {
-    if a < b { a } else { b }
+    if a < b {
+        a
+    } else {
+        b
+    }
 }
 
 /// `ipc_cntExp`, `ipc_decayScale`, `ipc_ageQuiet`.
@@ -371,10 +399,18 @@ fn decay_scale(scale: f64, cexp: i32) -> f64 {
     }
 }
 fn age_quiet(a: i32) -> i32 {
-    if a >= 0 { (a + 1).min(CNT_CAP) } else { (a - 1).max(-CNT_CAP) }
+    if a >= 0 {
+        (a + 1).min(CNT_CAP)
+    } else {
+        (a - 1).max(-CNT_CAP)
+    }
 }
 fn age_loaded(a: i32) -> i32 {
-    if a == 0 || a > 5 { 0 } else { -1 }
+    if a == 0 || a > 5 {
+        0
+    } else {
+        -1
+    }
 }
 
 /// What tells two pairs apart (`ipc_canonIdx`).
@@ -413,14 +449,25 @@ fn age_step(age: &mut [i32], aset: &[Con], pt2vg: &[usize]) {
         }
     }
     for (i, &g) in pt2vg.iter().enumerate() {
-        age[g] = if loaded[i] { age_loaded(age[g]) } else { age_quiet(age[g]) };
+        age[g] = if loaded[i] {
+            age_loaded(age[g])
+        } else {
+            age_quiet(age[g])
+        };
     }
 }
 
 /// `ipc_flexLamUpdate`: the multipliers and ages at the iterate, and the
 /// load of each vertex for the next step's start; an adhesive pull counts
 /// against it.
-fn lam_update(x: &[V3], xfree: &[V3], aset: &mut [Con], pal: &mut [f64], pt2vg: &[usize], adh: Option<&Pull>) {
+fn lam_update(
+    x: &[V3],
+    xfree: &[V3],
+    aset: &mut [Con],
+    pal: &mut [f64],
+    pt2vg: &[usize],
+    adh: Option<&Pull>,
+) {
     let mut has_dup = false;
     for (c, con) in aset.iter_mut().enumerate() {
         if con.dup.is_some() {
@@ -431,8 +478,11 @@ fn lam_update(x: &[V3], xfree: &[V3], aset: &mut [Con], pal: &mut [f64], pt2vg: 
         let lam0 = con.lam;
         let craw = con.moved(con.ld0 - con.delta, x, xfree);
         if lam0 == 0.0 && craw > 0.0 {
-            con.cnt =
-                if adh.is_some_and(|a| a.fmax[c] > 0.0 && craw < a.da[c]) { 0 } else { age_quiet(con.cnt) };
+            con.cnt = if adh.is_some_and(|a| a.fmax[c] > 0.0 && craw < a.da[c]) {
+                0
+            } else {
+                age_quiet(con.cnt)
+            };
             continue;
         }
         let mu = con.mu;
@@ -509,12 +559,22 @@ fn lam_update(x: &[V3], xfree: &[V3], aset: &mut [Con], pal: &mut [f64], pt2vg: 
 /// the admitted candidates not among them join, starting from what load of
 /// their vertices the others leave. A candidate the old set did not have is
 /// marked (4).
-fn merge(aset: &mut Vec<Con>, cand: &[Pair], admit: &mut [u8], pal: &[f64], age: &[i32], pt2vg: &[usize]) {
+fn merge(
+    aset: &mut Vec<Con>,
+    cand: &[Pair],
+    admit: &mut [u8],
+    pal: &[f64],
+    age: &[i32],
+    pt2vg: &[usize],
+) {
     if aset.is_empty() && admit.iter().all(|a| *a == 0) {
         return;
     }
     let npt = pt2vg.len();
-    let mut rem: Vec<f64> = pt2vg.iter().map(|&g| if pal[g] > 0.0 { pal[g] } else { 0.0 }).collect();
+    let mut rem: Vec<f64> = pt2vg
+        .iter()
+        .map(|&g| if pal[g] > 0.0 { pal[g] } else { 0.0 })
+        .collect();
     let mut nnew = vec![0; npt];
     // (True: in the set; false: dropped from it.)
     let mut seen: HashMap<Key, bool> = HashMap::new();
@@ -557,7 +617,11 @@ fn merge(aset: &mut Vec<Con>, cand: &[Pair], admit: &mut [u8], pal: &[f64], age:
     for con in &mut out[nkeep..] {
         let mut s = 0.0;
         for &v in con.p.verts() {
-            let sv = if nnew[v] > 0 { rem[v] / nnew[v] as f64 } else { 0.0 };
+            let sv = if nnew[v] > 0 {
+                rem[v] / nnew[v] as f64
+            } else {
+                0.0
+            };
             if sv > s {
                 s = sv;
             }
@@ -579,7 +643,8 @@ fn seam_dedup(aset: &mut [Con]) {
         return;
     }
     let mut weights: Vec<(Vec<f64>, f64)> = vec![Default::default(); aset.len()];
-    let mut chains: HashMap<(PairType, Option<(usize, usize)>, Vec<usize>), Vec<usize>> = HashMap::new();
+    let mut chains: HashMap<(PairType, Option<(usize, usize)>, Vec<usize>), Vec<usize>> =
+        HashMap::new();
     for c in 0..aset.len() {
         let con = aset[c];
         if con.p.ty == PairType::VertGeom {
@@ -599,15 +664,25 @@ fn seam_dedup(aset: &mut [Con]) {
         act.sort_by_key(|a| a.0);
         // The sign by the first vertex, so swapped sides match.
         let sgn = if act[0].1 >= 0.0 { 1.0 } else { -1.0 };
-        let kw: Vec<f64> = act.iter().map(|a| if sgn < 0.0 { -a.1 } else { a.1 }).collect();
+        let kw: Vec<f64> = act
+            .iter()
+            .map(|a| if sgn < 0.0 { -a.1 } else { a.1 })
+            .collect();
         weights[c] = (kw, sgn);
         let feature = (!con.between_flexes()).then(|| (con.p.g.unwrap(), con.p.idx[0]));
         // (The last met first.)
-        let chain = chains.entry((con.p.ty, feature, act.iter().map(|a| a.0).collect())).or_default();
+        let chain = chains
+            .entry((con.p.ty, feature, act.iter().map(|a| a.0).collect()))
+            .or_default();
         let found = chain.iter().position(|&cur| {
             let o = &aset[cur];
             let kw = &weights[c].0;
-            if weights[cur].0.iter().zip(kw).any(|(a, b)| (a - b).abs() > 1e-5) {
+            if weights[cur]
+                .0
+                .iter()
+                .zip(kw)
+                .any(|(a, b)| (a - b).abs() > 1e-5)
+            {
                 return false;
             }
             let gtol = 1e-6 * mx(1.0, o.ld0.abs());
@@ -622,7 +697,8 @@ fn seam_dedup(aset: &mut [Con]) {
         let (muc, muf) = (con.mu, aset[f].mu);
         if ec < ef
             || (ec == ef
-                && (muc > muf * (1.0 + 1e-6) || ((muc - muf).abs() <= 1e-6 * muf && con.lam > aset[f].lam)))
+                && (muc > muf * (1.0 + 1e-6)
+                    || ((muc - muf).abs() <= 1e-6 * muf && con.lam > aset[f].lam)))
         {
             aset[c].lam += aset[f].lam;
             aset[f].lam = 0.0;
@@ -669,8 +745,14 @@ fn bend_mass(f: &Flex, xpos0: &[V3], scale: f64, emass: &mut [f64]) {
                 return None;
             }
             let at = |v: usize| xpos0[v];
-            flex::dihedral_angle_grad(at(g.edges[e][0]), at(g.edges[e][1]), at(fl[0] as usize), at(fl[1] as usize), false)
-                .map(|x| x.1)
+            flex::dihedral_angle_grad(
+                at(g.edges[e][0]),
+                at(g.edges[e][1]),
+                at(fl[0] as usize),
+                at(fl[1] as usize),
+                false,
+            )
+            .map(|x| x.1)
         })
         .collect();
     for t in 0..g.elem.len() / 3 {
@@ -745,7 +827,11 @@ fn vert_elastic_mass(m: &Model, f: &Flex) -> Option<Vec<f64>> {
     }
     if bend {
         let s = f.size.map(|s| if s > MINVAL { 2.0 * s } else { 0.0 });
-        let xpos0: Vec<V3> = f.vert0.iter().map(|v| [s[0] * v[0], s[1] * v[1], s[2] * v[2]]).collect();
+        let xpos0: Vec<V3> = f
+            .vert0
+            .iter()
+            .map(|v| [s[0] * v[0], s[1] * v[1], s[2] * v[2]])
+            .collect();
         bend_mass(f, &xpos0, scale, &mut emass);
     }
     Some(emass)
@@ -780,7 +866,11 @@ fn node_elastic_mass(m: &Model, f: &Flex) -> Vec<f64> {
         if k.first().is_none_or(|x| *x == 0.0) {
             continue;
         }
-        let nodes = flex::cell_nodes(f.order, f.cellnum, [fe / (cy * cz), (fe / cz) % cy, fe % cz]);
+        let nodes = flex::cell_nodes(
+            f.order,
+            f.cellnum,
+            [fe / (cy * cz), (fe / cz) % cy, fe % cz],
+        );
         let n = 3 * nodes.len();
         for (a, &v) in nodes.iter().enumerate() {
             let at = |c: usize| k[(3 * a + c) * n + 3 * a + c];
@@ -828,7 +918,11 @@ fn vert_area(f: &Flex, physical: bool) -> Vec<f64> {
 fn cap_mass(numer: f64, denom: f64, m_dyn_max: f64) -> f64 {
     let mv = numer / denom;
     let mcap = 10000.0 * m_dyn_max;
-    if mv < mcap { mv } else { mcap }
+    if mv < mcap {
+        mv
+    } else {
+        mcap
+    }
 }
 
 /// Each pair's adhesion: the peak of its pull, and its reach.
@@ -847,8 +941,13 @@ struct Adh {
 
 /// `ipc_adhValidRange`.
 fn adh_range(gap: f64) -> f64 {
-    let da = if gap.is_finite() && gap > 0.0 { gap } else { 2.0 * GHAT };
-    if !da.is_finite() || da <= MINVAL || ADH_PEAK * da <= MINVAL || (1.0 - ADH_PEAK) * da <= MINVAL {
+    let da = if gap.is_finite() && gap > 0.0 {
+        gap
+    } else {
+        2.0 * GHAT
+    };
+    if !da.is_finite() || da <= MINVAL || ADH_PEAK * da <= MINVAL || (1.0 - ADH_PEAK) * da <= MINVAL
+    {
         return 0.0;
     }
     da
@@ -945,7 +1044,9 @@ impl Ctx<'_> {
             mass: vec![0.0; npt],
             pjac: vec![Default::default(); npt],
             pvel: vec![[0.0; 3]; npt],
-            xold: (0..npt).map(|v| d.flexvert_xpos[l.flist[l.pt2flex[v]]][l.ptlocal[v]]).collect(),
+            xold: (0..npt)
+                .map(|v| d.flexvert_xpos[l.flist[l.pt2flex[v]]][l.ptlocal[v]])
+                .collect(),
             nxold: Vec::new(),
             nmass: vec![0.0; l.nbody.len()],
             npjac: vec![Default::default(); l.nbody.len()],
@@ -966,10 +1067,17 @@ impl Ctx<'_> {
                 if l.dofadr[v].is_some() {
                     free = true;
                     let b = &m.bodies[m.bodies[l.pbody[v]].weldid];
-                    c.mass[v] = if b.dofnum == 3 { d.m[b.dofadr * (nv + 1)] } else { 0.0 };
+                    c.mass[v] = if b.dofnum == 3 {
+                        d.m[b.dofadr * (nv + 1)]
+                    } else {
+                        0.0
+                    };
                 }
             }
-            if free && f.dim == 2 && let Some(e) = vert_elastic_mass(m, f) {
+            if free
+                && f.dim == 2
+                && let Some(e) = vert_elastic_mass(m, f)
+            {
                 for (lv, e) in e.iter().enumerate() {
                     if l.dofadr[a + lv].is_some() {
                         c.mass[a + lv] += e;
@@ -984,7 +1092,13 @@ impl Ctx<'_> {
         }
         // A pinned point stands for its share of what it rides.
         let mut npin = vec![0usize; m.bodies.len()];
-        for (b, _) in l.pbody.iter().zip(&l.pj).chain(l.nbody.iter().zip(&l.npj)).filter(|x| !x.1.is_empty()) {
+        for (b, _) in l
+            .pbody
+            .iter()
+            .zip(&l.pj)
+            .chain(l.nbody.iter().zip(&l.npj))
+            .filter(|x| !x.1.is_empty())
+        {
             npin[m.bodies[*b].weldid] += 1;
         }
         for v in (0..npt).filter(|&v| !l.pj[v].is_empty()) {
@@ -1013,7 +1127,10 @@ impl Ctx<'_> {
             let f = &m.flexes[l.flist[k]];
             let vel: Vec<V3> = (n0..n0 + f.nodebody.len())
                 .map(|ni| match l.ndofadr[ni] {
-                    Some(a) => mat_vec(&d.xmat[l.nbody[ni]], [d.qvel[a], d.qvel[a + 1], d.qvel[a + 2]]),
+                    Some(a) => mat_vec(
+                        &d.xmat[l.nbody[ni]],
+                        [d.qvel[a], d.qvel[a + 1], d.qvel[a + 2]],
+                    ),
                     None => ride(&c.npjac[ni], &l.npj[ni], &d.qvel),
                 })
                 .collect();
@@ -1030,8 +1147,15 @@ impl Ctx<'_> {
     /// `ipc_treePose`: the articulated trees along the tangent `w`.
     fn tree_pose(&self, d: &mut Data, w: &[f64]) {
         let l = self.l;
-        let tmp: Vec<f64> =
-            (0..self.m.nv).map(|i| if l.own[i] && !l.isflexdof[i] { w[i] } else { 0.0 }).collect();
+        let tmp: Vec<f64> = (0..self.m.nv)
+            .map(|i| {
+                if l.own[i] && !l.isflexdof[i] {
+                    w[i]
+                } else {
+                    0.0
+                }
+            })
+            .collect();
         d.qpos.clone_from(&self.qn);
         super::integrate_pos(self.m, &mut d.qpos, &tmp, self.h);
         smooth::kinematics(self.m, d);
@@ -1063,7 +1187,10 @@ impl Ctx<'_> {
             self.tree_pose(d, w);
             for v in (0..x.len()).filter(|&v| !l.pj[v].is_empty()) {
                 let b = l.pbody[v];
-                x[v] = add(mat_vec(&d.xmat[b], l.flex(m, v).vert[l.ptlocal[v]]), d.xpos[b]);
+                x[v] = add(
+                    mat_vec(&d.xmat[b], l.flex(m, v).vert[l.ptlocal[v]]),
+                    d.xpos[b],
+                );
             }
         }
         for (k, n0) in l.fnadr.iter().enumerate() {
@@ -1093,9 +1220,18 @@ impl Ctx<'_> {
         let i = p.idx;
         if matches!(p.ty, PairType::VertTri | PairType::EdgeEdge) {
             let r = |v: usize| {
-                if self.l.flex(self.m, v).dim == 1 { self.rad[v] } else { ccd::standoff(self.rad[v], DELTACAP) }
+                if self.l.flex(self.m, v).dim == 1 {
+                    self.rad[v]
+                } else {
+                    ccd::standoff(self.rad[v], DELTACAP)
+                }
             };
-            return r(i[0]) + r(if p.ty == PairType::VertTri { i[1] } else { i[2] });
+            return r(i[0])
+                + r(if p.ty == PairType::VertTri {
+                    i[1]
+                } else {
+                    i[2]
+                });
         }
         self.rad[p.verts()[0]]
     }
@@ -1127,7 +1263,11 @@ impl Ctx<'_> {
     /// `ipc_ensureInterpVerts`, then `ipc_initPairParams`.
     fn init_pairs(&mut self, aset: &mut [Con]) {
         let l = self.l;
-        for &v in aset.iter().flat_map(|c| c.p.verts()).filter(|_| l.has_interp) {
+        for &v in aset
+            .iter()
+            .flat_map(|c| c.p.verts())
+            .filter(|_| l.has_interp)
+        {
             let Some(n0) = self.interp(v) else { continue };
             if std::mem::replace(&mut self.known[v], true) {
                 continue;
@@ -1143,10 +1283,18 @@ impl Ctx<'_> {
                 }
                 if self.nmass[ni] > 0.0 {
                     inv_m += (w * w) / self.nmass[ni];
-                    top = if self.nmass[ni] > top { self.nmass[ni] } else { top };
+                    top = if self.nmass[ni] > top {
+                        self.nmass[ni]
+                    } else {
+                        top
+                    };
                 }
             }
-            self.mass[v] = if inv_m > 0.0 { cap_mass(1.0, inv_m, top) } else { 0.0 };
+            self.mass[v] = if inv_m > 0.0 {
+                cap_mass(1.0, inv_m, top)
+            } else {
+                0.0
+            };
         }
         for c in aset.iter_mut().filter(|c| c.mu == 0.0) {
             c.delta = self.standoff(&c.p);
@@ -1181,10 +1329,19 @@ impl Ctx<'_> {
             return;
         }
         let mut narea = vec![0.0; l.nbody.len()];
-        let area = |v: usize| self.varea[l.pt2flex[v]].as_ref().map_or(0.0, |a| a[l.ptlocal[v]]);
+        let area = |v: usize| {
+            self.varea[l.pt2flex[v]]
+                .as_ref()
+                .map_or(0.0, |a| a[l.ptlocal[v]])
+        };
         let weights: Vec<(usize, Vec<(usize, f64)>)> = list
             .iter()
-            .map(|&v| (self.interp(v).unwrap(), flex::vert_weights(l.flex(self.m, v), l.ptlocal[v])))
+            .map(|&v| {
+                (
+                    self.interp(v).unwrap(),
+                    flex::vert_weights(l.flex(self.m, v), l.ptlocal[v]),
+                )
+            })
             .collect();
         for (&v, (n0, w)) in list.iter().zip(&weights) {
             let av = area(v);
@@ -1273,17 +1430,22 @@ impl Ctx<'_> {
     fn rod_edge(&self, a: usize, b: usize) -> Option<usize> {
         let f = self.l.flex(self.m, a);
         let (la, lb) = (self.l.ptlocal[a], self.l.ptlocal[b]);
-        [la, lb].into_iter().filter_map(|v| rod::vert_elem(f, v)).find(|&e| {
-            let v = [f.elem[2 * e], f.elem[2 * e + 1]];
-            v == [la, lb] || v == [lb, la]
-        })
+        [la, lb]
+            .into_iter()
+            .filter_map(|v| rod::vert_elem(f, v))
+            .find(|&e| {
+                let v = [f.elem[2 * e], f.elem[2 * e + 1]];
+                v == [la, lb] || v == [lb, la]
+            })
     }
 
     /// `ipc_addRodTwist`: a rope's own turning slides its surface.
     fn add_twist(&self, d: &Data, v: usize, elem: Option<usize>, n: V3, t: V3, row: &mut Row) {
         let fi = self.l.flist[self.l.pt2flex[v]];
         let f = &self.m.flexes[fi];
-        let Some((jnt, sgn)) = elem.and_then(|e| rod::edge_twist(self.m, fi, e)) else { return };
+        let Some((jnt, sgn)) = elem.and_then(|e| rod::edge_twist(self.m, fi, e)) else {
+            return;
+        };
         let e = elem.unwrap();
         let x = &d.flexvert_xpos[fi];
         let mut evec = sub(x[f.elem[2 * e + 1]], x[f.elem[2 * e]]);
@@ -1368,11 +1530,19 @@ impl Ctx<'_> {
                 continue;
             }
             let s0 = con.ld0 - con.delta;
-            let mut fnorm = if con.lam > 0.0 && s0 <= FRIC_REST * con.delta { con.lam } else { 0.0 };
+            let mut fnorm = if con.lam > 0.0 && s0 <= FRIC_REST * con.delta {
+                con.lam
+            } else {
+                0.0
+            };
             if let Some(a) = adh.filter(|a| a.fmax[c] > 0.0 && a.da[c] > MINVAL && s0 < a.da[c]) {
                 let dp = ADH_PEAK * a.da[c];
                 if dp > MINVAL && a.da[c] - dp > MINVAL {
-                    let wadh = if s0 <= dp { 1.0 } else { (a.da[c] - s0) / (a.da[c] - dp) };
+                    let wadh = if s0 <= dp {
+                        1.0
+                    } else {
+                        (a.da[c] - s0) / (a.da[c] - dp)
+                    };
                     fnorm += a.fmax[c] * wadh;
                 }
             }
@@ -1408,7 +1578,11 @@ impl Ctx<'_> {
                     e.c[i] -= cf * vt[r] * w;
                 }
                 let (cols, val) = t.into_iter().unzip();
-                rows.push(Rank1 { cols, val, scale: h * cf });
+                rows.push(Rank1 {
+                    cols,
+                    val,
+                    scale: h * cf,
+                });
             }
         }
         if rows.is_empty() {
@@ -1421,10 +1595,25 @@ impl Ctx<'_> {
     /// `ipc_merit`: what the solve minimizes, at a trial tangent and its
     /// points: the Gauss term over the metric, the native rows' cost, and the
     /// pairs'.
-    fn merit(&self, d: &mut Data, x: &[V3], w: &[f64], xfree: &[V3], aset: &[Con], adh: Option<&Pull>) -> f64 {
+    fn merit(
+        &self,
+        d: &mut Data,
+        x: &[V3],
+        w: &[f64],
+        xfree: &[V3],
+        aset: &[Con],
+        adh: Option<&Pull>,
+    ) -> f64 {
         let (h, nv) = (self.h, self.m.nv);
-        let qacc: Vec<f64> =
-            (0..nv).map(|i| if self.l.own[i] { (w[i] - d.qvel[i]) / h } else { d.qacc_smooth[i] }).collect();
+        let qacc: Vec<f64> = (0..nv)
+            .map(|i| {
+                if self.l.own[i] {
+                    (w[i] - d.qvel[i]) / h
+                } else {
+                    d.qacc_smooth[i]
+                }
+            })
+            .collect();
         let da: Vec<f64> = (0..nv).map(|i| qacc[i] - d.qacc_smooth[i]).collect();
         let mut mda = smooth::mul_sym(&d.m, &d.m_rows, &da);
         efm::mul_add(d, &mut mda, &da);
@@ -1435,12 +1624,28 @@ impl Ctx<'_> {
     /// `ipc_tangentQacc`: the acceleration a tangent velocity means, the
     /// smooth one on the dofs the step does not own.
     fn tangent_qacc(&self, d: &Data, w: &[f64]) -> Vec<f64> {
-        (0..self.m.nv).map(|i| if self.l.own[i] { (w[i] - d.qvel[i]) / self.h } else { d.qacc_smooth[i] }).collect()
+        (0..self.m.nv)
+            .map(|i| {
+                if self.l.own[i] {
+                    (w[i] - d.qvel[i]) / self.h
+                } else {
+                    d.qacc_smooth[i]
+                }
+            })
+            .collect()
     }
 
     /// `ipc_nonGaussMerit`: the merit's native-constraint, contact and
     /// adhesion terms at `(x, qacc)`.
-    fn non_gauss(&self, d: &mut Data, x: &[V3], qacc: &[f64], xfree: &[V3], aset: &[Con], adh: Option<&Pull>) -> f64 {
+    fn non_gauss(
+        &self,
+        d: &mut Data,
+        x: &[V3],
+        qacc: &[f64],
+        xfree: &[V3],
+        aset: &[Con],
+        adh: Option<&Pull>,
+    ) -> f64 {
         let (h, nv) = (self.h, self.m.nv);
         let native = if d.efc_pos.is_empty() {
             0.0
@@ -1464,7 +1669,11 @@ impl Ctx<'_> {
         if let Some(a) = adh {
             for (c, con) in aset.iter().enumerate() {
                 if a.fmax[c] > 0.0 && con.dup.is_none() {
-                    pull += adhesion_energy(con.moved(con.ld0 - con.delta, x, xfree), a.fmax[c], a.da[c]);
+                    pull += adhesion_energy(
+                        con.moved(con.ld0 - con.delta, x, xfree),
+                        a.fmax[c],
+                        a.da[c],
+                    );
                 }
             }
         }
@@ -1478,7 +1687,10 @@ impl Ctx<'_> {
             return;
         }
         let pt2vg = &self.l.pt2vg;
-        let mut rem: Vec<f64> = pt2vg.iter().map(|&g| if pal[g] > 0.0 { pal[g] } else { 0.0 }).collect();
+        let mut rem: Vec<f64> = pt2vg
+            .iter()
+            .map(|&g| if pal[g] > 0.0 { pal[g] } else { 0.0 })
+            .collect();
         let mut wsum = vec![0.0; rem.len()];
         let mut eng = vec![false; aset.len()];
         for (con, eng) in aset.iter_mut().zip(&mut eng) {
@@ -1503,7 +1715,11 @@ impl Ctx<'_> {
             }
         }
         // Bounded by the lighter side.
-        for (con, _) in aset.iter_mut().zip(&eng).filter(|x| *x.1 && x.0.between_flexes()) {
+        for (con, _) in aset
+            .iter_mut()
+            .zip(&eng)
+            .filter(|x| *x.1 && x.0.between_flexes())
+        {
             let (mut fpos, mut fneg, mut all_pos, mut all_neg) = (0.0, 0.0, true, true);
             for (p, &v) in con.p.verts().iter().enumerate() {
                 let w = con.lcw[p];
@@ -1526,18 +1742,30 @@ impl Ctx<'_> {
                 _ => mx(fpos, fneg),
             };
         }
-        for (con, _) in aset.iter().zip(&eng).filter(|x| *x.1 && x.0.lam > 0.0 && x.0.between_flexes()) {
+        for (con, _) in aset
+            .iter()
+            .zip(&eng)
+            .filter(|x| *x.1 && x.0.lam > 0.0 && x.0.between_flexes())
+        {
             for (p, &v) in con.p.verts().iter().enumerate() {
                 rem[v] = mx(0.0, rem[v] - con.lam * con.lcw[p].abs());
             }
         }
         wsum.fill(0.0);
-        for (con, _) in aset.iter().zip(&eng).filter(|x| *x.1 && !x.0.between_flexes()) {
+        for (con, _) in aset
+            .iter()
+            .zip(&eng)
+            .filter(|x| *x.1 && !x.0.between_flexes())
+        {
             for (p, &v) in con.p.verts().iter().enumerate() {
                 wsum[v] += con.lcw[p].abs();
             }
         }
-        for (con, _) in aset.iter_mut().zip(&eng).filter(|x| *x.1 && !x.0.between_flexes()) {
+        for (con, _) in aset
+            .iter_mut()
+            .zip(&eng)
+            .filter(|x| *x.1 && !x.0.between_flexes())
+        {
             let mut f = 0.0;
             for (p, &v) in con.p.verts().iter().enumerate() {
                 let w = con.lcw[p].abs();
@@ -1557,14 +1785,21 @@ impl Ctx<'_> {
         let mut has = l.flist.iter().any(|&f| sticky(m.flexes[f].exact.adhesion));
         let (mut da_geom_max, mut least) = (0.0, 0.0);
         for g in m.geoms.iter().filter(|_| !l.flist.is_empty()) {
-            if (g.contype == 0 && g.conaffinity == 0) || m.bodies[g.body].weldid != 0 || !sticky(g.adhesion) {
+            if (g.contype == 0 && g.conaffinity == 0)
+                || m.bodies[g.body].weldid != 0
+                || !sticky(g.adhesion)
+            {
                 continue;
             }
             let da = adh_range(g.gap);
             if da > 0.0 {
                 has = true;
                 da_geom_max = if da > da_geom_max { da } else { da_geom_max };
-                least = if least == 0.0 || da < least { da } else { least };
+                least = if least == 0.0 || da < least {
+                    da
+                } else {
+                    least
+                };
             }
         }
         if !has {
@@ -1573,7 +1808,11 @@ impl Ctx<'_> {
         let (mut da_flex, mut varea) = (Vec::new(), Vec::new());
         for &fi in &l.flist {
             let f = &m.flexes[fi];
-            varea.extend(if f.dim >= 2 { vert_area(f, true) } else { vec![0.0; f.vert0.len()] });
+            varea.extend(if f.dim >= 2 {
+                vert_area(f, true)
+            } else {
+                vec![0.0; f.vert0.len()]
+            });
             let mut da = 0.0;
             if sticky(f.exact.adhesion) {
                 da = adh_range(f.exact.gap);
@@ -1583,7 +1822,14 @@ impl Ctx<'_> {
             }
             da_flex.push(da);
         }
-        (Some(Adh { da_flex, da_geom_max, varea }), least)
+        (
+            Some(Adh {
+                da_flex,
+                da_geom_max,
+                varea,
+            }),
+            least,
+        )
     }
 
     /// `ipc_adhUpdateReach`: how far the broad phase looks for what is
@@ -1602,7 +1848,11 @@ impl Ctx<'_> {
             let da_v = if da_f > da_g { da_f } else { da_g };
             // The standoff from the midsurface: against geoms, and against
             // the other flexes it can touch.
-            let st_g = if dim_i == 1 { ri } else { ccd::standoff(ri, DELTACAP) };
+            let st_g = if dim_i == 1 {
+                ri
+            } else {
+                ccd::standoff(ri, DELTACAP)
+            };
             let mut st_f = st_g;
             if da_f > 0.0 && ((dim_i >= 2 && ri <= 0.0) || any1d) {
                 for (j, &fj) in l.flist.iter().enumerate() {
@@ -1696,7 +1946,10 @@ impl Ctx<'_> {
     /// another.
     fn pulls(&self, adh: &Adh, aset: &[Con], x: &[V3], pal: &[f64]) -> Pull {
         let (m, l) = (self.m, self.l);
-        let mut out = Pull { fmax: vec![0.0; aset.len()], da: vec![0.0; aset.len()] };
+        let mut out = Pull {
+            fmax: vec![0.0; aset.len()],
+            da: vec![0.0; aset.len()],
+        };
         if aset.is_empty() {
             return out;
         }
@@ -1730,7 +1983,12 @@ impl Ctx<'_> {
                 let da_f = adh.da_flex[k];
                 let sigma = f.exact.adhesion;
                 let mut f_flex = 0.0;
-                if pf >= pg && sigma.is_finite() && sigma > 0.0 && da_f > MINVAL && adh.varea[v] > 0.0 {
+                if pf >= pg
+                    && sigma.is_finite()
+                    && sigma > 0.0
+                    && da_f > MINVAL
+                    && adh.varea[v] > 0.0
+                {
                     let s = f.exact.adhesionside;
                     let side_w = if s != 0 && f.dim == 2 {
                         adh_side_weight(side(s) * -dot(con.ln, vnrm[v]))
@@ -1781,7 +2039,11 @@ impl Ctx<'_> {
                 let (f1, f2) = (&m.flexes[i1], &m.flexes[i2]);
                 let strength = |f: &Flex, o: &Flex, da: f64| {
                     let s = f.exact.adhesion;
-                    if f.priority >= o.priority && s.is_finite() && da > MINVAL { s } else { 0.0 }
+                    if f.priority >= o.priority && s.is_finite() && da > MINVAL {
+                        s
+                    } else {
+                        0.0
+                    }
                 };
                 let mut s1 = strength(f1, f2, adh.da_flex[k1]);
                 let mut s2 = strength(f2, f1, adh.da_flex[k2]);
@@ -1797,7 +2059,8 @@ impl Ctx<'_> {
                 if s2 > 0.0 && adh.da_flex[k2] > da_max {
                     da_max = adh.da_flex[k2];
                 }
-                if da_max <= MINVAL || s0 >= da_max || !self.bonded(&con.p, con.lam, s0, delta, pal) {
+                if da_max <= MINVAL || s0 >= da_max || !self.bonded(&con.p, con.lam, s0, delta, pal)
+                {
                     continue;
                 }
                 let mut nt = cross(sub(x[b], x[a]), sub(x[cc], x[a]));
@@ -1811,7 +2074,8 @@ impl Ctx<'_> {
                 }
                 if i1 == i2
                     && f1.dim == 2
-                    && (dot(con.ln, nt).abs() <= ADH_SELF_COS || dot(con.ln, vnrm[v]).abs() <= ADH_SELF_COS)
+                    && (dot(con.ln, nt).abs() <= ADH_SELF_COS
+                        || dot(con.ln, vnrm[v]).abs() <= ADH_SELF_COS)
                 {
                     continue;
                 }
@@ -1881,7 +2145,10 @@ impl Ctx<'_> {
                     }
                     if q > 0 {
                         let fo = &m.flexes[l.flist[ko]];
-                        if ko == kv || (fv.contype & fo.conaffinity == 0 && fo.contype & fv.conaffinity == 0) {
+                        if ko == kv
+                            || (fv.contype & fo.conaffinity == 0
+                                && fo.contype & fv.conaffinity == 0)
+                        {
                             return false;
                         }
                     }
@@ -1913,8 +2180,16 @@ impl Ctx<'_> {
                 } else {
                     0.0
                 };
-                let da_g = if g.priority >= f.priority && sticky(g.adhesion) { adh_range(g.gap) } else { 0.0 };
-                if da_f > da_g { da_f } else { da_g }
+                let da_g = if g.priority >= f.priority && sticky(g.adhesion) {
+                    adh_range(g.gap)
+                } else {
+                    0.0
+                };
+                if da_f > da_g {
+                    da_f
+                } else {
+                    da_g
+                }
             }
             PairType::VertTri => {
                 if !load(v) || !p.idx[1..].iter().any(|&v| load(v)) {
@@ -1937,7 +2212,11 @@ impl Ctx<'_> {
 
     /// The gap a candidate is admitted within.
     fn admit_limit(&self, adh: Option<&Adh>, pal: &[f64], p: &Pair) -> f64 {
-        let mut lim = if self.l.pair_has_1d(self.m, p) { self.standoff1d(p) } else { 0.0 };
+        let mut lim = if self.l.pair_has_1d(self.m, p) {
+            self.standoff1d(p)
+        } else {
+            0.0
+        };
         if let Some(adh) = adh {
             let da = self.cand_reach(adh, pal, p);
             if da > 0.0 {
@@ -1954,13 +2233,19 @@ impl Ctx<'_> {
     fn point_dof(&self, v: usize) -> Option<usize> {
         let l = self.l;
         let own = |i: &usize| l.own[*i];
-        if let Some(i) = l.dofadr[v].filter(own).or_else(|| l.pj[v].first().copied().filter(own)) {
+        if let Some(i) = l.dofadr[v]
+            .filter(own)
+            .or_else(|| l.pj[v].first().copied().filter(own))
+        {
             return Some(i);
         }
         if let Some(n0) = self.interp(v) {
             let nn = l.flex(self.m, v).nodebody.len();
             for ni in n0..n0 + nn {
-                if let Some(i) = l.ndofadr[ni].filter(own).or_else(|| l.npj[ni].first().copied().filter(own)) {
+                if let Some(i) = l.ndofadr[ni]
+                    .filter(own)
+                    .or_else(|| l.npj[ni].first().copied().filter(own))
+                {
                     return Some(i);
                 }
             }
@@ -2034,7 +2319,12 @@ impl Ctx<'_> {
         if (free.is_empty() && extra.is_empty()) || !refc.is_finite() {
             return None;
         }
-        Some(EfcRow { free, extra, d: dd, aref: refc })
+        Some(EfcRow {
+            free,
+            extra,
+            d: dd,
+            aref: refc,
+        })
     }
 }
 
@@ -2049,12 +2339,22 @@ struct EfcRow {
 
 /// `mjd_flexContactResidual`: the gap less the wall, at `lam/mu`.
 fn residual(con: &Con, craw: f64) -> f64 {
-    craw - 0.0 - if con.lam != 0.0 { con.lam / con.mu } else { 0.0 }
+    craw - 0.0
+        - if con.lam != 0.0 {
+            con.lam / con.mu
+        } else {
+            0.0
+        }
 }
 
 /// A chain's motion of a point, and that along a direction by one dof.
 fn ride(jac: &[Vec<f64>; 3], chain: &[usize], v: &[f64]) -> V3 {
-    std::array::from_fn(|k| chain.iter().zip(&jac[k]).fold(0.0, |s, (&i, j)| s + j * v[i]))
+    std::array::from_fn(|k| {
+        chain
+            .iter()
+            .zip(&jac[k])
+            .fold(0.0, |s, (&i, j)| s + j * v[i])
+    })
 }
 fn along(jac: &[Vec<f64>; 3], j: usize, t: V3) -> f64 {
     let mut s = 0.0;
@@ -2101,7 +2401,12 @@ fn publish(d: &mut Data, nv: usize, rows: &[EfcRow]) {
 
 /// `ipc_efcRowForce` and `ipc_efcRestore`: the rows taken off again, and
 /// the force they had.
-fn unpublish(d: &mut Data, nv: usize, n: usize, saved: (Vec<f64>, Vec<EfcState>, Vec<f64>)) -> Vec<f64> {
+fn unpublish(
+    d: &mut Data,
+    nv: usize,
+    n: usize,
+    saved: (Vec<f64>, Vec<EfcState>, Vec<f64>),
+) -> Vec<f64> {
     let mut res = vec![0.0; nv];
     for r in n..d.efc_pos.len() {
         let f = d.efc_force[r];
@@ -2173,18 +2478,32 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
     // free flight. The step starts at rest.
     let mut w = vec![0.0; nv];
     let mut wfree = vec![0.0; nv];
-    let free_flight =
-        |d: &Data| -> Vec<f64> { (0..nv).map(|i| if l.own[i] { d.qvel[i] + h * d.qacc_smooth[i] } else { 0.0 }).collect() };
+    let free_flight = |d: &Data| -> Vec<f64> {
+        (0..nv)
+            .map(|i| {
+                if l.own[i] {
+                    d.qvel[i] + h * d.qacc_smooth[i]
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    };
     let mut wtil = free_flight(d);
     let mut xtil = cx.points(d, &wtil);
     let mut qfrc_rows = vec![0.0; nv];
     let blown = |x: &[V3], x0: Option<&[V3]>| -> Option<(usize, f64)> {
         (0..npt).filter(|&v| l.dynamic[v]).find_map(|v| {
-            (0..3).map(|c| x[v][c] - x0.map_or(0.0, |x0| x0[v][c])).find(|x| !x.is_finite()).map(|x| (v, x))
+            (0..3)
+                .map(|c| x[v][c] - x0.map_or(0.0, |x0| x0[v][c]))
+                .find(|x| !x.is_finite())
+                .map(|x| (v, x))
         })
     };
     let mut bad = (0..nv).find(|&i| l.own[i] && (is_bad(d.qacc_smooth[i]) || is_bad(wtil[i])));
-    if bad.is_none() && let Some((v, x)) = blown(&xtil, None) {
+    if bad.is_none()
+        && let Some((v, x)) = blown(&xtil, None)
+    {
         bad = cx.point_dof(v);
         if let Some(i) = bad.filter(|&i| !is_bad(d.qacc[i])) {
             d.qacc[i] = x;
@@ -2192,12 +2511,20 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
     }
     if let Some(i) = bad {
         if !is_bad(d.qacc[i]) {
-            d.qacc[i] = if is_bad(d.qacc_smooth[i]) { d.qacc_smooth[i] } else { wtil[i] };
+            d.qacc[i] = if is_bad(d.qacc_smooth[i]) {
+                d.qacc_smooth[i]
+            } else {
+                wtil[i]
+            };
         }
         cx.restore_pose(d);
         return false;
     }
-    let mut x = if l.npa == 0 { cx.xold.clone() } else { cx.points(d, &w) };
+    let mut x = if l.npa == 0 {
+        cx.xold.clone()
+    } else {
+        cx.points(d, &w)
+    };
 
     let (adh, min_adh_da) = cx.adhesion();
     let adh = adh.as_ref();
@@ -2227,9 +2554,16 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         for i in (0..nv).filter(|&i| l.isflexdof[i]) {
             w[i] = wtil[i];
         }
-        x = if l.artic { cx.points(d, &w) } else { xtil.clone() };
+        x = if l.artic {
+            cx.points(d, &w)
+        } else {
+            xtil.clone()
+        };
     }
-    let mut aset: Vec<Con> = cand.iter().map(|p| Con::new(*p, con_age(p, age, &l.pt2vg))).collect();
+    let mut aset: Vec<Con> = cand
+        .iter()
+        .map(|p| Con::new(*p, con_age(p, age, &l.pt2vg)))
+        .collect();
     let mut xfree = cx.xold.clone();
     // Friction, lagged, for the length of the step.
     let mut saved: Option<(Vec<f64>, Vec<f64>)> = None;
@@ -2257,7 +2591,11 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
                 smooth_again(m, d);
                 wtil = free_flight(d);
                 xtil = cx.points(d, &wtil);
-                x = if l.npa == 0 { cx.xold.clone() } else { cx.points(d, &w) };
+                x = if l.npa == 0 {
+                    cx.xold.clone()
+                } else {
+                    cx.points(d, &w)
+                };
             }
         }
     }
@@ -2271,7 +2609,13 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         }
     };
     // What the softening adhesion's force is added to for each solve.
-    let mut base = adh.map(|_| (d.efm.as_ref().map(|e| e.c.clone()), d.qfrc_smooth.clone(), d.qacc_smooth.clone()));
+    let mut base = adh.map(|_| {
+        (
+            d.efm.as_ref().map(|e| e.c.clone()),
+            d.qfrc_smooth.clone(),
+            d.qacc_smooth.clone(),
+        )
+    });
 
     let mut beta = 0.0;
     let (mut stall, mut hold) = (0, 0);
@@ -2282,10 +2626,12 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             cx.linearize(d, &topo, &xfree, &mut aset);
         }
         let mut sticking = false;
-        let pull = adh.filter(|_| !aset.is_empty()).map(|a| match pull0.take() {
-            Some(p) if outer == 0 => p,
-            _ => cx.pulls(a, &aset, &xfree, pal),
-        });
+        let pull = adh
+            .filter(|_| !aset.is_empty())
+            .map(|a| match pull0.take() {
+                Some(p) if outer == 0 => p,
+                _ => cx.pulls(a, &aset, &xfree, pal),
+            });
         let pull = pull.as_ref();
         let mut soft: Option<Vec<f64>> = None;
         let mut soft_skipped = false;
@@ -2331,7 +2677,11 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
                 r -= con.lam / con.mu;
             }
             let dtil = con.moved(0.0, &xtil, &xfree);
-            let dcur = if at_xfree { 0.0 } else { con.moved(0.0, &x, &xfree) };
+            let dcur = if at_xfree {
+                0.0
+            } else {
+                con.moved(0.0, &x, &xfree)
+            };
             ws[c] = r + dtil < 0.0 || r + dcur < 0.0;
             if let Some(a) = pull.filter(|a| a.fmax[c] > 0.0 && a.da[c] > 0.0) {
                 let dp = ADH_PEAK * a.da[c];
@@ -2361,7 +2711,11 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             publish(d, nv, &rows);
             // A skipped smooth solve is made now if there are no rows to
             // start from the warm start for (`mj_fwdConstraintSkip`).
-            let mut smooth_skipped = if soft.is_some() { soft_skipped } else { fric_skipped };
+            let mut smooth_skipped = if soft.is_some() {
+                soft_skipped
+            } else {
+                fric_skipped
+            };
             if smooth_skipped && d.efc_pos.is_empty() {
                 smooth_again(m, d);
                 if soft.is_none() {
@@ -2389,7 +2743,15 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             }
             d.solver_niter += niter;
             bad = (0..nv).find(|&i| l.own[i] && is_bad(d.qacc[i]));
-            wprop = (0..nv).map(|i| if l.own[i] { d.qvel[i] + h * d.qacc[i] } else { 0.0 }).collect::<Vec<f64>>();
+            wprop = (0..nv)
+                .map(|i| {
+                    if l.own[i] {
+                        d.qvel[i] + h * d.qacc[i]
+                    } else {
+                        0.0
+                    }
+                })
+                .collect::<Vec<f64>>();
             xprop = Vec::new();
             if bad.is_some() {
                 break;
@@ -2434,7 +2796,9 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         if bad.is_some() {
             break;
         }
-        let ddw: Vec<f64> = (0..nv).map(|i| if l.own[i] { wprop[i] - w[i] } else { 0.0 }).collect();
+        let ddw: Vec<f64> = (0..nv)
+            .map(|i| if l.own[i] { wprop[i] - w[i] } else { 0.0 })
+            .collect();
         if l.artic {
             cx.tree_pose(d, &w);
         }
@@ -2484,7 +2848,9 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             let (mut wn, mut xn) = (wprop, xprop);
             for ls in 0..8 {
                 if ls > 0 {
-                    wn = (0..nv).map(|i| if l.own[i] { w[i] + alpha * ddw[i] } else { 0.0 }).collect();
+                    wn = (0..nv)
+                        .map(|i| if l.own[i] { w[i] + alpha * ddw[i] } else { 0.0 })
+                        .collect();
                     xn = cx.points(d, &wn);
                 }
                 let de = if fric_skipped {
@@ -2526,7 +2892,15 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         // committed position may follow.
         lam_update(&x, &xfree, &mut aset, pal, &l.pt2vg, pull);
         age_step(age, &aset, &l.pt2vg);
-        let dxp: Vec<V3> = (0..npt).map(|v| if l.dynamic[v] { sub(x[v], xfree[v]) } else { [0.0; 3] }).collect();
+        let dxp: Vec<V3> = (0..npt)
+            .map(|v| {
+                if l.dynamic[v] {
+                    sub(x[v], xfree[v])
+                } else {
+                    [0.0; 3]
+                }
+            })
+            .collect();
         if adh.is_some() {
             adh_reach = cx.reach(adh, pal);
         }
@@ -2555,7 +2929,9 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             cx.init_pairs(&mut aset);
             hold = 0;
         } else {
-            let gap = |d: &Data, x: &[V3], p: &Pair, cut: f64| ccd::pair_gap(p, m, d, x, &topo, &cx.rad, cut).0;
+            let gap = |d: &Data, x: &[V3], p: &Pair, cut: f64| {
+                ccd::pair_gap(p, m, d, x, &topo, &cx.rad, cut).0
+            };
             let cgap: Vec<f64> = cand.iter().map(|p| gap(d, &xfree, p, 1e30)).collect();
             let (a, appr, toi) = ccd::advance(m, d, &xfree, &dxp, &topo, &cand, &cgap, &l.pt2flex);
             ac = a;
@@ -2589,10 +2965,11 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             hold_now = l.has1d
                 && cand.iter().zip(&admit).any(|(p, &a)| {
                     a & 4 != 0
-                        && (a & 2 != 0 || (l.pair_has_1d(m, p) && {
-                            let lim = cx.standoff1d(p);
-                            gap(d, &x, p, lim) <= lim
-                        }))
+                        && (a & 2 != 0
+                            || (l.pair_has_1d(m, p) && {
+                                let lim = cx.standoff1d(p);
+                                gap(d, &x, p, lim) <= lim
+                            }))
                 });
             cx.init_pairs(&mut aset);
             if hold_now {
@@ -2622,8 +2999,11 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             }
         }
         beta = beta + (1.0 - beta) * ac;
-        let done =
-            if sticking { converged || outer + 1 >= ADH_OUTER_CAP } else { ls_alpha >= 1.0 - 1e-9 || converged };
+        let done = if sticking {
+            converged || outer + 1 >= ADH_OUTER_CAP
+        } else {
+            ls_alpha >= 1.0 - 1e-9 || converged
+        };
         if beta >= 1.0 - 1e-6 && done {
             break;
         }

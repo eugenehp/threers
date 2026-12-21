@@ -23,8 +23,8 @@
 //!
 //! Joiners (ZWJ, ZWNJ) steer it and draw nothing.
 
-use super::Shaped;
 use super::gsub::{Buffer, Gsub};
+use super::Shaped;
 
 /// A script shaped here: its new tag (version 2), given its Unicode one.
 #[must_use]
@@ -123,21 +123,52 @@ fn class(c: char) -> Class {
 
 /// Whether `c` is its script's Ra (a reph before a virama, below after one).
 fn is_ra(c: char) -> bool {
-    matches!(c as u32, 0x0930 | 0x09B0 | 0x09F0 | 0x0A30 | 0x0AB0 | 0x0B30 | 0x0BB0 | 0x0C30 | 0x0CB0 | 0x0D30 | 0x0DBB)
+    matches!(
+        c as u32,
+        0x0930
+            | 0x09B0
+            | 0x09F0
+            | 0x0A30
+            | 0x0AB0
+            | 0x0B30
+            | 0x0BB0
+            | 0x0C30
+            | 0x0CB0
+            | 0x0D30
+            | 0x0DBB
+    )
 }
 
 /// Whether a Ra after a virama takes a below-base form here (not a base of
 /// its own): the north's scripts.
 fn ra_below(c: char) -> bool {
-    matches!(c as u32, 0x0930 | 0x09B0 | 0x09F0 | 0x0A30 | 0x0AB0 | 0x0B30)
+    matches!(
+        c as u32,
+        0x0930 | 0x09B0 | 0x09F0 | 0x0A30 | 0x0AB0 | 0x0B30
+    )
 }
 
 /// A vowel sign written before its consonant.
 fn pre_base(c: char) -> bool {
     matches!(
         c as u32,
-        0x093F | 0x094E | 0x09BF | 0x09C7 | 0x09C8 | 0x0A3F | 0x0ABF | 0x0B47 | 0x0BC6 | 0x0BC7 | 0x0BC8 | 0x0D46 | 0x0D47
-            | 0x0D48 | 0x0DD9 | 0x0DDA | 0x0DDB
+        0x093F
+            | 0x094E
+            | 0x09BF
+            | 0x09C7
+            | 0x09C8
+            | 0x0A3F
+            | 0x0ABF
+            | 0x0B47
+            | 0x0BC6
+            | 0x0BC7
+            | 0x0BC8
+            | 0x0D46
+            | 0x0D47
+            | 0x0D48
+            | 0x0DD9
+            | 0x0DDA
+            | 0x0DDB
     )
 }
 
@@ -210,7 +241,12 @@ fn syllables(text: &[char]) -> Vec<(usize, usize)> {
             }
         } else {
             // a vowel sign or mark with no letter: on its own
-            while i < text.len() && matches!(class(text[i]), Class::Matra | Class::Modifier | Class::Nukta | Class::Halant) {
+            while i < text.len()
+                && matches!(
+                    class(text[i]),
+                    Class::Matra | Class::Modifier | Class::Nukta | Class::Halant
+                )
+            {
                 i += 1;
             }
         }
@@ -230,12 +266,16 @@ fn place(syl: &[(char, usize)]) -> Vec<(char, usize, Place)> {
     // consonants, and whether the syllable starts with a reph (Ra, virama,
     // more consonants after; not Ra, virama, ZWJ: that's an eyelash Ra)
     let consonants: Vec<usize> = (0..n).filter(|&i| cls[i] == Class::Consonant).collect();
-    let reph = consonants.len() > 1 && is_ra(syl[0].0) && cls.get(1) == Some(&Class::Halant) && cls.get(2) != Some(&Class::Zwj);
+    let reph = consonants.len() > 1
+        && is_ra(syl[0].0)
+        && cls.get(1) == Some(&Class::Halant)
+        && cls.get(2) != Some(&Class::Zwj);
     let from = if reph { 2 } else { 0 };
     let candidates: Vec<usize> = consonants.iter().copied().filter(|&i| i >= from).collect();
     let mut base = *candidates.last().unwrap_or(&0);
     // a last Ra after a virama: below the one before (क्र)
-    if candidates.len() > 1 && ra_below(syl[base].0) && base >= 1 && cls[base - 1] == Class::Halant {
+    if candidates.len() > 1 && ra_below(syl[base].0) && base >= 1 && cls[base - 1] == Class::Halant
+    {
         base = candidates[candidates.len() - 2];
     }
     let mut out: Vec<(char, usize, Place)> = Vec::with_capacity(n);
@@ -282,14 +322,25 @@ const BASIC: &[([u8; 4], Option<Place>)] = &[
 ];
 
 /// Then over all of it: the presentation forms.
-const PRESENTATION: &[[u8; 4]] = &[*b"init", *b"pres", *b"abvs", *b"blws", *b"psts", *b"haln", *b"calt", *b"clig", *b"liga"];
+const PRESENTATION: &[[u8; 4]] = &[
+    *b"init", *b"pres", *b"abvs", *b"blws", *b"psts", *b"haln", *b"calt", *b"clig", *b"liga",
+];
 
 /// `feature` over the glyphs placed `at` (they're together), or all.
-fn apply_at(gsub: &Gsub<'_>, script: &[u8; 4], feature: &[u8; 4], buf: &mut Buffer, places: &mut Vec<Place>, at: Option<Place>) {
+fn apply_at(
+    gsub: &Gsub<'_>,
+    script: &[u8; 4],
+    feature: &[u8; 4],
+    buf: &mut Buffer,
+    places: &mut Vec<Place>,
+    at: Option<Place>,
+) {
     let (lo, hi) = match at {
         None => (0, buf.len()),
         Some(p) => {
-            let Some(lo) = places.iter().position(|q| *q == p) else { return };
+            let Some(lo) = places.iter().position(|q| *q == p) else {
+                return;
+            };
             let hi = places.iter().rposition(|q| *q == p).map_or(lo, |h| h + 1);
             (lo, hi)
         }
@@ -305,7 +356,12 @@ fn apply_at(gsub: &Gsub<'_>, script: &[u8; 4], feature: &[u8; 4], buf: &mut Buff
     let new_places: Vec<Place> = part
         .clusters
         .iter()
-        .map(|c| place_of.iter().find(|(k, _)| k == c).map_or(at.unwrap_or(Place::Base), |(_, p)| *p))
+        .map(|c| {
+            place_of
+                .iter()
+                .find(|(k, _)| k == c)
+                .map_or(at.unwrap_or(Place::Base), |(_, p)| *p)
+        })
         .collect();
     buf.glyphs.splice(lo..hi, part.glyphs);
     buf.clusters.splice(lo..hi, part.clusters);
@@ -314,7 +370,12 @@ fn apply_at(gsub: &Gsub<'_>, script: &[u8; 4], feature: &[u8; 4], buf: &mut Buff
 
 /// `text` (one script's run) shaped.
 #[must_use]
-pub fn shape(glyph_of: &impl Fn(char) -> Option<u16>, gsub: Option<&Gsub<'_>>, script: &[u8; 4], text: &[char]) -> Vec<Shaped> {
+pub fn shape(
+    glyph_of: &impl Fn(char) -> Option<u16>,
+    gsub: Option<&Gsub<'_>>,
+    script: &[u8; 4],
+    text: &[char],
+) -> Vec<Shaped> {
     // two-part vowel signs split (each part keeps the sign's place in the text)
     let mut chars: Vec<(char, usize)> = Vec::with_capacity(text.len());
     for (i, c) in text.iter().enumerate() {
@@ -359,9 +420,16 @@ pub fn shape(glyph_of: &impl Fn(char) -> Option<u16>, gsub: Option<&Gsub<'_>>, s
                 apply_at(gsub, &tag, b"half", &mut buf, &mut places, Some(Place::Pre));
             } else if let Some(r) = places.iter().position(|p| *p == Place::Reph) {
                 // a reph formed: after the base and what's below it, before the vowel signs
-                let to = places.iter().rposition(|p| matches!(p, Place::Base | Place::Below)).unwrap_or(buf.len() - 1);
+                let to = places
+                    .iter()
+                    .rposition(|p| matches!(p, Place::Base | Place::Below))
+                    .unwrap_or(buf.len() - 1);
                 if to > r {
-                    let (g, k, p) = (buf.glyphs.remove(r), buf.clusters.remove(r), places.remove(r));
+                    let (g, k, p) = (
+                        buf.glyphs.remove(r),
+                        buf.clusters.remove(r),
+                        places.remove(r),
+                    );
                     buf.glyphs.insert(to, g);
                     buf.clusters.insert(to, k);
                     places.insert(to, p);
@@ -371,7 +439,10 @@ pub fn shape(glyph_of: &impl Fn(char) -> Option<u16>, gsub: Option<&Gsub<'_>>, s
                 apply_at(gsub, &tag, feature, &mut buf, &mut places, None);
             }
         }
-        out.extend(buf.glyphs.iter().zip(&buf.clusters).map(|(g, c)| Shaped { glyph: *g, cluster: *c }));
+        out.extend(buf.glyphs.iter().zip(&buf.clusters).map(|(g, c)| Shaped {
+            glyph: *g,
+            cluster: *c,
+        }));
     }
     out
 }

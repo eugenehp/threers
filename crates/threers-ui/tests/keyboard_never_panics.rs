@@ -2,13 +2,13 @@
 //! window of any size, its config, layouts and placement changed while a key
 //! is held, its field or the keyboard itself taken away.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use threers_ui::input::{Event, Input, PointerButton};
 use threers_ui::virtual_keyboard::{
     Align, KeyboardConfig, KeyboardLayout, Page, Placement, ReturnKey, VirtualKeyboard,
 };
-use threers_ui::{FieldKey, FixedWidthText, NodeId, Role, Semantics, TextField, Ui, style};
+use threers_ui::{style, FieldKey, FixedWidthText, NodeId, Role, Semantics, TextField, Ui};
 
 struct Rng(u64);
 
@@ -77,7 +77,11 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
         #[cfg(feature = "swipe")]
         if r.below(2) == 0 {
             kb.set_swipe_decoder(|s| {
-                if s.points.len() % 2 == 0 { vec![] } else { vec!["ünder".into(), String::new()] }
+                if s.points.len() % 2 == 0 {
+                    vec![]
+                } else {
+                    vec!["ünder".into(), String::new()]
+                }
             });
         }
         let mut text = TextField::new("");
@@ -98,13 +102,29 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
             did.borrow_mut().push((what, x, y, w, h));
             match what {
                 0..=5 => {
-                    input.dispatch(&mut ui, &mut text, Event::PointerDown { x, y, button: PointerButton::Primary });
+                    input.dispatch(
+                        &mut ui,
+                        &mut text,
+                        Event::PointerDown {
+                            x,
+                            y,
+                            button: PointerButton::Primary,
+                        },
+                    );
                 }
                 6..=10 => {
                     input.dispatch(&mut ui, &mut text, Event::PointerMove { x, y });
                 }
                 11..=13 => {
-                    input.dispatch(&mut ui, &mut text, Event::PointerUp { x, y, button: PointerButton::Primary });
+                    input.dispatch(
+                        &mut ui,
+                        &mut text,
+                        Event::PointerUp {
+                            x,
+                            y,
+                            button: PointerButton::Primary,
+                        },
+                    );
                 }
                 14 => {
                     input.dispatch(&mut ui, &mut text, Event::PointerCancel);
@@ -135,9 +155,25 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
                 27 => {
                     let s = ui.rect(kb.sheet());
                     let (hx, hy) = (s.x + s.width / 2.0, s.y + 8.0);
-                    input.dispatch(&mut ui, &mut text, Event::PointerDown { x: hx, y: hy, button: PointerButton::Primary });
+                    input.dispatch(
+                        &mut ui,
+                        &mut text,
+                        Event::PointerDown {
+                            x: hx,
+                            y: hy,
+                            button: PointerButton::Primary,
+                        },
+                    );
                     input.dispatch(&mut ui, &mut text, Event::PointerMove { x, y });
-                    input.dispatch(&mut ui, &mut text, Event::PointerUp { x, y, button: PointerButton::Primary });
+                    input.dispatch(
+                        &mut ui,
+                        &mut text,
+                        Event::PointerUp {
+                            x,
+                            y,
+                            button: PointerButton::Primary,
+                        },
+                    );
                 }
                 28 => {
                     kb.set_enabled(true);
@@ -166,18 +202,38 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
             .cloned()
             .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
         let d = did.borrow();
-        format!("seed {seed}: {why:?} after {:?}", &d[d.len().saturating_sub(6)..])
+        format!(
+            "seed {seed}: {why:?} after {:?}",
+            &d[d.len().saturating_sub(6)..]
+        )
     })
 }
 
 /// The panel gone from the tree: events and timers still to come, and the
 /// keyboard's own methods, do nothing.
-fn after(ui: &mut Ui, input: &mut Input<TextField>, text: &mut TextField, kb: &VirtualKeyboard, mut t: f64) {
+fn after(
+    ui: &mut Ui,
+    input: &mut Input<TextField>,
+    text: &mut TextField,
+    kb: &VirtualKeyboard,
+    mut t: f64,
+) {
     for x in [10.0, 200.0] {
         for e in [
-            Event::PointerDown { x, y: 600.0, button: PointerButton::Primary },
-            Event::PointerMove { x: x + 50.0, y: 620.0 },
-            Event::PointerUp { x, y: 600.0, button: PointerButton::Primary },
+            Event::PointerDown {
+                x,
+                y: 600.0,
+                button: PointerButton::Primary,
+            },
+            Event::PointerMove {
+                x: x + 50.0,
+                y: 620.0,
+            },
+            Event::PointerUp {
+                x,
+                y: 600.0,
+                button: PointerButton::Primary,
+            },
         ] {
             input.dispatch(ui, text, e);
             t += 0.7;
@@ -193,9 +249,17 @@ fn after(ui: &mut Ui, input: &mut Input<TextField>, text: &mut TextField, kb: &V
 
 #[test]
 fn whatever_happens_to_the_keyboard_it_does_not_panic() {
-    let runs = std::env::var("KEYBOARD_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
+    let runs = std::env::var("KEYBOARD_RUNS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(20);
     let bad: Vec<String> = (1..=runs).filter_map(|seed| run(seed, 300).err()).collect();
-    assert!(bad.is_empty(), "{} of {runs}:\n{}", bad.len(), bad[..bad.len().min(6)].join("\n"));
+    assert!(
+        bad.is_empty(),
+        "{} of {runs}:\n{}",
+        bad.len(),
+        bad[..bad.len().min(6)].join("\n")
+    );
 }
 
 #[test]

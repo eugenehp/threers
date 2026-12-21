@@ -22,24 +22,27 @@ mod tone;
 mod underwater;
 mod upscale;
 
+pub use atmosphere::{ContactShadowsPass, HeightFogPass};
 pub use basic::{
     fxaa_pass, ClearMaskPass, ClearPass, CopyPass, CubeTexturePass, DrawContext, DrawPass,
     MaskPass, OutputPass, RenderPass, ShaderKind, ShaderPass, TexturePass, Uniforms,
 };
 pub use bloom::{convolution_kernel, BloomPass, UnrealBloomPass};
+pub use depth_fx::{PrecipitationPass, StereoPass};
 pub use effects::{
     AfterimagePass, BokehPass, DotScreenPass, FilmPass, GlitchPass, GrainPass, HalftonePass,
     InvertPass, LutPass, SharpenPass, SmaaPass,
 };
-pub use atmosphere::{ContactShadowsPass, HeightFogPass};
 pub use god_rays::GodRaysPass;
 pub use ink::InkEdgesPass;
 pub use lighting::{SsgiPass, SubsurfacePass};
 pub use optics::{DepthOfFieldPass, HalationPass, LensFlarePass, StarburstPass};
+pub use painterly::{CelShadingPass, PencilSketchPass, WatercolorPass};
 pub use render_variants::{
     AdaptiveToneMappingPass, RenderPixelatedPass, RenderTransitionPass, SsaaRenderPass,
     TaaRenderPass, JITTER_VECTORS,
 };
+pub use scopes::ScopesPass;
 pub use screen_space::{
     gtao_output, sao_output, ssao_output, ssr_output, GtaoPass, MotionBlurPass, OutlinePass,
     SaoPass, SsaoPass, SsrPass,
@@ -47,10 +50,5 @@ pub use screen_space::{
 pub use stylise::{OilPaintPass, PixelSortPass};
 pub use temporal::TemporalAaPass;
 pub use tone::{AutoExposurePass, LocalToneMapPass};
-pub use depth_fx::{PrecipitationPass, StereoPass};
-pub use painterly::{CelShadingPass, PencilSketchPass, WatercolorPass};
-pub use scopes::ScopesPass;
 pub use underwater::UnderwaterPass;
-pub use upscale::{
-    DatamoshPass, FrameInterpolationPass, RollingShutterPass, TemporalUpscalePass,
-};
+pub use upscale::{DatamoshPass, FrameInterpolationPass, RollingShutterPass, TemporalUpscalePass};

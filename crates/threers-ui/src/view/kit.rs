@@ -400,7 +400,11 @@ pub fn disclosure_group<S: 'static>(
         6.0,
         [
             chevron(
-                if expanded { Chevron::Down } else { Chevron::Forward },
+                if expanded {
+                    Chevron::Down
+                } else {
+                    Chevron::Forward
+                },
                 12.0,
             )
             .foreground(Token::SecondaryText),
@@ -640,7 +644,12 @@ pub fn picker<S: 'static, L: Into<String>>(
                     .token("border-color", Token::AccentText)
                     .bold()
             })
-            .semantics(Semantics::new(Role::Radio).label(o).checked(on).tab_index(stop(on, selected, i)))
+            .semantics(
+                Semantics::new(Role::Radio)
+                    .label(o)
+                    .checked(on)
+                    .tab_index(stop(on, selected, i)),
+            )
     });
     let items: Vec<El<S>> = items.collect();
     let n = items.len();
@@ -1044,9 +1053,12 @@ pub fn text_field<S: 'static>(
 ) -> El<S> {
     let placeholder = placeholder.into();
     // (a line, its caret shown and kept in view: see `fields::line_field`)
-    El::host(format!("field:{placeholder}"), move |ui, input, state, node| {
-        crate::fields::line_field(ui, input, state, node, &placeholder, text.clone());
-    })
+    El::host(
+        format!("field:{placeholder}"),
+        move |ui, input, state, node| {
+            crate::fields::line_field(ui, input, state, node, &placeholder, text.clone());
+        },
+    )
     .css("display: flex; flex-direction: column; align-self: stretch; min-width: 0")
 }
 
@@ -1148,7 +1160,17 @@ pub fn knob<S: 'static>(
 ) -> El<S> {
     let label = label.into();
     El::host(format!("knob:{label}"), move |ui, input, state, node| {
-        crate::pickers::knob(ui, input, state, node, &label, value.clone(), range.clone(), step, size);
+        crate::pickers::knob(
+            ui,
+            input,
+            state,
+            node,
+            &label,
+            value.clone(),
+            range.clone(),
+            step,
+            size,
+        );
     })
     .css("display: flex; flex-direction: column; align-items: center; flex-shrink: 0")
 }
@@ -1181,7 +1203,9 @@ pub fn icon<S: 'static>(markup: &str, size: f32, stroke: f32) -> El<S> {
         // as large as the text round it: given at the scale now, kept as
         // its own at none
         let at = ui.scaled(size);
-        ui.update_style(node, |s| (s.width, s.height) = (crate::Length::Px(at), crate::Length::Px(at)));
+        ui.update_style(node, |s| {
+            (s.width, s.height) = (crate::Length::Px(at), crate::Length::Px(at))
+        });
         let drawn = crate::svg::add_icon(
             ui,
             node,
@@ -1315,8 +1339,15 @@ pub fn line_chart_in_color<S: 'static>(
     color: &str,
     range: Option<(f32, f32)>,
 ) -> El<S> {
-    line_chart_in(name.into(), values, (320.0, height), true, Some(color.to_owned()), range)
-        .css("display: flex; flex-direction: column; align-self: stretch; min-width: 0")
+    line_chart_in(
+        name.into(),
+        values,
+        (320.0, height),
+        true,
+        Some(color.to_owned()),
+        range,
+    )
+    .css("display: flex; flex-direction: column; align-self: stretch; min-width: 0")
 }
 
 /// A [`line_chart`] as wide as what it is in, `height` tall.

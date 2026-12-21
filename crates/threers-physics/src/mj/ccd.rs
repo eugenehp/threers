@@ -96,7 +96,13 @@ pub fn geom_dist(m: &Model, d: &Data, g: usize, x: V3, distmax: f64) -> (f64, V3
     match geom.ty {
         GeomType::Capsule => {
             let hz = size[1];
-            let zc = if p[2] > hz { hz } else if p[2] < -hz { -hz } else { p[2] };
+            let zc = if p[2] > hz {
+                hz
+            } else if p[2] < -hz {
+                -hz
+            } else {
+                p[2]
+            };
             let q = [p[0], p[1], p[2] - zc];
             let l = dot(q, q).sqrt();
             if l < 1e-12 {
@@ -143,8 +149,15 @@ pub fn geom_dist(m: &Model, d: &Data, g: usize, x: V3, distmax: f64) -> (f64, V3
             if geom.ty == GeomType::Mesh && mesh.is_none_or(|mm| mm.polynormal.is_empty()) {
                 return (INF, up);
             }
-            let (gdist, near) =
-                gjk::point_distance(m.opt.ccd_tolerance, m.opt.ccd_iterations, x, geom, gpos, *gmat, distmax);
+            let (gdist, near) = gjk::point_distance(
+                m.opt.ccd_tolerance,
+                m.opt.ccd_iterations,
+                x,
+                geom,
+                gpos,
+                *gmat,
+                distmax,
+            );
             if gdist > distmax {
                 return (INF, up);
             }
@@ -221,7 +234,9 @@ pub fn geom_dist(m: &Model, d: &Data, g: usize, x: V3, distmax: f64) -> (f64, V3
                     }
                 }
             }
-            let Some(dd) = super::sdf::distance(m, g, p) else { return (INF, up) };
+            let Some(dd) = super::sdf::distance(m, g, p) else {
+                return (INF, up);
+            };
             dist = dd;
             if !dist.is_finite() || dist.abs() > 1e10 || dist > distmax {
                 return (INF, up);
@@ -259,7 +274,10 @@ fn geom_verts(m: &Model, d: &Data, g: usize) -> Vec<V3> {
             for sx in [-1.0, 1.0] {
                 for sy in [-1.0, 1.0] {
                     for sz in [-1.0, 1.0] {
-                        out.push(add(pos, mat_vec(mat, [sx * size[0], sy * size[1], sz * size[2]])));
+                        out.push(add(
+                            pos,
+                            mat_vec(mat, [sx * size[0], sy * size[1], sz * size[2]]),
+                        ));
                     }
                 }
             }
@@ -267,7 +285,9 @@ fn geom_verts(m: &Model, d: &Data, g: usize) -> Vec<V3> {
         }
         GeomType::Mesh => {
             let vert = geom.mesh.as_ref().map_or(&[][..], |mm| &mm.vert);
-            vert.iter().map(|v| add(pos, mat_vec(mat, v.map(f64::from)))).collect()
+            vert.iter()
+                .map(|v| add(pos, mat_vec(mat, v.map(f64::from))))
+                .collect()
         }
         _ => Vec::new(),
     }
@@ -302,7 +322,9 @@ fn geom_edges(m: &Model, d: &Data, g: usize) -> Vec<[V3; 2]> {
             out
         }
         GeomType::Mesh => {
-            let Some(mm) = &geom.mesh else { return Vec::new() };
+            let Some(mm) = &geom.mesh else {
+                return Vec::new();
+            };
             let mut out = Vec::new();
             for poly in &mm.polyvert {
                 for (j, &a) in poly.iter().enumerate() {
@@ -321,7 +343,11 @@ fn geom_edges(m: &Model, d: &Data, g: usize) -> Vec<[V3; 2]> {
 
 /// `mjc_standoff`.
 pub fn standoff(band: f64, cap: f64) -> f64 {
-    if band < cap { band } else { cap }
+    if band < cap {
+        band
+    } else {
+        cap
+    }
 }
 
 /// `gapNormal`: from `p2` to `p1`; none when they coincide.
@@ -329,7 +355,11 @@ fn gap_normal(p1: V3, p2: V3, dd: f64) -> V3 {
     if dd < MINVAL {
         return [0.0; 3];
     }
-    [(p1[0] - p2[0]) / dd, (p1[1] - p2[1]) / dd, (p1[2] - p2[2]) / dd]
+    [
+        (p1[0] - p2[0]) / dd,
+        (p1[1] - p2[1]) / dd,
+        (p1[2] - p2[2]) / dd,
+    ]
 }
 
 /// A pair's gap, its normal, and each point's weight in the gap's change
@@ -351,7 +381,11 @@ pub fn pair_gap(
         }
         EdgeEdge => {
             let (dd, c1, c2, st) = seg_seg(x[i[0]], x[i[1]], x[i[2]], x[i[3]]);
-            (dd, gap_normal(c1, c2, dd), [1.0 - st[0], st[0], -(1.0 - st[1]), -st[1]])
+            (
+                dd,
+                gap_normal(c1, c2, dd),
+                [1.0 - st[0], st[0], -(1.0 - st[1]), -st[1]],
+            )
         }
         VertGeom => {
             let (dd, n) = geom_dist(m, d, pair.g.unwrap(), x[i[0]], cutoff + radii[i[0]]);
@@ -367,7 +401,11 @@ pub fn pair_gap(
             let [p1, p2] = topo.feature(pair);
             let (dd, c1, c2, st) = seg_seg(p1, p2, x[i[1]], x[i[2]]);
             let n = gap_normal(c1, c2, dd);
-            (dd - feat_radius(m, pair.g), n, [-(1.0 - st[1]), -st[1], 0.0, 0.0])
+            (
+                dd - feat_radius(m, pair.g),
+                n,
+                [-(1.0 - st[1]), -st[1], 0.0, 0.0],
+            )
         }
     }
 }
@@ -391,11 +429,19 @@ pub fn pair_band(pair: &Pair, radii: &[f64], band: f64) -> f64 {
 /// positive; otherwise an all-zero target keeps `r`, as `mjc_pairBand`).
 fn pair_band_upper(r: f64, rmax_other: f64, other_pos: bool, band: f64) -> f64 {
     let rb = if r > 0.0 {
-        if other_pos { r.min(rmax_other) } else { r }
+        if other_pos {
+            r.min(rmax_other)
+        } else {
+            r
+        }
     } else {
         rmax_other
     };
-    if rb > 0.0 { band.min(rb) } else { 0.0 }
+    if rb > 0.0 {
+        band.min(rb)
+    } else {
+        0.0
+    }
 }
 
 /// `pairBandFlexMax`: an upper bound on the radius `pair_band_upper` sees
@@ -455,9 +501,14 @@ pub fn advance(
         }
         let v = con.verts();
         let between = matches!(con.ty, VertTri | EdgeEdge);
-        let other = if con.ty == VertTri { con.idx[1] } else { con.idx[2] };
+        let other = if con.ty == VertTri {
+            con.idx[1]
+        } else {
+            con.idx[2]
+        };
         // Within one flex the motion it shares closes nothing.
-        let own = between && con.idx[0] < nfv && other < nfv && pt2flex[con.idx[0]] == pt2flex[other];
+        let own =
+            between && con.idx[0] < nfv && other < nfv && pt2flex[con.idx[0]] == pt2flex[other];
         let mut dp = [[0.0; 3]; 4];
         for (dp, &v) in dp.iter_mut().zip(v) {
             *dp = dxw[v];
@@ -486,7 +537,11 @@ pub fn advance(
                     b2 = s2;
                 }
             }
-            if b2 > 0.0 { b2.sqrt() } else { 0.0 }
+            if b2 > 0.0 {
+                b2.sqrt()
+            } else {
+                0.0
+            }
         };
         let mut l = match con.ty {
             VertTri => largest(0..1) + largest(1..4),
@@ -511,7 +566,11 @@ pub fn advance(
         let gtarget = 0.2 * g0;
         let (mut t, mut t_safe, mut g_safe) = (0.0, 0.0, g0);
         for it in 0..32 {
-            let g = if it == 0 { g0 } else { gap_advanced(con, m, d, x, dxw, t, topo) };
+            let g = if it == 0 {
+                g0
+            } else {
+                gap_advanced(con, m, d, x, dxw, t, topo)
+            };
             if is_sdf && it > 0 && g < gtarget {
                 // The field is steeper than taken to be: back to the last
                 // time known safe, with a tighter bound.
@@ -580,10 +639,22 @@ fn geom_box_eps(scale: f64) -> f64 {
 
 /// `geomBoxReach`: how far from a flex's boxes a geom's feature may be
 /// and still matter, and the slack for rounding (none when not a number).
-fn geom_box_reach(thresh: f64, rmax: f64, rk: f64, ghat: f64, sweep: f64, stale: f64, ra: &[f64; 6]) -> Option<(f64, f64)> {
+fn geom_box_reach(
+    thresh: f64,
+    rmax: f64,
+    rk: f64,
+    ghat: f64,
+    sweep: f64,
+    stale: f64,
+    ra: &[f64; 6],
+) -> Option<(f64, f64)> {
     let dr = if rmax > rk { rmax - rk } else { 0.0 };
     let pb = pair_band_upper(rmax, rmax, false, ghat).max(0.0);
-    let tg = if thresh < pb || thresh.is_nan() { thresh } else { pb };
+    let tg = if thresh < pb || thresh.is_nan() {
+        thresh
+    } else {
+        pb
+    };
     let box_g = tg + sweep + stale + dr;
     let scale = 1.0 + tg.abs() + sweep + stale + dr + rk + max_abs3(ra) + max_abs3(&ra[3..]);
     (!scale.is_nan()).then(|| (box_g, geom_box_eps(scale)))
@@ -634,7 +705,9 @@ fn exceeds_sum_sq(d2: f64, m0e: f64, bound2: f64) -> bool {
 
 /// `aabbHit`.
 fn aabb_hit(na: &[f64; 6], c: &V3, h: &V3) -> bool {
-    (na[0] - c[0]).abs() <= na[3] + h[0] && (na[1] - c[1]).abs() <= na[4] + h[1] && (na[2] - c[2]).abs() <= na[5] + h[2]
+    (na[0] - c[0]).abs() <= na[3] + h[0]
+        && (na[1] - c[1]).abs() <= na[4] + h[1]
+        && (na[2] - c[2]).abs() <= na[5] + h[2]
 }
 
 /// `aabbOverlap`.
@@ -696,7 +769,8 @@ pub fn owns_flex(m: &Model, f: usize) -> bool {
 
 /// `ipcGeomSupported`.
 fn geom_supported(dim: usize, ty: GeomType) -> bool {
-    ty != GeomType::HField && !(dim == 1 && matches!(ty, GeomType::Cylinder | GeomType::Ellipsoid | GeomType::Sdf))
+    ty != GeomType::HField
+        && !(dim == 1 && matches!(ty, GeomType::Cylinder | GeomType::Ellipsoid | GeomType::Sdf))
 }
 
 /// `mjc_ipcOwnsFlexFlex`: whether the two flexes' contact is the IPC
@@ -707,7 +781,9 @@ pub fn owns_flex_flex(m: &Model, f1: usize, f2: usize) -> bool {
 
 /// `mjc_ipcOwnsFlexGeom`: whether the flex's contact with the geom is.
 pub fn owns_flex_geom(m: &Model, f: usize, g: usize) -> bool {
-    owns_flex(m, f) && m.bodies[m.geoms[g].body].weldid == 0 && geom_supported(m.flexes[f].dim, m.geoms[g].ty)
+    owns_flex(m, f)
+        && m.bodies[m.geoms[g].body].weldid == 0
+        && geom_supported(m.flexes[f].dim, m.geoms[g].ty)
 }
 
 fn mask_filtered(t1: u32, a1: u32, t2: u32, a2: u32) -> bool {
@@ -737,8 +813,11 @@ fn build_dim3(f: &super::flex::Flex) -> Surf {
         t
     };
     let shell = &f.shell_tri;
-    let faces: std::collections::HashMap<[usize; 3], usize> =
-        shell.iter().enumerate().map(|(s, t)| (sorted(*t), s)).collect();
+    let faces: std::collections::HashMap<[usize; 3], usize> = shell
+        .iter()
+        .enumerate()
+        .map(|(s, t)| (sorted(*t), s))
+        .collect();
     let mut tet_tri = vec![Vec::new(); f.elemlayer.len()];
     for (e, v) in f.elem.chunks_exact(4).enumerate() {
         if f.elemlayer[e] != 0 {
@@ -764,7 +843,16 @@ fn build_dim3(f: &super::flex::Flex) -> Surf {
         });
         triedge.push(te.collect());
     }
-    Surf { dim3: true, built: true, rad_unif: false, rad_pos: false, tri: shell.clone(), edge, triedge, tet_tri }
+    Surf {
+        dim3: true,
+        built: true,
+        rad_unif: false,
+        rad_pos: false,
+        tri: shell.clone(),
+        edge,
+        triedge,
+        tet_tri,
+    }
 }
 
 /// A static geom of the broad phase: its box, slack, and where its features
@@ -811,15 +899,27 @@ impl Topo {
 
     /// `mjc_candTopoInit`: for the flexes `flist`, whose points start at
     /// `fxadr`; `dynamic` tells the points that move.
-    pub fn new(m: &Model, d: &Data, nfv: usize, dynamic: &[bool], flist: &[usize], fxadr: &[usize]) -> Topo {
+    pub fn new(
+        m: &Model,
+        d: &Data,
+        nfv: usize,
+        dynamic: &[bool],
+        flist: &[usize],
+        fxadr: &[usize],
+    ) -> Topo {
         let nfd = flist.len();
         let flexes: Vec<&super::flex::Flex> = flist.iter().map(|&f| &m.flexes[f]).collect();
         let nvert = |k: usize| flexes[k].vert0.len();
-        let fdyn: Vec<bool> = (0..nfd).map(|k| dynamic[fxadr[k]..fxadr[k] + nvert(k)].contains(&true)).collect();
+        let fdyn: Vec<bool> = (0..nfd)
+            .map(|k| dynamic[fxadr[k]..fxadr[k] + nvert(k)].contains(&true))
+            .collect();
         let surf = flexes
             .iter()
             .map(|f| match f.dim {
-                3 => Surf { dim3: true, ..Default::default() },
+                3 => Surf {
+                    dim3: true,
+                    ..Default::default()
+                },
                 2 => Surf {
                     built: true,
                     tri: f.elem.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(),
@@ -828,12 +928,18 @@ impl Topo {
                     ..Default::default()
                 },
                 _ => {
-                    let id: std::collections::HashMap<[usize; 2], usize> =
-                        f.edges.iter().enumerate().map(|(i, e)| ([e[0].min(e[1]), e[0].max(e[1])], i)).collect();
+                    let id: std::collections::HashMap<[usize; 2], usize> = f
+                        .edges
+                        .iter()
+                        .enumerate()
+                        .map(|(i, e)| ([e[0].min(e[1]), e[0].max(e[1])], i))
+                        .collect();
                     Surf {
                         built: true,
                         edge: f.edges.clone(),
-                        triedge: (f.elem.chunks_exact(2)).map(|e| vec![id[&[e[0].min(e[1]), e[0].max(e[1])]]]).collect(),
+                        triedge: (f.elem.chunks_exact(2))
+                            .map(|e| vec![id[&[e[0].min(e[1]), e[0].max(e[1])]]])
+                            .collect(),
                         ..Default::default()
                     }
                 }
@@ -896,7 +1002,13 @@ impl Topo {
         });
         let mut ptbody = Vec::with_capacity(nfv);
         for (k, f) in flexes.iter().enumerate() {
-            ptbody.extend((0..nvert(k)).map(|v| if f.order > 0 { None } else { Some(f.vertbody[v]) }));
+            ptbody.extend((0..nvert(k)).map(|v| {
+                if f.order > 0 {
+                    None
+                } else {
+                    Some(f.vertbody[v])
+                }
+            }));
         }
         let (mut all_ct, mut all_ca, mut any_non1d) = (0, 0, false);
         for f in flexes.iter().zip(&fdyn).filter(|x| *x.1).map(|x| x.0) {
@@ -922,12 +1034,33 @@ impl Topo {
                 let c = add(mat_vec(r, [la[0], la[1], la[2]]), gp);
                 for k in 0..3 {
                     aabb[k] = c[k];
-                    aabb[3 + k] = r[3 * k].abs() * la[3] + r[3 * k + 1].abs() * la[4] + r[3 * k + 2].abs() * la[5];
+                    aabb[3 + k] = r[3 * k].abs() * la[3]
+                        + r[3 * k + 1].abs() * la[4]
+                        + r[3 * k + 2].abs() * la[5];
                 }
-                let scale = 1.0 + max_abs3(&gp) + max_abs3(&la) + max_abs3(&la[3..]) + max_abs3(&aabb) + max_abs3(&aabb[3..]);
-                eps = if geom.ty == GeomType::Mesh { 1e-6 * scale } else { geom_box_eps(scale) };
+                let scale = 1.0
+                    + max_abs3(&gp)
+                    + max_abs3(&la)
+                    + max_abs3(&la[3..])
+                    + max_abs3(&aabb)
+                    + max_abs3(&aabb[3..]);
+                eps = if geom.ty == GeomType::Mesh {
+                    1e-6 * scale
+                } else {
+                    geom_box_eps(scale)
+                };
             }
-            sg.push(Static { g, ty: geom.ty, ct, ca, aabb, eps, gv: 0..0, ge: 0..0, extracted: false });
+            sg.push(Static {
+                g,
+                ty: geom.ty,
+                ct,
+                ca,
+                aabb,
+                eps,
+                gv: 0..0,
+                ge: 0..0,
+                extracted: false,
+            });
         }
         Topo {
             nfv,
@@ -1010,7 +1143,18 @@ impl Ctx<'_> {
 
     /// `addCandFF`.
     #[allow(clippy::too_many_arguments)]
-    fn add_ff(&self, ty: PairType, idx: [usize; 4], bo: f64, pb_hint: Option<f64>, dist2: f64, lim: f64, known: Option<f64>, adh: f64, out: &mut Vec<Pair>) {
+    fn add_ff(
+        &self,
+        ty: PairType,
+        idx: [usize; 4],
+        bo: f64,
+        pb_hint: Option<f64>,
+        dist2: f64,
+        lim: f64,
+        known: Option<f64>,
+        adh: f64,
+        out: &mut Vec<Pair>,
+    ) {
         let s = self.s;
         let n1 = if ty == EdgeEdge { 2 } else { 1 };
         let con = Pair { ty, idx, g: None };
@@ -1045,7 +1189,8 @@ impl Ctx<'_> {
         } else {
             let (_, w) = seg_weights(p[0], p[1], p[2], p[3]);
             for k in 0..3 {
-                e[k] = (p[0][k] + w[0] * (p[1][k] - p[0][k])) - (p[2][k] + w[1] * (p[3][k] - p[2][k]));
+                e[k] =
+                    (p[0][k] + w[0] * (p[1][k] - p[0][k])) - (p[2][k] + w[1] * (p[3][k] - p[2][k]));
             }
         }
         let dd2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
@@ -1118,7 +1263,11 @@ impl Ctx<'_> {
             }
             if finite {
                 let (mut scale, mut d2) = (0.0, 0.0);
-                let feat = if con.ty == CornerTri { [self.t.gv[con.idx[0]]; 2] } else { self.t.feature(&con) };
+                let feat = if con.ty == CornerTri {
+                    [self.t.gv[con.idx[0]]; 2]
+                } else {
+                    self.t.feature(&con)
+                };
                 for c in 0..3 {
                     let glo = feat[0][c].min(feat[1][c]);
                     let ghi = feat[0][c].max(feat[1][c]);
@@ -1127,7 +1276,11 @@ impl Ctx<'_> {
                     } else {
                         lo[c].abs() + hi[c].abs() + glo.abs()
                     };
-                    let gap = if lo[c] - ghi > glo - hi[c] { lo[c] - ghi } else { glo - hi[c] };
+                    let gap = if lo[c] - ghi > glo - hi[c] {
+                        lo[c] - ghi
+                    } else {
+                        glo - hi[c]
+                    };
                     if gap > 0.0 {
                         d2 += gap * gap;
                     }
@@ -1148,7 +1301,8 @@ impl Ctx<'_> {
                 let (l0, l1) = (mat_t_vec(r, sub(x0, gp)), mat_t_vec(r, sub(x1, gp)));
                 let mut scale = 0.0;
                 for c in 0..3 {
-                    scale += x0[c].abs() + x1[c].abs() + gp[c].abs() + la[c].abs() + la[3 + c].abs();
+                    scale +=
+                        x0[c].abs() + x1[c].abs() + gp[c].abs() + la[c].abs() + la[3 + c].abs();
                 }
                 let base = m0;
                 let rel = if gty == GeomType::Mesh { 1e-6 } else { 1e-9 };
@@ -1157,7 +1311,11 @@ impl Ctx<'_> {
                 for c in 0..3 {
                     let (lo, hi) = (l0[c].min(l1[c]), l0[c].max(l1[c]));
                     let (glo, ghi) = (la[c] - la[3 + c], la[c] + la[3 + c]);
-                    let gap = if lo - ghi > glo - hi { lo - ghi } else { glo - hi };
+                    let gap = if lo - ghi > glo - hi {
+                        lo - ghi
+                    } else {
+                        glo - hi
+                    };
                     if gap > 0.0 {
                         d2 += gap * gap;
                     }
@@ -1190,7 +1348,16 @@ impl Ctx<'_> {
 
     /// `candVertTri`.
     #[allow(clippy::too_many_arguments)]
-    fn vert_tri(&self, own: bool, v: usize, t: [usize; 3], pb_v: f64, hint: Option<(f64, f64)>, cells: Option<bool>, out: &mut Vec<Pair>) {
+    fn vert_tri(
+        &self,
+        own: bool,
+        v: usize,
+        t: [usize; 3],
+        pb_v: f64,
+        hint: Option<(f64, f64)>,
+        cells: Option<bool>,
+        out: &mut Vec<Pair>,
+    ) {
         if own && t.contains(&v) {
             return;
         }
@@ -1242,17 +1409,43 @@ impl Ctx<'_> {
             return;
         }
         let kb = (dl[v] == 0.0 || dlt == 0.0).then(|| dl[v] + dlt);
-        self.add_ff(VertTri, [v, t[0], t[1], t[2]], bo, hint.map(|h| h.1), dist2, lim, kb, adh, out);
+        self.add_ff(
+            VertTri,
+            [v, t[0], t[1], t[2]],
+            bo,
+            hint.map(|h| h.1),
+            dist2,
+            lim,
+            kb,
+            adh,
+            out,
+        );
     }
 
     /// `candEdgePair`, past its stamp.
     #[allow(clippy::too_many_arguments)]
-    fn edge_pair(&self, a1: usize, b1: usize, lo1: &V3, hi1: &V3, a2: usize, b2: usize, pb: f64, hint: Option<(f64, f64)>, d1: f64, cells: Option<bool>, out: &mut Vec<Pair>) {
+    fn edge_pair(
+        &self,
+        a1: usize,
+        b1: usize,
+        lo1: &V3,
+        hi1: &V3,
+        a2: usize,
+        b2: usize,
+        pb: f64,
+        hint: Option<(f64, f64)>,
+        d1: f64,
+        cells: Option<bool>,
+        out: &mut Vec<Pair>,
+    ) {
         if a1 == a2 || a1 == b2 || b1 == a2 || b1 == b2 {
             return;
         }
         let all = [(a1, a2), (a1, b2), (b1, a2), (b1, b2)];
-        if cells.is_some_and(|cage| all.iter().any(|&(u, v)| self.vert_interp_shared(cage, u, v))) {
+        if cells.is_some_and(|cage| {
+            all.iter()
+                .any(|&(u, v)| self.vert_interp_shared(cage, u, v))
+        }) {
             return;
         }
         if all.iter().any(|&(u, v)| self.same_body(u, v)) {
@@ -1270,7 +1463,11 @@ impl Ctx<'_> {
         let mut dbox = 0.0;
         for c in 0..3 {
             let (lo2, hi2) = (x[a2][c].min(x[b2][c]), x[a2][c].max(x[b2][c]));
-            let gap = if lo2 - hi1[c] > lo1[c] - hi2 { lo2 - hi1[c] } else { lo1[c] - hi2 };
+            let gap = if lo2 - hi1[c] > lo1[c] - hi2 {
+                lo2 - hi1[c]
+            } else {
+                lo1[c] - hi2
+            };
             if gap > 0.0 {
                 dbox += gap * gap;
             }
@@ -1279,7 +1476,17 @@ impl Ctx<'_> {
             return;
         }
         let kb = (d1 == 0.0 || d2 == 0.0).then(|| d1 + d2);
-        self.add_ff(EdgeEdge, [a1, b1, a2, b2], bo, hint.map(|h| h.1), dbox, lim, kb, 0.0, out);
+        self.add_ff(
+            EdgeEdge,
+            [a1, b1, a2, b2],
+            bo,
+            hint.map(|h| h.1),
+            dbox,
+            lim,
+            kb,
+            0.0,
+            out,
+        );
     }
 
     /// Flex points against static geoms' surfaces (`candGEOMVERT`).
@@ -1300,7 +1507,11 @@ impl Ctx<'_> {
                 let mut tv = s.thresh;
                 if !t.has_sdf {
                     let pb = pair_band2(rv, rv, s.ghat).max(0.0);
-                    tv = if s.thresh < pb || s.thresh.is_nan() { s.thresh } else { pb };
+                    tv = if s.thresh < pb || s.thresh.is_nan() {
+                        s.thresh
+                    } else {
+                        pb
+                    };
                 }
                 let mut mv = tv + self.dl[v] + rv;
                 if let Some(ar) = self.adh_reach.filter(|ar| ar[v] > 0.0) {
@@ -1338,12 +1549,15 @@ impl Ctx<'_> {
             for (k, &f) in s.flist.iter().enumerate() {
                 let Some((fb, fm)) = boxes[k] else { continue };
                 let fl = &m.flexes[f];
-                if !geom_supported(fl.dim, sg.ty) || mask_filtered(sg.ct, sg.ca, fl.contype, fl.conaffinity) {
+                if !geom_supported(fl.dim, sg.ty)
+                    || mask_filtered(sg.ct, sg.ca, fl.contype, fl.conaffinity)
+                {
                     continue;
                 }
                 if sg.ty == GeomType::Plane {
-                    let dmin = pn[0] * (fb[0] - gp[0]) + pn[1] * (fb[1] - gp[1]) + pn[2] * (fb[2] - gp[2])
-                        - (pn[0].abs() * fb[3] + pn[1].abs() * fb[4] + pn[2].abs() * fb[5]);
+                    let dmin =
+                        pn[0] * (fb[0] - gp[0]) + pn[1] * (fb[1] - gp[1]) + pn[2] * (fb[2] - gp[2])
+                            - (pn[0].abs() * fb[3] + pn[1].abs() * fb[4] + pn[2].abs() * fb[5]);
                     if dmin > fm {
                         continue;
                     }
@@ -1356,14 +1570,26 @@ impl Ctx<'_> {
                         continue;
                     }
                     let (rv, dl, x) = (s.radii[v], self.dl[v], s.x[v]);
-                    let adh_v = self.adh_reach.map_or(0.0, |ar| if ar[v] > 0.0 { ar[v] } else { 0.0 });
-                    let con = Pair { ty: VertGeom, idx: [v, 0, 0, 0], g: Some(sg.g) };
+                    let adh_v = self
+                        .adh_reach
+                        .map_or(0.0, |ar| if ar[v] > 0.0 { ar[v] } else { 0.0 });
+                    let con = Pair {
+                        ty: VertGeom,
+                        idx: [v, 0, 0, 0],
+                        g: Some(sg.g),
+                    };
                     if sg.ty == GeomType::Plane {
-                        let g = pn[0] * (x[0] - gp[0]) + pn[1] * (x[1] - gp[1]) + pn[2] * (x[2] - gp[2]);
+                        let g = pn[0] * (x[0] - gp[0])
+                            + pn[1] * (x[1] - gp[1])
+                            + pn[2] * (x[2] - gp[2]);
                         let pb = if rv < s.ghat { rv } else { s.ghat };
                         let hit = if adh_v > 0.0 {
                             let base = if adh_v > rv + pb { adh_v } else { rv + pb };
-                            let tlim = if adh_v > rv + s.thresh { adh_v } else { rv + s.thresh };
+                            let tlim = if adh_v > rv + s.thresh {
+                                adh_v
+                            } else {
+                                rv + s.thresh
+                            };
                             g < tlim + dl && g < base + dl
                         } else {
                             g < rv + (s.thresh + dl) && g < rv + pb + dl
@@ -1375,7 +1601,11 @@ impl Ctx<'_> {
                     }
                     let (reach, marg) = if sg.ty == GeomType::Sdf {
                         let t_sdf = if adh_v > s.thresh { adh_v } else { s.thresh };
-                        let m_sdf = if adh_v > rv + s.thresh { adh_v } else { rv + s.thresh };
+                        let m_sdf = if adh_v > rv + s.thresh {
+                            adh_v
+                        } else {
+                            rv + s.thresh
+                        };
                         (t_sdf + 2.0 * dl, m_sdf + dl + sg.eps)
                     } else {
                         let pb = pair_band2(rv, rv, s.ghat).max(0.0);
@@ -1411,14 +1641,22 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
     }
     let nfd = topo.nfd;
     let nfv = topo.nfv;
-    let (mut dl, mut sweep, mut stale, mut rmax) =
-        (vec![0.0; nfv], vec![0.0; nfd], vec![0.0; nfd], vec![0.0; nfd]);
+    let (mut dl, mut sweep, mut stale, mut rmax) = (
+        vec![0.0; nfv],
+        vec![0.0; nfd],
+        vec![0.0; nfd],
+        vec![0.0; nfd],
+    );
     for k in 0..nfd {
         let f = s.flist[k];
         let off = s.fxadr[k];
         let n = m.flexes[f].vert0.len();
         let (mut sw2, mut st2) = (0.0, 0.0);
-        let (mut rlo, mut rm) = if n > 0 { (s.radii[off], s.radii[off]) } else { (0.0, 0.0) };
+        let (mut rlo, mut rm) = if n > 0 {
+            (s.radii[off], s.radii[off])
+        } else {
+            (0.0, 0.0)
+        };
         for lv in 0..n {
             let v = off + lv;
             rlo = if s.radii[v] < rlo { s.radii[v] } else { rlo };
@@ -1440,7 +1678,8 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
         topo.surf[k].rad_pos = n > 0 && rlo > 0.0;
         rmax[k] = rm;
     }
-    let has_bvh = |k: usize| !d.flex_bvh[s.flist[k]].is_empty() && !m.flexes[s.flist[k]].elem.is_empty();
+    let has_bvh =
+        |k: usize| !d.flex_bvh[s.flist[k]].is_empty() && !m.flexes[s.flist[k]].elem.is_empty();
     // Each flex's largest adhesive reach, and whether any is positive.
     let mut adh_rmax = vec![0.0; nfd];
     if let Some(ar) = s.adh_reach {
@@ -1462,20 +1701,37 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
         let f = s.flist[k];
         if topo.fdyn[k] && has_bvh(k) {
             let ra = &d.flex_bvh[f][0];
-            reach[k] = geom_box_reach(s.thresh_geom, rmax[k], m.flexes[f].radius, s.ghat, sweep[k], stale[k], ra);
+            reach[k] = geom_box_reach(
+                s.thresh_geom,
+                rmax[k],
+                m.flexes[f].radius,
+                s.ghat,
+                sweep[k],
+                stale[k],
+                ra,
+            );
         }
     }
     let mut hits: Vec<Vec<usize>> = vec![Vec::new(); nfd];
     for si in 0..topo.sg.len() {
-        if !matches!(topo.sg[si].ty, GeomType::Sphere | GeomType::Capsule | GeomType::Box | GeomType::Mesh) {
+        if !matches!(
+            topo.sg[si].ty,
+            GeomType::Sphere | GeomType::Capsule | GeomType::Box | GeomType::Mesh
+        ) {
             continue;
         }
         for k in 0..nfd {
-            let Some((box_g, eps)) = reach[k] else { continue };
+            let Some((box_g, eps)) = reach[k] else {
+                continue;
+            };
             let fl = &m.flexes[s.flist[k]];
             let sg = &topo.sg[si];
             if mask_filtered(sg.ct, sg.ca, fl.contype, fl.conaffinity)
-                || !aabb_overlap(&d.flex_bvh[s.flist[k]][0], &sg.aabb, (box_g + eps) + eps + sg.eps)
+                || !aabb_overlap(
+                    &d.flex_bvh[s.flist[k]][0],
+                    &sg.aabb,
+                    (box_g + eps) + eps + sg.eps,
+                )
             {
                 continue;
             }
@@ -1486,7 +1742,9 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
             if sg.gv.is_empty() && sg.ge.is_empty() {
                 break;
             }
-            if (!sg.gv.is_empty() && (fl.dim != 1 || sg.ty == GeomType::Sphere)) || !sg.ge.is_empty() {
+            if (!sg.gv.is_empty() && (fl.dim != 1 || sg.ty == GeomType::Sphere))
+                || !sg.ge.is_empty()
+            {
                 hits[k].push(si);
             }
         }
@@ -1503,8 +1761,15 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                 } else if kj < k {
                     let (fk, fj) = (s.flist[k], s.flist[kj]);
                     let (rk, rj) = (rmax[k], rmax[kj]);
-                    let dr = |r: f64, f: usize| if r > m.flexes[f].radius { r - m.flexes[f].radius } else { 0.0 };
-                    let rb = pair_band_flex_max(topo.surf[k].rad_pos, rk, topo.surf[kj].rad_pos, rj);
+                    let dr = |r: f64, f: usize| {
+                        if r > m.flexes[f].radius {
+                            r - m.flexes[f].radius
+                        } else {
+                            0.0
+                        }
+                    };
+                    let rb =
+                        pair_band_flex_max(topo.surf[k].rad_pos, rk, topo.surf[kj].rad_pos, rj);
                     let mut pad = pair_band_upper(rb, 0.0, false, s.ghat)
                         + sweep[k]
                         + sweep[kj]
@@ -1535,7 +1800,9 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
         }
     }
     for k in 0..nfd {
-        if !topo.surf[k].built && (!hits[k].is_empty() || fok[k * nfd..(k + 1) * nfd].contains(&true)) {
+        if !topo.surf[k].built
+            && (!hits[k].is_empty() || fok[k * nfd..(k + 1) * nfd].contains(&true))
+        {
             let (unif, pos) = (topo.surf[k].rad_unif, topo.surf[k].rad_pos);
             topo.surf[k] = build_dim3(&m.flexes[s.flist[k]]);
             topo.surf[k].rad_unif = unif;
@@ -1543,7 +1810,18 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
         }
     }
 
-    let cx = Ctx { m, d, s, t: topo, dl, sweep, stale, rmax, adh_reach, adh_rmax };
+    let cx = Ctx {
+        m,
+        d,
+        s,
+        t: topo,
+        dl,
+        sweep,
+        stale,
+        rmax,
+        adh_reach,
+        adh_rmax,
+    };
     cx.geom_verts(&mut out);
     let mut outel = Vec::new();
     let mut stamp: Vec<usize> = vec![0; topo.surf.iter().map(|s| s.edge.len()).max().unwrap_or(0)];
@@ -1578,11 +1856,29 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                             let tris: &[usize] = if sk.dim3 { &sk.tet_tri[e] } else { &one };
                             for &t in tris {
                                 let t = at(sk.tri[t]);
-                                cx.add_geom(Pair { ty: CornerTri, idx: [c, t[0], t[1], t[2]], g: Some(sg.g) }, reach_g, 0.0, &mut out);
+                                cx.add_geom(
+                                    Pair {
+                                        ty: CornerTri,
+                                        idx: [c, t[0], t[1], t[2]],
+                                        g: Some(sg.g),
+                                    },
+                                    reach_g,
+                                    0.0,
+                                    &mut out,
+                                );
                             }
                         } else {
                             let idx = [c, off + fl.elem[2 * e], off + fl.elem[2 * e + 1], 0];
-                            cx.add_geom(Pair { ty: CornerEdge, idx, g: Some(sg.g) }, reach_g, 0.0, &mut out);
+                            cx.add_geom(
+                                Pair {
+                                    ty: CornerEdge,
+                                    idx,
+                                    g: Some(sg.g),
+                                },
+                                reach_g,
+                                0.0,
+                                &mut out,
+                            );
                         }
                     }
                 }
@@ -1608,7 +1904,16 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                             }
                             stamp[e2] = qid;
                             let idx = [c, off + sk.edge[e2][0], off + sk.edge[e2][1], 0];
-                            cx.add_geom(Pair { ty: GeomEdge, idx, g: Some(sg.g) }, reach_g, 0.0, &mut out);
+                            cx.add_geom(
+                                Pair {
+                                    ty: GeomEdge,
+                                    idx,
+                                    g: Some(sg.g),
+                                },
+                                reach_g,
+                                0.0,
+                                &mut out,
+                            );
                         }
                     }
                 }
@@ -1620,13 +1925,23 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
             let (rk, rj) = (cx.rmax[qt], cx.rmax[qe]);
             let radius = m.flexes[s.flist[qt]].radius;
             let dr = if rk > radius { rk - radius } else { 0.0 };
-            let hint = (topo.surf[qt].rad_unif && topo.surf[qe].rad_unif).then(|| (rj + rk, pair_band2(rj, rk, s.ghat)));
+            let hint = (topo.surf[qt].rad_unif && topo.surf[qe].rad_unif)
+                .then(|| (rj + rk, pair_band2(rj, rk, s.ghat)));
             let rb = pair_band_flex_max(topo.surf[qt].rad_pos, rk, topo.surf[qe].rad_pos, rj);
-            let mut pad = pair_band_upper(rb, 0.0, false, s.ghat) + cx.sweep[qe] + cx.sweep[qt] + rj + cx.stale[qt] + dr;
+            let mut pad = pair_band_upper(rb, 0.0, false, s.ghat)
+                + cx.sweep[qe]
+                + cx.sweep[qt]
+                + rj
+                + cx.stale[qt]
+                + dr;
             if vert && cx.adh_reach.is_some() {
                 let adh_pair = cx.adh_rmax[qe].max(cx.adh_rmax[qt]);
                 if adh_pair > 0.0 {
-                    let adh_pad = adh_pair - radius + geom_box_eps(adh_pair + radius) + cx.sweep[qe] + cx.sweep[qt] + cx.stale[qt];
+                    let adh_pad = adh_pair - radius
+                        + geom_box_eps(adh_pair + radius)
+                        + cx.sweep[qe]
+                        + cx.sweep[qt]
+                        + cx.stale[qt];
                     if adh_pad > pad {
                         pad = adh_pad;
                     }
@@ -1640,7 +1955,9 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
             for kv in (0..nfd).filter(|kv| fok[k * nfd + kv]) {
                 let (hint, root_pad, dr, cells) = setup(k, kv, true);
                 for v in s.fxadr[kv]..s.fxadr[kv] + m.flexes[s.flist[kv]].vert0.len() {
-                    if topo.is_surf.as_ref().is_some_and(|on| !on[v]) || !aabb_hit(&d.flex_bvh[f][0], &s.x[v], &[root_pad; 3]) {
+                    if topo.is_surf.as_ref().is_some_and(|on| !on[v])
+                        || !aabb_hit(&d.flex_bvh[f][0], &s.x[v], &[root_pad; 3])
+                    {
                         continue;
                     }
                     let rv = s.radii[v];
@@ -1651,7 +1968,11 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                         let adh_vk = adh_v.max(cx.adh_rmax[k]);
                         if adh_vk > 0.0 {
                             let rk = fl.radius;
-                            let bv_adh = adh_vk - rk + geom_box_eps(adh_vk + rk) + cx.dl[v] + cx.sweep[k] + cx.stale[k];
+                            let bv_adh = adh_vk - rk
+                                + geom_box_eps(adh_vk + rk)
+                                + cx.dl[v]
+                                + cx.sweep[k]
+                                + cx.stale[k];
                             if bv_adh > bv {
                                 bv = bv_adh;
                             }
@@ -1692,9 +2013,17 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                 if !aabb_hit(&d.flex_bvh[ft][0], &qc, &qh.map(|h| h + root_pad)) {
                     continue;
                 }
-                let r1 = if s.radii[a1] > s.radii[b1] { s.radii[a1] } else { s.radii[b1] };
+                let r1 = if s.radii[a1] > s.radii[b1] {
+                    s.radii[a1]
+                } else {
+                    s.radii[b1]
+                };
                 let pb = pair_band_upper(r1, cx.rmax[qt], topo.surf[qt].rad_pos, s.ghat);
-                let d1 = if cx.dl[a1] > cx.dl[b1] { cx.dl[a1] } else { cx.dl[b1] };
+                let d1 = if cx.dl[a1] > cx.dl[b1] {
+                    cx.dl[a1]
+                } else {
+                    cx.dl[b1]
+                };
                 let pad = pad_eps(pb + d1 + cx.sweep[qt] + r1 + cx.stale[qt] + dr);
                 bvh_box(m, d, ft, &qc, &qh.map(|h| h + pad), &mut outel);
                 qid += 1;

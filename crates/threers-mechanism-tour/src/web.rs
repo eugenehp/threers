@@ -61,7 +61,14 @@ pub fn model_source(i: u32) -> String {
 #[wasm_bindgen(js_name = modelRun)]
 pub fn model_run(i: u32) -> Vec<f32> {
     let m = bundled(i);
-    vec![m.frames as f32, m.fps as f32, m.units_per_metre, m.substeps as f32, 0.0, 0.0]
+    vec![
+        m.frames as f32,
+        m.fps as f32,
+        m.units_per_metre,
+        m.substeps as f32,
+        0.0,
+        0.0,
+    ]
 }
 
 /// One run: read the model, assemble it, check it, simulate it, verify it.
@@ -83,7 +90,13 @@ impl Run {
         substeps: u32,
     ) -> Result<Run, JsError> {
         console_error_panic_hook::set_once();
-        match Tour::run(source, frames as usize, fps, units_per_metre, substeps as usize) {
+        match Tour::run(
+            source,
+            frames as usize,
+            fps,
+            units_per_metre,
+            substeps as usize,
+        ) {
             Ok(tour) => Ok(Run { tour }),
             Err(e) => Err(JsError::new(&e)),
         }

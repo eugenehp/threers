@@ -140,11 +140,23 @@ fn capsule(pos: V3, mat: &M3, size: V3, p: V3, v: V3) -> Hit {
         x = sol;
     }
     for end in [1.0, -1.0] {
-        let q = [lp[0], lp[1], if end > 0.0 { lp[2] - size[1] } else { lp[2] + size[1] }];
+        let q = [
+            lp[0],
+            lp[1],
+            if end > 0.0 {
+                lp[2] - size[1]
+            } else {
+                lp[2] + size[1]
+            },
+        ];
         let (_, xx) = quad(dot(lv, lv), dot(lv, q), dot(q, q) - size[0] * size[0]);
         for t in xx {
             let z = lp[2] + t * lv[2];
-            let beyond = if end > 0.0 { z >= size[1] } else { z <= -size[1] };
+            let beyond = if end > 0.0 {
+                z >= size[1]
+            } else {
+                z <= -size[1]
+            };
             if t >= 0.0 && beyond && (x < 0.0 || t < x) {
                 x = t;
                 part = end;
@@ -154,7 +166,11 @@ fn capsule(pos: V3, mat: &M3, size: V3, p: V3, v: V3) -> Hit {
     if x < 0.0 {
         return MISS;
     }
-    let z = if part == 0.0 { 0.0 } else { lp[2] + lv[2] * x - size[1] * part };
+    let z = if part == 0.0 {
+        0.0
+    } else {
+        lp[2] + lv[2] * x - size[1] * part
+    };
     let mut n = [lp[0] + lv[0] * x, lp[1] + lv[1] * x, z];
     normalize(&mut n);
     (x, mat_vec(mat, n))
@@ -247,7 +263,11 @@ fn cuboid(pos: V3, mat: &M3, size: V3, p: V3, v: V3) -> (Hit, [f64; 6]) {
             }
         }
     }
-    if x < 0.0 { (MISS, all) } else { ((x, mat_vec(mat, n)), all) }
+    if x < 0.0 {
+        (MISS, all)
+    } else {
+        ((x, mat_vec(mat, n)), all)
+    }
 }
 
 /// A ray across a height field's cells (`mjRayHfield`).
@@ -292,7 +312,15 @@ impl Cells<'_> {
     }
 
     /// `ray_hfieldSweep`: the cells in the ray's order along `major`.
-    fn sweep(&self, major: usize, lo: [usize; 2], hi: [usize; 2], start: f64, bound: f64, best: &mut Hit) {
+    fn sweep(
+        &self,
+        major: usize,
+        lo: [usize; 2],
+        hi: [usize; 2],
+        start: f64,
+        bound: f64,
+        best: &mut Hit,
+    ) {
         let minor = 1 - major;
         let (dmaj, smaj, smin, pad) = (self.d[major], self.size[major], self.size[minor], self.pad);
         let inv = 1.0 / self.lv[major];
@@ -318,8 +346,16 @@ impl Cells<'_> {
             if t_lo <= t_hi {
                 let ua = self.lp[minor] + t_lo * self.lv[minor];
                 let ub = self.lp[minor] + t_hi * self.lv[minor];
-                let j_lo = clamp_floor((ua.min(ub) - pad + smin) * self.inv[minor], lo[minor], hi[minor]);
-                let j_hi = clamp_floor((ua.max(ub) + pad + smin) * self.inv[minor], lo[minor], hi[minor]);
+                let j_lo = clamp_floor(
+                    (ua.min(ub) - pad + smin) * self.inv[minor],
+                    lo[minor],
+                    hi[minor],
+                );
+                let j_hi = clamp_floor(
+                    (ua.max(ub) + pad + smin) * self.inv[minor],
+                    lo[minor],
+                    hi[minor],
+                );
                 let za = self.lp[2] + t_lo * self.lv[2];
                 let zb = self.lp[2] + t_hi * self.lv[2];
                 for j in j_lo..=j_hi {
@@ -388,8 +424,15 @@ fn height_field(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
         return cuboid(base_pos, mat, base, p, v).0;
     }
     let (lp, lv) = local(pos, mat, p, v);
-    let (tmin, tmax) = slab(lp, lv, [-size[0], -size[1], 0.0], [size[0], size[1], size[2]]).unwrap_or_else(|| {
-        let inside = lp[0].abs() <= size[0] && lp[1].abs() <= size[1] && lp[2] >= 0.0 && lp[2] <= size[2];
+    let (tmin, tmax) = slab(
+        lp,
+        lv,
+        [-size[0], -size[1], 0.0],
+        [size[0], size[1], size[2]],
+    )
+    .unwrap_or_else(|| {
+        let inside =
+            lp[0].abs() <= size[0] && lp[1].abs() <= size[1] && lp[2] >= 0.0 && lp[2] <= size[2];
         let last = all.iter().fold(hit.0, |a, b| if *b > a { *b } else { a });
         (if inside { 0.0 } else { hit.0 }, last)
     });
@@ -462,7 +505,18 @@ fn height_field(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
         };
         let (cmin, cmax) = range(0, inv_dx, nc);
         let (rmin, rmax) = range(1, inv_dy, nr);
-        let cells = Cells { data, ncol, size, d: [dx, dy], inv: [inv_dx, inv_dy], lp, lv, b0, b1, pad };
+        let cells = Cells {
+            data,
+            ncol,
+            size,
+            d: [dx, dy],
+            inv: [inv_dx, inv_dy],
+            lp,
+            lv,
+            b0,
+            b1,
+            pad,
+        };
         let (lo, hi) = ([cmin, rmin], [cmax, rmax]);
         let (adx, ady) = (lv[0].abs() * inv_dx, lv[1].abs() * inv_dy);
         let many = (cmax - cmin > 1 || rmax - rmin > 1) && (lv[0] != 0.0 || lv[1] != 0.0);
@@ -493,7 +547,11 @@ fn height_field(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
         n[i / 2] = if i % 2 == 0 { -1.0 } else { 1.0 };
         best = (t, n);
     }
-    if best.0 < 0.0 { MISS } else { (best.0, mat_vec(mat, best.1)) }
+    if best.0 < 0.0 {
+        MISS
+    } else {
+        (best.0, mat_vec(mat, best.1))
+    }
 }
 
 /// `ray_meshTree`: down the mesh's hierarchy, the nearer child first.
@@ -510,7 +568,8 @@ fn mesh(mesh: &super::mesh::MeshData, pos: V3, mat: &M3, p: V3, v: V3) -> Hit {
     let (mut near, mut far) = ([0.0; 3], [0.0; 3]);
     for k in 0..3 {
         let root = &bvh.aabb[0];
-        let pad = FEPS * (root[k].abs() + root[3 + k]) + DEPS * lp[k].abs() + f32::MIN_POSITIVE as f64;
+        let pad =
+            FEPS * (root[k].abs() + root[3 + k]) + DEPS * lp[k].abs() + f32::MIN_POSITIVE as f64;
         near[k] = if neg[k] { lp[k] - pad } else { lp[k] + pad };
         far[k] = if neg[k] { lp[k] + pad } else { lp[k] - pad };
     }
@@ -553,7 +612,9 @@ fn mesh(mesh: &super::mesh::MeshData, pos: V3, mat: &M3, p: V3, v: V3) -> Hit {
             continue;
         }
         let [c0, c1] = bvh.child[n].map(|c| {
-            (c != -1).then(|| enter(c as usize, max).map(|t| (c as usize, t))).flatten()
+            (c != -1)
+                .then(|| enter(c as usize, max).map(|t| (c as usize, t)))
+                .flatten()
         });
         match (c0, c1) {
             (Some(a), Some(b)) if a.1 <= b.1 => stack.extend([b, a]),
@@ -561,13 +622,17 @@ fn mesh(mesh: &super::mesh::MeshData, pos: V3, mat: &M3, p: V3, v: V3) -> Hit {
             (a, b) => stack.extend(a.or(b)),
         }
     }
-    if best.0 < 0.0 { MISS } else { (best.0, mat_vec(mat, best.1)) }
+    if best.0 < 0.0 {
+        MISS
+    } else {
+        (best.0, mat_vec(mat, best.1))
+    }
 }
 
 /// `ray_sdf`: marched along the distance field.
 fn sdf(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
     let (pos, mat) = (d.geom_xpos[g], &d.geom_xmat[g]);
-    if cuboid(pos, mat, m.geoms[g].size, p, v).0.0 < 0.0 {
+    if cuboid(pos, mat, m.geoms[g].size, p, v).0 .0 < 0.0 {
         return MISS;
     }
     let (lp, mut lv) = local(pos, mat, p, v);
@@ -610,7 +675,9 @@ pub fn primitive(ty: GeomType, pos: V3, mat: &M3, size: V3, p: V3, v: V3) -> Hit
 /// `mj_raySiteMesh`: a ray against a mesh site, the site's frame composed
 /// with the mesh's.
 pub fn site_mesh(m: &Model, d: &Data, s: usize, p: V3, v: V3) -> Hit {
-    let Some(x) = m.sites[s].mesh.as_deref() else { return MISS };
+    let Some(x) = m.sites[s].mesh.as_deref() else {
+        return MISS;
+    };
     let mat = mat_mul(&d.site_xmat[s], &quat_to_mat(x.quat));
     let pos = add(mat_vec(&d.site_xmat[s], x.pos), d.site_xpos[s]);
     mesh(x, pos, &mat, p, v)
@@ -620,7 +687,10 @@ pub fn site_mesh(m: &Model, d: &Data, s: usize, p: V3, v: V3) -> Hit {
 pub fn geom(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
     let x = &m.geoms[g];
     match x.ty {
-        GeomType::Mesh => x.mesh.as_deref().map_or(MISS, |x| mesh(x, d.geom_xpos[g], &d.geom_xmat[g], p, v)),
+        GeomType::Mesh => x
+            .mesh
+            .as_deref()
+            .map_or(MISS, |x| mesh(x, d.geom_xpos[g], &d.geom_xmat[g], p, v)),
         GeomType::HField => height_field(m, d, g, p, v),
         GeomType::Sdf => sdf(m, d, g, p, v),
         ty => primitive(ty, d.geom_xpos[g], &d.geom_xmat[g], x.size, p, v),
@@ -642,7 +712,14 @@ pub struct FlexParts {
 /// `mj_rayFlex`: a ray from `p` along `v` against flex `fi` — vertices as
 /// spheres and edges as capsules of the flex's radius, faces as triangles —
 /// the distance, the normal there and the nearest vertex.
-pub fn flex(m: &Model, d: &Data, fi: usize, parts: FlexParts, p: V3, v: V3) -> (f64, V3, Option<usize>) {
+pub fn flex(
+    m: &Model,
+    d: &Data,
+    fi: usize,
+    parts: FlexParts,
+    p: V3,
+    v: V3,
+) -> (f64, V3, Option<usize>) {
     let f = &m.flexes[fi];
     let dim = f.dim;
     let x = &d.flexvert_xpos[fi];
@@ -747,7 +824,14 @@ fn cull(m: &Model, d: &Data, g: usize, p: V3, dir: V3, len: f64, dist: f64) -> b
 /// The nearest geom along a ray that shows and is not body `exclude`'s
 /// (`mj_ray`), with its normal; geoms wholly past `cutoff` are left out
 /// (`mj_multiRay`).
-pub fn nearest(m: &Model, d: &Data, p: V3, v: V3, exclude: usize, cutoff: f64) -> (Option<usize>, Hit) {
+pub fn nearest(
+    m: &Model,
+    d: &Data,
+    p: V3,
+    v: V3,
+    exclude: usize,
+    cutoff: f64,
+) -> (Option<usize>, Hit) {
     let len = norm(v);
     let mut best = (None, MISS);
     if !(len >= MINVAL) {
@@ -756,14 +840,17 @@ pub fn nearest(m: &Model, d: &Data, p: V3, v: V3, exclude: usize, cutoff: f64) -
     let by = 1.0 / len;
     let dir = v.map(|x| x * by);
     for (g, x) in m.geoms.iter().enumerate() {
-        if x.body == exclude || x.invisible || cull(m, d, g, p, dir, len, best.1.0) {
+        if x.body == exclude || x.invisible || cull(m, d, g, p, dir, len, best.1 .0) {
             continue;
         }
-        if x.rbound > 0.0 && x.ty != GeomType::Sdf && norm(sub(d.geom_xpos[g], p)) > cutoff + x.rbound {
+        if x.rbound > 0.0
+            && x.ty != GeomType::Sdf
+            && norm(sub(d.geom_xpos[g], p)) > cutoff + x.rbound
+        {
             continue;
         }
         let hit = geom(m, d, g, p, v);
-        if hit.0 >= 0.0 && (hit.0 < best.1.0 || best.1.0 < 0.0) {
+        if hit.0 >= 0.0 && (hit.0 < best.1 .0 || best.1 .0 < 0.0) {
             best = (Some(g), hit);
         }
     }

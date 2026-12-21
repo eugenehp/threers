@@ -14,8 +14,12 @@ impl MetalRenderer {
     /// until the geometry's version changes and it is uploaded again.
     pub fn vertex_buffer(&self, geometry: &Arc<BufferGeometry>) -> Option<(Id, usize)> {
         let cached = self.geometries.get(&(Arc::as_ptr(geometry) as usize))?;
-        (cached.version == geometry.geometry_version && !cached.slim)
-            .then(|| (cached.vertices.id(), cached.vertex_count * std::mem::size_of::<Vertex>()))
+        (cached.version == geometry.geometry_version && !cached.slim).then(|| {
+            (
+                cached.vertices.id(),
+                cached.vertex_count * std::mem::size_of::<Vertex>(),
+            )
+        })
     }
 
     /// Ensure `geometry` has current GPU buffers. `true` if it uploaded.
@@ -99,8 +103,11 @@ impl MetalRenderer {
             .as_ref()
             .map(|m| (m.count * m.stride * m.vertex_count) as u64 * 16)
             .unwrap_or(0);
-        let sets = ["uv1", "uv2", "uv3"].map(|n| geometry.get_attribute(n).filter(|a| a.item_size >= 2));
-        let tangents = geometry.get_attribute("tangent").filter(|a| a.item_size >= 3);
+        let sets =
+            ["uv1", "uv2", "uv3"].map(|n| geometry.get_attribute(n).filter(|a| a.item_size >= 2));
+        let tangents = geometry
+            .get_attribute("tangent")
+            .filter(|a| a.item_size >= 3);
         let has_sets = sets.iter().any(Option::is_some);
         let uv_sets = if !slim && (has_sets || tangents.is_some()) {
             let mut data = vec![0.0f32; vertex_count * 12];
@@ -115,8 +122,13 @@ impl MetalRenderer {
             if let Some(t) = tangents {
                 for v in 0..vertex_count.min(t.count()) {
                     let at = v * 12 + 8;
-                    data[at..at + 3].copy_from_slice(&t.array[v * t.item_size..v * t.item_size + 3]);
-                    data[at + 3] = if t.item_size >= 4 { t.array[v * t.item_size + 3] } else { 1.0 };
+                    data[at..at + 3]
+                        .copy_from_slice(&t.array[v * t.item_size..v * t.item_size + 3]);
+                    data[at + 3] = if t.item_size >= 4 {
+                        t.array[v * t.item_size + 3]
+                    } else {
+                        1.0
+                    };
                 }
             }
             let flags = has_sets as u32 | (tangents.is_some() as u32) << 1;
@@ -129,11 +141,14 @@ impl MetalRenderer {
             CachedGeometry {
                 morph,
                 uv_sets,
-                bytes: morph_bytes + (vertex_count * if slim {
-                    std::mem::size_of::<LineVertex>()
-                } else {
-                    std::mem::size_of::<Vertex>()
-                } + index_count * std::mem::size_of::<u32>()) as u64,
+                bytes: morph_bytes
+                    + (vertex_count
+                        * if slim {
+                            std::mem::size_of::<LineVertex>()
+                        } else {
+                            std::mem::size_of::<Vertex>()
+                        }
+                        + index_count * std::mem::size_of::<u32>()) as u64,
                 sphere: geometry_sphere(geometry),
                 _geometry: geometry.clone(),
                 version: geometry.geometry_version,
@@ -154,7 +169,10 @@ impl MetalRenderer {
     ///
     /// Call after [`ensure_geometry`](Self::ensure_geometry): a stale entry
     /// is rebuilt there without them, so they follow `geometry_version`.
-    pub(super) fn ensure_wire_indices(&mut self, geometry: &Arc<BufferGeometry>) -> Result<(), MetalError> {
+    pub(super) fn ensure_wire_indices(
+        &mut self,
+        geometry: &Arc<BufferGeometry>,
+    ) -> Result<(), MetalError> {
         let key = Arc::as_ptr(geometry) as usize;
         let Some(cached) = self.geometries.get_mut(&key) else {
             return Ok(());
@@ -216,7 +234,10 @@ impl MetalRenderer {
         };
         let mut stream_frames = 0;
         if let Some(stream) = &texture.stream {
-            stream_frames = self.streams.write(&self.device, &gpu, texture, stream)?.unwrap_or(0);
+            stream_frames = self
+                .streams
+                .write(&self.device, &gpu, texture, stream)?
+                .unwrap_or(0);
         }
         self.textures.insert(
             key,
@@ -269,7 +290,11 @@ impl MetalRenderer {
     /// extra slots have no fallback worth binding: a shader that is told the
     /// slot is empty never samples it, so binding white there would only hide
     /// an upload that did not happen.
-    pub(super) fn slot_texture(&self, map: Option<&Arc<Texture>>, linear: bool) -> Option<(Id, Id)> {
+    pub(super) fn slot_texture(
+        &self,
+        map: Option<&Arc<Texture>>,
+        linear: bool,
+    ) -> Option<(Id, Id)> {
         let map = map?;
         let cached = self.textures.get(&texture_key(map, linear))?;
         let sampler = self.samplers.get(&cached.sampler_key)?;
@@ -329,7 +354,10 @@ impl MetalRenderer {
     /// three.js `WebGLCubeUVMaps`: a cube texture lighting a Standard or
     /// Physical material is read through its PMREM — prefiltered once and
     /// kept — unless it already carries one.
-    pub(super) fn prefiltered(&mut self, cube: &Arc<crate::textures::CubeTexture>) -> Arc<crate::textures::CubeTexture> {
+    pub(super) fn prefiltered(
+        &mut self,
+        cube: &Arc<crate::textures::CubeTexture>,
+    ) -> Arc<crate::textures::CubeTexture> {
         if cube.cube_uv_atlas.is_some() {
             return cube.clone();
         }
@@ -340,7 +368,10 @@ impl MetalRenderer {
     }
 
     /// [`prefiltered`](Self::prefiltered) once it has run for `cube`.
-    pub(super) fn prefiltered_cached(&self, cube: &Arc<crate::textures::CubeTexture>) -> Arc<crate::textures::CubeTexture> {
+    pub(super) fn prefiltered_cached(
+        &self,
+        cube: &Arc<crate::textures::CubeTexture>,
+    ) -> Arc<crate::textures::CubeTexture> {
         self.pmrem_cache
             .get(&crate::renderer::gpu_texture::cube_cache_key(cube))
             .cloned()
@@ -361,7 +392,10 @@ impl MetalRenderer {
     /// Each with its own sampler, from the texture's own filter and wrap.
     pub(super) fn material_maps(&self, material: &Material) -> ([Option<(Id, Id)>; 4], [u32; 4]) {
         let slots = material.texture_slots();
-        let mr = slots.roughness_map.as_ref().or(slots.metalness_map.as_ref());
+        let mr = slots
+            .roughness_map
+            .as_ref()
+            .or(slots.metalness_map.as_ref());
         let ids = [
             self.slot_texture(slots.emissive_map.as_ref(), false),
             self.slot_texture(slots.normal_map.as_ref(), true),

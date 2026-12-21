@@ -30,7 +30,10 @@
 
 use super::drawing::{self, Affine, Item, Paint, Resolved, Seg};
 use super::fonts::{self, DrawingFonts, Face};
-use super::svg::{SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgStop, SvgTextAnchor};
+use super::svg::{
+    SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgStop,
+    SvgTextAnchor,
+};
 use crate::utils::png::PngImage;
 
 /// How [`rasterize_svg`] draws.
@@ -46,7 +49,11 @@ pub struct RasterOptions {
 
 impl Default for RasterOptions {
     fn default() -> Self {
-        RasterOptions { dpi: 96.0, background: None, fonts: DrawingFonts::new() }
+        RasterOptions {
+            dpi: 96.0,
+            background: None,
+            fonts: DrawingFonts::new(),
+        }
     }
 }
 
@@ -59,13 +66,46 @@ pub fn rasterize_svg(doc: &SvgDocument, options: &RasterOptions) -> PngImage {
     let mut canvas = Canvas::new(w, h, options.background);
     if let Some(view) = drawing::viewport(doc, [w as f64, h as f64]) {
         drawing::walk(doc, &mut |item| match item {
-            Item::Shape { ctm, style, segs } => canvas.shape(doc, &drawing::compose(&view, &ctm), &style, &segs),
-            Item::Text { ctm, style, pos, text, size, anchor, rotation, font_family } => {
-                let segs = text_outline(&options.fonts.face(font_family), pos, text, size, anchor, rotation);
-                canvas.shape(doc, &drawing::compose(&view, &ctm), &Resolved { fill_rule: SvgFillRule::NonZero, ..style }, &segs);
+            Item::Shape { ctm, style, segs } => {
+                canvas.shape(doc, &drawing::compose(&view, &ctm), &style, &segs)
             }
-            Item::Image { ctm, origin, size, image } => canvas.image(&drawing::compose(&view, &ctm), origin, size, image),
-            Item::Push { ctm, opacity, clip } => canvas.push(&drawing::compose(&view, &ctm), opacity, clip),
+            Item::Text {
+                ctm,
+                style,
+                pos,
+                text,
+                size,
+                anchor,
+                rotation,
+                font_family,
+            } => {
+                let segs = text_outline(
+                    &options.fonts.face(font_family),
+                    pos,
+                    text,
+                    size,
+                    anchor,
+                    rotation,
+                );
+                canvas.shape(
+                    doc,
+                    &drawing::compose(&view, &ctm),
+                    &Resolved {
+                        fill_rule: SvgFillRule::NonZero,
+                        ..style
+                    },
+                    &segs,
+                );
+            }
+            Item::Image {
+                ctm,
+                origin,
+                size,
+                image,
+            } => canvas.image(&drawing::compose(&view, &ctm), origin, size, image),
+            Item::Push { ctm, opacity, clip } => {
+                canvas.push(&drawing::compose(&view, &ctm), opacity, clip)
+            }
             Item::Pop => canvas.pop(),
         });
     }
@@ -110,7 +150,11 @@ impl Mask {
 
     /// Coverage at a pixel of the canvas, 0 outside.
     fn at(&self, x: usize, y: usize) -> f32 {
-        if x < self.col0 || y < self.row0 || x >= self.col0 + self.cols || y >= self.row0 + self.rows() {
+        if x < self.col0
+            || y < self.row0
+            || x >= self.col0 + self.cols
+            || y >= self.row0 + self.rows()
+        {
             return 0.0;
         }
         self.cover[(y - self.row0) * self.cols + x - self.col0]
@@ -138,7 +182,11 @@ impl Shader<'_> {
         let p = [x as f64 + 0.5, y as f64 + 0.5];
         match self {
             Shader::Solid(c) => *c,
-            Shader::Gradient { inverse, gradient, stops } => {
+            Shader::Gradient {
+                inverse,
+                gradient,
+                stops,
+            } => {
                 let q = drawing::apply(inverse, p);
                 stop_color(stops, gradient_t(&gradient.kind, q))
             }
@@ -149,8 +197,15 @@ impl Shader<'_> {
 
 impl Canvas {
     fn new(w: usize, h: usize, background: Option<[u8; 4]>) -> Self {
-        let bg = background.map_or([0.0; 4], |c| premultiply(c[0..3].try_into().unwrap(), c[3] as f32 / 255.0));
-        Canvas { w, h, px: vec![bg; w * h], stack: Vec::new() }
+        let bg = background.map_or([0.0; 4], |c| {
+            premultiply(c[0..3].try_into().unwrap(), c[3] as f32 / 255.0)
+        });
+        Canvas {
+            w,
+            h,
+            px: vec![bg; w * h],
+            stack: Vec::new(),
+        }
     }
 
     /// A paint's shader under `m` (user space to canvas).
@@ -163,7 +218,11 @@ impl Canvas {
                     Some(t) => drawing::compose(m, t),
                     None => *m,
                 };
-                Some(Shader::Gradient { inverse: drawing::invert(&to_canvas)?, gradient, stops: drawing::stops(&gradient.stops) })
+                Some(Shader::Gradient {
+                    inverse: drawing::invert(&to_canvas)?,
+                    gradient,
+                    stops: drawing::stops(&gradient.stops),
+                })
             }
         }
     }
@@ -172,9 +231,15 @@ impl Canvas {
         let tol = TOLERANCE / drawing::max_scale(m).max(1e-12);
         let subpaths = flatten(segs, tol);
         if style.fills() {
-            let polys: Vec<Vec<[f64; 2]>> =
-                subpaths.iter().filter(|s| s.points.len() > 2).map(|s| s.points.iter().map(|p| drawing::apply(m, *p)).collect()).collect();
-            if let (Some(mask), Some(shader)) = (self.coverage(&polys, style.fill_rule), style.fill.and_then(|p| self.shader(doc, p, m))) {
+            let polys: Vec<Vec<[f64; 2]>> = subpaths
+                .iter()
+                .filter(|s| s.points.len() > 2)
+                .map(|s| s.points.iter().map(|p| drawing::apply(m, *p)).collect())
+                .collect();
+            if let (Some(mask), Some(shader)) = (
+                self.coverage(&polys, style.fill_rule),
+                style.fill.and_then(|p| self.shader(doc, p, m)),
+            ) {
                 self.paint(&mask, &shader, style.fill_opacity as f32);
             }
         }
@@ -190,8 +255,14 @@ impl Canvas {
                     stroke_polyline(sp, half, style, tol, &mut pieces);
                 }
             }
-            let polys: Vec<Vec<[f64; 2]>> = pieces.iter().map(|p| p.iter().map(|q| drawing::apply(m, *q)).collect()).collect();
-            if let (Some(mask), Some(shader)) = (self.coverage(&polys, SvgFillRule::NonZero), style.stroke.and_then(|p| self.shader(doc, p, m))) {
+            let polys: Vec<Vec<[f64; 2]>> = pieces
+                .iter()
+                .map(|p| p.iter().map(|q| drawing::apply(m, *q)).collect())
+                .collect();
+            if let (Some(mask), Some(shader)) = (
+                self.coverage(&polys, SvgFillRule::NonZero),
+                style.stroke.and_then(|p| self.shader(doc, p, m)),
+            ) {
                 self.paint(&mask, &shader, style.stroke_opacity as f32);
             }
         }
@@ -200,11 +271,23 @@ impl Canvas {
     /// An image stretched over the rectangle at `origin` of `size`, under `m`.
     fn image(&mut self, m: &Affine, origin: [f64; 2], size: [f64; 2], image: &PngImage) {
         // image pixels to user space, then to the canvas
-        let place = [size[0] / image.width as f64, 0.0, 0.0, size[1] / image.height as f64, origin[0], origin[1]];
+        let place = [
+            size[0] / image.width as f64,
+            0.0,
+            0.0,
+            size[1] / image.height as f64,
+            origin[0],
+            origin[1],
+        ];
         let to_canvas = drawing::compose(m, &place);
-        let Some(inverse) = drawing::invert(&to_canvas) else { return };
+        let Some(inverse) = drawing::invert(&to_canvas) else {
+            return;
+        };
         let (w, h) = (image.width as f64, image.height as f64);
-        let quad: Vec<[f64; 2]> = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].iter().map(|p| drawing::apply(&to_canvas, *p)).collect();
+        let quad: Vec<[f64; 2]> = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]
+            .iter()
+            .map(|p| drawing::apply(&to_canvas, *p))
+            .collect();
         if let Some(mask) = self.coverage(&[quad], SvgFillRule::NonZero) {
             self.paint(&mask, &Shader::Image { inverse, image }, 1.0);
         }
@@ -220,7 +303,12 @@ impl Canvas {
                 .map(|s| s.points.iter().map(|p| drawing::apply(m, *p)).collect())
                 .collect();
             // a clip that covers nothing hides everything
-            self.coverage(&polys, rule).unwrap_or(Mask { row0: 0, col0: 0, cols: 0, cover: Vec::new() })
+            self.coverage(&polys, rule).unwrap_or(Mask {
+                row0: 0,
+                col0: 0,
+                cols: 0,
+                cover: Vec::new(),
+            })
         });
         let under = std::mem::replace(&mut self.px, vec![[0.0; 4]; self.w * self.h]);
         self.stack.push((under, opacity as f32, mask));
@@ -228,7 +316,9 @@ impl Canvas {
 
     /// A layer ends: composited onto what was under it.
     fn pop(&mut self) {
-        let Some((under, opacity, mask)) = self.stack.pop() else { return };
+        let Some((under, opacity, mask)) = self.stack.pop() else {
+            return;
+        };
         let layer = std::mem::replace(&mut self.px, under);
         for (k, (d, s)) in self.px.iter_mut().zip(&layer).enumerate() {
             let a = opacity * mask.as_ref().map_or(1.0, |m| m.at(k % self.w, k / self.w));
@@ -236,7 +326,12 @@ impl Canvas {
                 continue;
             }
             let k = 1.0 - s[3] * a;
-            *d = [s[0] * a + d[0] * k, s[1] * a + d[1] * k, s[2] * a + d[2] * k, s[3] * a + d[3] * k];
+            *d = [
+                s[0] * a + d[0] * k,
+                s[1] * a + d[1] * k,
+                s[2] * a + d[2] * k,
+                s[3] * a + d[3] * k,
+            ];
         }
     }
 
@@ -260,7 +355,13 @@ impl Canvas {
                 let (top, bot, dir) = if a[1] < b[1] { (a, b, 1) } else { (b, a, -1) };
                 ymin = ymin.min(top[1]);
                 ymax = ymax.max(bot[1]);
-                edges.push(Edge { y0: top[1], y1: bot[1], x0: top[0], slope: (bot[0] - top[0]) / (bot[1] - top[1]), dir });
+                edges.push(Edge {
+                    y0: top[1],
+                    y1: bot[1],
+                    x0: top[0],
+                    slope: (bot[0] - top[0]) / (bot[1] - top[1]),
+                    dir,
+                });
             }
         }
         if edges.is_empty() {
@@ -313,7 +414,12 @@ impl Canvas {
                 *c = c.min(1.0);
             }
         }
-        Some(Mask { row0, col0, cols, cover })
+        Some(Mask {
+            row0,
+            col0,
+            cols,
+            cover,
+        })
     }
 
     /// `shader` composited source-over where `mask` covers, at `opacity`.
@@ -329,7 +435,12 @@ impl Canvas {
                 let s = shader.at(x, y);
                 let d = &mut self.px[y * self.w + x];
                 let k = 1.0 - s[3] * cov;
-                *d = [s[0] * cov + d[0] * k, s[1] * cov + d[1] * k, s[2] * cov + d[2] * k, s[3] * cov + d[3] * k];
+                *d = [
+                    s[0] * cov + d[0] * k,
+                    s[1] * cov + d[1] * k,
+                    s[2] * cov + d[2] * k,
+                    s[3] * cov + d[3] * k,
+                ];
             }
         }
     }
@@ -350,13 +461,22 @@ impl Canvas {
             }
             rgba.push((a * 255.0).round() as u8);
         }
-        PngImage { width: self.w as u32, height: self.h as u32, rgba }
+        PngImage {
+            width: self.w as u32,
+            height: self.h as u32,
+            rgba,
+        }
     }
 }
 
 /// An sRGB colour at `alpha`, premultiplied.
 fn premultiply(c: [u8; 3], alpha: f32) -> Px {
-    [c[0] as f32 / 255.0 * alpha, c[1] as f32 / 255.0 * alpha, c[2] as f32 / 255.0 * alpha, alpha]
+    [
+        c[0] as f32 / 255.0 * alpha,
+        c[1] as f32 / 255.0 * alpha,
+        c[2] as f32 / 255.0 * alpha,
+        alpha,
+    ]
 }
 
 /// Where `p` falls along a gradient, padded to 0 to 1.
@@ -372,19 +492,30 @@ fn gradient_t(kind: &SvgGradientKind, p: [f64; 2]) -> f64 {
                 ((p[0] - start[0]) * d[0] + (p[1] - start[1]) * d[1]) / len2
             }
         }
-        SvgGradientKind::Radial { center, radius, focus } => {
+        SvgGradientKind::Radial {
+            center,
+            radius,
+            focus,
+        } => {
             if *radius <= 0.0 {
                 1.0
             } else {
                 let f = drawing::radial_focus(*center, *radius, *focus);
                 // the t whose circle, from the focus (radius 0) to the outer
                 // circle (radius r), passes through p: |p - f - t(c - f)| = t r
-                let (cd, pd) = ([center[0] - f[0], center[1] - f[1]], [p[0] - f[0], p[1] - f[1]]);
+                let (cd, pd) = (
+                    [center[0] - f[0], center[1] - f[1]],
+                    [p[0] - f[0], p[1] - f[1]],
+                );
                 let a = cd[0] * cd[0] + cd[1] * cd[1] - radius * radius;
                 let b = pd[0] * cd[0] + pd[1] * cd[1];
                 let c = pd[0] * pd[0] + pd[1] * pd[1];
                 if a.abs() < 1e-12 {
-                    if b.abs() < 1e-12 { 0.0 } else { c / (2.0 * b) }
+                    if b.abs() < 1e-12 {
+                        0.0
+                    } else {
+                        c / (2.0 * b)
+                    }
                 } else {
                     // the focus is inside the circle, so a < 0 and the larger
                     // root is the one circle of the family through p
@@ -401,24 +532,50 @@ fn gradient_t(kind: &SvgGradientKind, p: [f64; 2]) -> f64 {
 /// alongside (not premultiplied, as PDF interpolates a shading and its soft
 /// mask), then premultiplied.
 fn stop_color(stops: &[SvgStop], t: f64) -> Px {
-    let Some(first) = stops.first() else { return [0.0; 4] };
+    let Some(first) = stops.first() else {
+        return [0.0; 4];
+    };
     let last = stops.last().unwrap();
-    let pick = |s: &SvgStop| ([s.color[0] as f64, s.color[1] as f64, s.color[2] as f64], s.opacity);
+    let pick = |s: &SvgStop| {
+        (
+            [s.color[0] as f64, s.color[1] as f64, s.color[2] as f64],
+            s.opacity,
+        )
+    };
     let (c, a) = if t <= first.offset {
         pick(first)
     } else if t >= last.offset {
         pick(last)
     } else {
-        let k = stops.windows(2).position(|w| t >= w[0].offset && t <= w[1].offset).unwrap_or(0);
+        let k = stops
+            .windows(2)
+            .position(|w| t >= w[0].offset && t <= w[1].offset)
+            .unwrap_or(0);
         let (s0, s1) = (&stops[k], &stops[k + 1]);
         let span = s1.offset - s0.offset;
-        let u = if span > 0.0 { (t - s0.offset) / span } else { 1.0 };
+        let u = if span > 0.0 {
+            (t - s0.offset) / span
+        } else {
+            1.0
+        };
         let (c0, a0) = pick(s0);
         let (c1, a1) = pick(s1);
-        ([c0[0] + (c1[0] - c0[0]) * u, c0[1] + (c1[1] - c0[1]) * u, c0[2] + (c1[2] - c0[2]) * u], a0 + (a1 - a0) * u)
+        (
+            [
+                c0[0] + (c1[0] - c0[0]) * u,
+                c0[1] + (c1[1] - c0[1]) * u,
+                c0[2] + (c1[2] - c0[2]) * u,
+            ],
+            a0 + (a1 - a0) * u,
+        )
     };
     let a = a.clamp(0.0, 1.0) as f32;
-    [c[0] as f32 / 255.0 * a, c[1] as f32 / 255.0 * a, c[2] as f32 / 255.0 * a, a]
+    [
+        c[0] as f32 / 255.0 * a,
+        c[1] as f32 / 255.0 * a,
+        c[2] as f32 / 255.0 * a,
+        a,
+    ]
 }
 
 /// An image sampled bilinearly at `p` (in pixels, the first pixel's centre
@@ -435,7 +592,12 @@ fn sample(image: &PngImage, p: [f64; 2]) -> Px {
         let c = &image.rgba[o..o + 4];
         premultiply([c[0], c[1], c[2]], c[3] as f32 / 255.0)
     };
-    let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+    let (a, b, c, d) = (
+        px(x0, y0),
+        px(x0 + 1, y0),
+        px(x0, y0 + 1),
+        px(x0 + 1, y0 + 1),
+    );
     let mut out = [0.0; 4];
     for k in 0..4 {
         let top = a[k] + (b[k] - a[k]) * tx;
@@ -462,7 +624,10 @@ fn add_span(cover: &mut [f32], col0: usize, x0: f64, x1: f64, weight: f64) {
     if x1 <= x0 {
         return;
     }
-    let (i0, i1) = (x0.floor() as usize, (x1.ceil() as usize).min(col0 + cover.len()));
+    let (i0, i1) = (
+        x0.floor() as usize,
+        (x1.ceil() as usize).min(col0 + cover.len()),
+    );
     if i1 - i0 == 1 {
         cover[i0 - col0] += ((x1 - x0) * weight) as f32;
         return;
@@ -492,7 +657,11 @@ fn flatten(segs: &[Seg], tol: f64) -> Vec<Polyline> {
         if let Some(c) = cur.take() {
             out.push(c);
         }
-        *cur = Some(Polyline { points: vec![at], closed: false, drawn: false });
+        *cur = Some(Polyline {
+            points: vec![at],
+            closed: false,
+            drawn: false,
+        });
     };
     for s in segs {
         match *s {
@@ -544,15 +713,27 @@ fn flatten(segs: &[Seg], tol: f64) -> Vec<Polyline> {
 
 /// A cubic as uniform steps, as many as Wang's bound says keep it within
 /// `tol`.
-fn flatten_cubic(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2], p3: [f64; 2], tol: f64, out: &mut Vec<[f64; 2]>) {
-    let dd = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| ((a[0] - 2.0 * b[0] + c[0]).powi(2) + (a[1] - 2.0 * b[1] + c[1]).powi(2)).sqrt();
+fn flatten_cubic(
+    p0: [f64; 2],
+    p1: [f64; 2],
+    p2: [f64; 2],
+    p3: [f64; 2],
+    tol: f64,
+    out: &mut Vec<[f64; 2]>,
+) {
+    let dd = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        ((a[0] - 2.0 * b[0] + c[0]).powi(2) + (a[1] - 2.0 * b[1] + c[1]).powi(2)).sqrt()
+    };
     let d = dd(p0, p1, p2).max(dd(p1, p2, p3));
     let n = ((0.75 * d / tol).sqrt().ceil() as usize).clamp(1, 1000);
     for k in 1..=n {
         let t = k as f64 / n as f64;
         let u = 1.0 - t;
         let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-        out.push([a * p0[0] + b * p1[0] + c * p2[0] + e * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + e * p3[1]]);
+        out.push([
+            a * p0[0] + b * p1[0] + c * p2[0] + e * p3[0],
+            a * p0[1] + b * p1[1] + c * p2[1] + e * p3[1],
+        ]);
     }
 }
 
@@ -580,7 +761,11 @@ fn dash(sp: &Polyline, pattern: &[f64]) -> Vec<Polyline> {
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
             if on {
                 piece.push(p);
-                out.push(Polyline { points: std::mem::take(&mut piece), closed: false, drawn: true });
+                out.push(Polyline {
+                    points: std::mem::take(&mut piece),
+                    closed: false,
+                    drawn: true,
+                });
             } else {
                 piece = vec![p];
             }
@@ -594,7 +779,11 @@ fn dash(sp: &Polyline, pattern: &[f64]) -> Vec<Polyline> {
         }
     }
     if on && !piece.is_empty() {
-        out.push(Polyline { points: piece, closed: false, drawn: true });
+        out.push(Polyline {
+            points: piece,
+            closed: false,
+            drawn: true,
+        });
     }
     for p in &mut out {
         p.points.dedup();
@@ -604,7 +793,13 @@ fn dash(sp: &Polyline, pattern: &[f64]) -> Vec<Polyline> {
 
 /// The outline of a stroke along `sp`, as polygons all wound the same way,
 /// so that filled nonzero they are one shape.
-fn stroke_polyline(sp: &Polyline, half: f64, style: &Resolved, tol: f64, out: &mut Vec<Vec<[f64; 2]>>) {
+fn stroke_polyline(
+    sp: &Polyline,
+    half: f64,
+    style: &Resolved,
+    tol: f64,
+    out: &mut Vec<Vec<[f64; 2]>>,
+) {
     if !sp.drawn || half <= 0.0 {
         return;
     }
@@ -616,7 +811,15 @@ fn stroke_polyline(sp: &Polyline, half: f64, style: &Resolved, tol: f64, out: &m
             SvgLineCap::Round => push_oriented(out, circle(pts[0], half, tol)),
             SvgLineCap::Square => {
                 let [x, y] = pts[0];
-                push_oriented(out, vec![[x - half, y - half], [x + half, y - half], [x + half, y + half], [x - half, y + half]]);
+                push_oriented(
+                    out,
+                    vec![
+                        [x - half, y - half],
+                        [x + half, y - half],
+                        [x + half, y + half],
+                        [x - half, y + half],
+                    ],
+                );
             }
             SvgLineCap::Butt => {}
         }
@@ -642,10 +845,22 @@ fn stroke_polyline(sp: &Polyline, half: f64, style: &Resolved, tol: f64, out: &m
             }
         }
         let nrm = [-d[1] * half, d[0] * half];
-        push_oriented(out, vec![[a[0] + nrm[0], a[1] + nrm[1]], [b[0] + nrm[0], b[1] + nrm[1]], [b[0] - nrm[0], b[1] - nrm[1]], [a[0] - nrm[0], a[1] - nrm[1]]]);
+        push_oriented(
+            out,
+            vec![
+                [a[0] + nrm[0], a[1] + nrm[1]],
+                [b[0] + nrm[0], b[1] + nrm[1]],
+                [b[0] - nrm[0], b[1] - nrm[1]],
+                [a[0] - nrm[0], a[1] - nrm[1]],
+            ],
+        );
     }
     // joins at the inner vertices, and at the start of a closed one
-    let joins: Vec<usize> = if closed { (0..n).collect() } else { (1..n - 1).collect() };
+    let joins: Vec<usize> = if closed {
+        (0..n).collect()
+    } else {
+        (1..n - 1).collect()
+    };
     for v in joins {
         let d0 = dir((v + n - 1) % n);
         let d1 = dir(v % n);
@@ -657,7 +872,15 @@ fn stroke_polyline(sp: &Polyline, half: f64, style: &Resolved, tol: f64, out: &m
     }
 }
 
-fn join(v: [f64; 2], d0: [f64; 2], d1: [f64; 2], half: f64, style: &Resolved, tol: f64, out: &mut Vec<Vec<[f64; 2]>>) {
+fn join(
+    v: [f64; 2],
+    d0: [f64; 2],
+    d1: [f64; 2],
+    half: f64,
+    style: &Resolved,
+    tol: f64,
+    out: &mut Vec<Vec<[f64; 2]>>,
+) {
     let cross = d0[0] * d1[1] - d0[1] * d1[0];
     let dot = d0[0] * d1[0] + d0[1] * d1[1];
     if cross.abs() < 1e-12 && dot > 0.0 {
@@ -680,7 +903,10 @@ fn join(v: [f64; 2], d0: [f64; 2], d1: [f64; 2], half: f64, style: &Resolved, to
             let bis = [n0[0] + n1[0], n0[1] + n1[1]];
             let bl = (bis[0] * bis[0] + bis[1] * bis[1]).sqrt();
             if bl > 0.0 {
-                let m = [v[0] + bis[0] / bl * half * ratio, v[1] + bis[1] / bl * half * ratio];
+                let m = [
+                    v[0] + bis[0] / bl * half * ratio,
+                    v[1] + bis[1] / bl * half * ratio,
+                ];
                 push_oriented(out, vec![v, o0, m, o1]);
                 return;
             }
@@ -690,7 +916,11 @@ fn join(v: [f64; 2], d0: [f64; 2], d1: [f64; 2], half: f64, style: &Resolved, to
 }
 
 fn circle(c: [f64; 2], r: f64, tol: f64) -> Vec<[f64; 2]> {
-    let step = if r > tol { 2.0 * (1.0 - tol / r).acos() } else { std::f64::consts::PI / 2.0 };
+    let step = if r > tol {
+        2.0 * (1.0 - tol / r).acos()
+    } else {
+        std::f64::consts::PI / 2.0
+    };
     let n = ((std::f64::consts::TAU / step).ceil() as usize).clamp(8, 1024);
     (0..n)
         .map(|k| {
@@ -718,7 +948,14 @@ fn push_oriented(out: &mut Vec<Vec<[f64; 2]>>, mut poly: Vec<[f64; 2]>) {
 /// A text run's glyph outlines as one path in user units: the baseline at
 /// `pos`, `size` units to the em, shifted for its anchor, then SVG's
 /// `rotate(rotation pos)`.
-fn text_outline(face: &Face, pos: [f64; 2], text: &str, size: f64, anchor: SvgTextAnchor, rotation: f64) -> Vec<Seg> {
+fn text_outline(
+    face: &Face,
+    pos: [f64; 2],
+    text: &str,
+    size: f64,
+    anchor: SvgTextAnchor,
+    rotation: f64,
+) -> Vec<Seg> {
     let f = &face.ttf;
     let scale = size / face.units_per_em();
     let run = fonts::layout(face, text);
@@ -749,8 +986,14 @@ fn text_outline(face: &Face, pos: [f64; 2], text: &str, size: f64, anchor: SvgTe
             match control {
                 Some(c) => {
                     let pc = to_user(c.x as f64, c.y as f64, x0);
-                    let c1 = [pa[0] + 2.0 / 3.0 * (pc[0] - pa[0]), pa[1] + 2.0 / 3.0 * (pc[1] - pa[1])];
-                    let c2 = [pb[0] + 2.0 / 3.0 * (pc[0] - pb[0]), pb[1] + 2.0 / 3.0 * (pc[1] - pb[1])];
+                    let c1 = [
+                        pa[0] + 2.0 / 3.0 * (pc[0] - pa[0]),
+                        pa[1] + 2.0 / 3.0 * (pc[1] - pa[1]),
+                    ];
+                    let c2 = [
+                        pb[0] + 2.0 / 3.0 * (pc[0] - pb[0]),
+                        pb[1] + 2.0 / 3.0 * (pc[1] - pb[1]),
+                    ];
                     segs.push(Seg::Cubic(c1, c2, pb));
                 }
                 None => segs.push(Seg::Line(pb)),
@@ -787,19 +1030,34 @@ mod tests {
         // two concentric squares wound the same way
         let mut doc = SvgDocument::new(10.0, 10.0, SvgUnit::Pixels);
         let mut p = crate::exporters::SvgPath::new();
-        p.move_to([0.0, 0.0]).line_to([10.0, 0.0]).line_to([10.0, 10.0]).line_to([0.0, 10.0]).close();
-        p.move_to([3.0, 3.0]).line_to([7.0, 3.0]).line_to([7.0, 7.0]).line_to([3.0, 7.0]).close();
+        p.move_to([0.0, 0.0])
+            .line_to([10.0, 0.0])
+            .line_to([10.0, 10.0])
+            .line_to([0.0, 10.0])
+            .close();
+        p.move_to([3.0, 3.0])
+            .line_to([7.0, 3.0])
+            .line_to([7.0, 7.0])
+            .line_to([3.0, 7.0])
+            .close();
         doc.path(p.clone(), SvgStyle::fill([0, 0, 0]));
         assert_eq!(render(&doc).pixel(5, 5)[3], 255);
         doc.children.clear();
-        doc.path(p, SvgStyle::fill([0, 0, 0]).with_fill_rule(SvgFillRule::EvenOdd));
+        doc.path(
+            p,
+            SvgStyle::fill([0, 0, 0]).with_fill_rule(SvgFillRule::EvenOdd),
+        );
         assert_eq!(render(&doc).pixel(5, 5)[3], 0);
     }
 
     #[test]
     fn a_translucent_stroke_is_one_layer_where_it_overlaps_itself() {
         let mut doc = SvgDocument::new(20.0, 20.0, SvgUnit::Pixels);
-        doc.polyline(&[[2.0, 10.0], [18.0, 10.0], [10.0, 2.0], [10.0, 18.0]], false, SvgStyle::stroke([0, 0, 0], 4.0).with_opacity(0.5));
+        doc.polyline(
+            &[[2.0, 10.0], [18.0, 10.0], [10.0, 2.0], [10.0, 18.0]],
+            false,
+            SvgStyle::stroke([0, 0, 0], 4.0).with_opacity(0.5),
+        );
         let img = render(&doc);
         assert_eq!(img.pixel(10, 10)[3], 128, "the crossing");
         assert_eq!(img.pixel(5, 10)[3], 128);
@@ -808,7 +1066,10 @@ mod tests {
     #[test]
     fn caps_and_dashes() {
         let mut doc = SvgDocument::new(30.0, 10.0, SvgUnit::Pixels);
-        let butt = SvgStyle { line_cap: Some(SvgLineCap::Butt), ..SvgStyle::stroke([0, 0, 0], 2.0) };
+        let butt = SvgStyle {
+            line_cap: Some(SvgLineCap::Butt),
+            ..SvgStyle::stroke([0, 0, 0], 2.0)
+        };
         doc.line([5.0, 5.0], [25.0, 5.0], butt.clone().with_dash(&[4.0, 4.0]));
         let img = render(&doc);
         assert_eq!(img.pixel(6, 5)[3], 255, "first dash");
@@ -816,15 +1077,30 @@ mod tests {
         assert_eq!(img.pixel(14, 5)[3], 255, "second dash");
         assert_eq!(img.pixel(4, 5)[3], 0, "a butt cap stops at the end");
         doc.children.clear();
-        doc.line([5.0, 5.0], [25.0, 5.0], SvgStyle { line_cap: Some(SvgLineCap::Square), ..butt });
-        assert_eq!(render(&doc).pixel(4, 5)[3], 255, "a square cap reaches past it");
+        doc.line(
+            [5.0, 5.0],
+            [25.0, 5.0],
+            SvgStyle {
+                line_cap: Some(SvgLineCap::Square),
+                ..butt
+            },
+        );
+        assert_eq!(
+            render(&doc).pixel(4, 5)[3],
+            255,
+            "a square cap reaches past it"
+        );
     }
 
     #[test]
     fn a_dash_starting_at_the_end_is_a_dot() {
         // dashes at 0, 25, 50, 75 and a zero-length one at 100
         let mut doc = SvgDocument::new(130.0, 10.0, SvgUnit::Pixels);
-        let style = SvgStyle { line_cap: Some(SvgLineCap::Round), ..SvgStyle::stroke([0, 0, 0], 6.0) }.with_dash(&[15.0, 10.0]);
+        let style = SvgStyle {
+            line_cap: Some(SvgLineCap::Round),
+            ..SvgStyle::stroke([0, 0, 0], 6.0)
+        }
+        .with_dash(&[15.0, 10.0]);
         doc.line([10.0, 5.0], [110.0, 5.0], style);
         let img = render(&doc);
         assert_eq!(img.pixel(110, 5)[3], 255, "the dot at the end");
@@ -835,8 +1111,17 @@ mod tests {
     fn a_closed_path_back_at_its_start_strokes_no_extra_segment() {
         let mut doc = SvgDocument::new(40.0, 30.0, SvgUnit::Pixels);
         let mut p = crate::exporters::SvgPath::new();
-        p.move_to([5.0, 20.0]).quad_to([20.0, -10.0], [35.0, 20.0]).quad_to([20.0, 30.0], [5.0, 20.0]).close();
-        doc.path(p, SvgStyle { fill: Some(SvgPaint::None), ..SvgStyle::stroke([0, 0, 0], 1.0) });
+        p.move_to([5.0, 20.0])
+            .quad_to([20.0, -10.0], [35.0, 20.0])
+            .quad_to([20.0, 30.0], [5.0, 20.0])
+            .close();
+        doc.path(
+            p,
+            SvgStyle {
+                fill: Some(SvgPaint::None),
+                ..SvgStyle::stroke([0, 0, 0], 1.0)
+            },
+        );
         let img = render(&doc);
         assert_eq!(img.pixel(20, 20)[3], 0, "inside, between the two curves");
         assert_eq!(img.pixel(2, 20)[3], 0, "no stray span outside");
@@ -845,8 +1130,19 @@ mod tests {
     #[test]
     fn opacity_composites_over_the_background() {
         let mut doc = SvgDocument::new(2.0, 2.0, SvgUnit::Pixels);
-        doc.rect([0.0, 0.0], [2.0, 2.0], 0.0, SvgStyle::fill([0, 0, 0]).with_opacity(0.5));
-        let img = rasterize_svg(&doc, &RasterOptions { background: Some([255, 255, 255, 255]), ..Default::default() });
+        doc.rect(
+            [0.0, 0.0],
+            [2.0, 2.0],
+            0.0,
+            SvgStyle::fill([0, 0, 0]).with_opacity(0.5),
+        );
+        let img = rasterize_svg(
+            &doc,
+            &RasterOptions {
+                background: Some([255, 255, 255, 255]),
+                ..Default::default()
+            },
+        );
         assert_eq!(img.pixel(0, 0), [128, 128, 128, 255]);
     }
 
@@ -860,10 +1156,15 @@ mod tests {
             anchor: SvgTextAnchor::Middle,
             rotation: 0.0,
             font_family: None,
-            style: SvgStyle { fill: Some(SvgPaint::Color([0, 0, 0])), ..Default::default() },
+            style: SvgStyle {
+                fill: Some(SvgPaint::Color([0, 0, 0])),
+                ..Default::default()
+            },
         });
         let img = render(&doc);
-        let ink: Vec<u32> = (0..60).filter(|&x| (0..20).any(|y| img.pixel(x, y)[3] > 0)).collect();
+        let ink: Vec<u32> = (0..60)
+            .filter(|&x| (0..20).any(|y| img.pixel(x, y)[3] > 0))
+            .collect();
         let (lo, hi) = (*ink.first().unwrap(), *ink.last().unwrap());
         // centred on 30, two H's of DejaVu Sans at 12 px are about 18 px
         assert!((lo as i32 + hi as i32 - 60).abs() <= 2, "{lo}..{hi}");
@@ -873,7 +1174,13 @@ mod tests {
     #[test]
     fn dpi_scales_the_page() {
         let doc = SvgDocument::new(1.0, 0.5, SvgUnit::Inches);
-        let img = rasterize_svg(&doc, &RasterOptions { dpi: 300.0, ..Default::default() });
+        let img = rasterize_svg(
+            &doc,
+            &RasterOptions {
+                dpi: 300.0,
+                ..Default::default()
+            },
+        );
         assert_eq!((img.width, img.height), (300, 150));
     }
 }

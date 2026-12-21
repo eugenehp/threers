@@ -203,7 +203,11 @@ impl Driver {
                 session.give_collaboration(&bytes);
             }
             if let Some(pin) = ar.pin.take() {
-                let m = threers::math::Matrix4::compose(pin.position, pin.rotation, Vector3::new(1.0, 1.0, 1.0));
+                let m = threers::math::Matrix4::compose(
+                    pin.position,
+                    pin.rotation,
+                    Vector3::new(1.0, 1.0, 1.0),
+                );
                 session.pin(&pin.name, m.elements);
             }
             let (pins, others) = session.anchors();
@@ -211,7 +215,10 @@ impl Driver {
             ar.pins = pins
                 .into_iter()
                 .map(|p| {
-                    let (position, rotation, _) = threers::math::Matrix4 { elements: p.transform }.decompose();
+                    let (position, rotation, _) = threers::math::Matrix4 {
+                        elements: p.transform,
+                    }
+                    .decompose();
                     ArPin {
                         name: p.name,
                         position,
@@ -226,15 +233,19 @@ impl Driver {
             ar.pins.clear();
             ar.others = 0;
         }
-        ar.camera = self.session.as_ref().filter(|_| ar.wanted).and_then(|session| {
-            let (world, projection) = session.camera(view.size(), 0.01, 100.0)?;
-            let world = threers::math::Matrix4 { elements: world };
-            let (position, rotation, _) = world.decompose();
-            Some(ArCamera {
-                position,
-                rotation,
-                fov: 2.0 * (1.0 / projection[5]).atan(),
-            })
-        });
+        ar.camera = self
+            .session
+            .as_ref()
+            .filter(|_| ar.wanted)
+            .and_then(|session| {
+                let (world, projection) = session.camera(view.size(), 0.01, 100.0)?;
+                let world = threers::math::Matrix4 { elements: world };
+                let (position, rotation, _) = world.decompose();
+                Some(ArCamera {
+                    position,
+                    rotation,
+                    fov: 2.0 * (1.0 / projection[5]).atan(),
+                })
+            });
     }
 }

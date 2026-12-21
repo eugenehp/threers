@@ -10,7 +10,10 @@ const EPS: f64 = 1e-9;
 
 /// A tetrahedral sphere from the mesher, through its SDF.
 fn sphere(r: f64, h: f64) -> TetMesh {
-    TetMesh::from_sdf([-r; 3], [r; 3], h, |p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - r).unwrap()
+    TetMesh::from_sdf([-r; 3], [r; 3], h, |p| {
+        (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() - r
+    })
+    .unwrap()
 }
 
 #[test]
@@ -48,14 +51,23 @@ fn uniform_tension_on_an_unstructured_mesh() {
             .iter()
             .enumerate()
             .min_by(|a, b| {
-                let d = |p: &[f64; 3]| (p[0] - 1.0).powi(2) + (p[1] - 0.5).powi(2) + (p[2] - 0.5).powi(2);
+                let d = |p: &[f64; 3]| {
+                    (p[0] - 1.0).powi(2) + (p[1] - 0.5).powi(2) + (p[2] - 0.5).powi(2)
+                };
                 d(a.1).total_cmp(&d(b.1))
             })
             .unwrap();
         let p = s.nodes[i];
-        assert!((s.stress[i][0] / sigma - 1.0).abs() < 0.03, "{order:?}: σxx {} vs {sigma}", s.stress[i][0]);
+        assert!(
+            (s.stress[i][0] / sigma - 1.0).abs() < 0.03,
+            "{order:?}: σxx {} vs {sigma}",
+            s.stress[i][0]
+        );
         let ux = s.displacement[i][0];
-        assert!((ux / (sigma / e * p[0]) - 1.0).abs() < 0.03, "{order:?}: ux {ux}");
+        assert!(
+            (ux / (sigma / e * p[0]) - 1.0).abs() < 0.03,
+            "{order:?}: ux {ux}"
+        );
         // Equilibrium is exact whatever the mesh.
         assert!((s.reaction[0] + force).abs() < 1e-9);
         assert!(s.reaction[1].abs() < 1e-9 && s.reaction[2].abs() < 1e-9);
@@ -115,7 +127,10 @@ fn quadratic_cantilever_matches_beam_theory_and_linear_locks() {
         (-(y / n), s)
     };
     let (quad, s) = tip(Order::Quadratic);
-    assert!((quad / want - 1.0).abs() < 0.02, "Tet10 tip {quad} vs {want}");
+    assert!(
+        (quad / want - 1.0).abs() < 0.02,
+        "Tet10 tip {quad} vs {want}"
+    );
     // Root stress, away from the clamp's corner singularity: M c / I at
     // x = L/2 on the top fibre.
     let i = b * h.powi(3) / 12.0;
@@ -127,12 +142,19 @@ fn quadratic_cantilever_matches_beam_theory_and_linear_locks() {
         .filter(|(_, p)| (p[0] - l / 2.0).abs() < EPS && (p[1] - h).abs() < EPS)
         .min_by(|a, b| (a.1[2] - 0.5).abs().total_cmp(&(b.1[2] - 0.5).abs()))
         .unwrap();
-    assert!((s.stress[k][0] / want_sigma - 1.0).abs() < 0.05, "σ {} vs {want_sigma}", s.stress[k][0]);
+    assert!(
+        (s.stress[k][0] / want_sigma - 1.0).abs() < 0.05,
+        "σ {} vs {want_sigma}",
+        s.stress[k][0]
+    );
     // Reaction balances the load.
     assert!((s.reaction[1] + f).abs() < 1e-9);
     // Constant-strain tetrahedra lock: far too stiff at this resolution.
     let (lin, _) = tip(Order::Linear);
-    assert!(lin < 0.6 * want, "Tet4 tip {lin} should lock well below {want}");
+    assert!(
+        lin < 0.6 * want,
+        "Tet4 tip {lin} should lock well below {want}"
+    );
 }
 
 #[test]
@@ -172,7 +194,9 @@ fn unsupported_and_misplaced_problems_fail_clearly() {
         .force(|p| p[0] > 1.0 - EPS, [0.0, 1.0, 0.0])
         .solve();
     assert_eq!(pinned.unwrap_err(), FemError::NotPositiveDefinite);
-    let bad = Elastic::new(&mesh, Material::new(1.0, 0.5)).fix(|p| p[0] < EPS).solve();
+    let bad = Elastic::new(&mesh, Material::new(1.0, 0.5))
+        .fix(|p| p[0] < EPS)
+        .solve();
     assert!(matches!(bad, Err(FemError::InvalidInput(_))));
 }
 
@@ -192,20 +216,38 @@ fn cantilever_first_frequencies_match_euler_bernoulli() {
     let got = modes.frequencies();
     // The square section bends the same both ways: two modes at f1.
     for k in 0..2 {
-        assert!((got[k] / f1 - 1.0).abs() < 0.02, "mode {k}: {} vs {f1}", got[k]);
+        assert!(
+            (got[k] / f1 - 1.0).abs() < 0.02,
+            "mode {k}: {} vs {f1}",
+            got[k]
+        );
     }
     let f2 = f(4.694_091_13);
-    assert!((got[2] / f2 - 1.0).abs() < 0.04, "mode 2: {} vs {f2}", got[2]);
-    assert!(modes.modes[0].shape.iter().all(|d| d.iter().all(|v| v.is_finite())));
+    assert!(
+        (got[2] / f2 - 1.0).abs() < 0.04,
+        "mode 2: {} vs {f2}",
+        got[2]
+    );
+    assert!(modes.modes[0]
+        .shape
+        .iter()
+        .all(|d| d.iter().all(|v| v.is_finite())));
 }
 
 #[test]
 fn a_free_part_has_six_rigid_modes() {
     let mesh = TetMesh::box_grid([0.0; 3], [2.0, 1.0, 1.0], [4, 2, 2]);
-    let modes = Elastic::new(&mesh, Material::new(1000.0, 0.3)).modes(8).unwrap();
+    let modes = Elastic::new(&mesh, Material::new(1000.0, 0.3))
+        .modes(8)
+        .unwrap();
     let f = modes.frequencies();
     for k in 0..6 {
-        assert!(f[k] < 1e-3 * f[6], "rigid mode {k} at {} vs first elastic {}", f[k], f[6]);
+        assert!(
+            f[k] < 1e-3 * f[6],
+            "rigid mode {k} at {} vs first elastic {}",
+            f[k],
+            f[6]
+        );
     }
     assert!(f[6] > 0.5);
 }
@@ -258,7 +300,10 @@ fn heat_in_a_sphere_converges() {
     let (r, k, q) = (1.0, 1.0, 6.0);
     let mesh = sphere(r, 0.2);
     let s = Heat::new(&mesh, k)
-        .temperature(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() > r - 1e-6, 0.0)
+        .temperature(
+            |p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() > r - 1e-6,
+            0.0,
+        )
         .source(q)
         .solve()
         .unwrap();

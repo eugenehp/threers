@@ -147,12 +147,24 @@ impl TitleBar {
     /// window's buttons: `room` of them, on their side, or `least` where
     /// there are none, mirrored in a layout read right to left. `zoom`: the
     /// UI's own scale over the window's (1 as most have it).
-    pub fn fit(&self, window: &Window, ui: &mut crate::ui::Ui, bar: crate::ui::NodeId, zoom: f32, least: f32) {
+    pub fn fit(
+        &self,
+        window: &Window,
+        ui: &mut crate::ui::Ui,
+        bar: crate::ui::NodeId,
+        zoom: f32,
+        least: f32,
+    ) {
         self.place_buttons(window);
         let r = room(window);
         let (left, right) = ((r.left / zoom).max(least), (r.right / zoom).max(least));
-        let mirrored = ui.layout_direction() == crate::ui::environment::LayoutDirection::RightToLeft;
-        let (start, end) = if mirrored { (right, left) } else { (left, right) };
+        let mirrored =
+            ui.layout_direction() == crate::ui::environment::LayoutDirection::RightToLeft;
+        let (start, end) = if mirrored {
+            (right, left)
+        } else {
+            (left, right)
+        };
         ui.update_style(bar, |s| {
             s.padding.left = start;
             s.padding.right = end;
@@ -163,7 +175,14 @@ impl TitleBar {
     /// middle of `bar` (a title, a switch of screens) is in the middle of
     /// the window, as the system centres a window's title, not of what the
     /// buttons leave.
-    pub fn fit_centred(&self, window: &Window, ui: &mut crate::ui::Ui, bar: crate::ui::NodeId, zoom: f32, least: f32) {
+    pub fn fit_centred(
+        &self,
+        window: &Window,
+        ui: &mut crate::ui::Ui,
+        bar: crate::ui::NodeId,
+        zoom: f32,
+        least: f32,
+    ) {
         self.place_buttons(window);
         let r = room(window);
         let side = (r.left.max(r.right) / zoom).max(least);
@@ -177,7 +196,14 @@ impl TitleBar {
     /// nothing in it that takes presses (see
     /// [`window_drag::grabs`](crate::ui::window_drag::grabs)) it moves the
     /// window, or zooms it on a second press. Whether it took the press.
-    pub fn press_at(&mut self, window: &Window, ui: &crate::ui::Ui, bar: crate::ui::NodeId, x: f32, y: f32) -> bool {
+    pub fn press_at(
+        &mut self,
+        window: &Window,
+        ui: &crate::ui::Ui,
+        bar: crate::ui::NodeId,
+        x: f32,
+        y: f32,
+    ) -> bool {
         let grabs = crate::ui::window_drag::grabs(ui, bar, x, y);
         if grabs {
             self.press(window);

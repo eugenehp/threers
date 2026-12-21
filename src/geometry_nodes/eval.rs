@@ -70,10 +70,28 @@ fn key(f: &Field) -> Option<Key> {
         Field::MapRange(v, a, b, c, d) => k(&[11, ptr(v), bits(*a), bits(*b), bits(*c), bits(*d)]),
         Field::Combine(x, y, z) => k(&[12, ptr(x), ptr(y), ptr(z)]),
         Field::Separate(v, axis) => k(&[13, ptr(v), *axis as u64]),
-        Field::Random { kind, min, max, seed } => k(&[14, *kind as u64, bits(*min), bits(*max), *seed as u64]),
+        Field::Random {
+            kind,
+            min,
+            max,
+            seed,
+        } => k(&[14, *kind as u64, bits(*min), bits(*max), *seed as u64]),
         Field::Noise(p, scale) => k(&[15, ptr(p), bits(*scale)]),
         Field::AlignToVector(v) => k(&[16, ptr(v)]),
-        Field::Texture { kind, vector, scale, param, output } => k(&[17, *kind as u64, ptr(vector), bits(*scale), bits(*param), *output as u64]),
+        Field::Texture {
+            kind,
+            vector,
+            scale,
+            param,
+            output,
+        } => k(&[
+            17,
+            *kind as u64,
+            ptr(vector),
+            bits(*scale),
+            bits(*param),
+            *output as u64,
+        ]),
         Field::ColorRamp(f, stops) => {
             let mut w = vec![18, ptr(f)];
             for (t, c) in stops {
@@ -89,7 +107,20 @@ fn key(f: &Field) -> Option<Key> {
             }
             Some(Key::Long(w))
         }
-        Field::VectorRotate { mode, vector, center, axis, angle } => k(&[20, *mode as u64, ptr(vector), ptr(center), ptr(axis), ptr(angle)]),
+        Field::VectorRotate {
+            mode,
+            vector,
+            center,
+            axis,
+            angle,
+        } => k(&[
+            20,
+            *mode as u64,
+            ptr(vector),
+            ptr(center),
+            ptr(axis),
+            ptr(angle),
+        ]),
         Field::Hash(v, seed) => k(&[21, ptr(v), *seed as u64]),
         Field::AtIndex { value, index } => k(&[22, ptr(value), ptr(index)]),
         Field::Function(f) => k(&[23, ptr(f)]),
@@ -113,7 +144,9 @@ fn children(f: &Field, visit: &mut dyn FnMut(&Field)) {
         | Field::FloatCurve(a, _)
         | Field::Hash(a, _)
         | Field::Texture { vector: a, .. } => visit(a),
-        Field::Binary(_, a, b) | Field::Compare(_, a, b) | Field::AtIndex { value: a, index: b } => {
+        Field::Binary(_, a, b)
+        | Field::Compare(_, a, b)
+        | Field::AtIndex { value: a, index: b } => {
             visit(a);
             visit(b);
         }
@@ -122,7 +155,13 @@ fn children(f: &Field, visit: &mut dyn FnMut(&Field)) {
             visit(b);
             visit(c);
         }
-        Field::VectorRotate { vector, center, axis, angle, .. } => {
+        Field::VectorRotate {
+            vector,
+            center,
+            axis,
+            angle,
+            ..
+        } => {
             for x in [vector, center, axis, angle] {
                 visit(x);
             }
@@ -135,15 +174,54 @@ fn children(f: &Field, visit: &mut dyn FnMut(&Field)) {
 
 fn function_inputs(f: &Function, visit: &mut dyn FnMut(&Field)) {
     let all: Vec<&Arc<Field>> = match f {
-        Function::Noise { vector, scale, detail, roughness, lacunarity, offset, gain, distortion, .. } => {
-            vec![vector, scale, detail, roughness, lacunarity, offset, gain, distortion]
+        Function::Noise {
+            vector,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            offset,
+            gain,
+            distortion,
+            ..
+        } => {
+            vec![
+                vector, scale, detail, roughness, lacunarity, offset, gain, distortion,
+            ]
         }
         Function::WhiteNoise { vector, .. } => vec![vector],
-        Function::Voronoi { vector, scale, detail, roughness, lacunarity, smoothness, exponent, randomness, .. } => {
-            vec![vector, scale, detail, roughness, lacunarity, smoothness, exponent, randomness]
+        Function::Voronoi {
+            vector,
+            scale,
+            detail,
+            roughness,
+            lacunarity,
+            smoothness,
+            exponent,
+            randomness,
+            ..
+        } => {
+            vec![
+                vector, scale, detail, roughness, lacunarity, smoothness, exponent, randomness,
+            ]
         }
-        Function::MapRange { value, from_min, from_max, to_min, to_max, steps, .. } => vec![value, from_min, from_max, to_min, to_max, steps],
-        Function::Compare { a, b, c, angle, epsilon, .. } => vec![a, b, c, angle, epsilon],
+        Function::MapRange {
+            value,
+            from_min,
+            from_max,
+            to_min,
+            to_max,
+            steps,
+            ..
+        } => vec![value, from_min, from_max, to_min, to_max, steps],
+        Function::Compare {
+            a,
+            b,
+            c,
+            angle,
+            epsilon,
+            ..
+        } => vec![a, b, c, angle, epsilon],
         Function::Mix { factor, a, b, .. } => vec![factor, a, b],
         Function::CombineColor { a, b, c, .. } => vec![a, b, c],
         Function::SeparateColor { color, .. } => vec![color],
@@ -164,7 +242,13 @@ pub(super) fn pointwise(f: &Field) -> bool {
     fn walk(f: &Field, seen: &mut HashSet<Key>) -> bool {
         let leaf = matches!(
             f,
-            Field::Constant(_) | Field::Position | Field::Normal | Field::Index | Field::Id | Field::Attribute(_) | Field::Falloff { .. }
+            Field::Constant(_)
+                | Field::Position
+                | Field::Normal
+                | Field::Index
+                | Field::Id
+                | Field::Attribute(_)
+                | Field::Falloff { .. }
         );
         let inner = matches!(
             f,
@@ -194,9 +278,10 @@ pub(super) fn pointwise(f: &Field) -> bool {
         }
         // A node met before was found pointwise, or the walk had stopped.
         if let Some(k) = key(f)
-            && !seen.insert(k) {
-                return true;
-            }
+            && !seen.insert(k)
+        {
+            return true;
+        }
         let mut ok = true;
         children(f, &mut |c| ok = ok && walk(c, seen));
         ok
@@ -262,7 +347,12 @@ fn reference() -> bool {
     REFERENCE.with(|r| r.get())
 }
 
-fn open<R>(ctx: &dyn FieldContext, roots: &[&Field], parent: Option<(usize, Arc<[usize]>)>, run: impl FnOnce() -> R) -> R {
+fn open<R>(
+    ctx: &dyn FieldContext,
+    roots: &[&Field],
+    parent: Option<(usize, Arc<[usize]>)>,
+    run: impl FnOnce() -> R,
+) -> R {
     fn count(f: &Field, counts: &mut HashMap<Key, usize>) {
         match key(f) {
             Some(k) => {
@@ -282,9 +372,28 @@ fn open<R>(ctx: &dyn FieldContext, roots: &[&Field], parent: Option<(usize, Arc<
         for r in roots {
             count(r, &mut counts);
         }
-        entries = counts.into_iter().filter(|(_, c)| *c > 1).map(|(k, c)| (k, Entry { remaining: c, value: None })).collect();
+        entries = counts
+            .into_iter()
+            .filter(|(_, c)| *c > 1)
+            .map(|(k, c)| {
+                (
+                    k,
+                    Entry {
+                        remaining: c,
+                        value: None,
+                    },
+                )
+            })
+            .collect();
     }
-    SCOPES.with(|s| s.borrow_mut().push(Scope { ctx: address(ctx), size: ctx.size(), entries, parent }));
+    SCOPES.with(|s| {
+        s.borrow_mut().push(Scope {
+            ctx: address(ctx),
+            size: ctx.size(),
+            entries,
+            parent,
+        })
+    });
     let _guard = Guard;
     run()
 }
@@ -319,20 +428,31 @@ pub(super) fn evaluate(f: &Field, ctx: &dyn FieldContext) -> Vec<Value> {
         if s[top].entries.is_empty() && s[top].parent.is_none() {
             return Some(Lookup::Compute);
         }
-        let Some(k) = key(f) else { return Some(Lookup::Compute) };
+        let Some(k) = key(f) else {
+            return Some(Lookup::Compute);
+        };
         if let Some(e) = s[top].entries.get_mut(&k) {
             e.remaining = e.remaining.saturating_sub(1);
             match &e.value {
                 None => return Some(Lookup::Keep(k)),
                 Some(v) if e.remaining > 0 => return Some(Lookup::Hit(v.clone())),
                 // The last asker takes the values themselves.
-                Some(_) => return Some(Lookup::Hit(s[top].entries.remove(&k).and_then(|e| e.value).unwrap_or_default())),
+                Some(_) => {
+                    return Some(Lookup::Hit(
+                        s[top]
+                            .entries
+                            .remove(&k)
+                            .and_then(|e| e.value)
+                            .unwrap_or_default(),
+                    ))
+                }
             }
         }
         if let Some((p, indices)) = s[top].parent.clone()
-            && let Some(v) = s[p].entries.get(&k).and_then(|e| e.value.as_ref()) {
-                return Some(Lookup::Hit(indices.iter().map(|&i| v[i]).collect()));
-            }
+            && let Some(v) = s[p].entries.get(&k).and_then(|e| e.value.as_ref())
+        {
+            return Some(Lookup::Hit(indices.iter().map(|&i| v[i]).collect()));
+        }
         Some(Lookup::Compute)
     });
     match lookup {
@@ -344,9 +464,10 @@ pub(super) fn evaluate(f: &Field, ctx: &dyn FieldContext) -> Vec<Value> {
             SCOPES.with(|s| {
                 let mut s = s.borrow_mut();
                 if let Some(e) = s.last_mut().and_then(|t| t.entries.get_mut(&k))
-                    && e.remaining > 0 {
-                        e.value = Some(v.clone());
-                    }
+                    && e.remaining > 0
+                {
+                    e.value = Some(v.clone());
+                }
             });
             v
         }
@@ -366,7 +487,12 @@ const PARALLEL_LIGHT: usize = 1 << 16;
 /// for it — `heavy` per-element work (noise, textures) sooner than light.
 pub(super) fn map(n: usize, heavy: bool, f: impl Fn(usize) -> Value + Sync + Send) -> Vec<Value> {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    if n >= if heavy { PARALLEL_HEAVY } else { PARALLEL_LIGHT } && !reference() {
+    if n >= if heavy {
+        PARALLEL_HEAVY
+    } else {
+        PARALLEL_LIGHT
+    } && !reference()
+    {
         use rayon::prelude::*;
         return (0..n).into_par_iter().with_min_len(1024).map(f).collect();
     }
@@ -405,7 +531,12 @@ impl FieldContext for Subset<'_> {
     }
     fn index(&self) -> Option<Vec<i32>> {
         let parent = self.parent.index();
-        Some(self.indices.iter().map(|&i| parent.as_ref().map_or(i as i32, |p| p[i])).collect())
+        Some(
+            self.indices
+                .iter()
+                .map(|&i| parent.as_ref().map_or(i as i32, |p| p[i]))
+                .collect(),
+        )
     }
 }
 
@@ -416,12 +547,19 @@ const SPLIT_MIN: usize = 256;
 /// Switch and Index Switch: element `i` takes `branches[pick[i]]`, or
 /// `fallback` past the end. Branches no element takes are not evaluated;
 /// pointwise branches are evaluated only on the elements that take them.
-pub(super) fn select(ctx: &dyn FieldContext, pick: &[usize], branches: &[&Field], fallback: &dyn Fn(Option<Value>) -> Value) -> Vec<Value> {
+pub(super) fn select(
+    ctx: &dyn FieldContext,
+    pick: &[usize],
+    branches: &[&Field],
+    fallback: &dyn Fn(Option<Value>) -> Value,
+) -> Vec<Value> {
     let n = pick.len();
     if reference() {
         let all: Vec<Vec<Value>> = branches.iter().map(|b| b.evaluate(ctx)).collect();
         let z = fallback(all.first().and_then(|v| v.first()).copied());
-        return (0..n).map(|i| all.get(pick[i]).map_or(z, |v| v[i])).collect();
+        return (0..n)
+            .map(|i| all.get(pick[i]).map_or(z, |v| v[i]))
+            .collect();
     }
     if n == 0 {
         return Vec::new();
@@ -444,7 +582,9 @@ pub(super) fn select(ctx: &dyn FieldContext, pick: &[usize], branches: &[&Field]
             None => outside = true,
         }
     }
-    let used: Vec<usize> = (0..branches.len()).filter(|&k| !groups[k].is_empty()).collect();
+    let used: Vec<usize> = (0..branches.len())
+        .filter(|&k| !groups[k].is_empty())
+        .collect();
     let split = n >= SPLIT_MIN && used.iter().all(|&k| pointwise(branches[k]));
     let mut out: Vec<Value> = Vec::new();
     let mut first_of: Option<Value> = None;
@@ -459,8 +599,17 @@ pub(super) fn select(ctx: &dyn FieldContext, pick: &[usize], branches: &[&Field]
         });
         for &k in &used {
             let indices: Arc<[usize]> = groups[k].clone().into();
-            let sub = Subset { parent: ctx, indices: &indices, leaves: &leaves };
-            let values = open(&sub, &[branches[k]], parent.map(|p| (p, indices.clone())), || branches[k].evaluate(&sub));
+            let sub = Subset {
+                parent: ctx,
+                indices: &indices,
+                leaves: &leaves,
+            };
+            let values = open(
+                &sub,
+                &[branches[k]],
+                parent.map(|p| (p, indices.clone())),
+                || branches[k].evaluate(&sub),
+            );
             if out.is_empty() {
                 out = vec![values[0]; n];
             }
@@ -505,7 +654,11 @@ pub(super) fn select(ctx: &dyn FieldContext, pick: &[usize], branches: &[&Field]
 fn one_value(ctx: &dyn FieldContext, f: &Field) -> Value {
     if pointwise(f) {
         let leaves = Leaves::default();
-        let sub = Subset { parent: ctx, indices: &[0], leaves: &leaves };
+        let sub = Subset {
+            parent: ctx,
+            indices: &[0],
+            leaves: &leaves,
+        };
         f.evaluate(&sub)[0]
     } else {
         f.evaluate(ctx)[0]
@@ -516,7 +669,9 @@ impl Field {
     /// Several fields on one context, sharing the nodes they have in
     /// common: each is evaluated once between them.
     pub fn evaluate_many(fields: &[&Field], ctx: &dyn FieldContext) -> Vec<Vec<Value>> {
-        scope(ctx, fields, || fields.iter().map(|f| f.evaluate(ctx)).collect())
+        scope(ctx, fields, || {
+            fields.iter().map(|f| f.evaluate(ctx)).collect()
+        })
     }
 }
 
@@ -525,8 +680,8 @@ mod tests {
     use super::*;
     use crate::geometry_nodes::field::MeshContext;
     use crate::geometry_nodes::functions::Function;
-    use crate::geometry_nodes::{nodes, Binary, Compare, Domain, Unary};
     use crate::geometry_nodes::sample::AccumulateMode;
+    use crate::geometry_nodes::{nodes, Binary, Compare, Domain, Unary};
 
     /// A field DAG from a seed: nodes drawn from a pool that keeps every
     /// node made, so later ones share earlier ones — as clones, the way node
@@ -555,13 +710,21 @@ mod tests {
             let n = pool.len();
             let [i, j] = [next(n), next(n)];
             let [a, b, c, d] = [i, j, next(n), next(n)].map(|i| pool[i].clone());
-            let op = [Binary::Add, Binary::Multiply, Binary::Subtract, Binary::Maximum][next(4)];
+            let op = [
+                Binary::Add,
+                Binary::Multiply,
+                Binary::Subtract,
+                Binary::Maximum,
+            ][next(4)];
             let f = match next(12) {
                 0 => Field::binary(op, a, b),
                 // Few first inputs, so nodes that differ only in the second
                 // are common.
                 11 => Field::Binary(op, shared[i % 2].clone(), shared[j].clone()),
-                1 => Field::unary([Unary::Sin, Unary::Abs, Unary::Fract, Unary::Length][next(4)], a),
+                1 => Field::unary(
+                    [Unary::Sin, Unary::Abs, Unary::Fract, Unary::Length][next(4)],
+                    a,
+                ),
                 2 => Field::compare(Compare::Greater, a, b),
                 3 => Field::switch(a.gt(c), b, d),
                 4 => Field::Mix(Arc::new(a), Arc::new(b), Arc::new(c)),
@@ -571,8 +734,15 @@ mod tests {
                     index: Arc::new(Field::unary(Unary::Truncate, a.mul(3.0))),
                     items: vec![Arc::new(b), Arc::new(c), Arc::new(d)],
                 }),
-                8 => Field::AtIndex { value: Arc::new(a), index: Arc::new(Field::Index.add(1)) },
-                9 => Field::Accumulate { value: Arc::new(a.x()), group: None, mode: AccumulateMode::Leading },
+                8 => Field::AtIndex {
+                    value: Arc::new(a),
+                    index: Arc::new(Field::Index.add(1)),
+                },
+                9 => Field::Accumulate {
+                    value: Arc::new(a.x()),
+                    group: None,
+                    mode: AccumulateMode::Leading,
+                },
                 _ => Field::Hash(Arc::new(a), 9),
             };
             shared.push(Arc::new(f.clone()));
@@ -588,8 +758,18 @@ mod tests {
                 Value::Int(i) => [1, i as u32, 0, 0],
                 Value::Bool(b) => [2, b as u32, 0, 0],
                 Value::Vector(p) => [3, p.x.to_bits(), p.y.to_bits(), p.z.to_bits()],
-                Value::Color(c) => [4, c[0].to_bits() ^ c[3].to_bits(), c[1].to_bits(), c[2].to_bits()],
-                Value::Rotation(q) => [5, q.x.to_bits() ^ q.w.to_bits(), q.y.to_bits(), q.z.to_bits()],
+                Value::Color(c) => [
+                    4,
+                    c[0].to_bits() ^ c[3].to_bits(),
+                    c[1].to_bits(),
+                    c[2].to_bits(),
+                ],
+                Value::Rotation(q) => [
+                    5,
+                    q.x.to_bits() ^ q.w.to_bits(),
+                    q.y.to_bits(),
+                    q.z.to_bits(),
+                ],
             })
             .collect()
     }
@@ -601,9 +781,15 @@ mod tests {
         for (seed, side) in (0..60).flat_map(|s| [(s, 4u32), (s, 24)]) {
             let mut g = nodes::mesh_grid(2.0, 2.0, side, side);
             let m = g.mesh.as_mut().unwrap();
-            let w: Vec<f32> = (0..m.positions.len()).map(|i| ((i * 7919) % 13) as f32 / 13.0).collect();
-            m.point_attributes.insert("w".into(), Column::Float(w.into()));
-            let ctx = MeshContext { mesh: m, domain: Domain::Point };
+            let w: Vec<f32> = (0..m.positions.len())
+                .map(|i| ((i * 7919) % 13) as f32 / 13.0)
+                .collect();
+            m.point_attributes
+                .insert("w".into(), Column::Float(w.into()));
+            let ctx = MeshContext {
+                mesh: m,
+                domain: Domain::Point,
+            };
             let (pool, shared) = random_fields(seed);
             let roots: Vec<&Field> = pool.iter().rev().take(6).collect();
             set_reference(true);
@@ -611,15 +797,26 @@ mod tests {
             // Nodes with one key are one node: the same values. (On the
             // small mesh: the reference evaluates every node of every one.)
             let mut by_key: HashMap<Key, Vec<[u32; 4]>> = HashMap::new();
-            for f in pool.iter().chain(shared.iter().map(|a| &**a)).filter(|_| side == 4) {
+            for f in pool
+                .iter()
+                .chain(shared.iter().map(|a| &**a))
+                .filter(|_| side == 4)
+            {
                 if let Some(k) = key(f) {
                     let v = bits(&f.evaluate(&ctx));
-                    assert_eq!(*by_key.entry(k).or_insert_with(|| v.clone()), v, "seed {seed}: two nodes share a key");
+                    assert_eq!(
+                        *by_key.entry(k).or_insert_with(|| v.clone()),
+                        v,
+                        "seed {seed}: two nodes share a key"
+                    );
                 }
             }
             set_reference(false);
             let one: Vec<_> = roots.iter().map(|f| bits(&f.evaluate(&ctx))).collect();
-            let many: Vec<_> = Field::evaluate_many(&roots, &ctx).iter().map(|v| bits(v)).collect();
+            let many: Vec<_> = Field::evaluate_many(&roots, &ctx)
+                .iter()
+                .map(|v| bits(v))
+                .collect();
             assert_eq!(one, want, "seed {seed}, {side}²: one at a time");
             assert_eq!(many, want, "seed {seed}, {side}²: together");
         }
@@ -630,13 +827,26 @@ mod tests {
     #[test]
     fn shared_node_kept_for_each_asker() {
         let g = nodes::mesh_grid(2.0, 2.0, 16, 16);
-        let ctx = MeshContext { mesh: g.mesh.as_ref().unwrap(), domain: Domain::Point };
+        let ctx = MeshContext {
+            mesh: g.mesh.as_ref().unwrap(),
+            domain: Domain::Point,
+        };
         let n = Field::noise(Field::Position, 2.0);
         let f = n.clone().mul(n.clone()).add(n.clone());
-        let remaining = |k: &Key| SCOPES.with(|s| s.borrow().last().and_then(|t| t.entries.get(k)).map(|e| e.remaining));
+        let remaining = |k: &Key| {
+            SCOPES.with(|s| {
+                s.borrow()
+                    .last()
+                    .and_then(|t| t.entries.get(k))
+                    .map(|e| e.remaining)
+            })
+        };
         scope(&ctx, &[&f], || {
             assert_eq!(remaining(&key(&n).unwrap()), Some(3));
-            assert_eq!(remaining(&key(&Field::noise(Field::Position, 2.0)).unwrap()), None);
+            assert_eq!(
+                remaining(&key(&Field::noise(Field::Position, 2.0)).unwrap()),
+                None
+            );
             // Each read hands one asker the values; the last takes them.
             f.evaluate(&ctx);
             assert_eq!(remaining(&key(&n).unwrap()), None);

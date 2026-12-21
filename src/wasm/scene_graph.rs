@@ -1279,7 +1279,11 @@ fn outcome_to_js(
             );
             let pose = js_sys::Object::new();
             js_set(&pose, "field", &JsValue::from_str(field));
-            js_set(&pose, "value", &js_sys::Float64Array::from(&value[..]).into());
+            js_set(
+                &pose,
+                "value",
+                &js_sys::Float64Array::from(&value[..]).into(),
+            );
             js_set(&ev, "pose", &pose.into());
         }
         events.push(&ev.into());

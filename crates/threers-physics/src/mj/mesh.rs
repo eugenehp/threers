@@ -94,7 +94,9 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Result<MeshData, String> {
     // whose order is not qhull's.
     let graph = match super::qhull::qhull(&dvert, src.max_hull_vert) {
         Some(h) => Some(graph_from_qhull(dvert.len(), &h)),
-        None if src.max_hull_vert.is_some() => return no("no convex hull of at most maxhullvert vertices"),
+        None if src.max_hull_vert.is_some() => {
+            return no("no convex hull of at most maxhullvert vertices")
+        }
         None => hull(&dvert).map(|h| make_graph(dvert.len(), &h)),
     };
     let faces: Vec<[usize; 3]> = if src.faces.is_empty() {
@@ -109,7 +111,10 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Result<MeshData, String> {
     let (mut polyvert, polymap) = make_polygons(&dvert, graph.as_ref().map_or(&[], |g| &g.faces));
     // A scale that mirrors turns every winding over.
     if src.scale[0] * src.scale[1] * src.scale[2] <= 0.0 {
-        for f in faces.iter_mut().chain(graph.iter_mut().flat_map(|g| &mut g.faces)) {
+        for f in faces
+            .iter_mut()
+            .chain(graph.iter_mut().flat_map(|g| &mut g.faces))
+        {
             f.swap(1, 2);
         }
         for p in &mut polyvert {
@@ -121,7 +126,10 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Result<MeshData, String> {
     // The asset's reference frame, then its scale (`ApplyTransformations`).
     let reference = src.reference.map(|(pos, mut quat)| {
         normvec(&mut quat);
-        (pos, (quat != [1.0, 0.0, 0.0, 0.0]).then(|| user_quat_to_mat(quat)))
+        (
+            pos,
+            (quat != [1.0, 0.0, 0.0, 0.0]).then(|| user_quat_to_mat(quat)),
+        )
     });
     if let Some((pos, rot)) = &reference {
         for v in &mut dvert {
@@ -159,7 +167,11 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Result<MeshData, String> {
         return no("mesh surface area is too small");
     }
     let kind = src.inertia;
-    let solid: &[[usize; 3]] = if kind == MeshInertia::Convex { hull_faces } else { &faces };
+    let solid: &[[usize; 3]] = if kind == MeshInertia::Convex {
+        hull_faces
+    } else {
+        &faces
+    };
     if kind == MeshInertia::Exact && inconsistent(&dvert, &faces) {
         return no("faces of mesh have inconsistent orientation");
     }
@@ -199,7 +211,11 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Result<MeshData, String> {
     const K: [[usize; 2]; 6] = [[0, 0], [1, 1], [2, 2], [0, 1], [0, 2], [1, 2]];
     let mut p = [0.0; 6];
     let mut volume = 0.0;
-    let share = if kind == MeshInertia::Shell { 12.0 } else { 20.0 };
+    let share = if kind == MeshInertia::Shell {
+        12.0
+    } else {
+        20.0
+    };
     for f in solid {
         let (d, e, ff) = (
             sub(dvert[f[0]], com),
@@ -924,8 +940,8 @@ mod tests {
         }
         let got: Vec<i64> = unordered_order(&keys).into_iter().map(|j| ids[j]).collect();
         let want = [
-            39, 38, 34, 33, 31, 35, 9, 11, 19, 21, 29, 8, 36, 7, 5, 10, 32, 4, 20, 30, 2, 1, 0,
-            12, 6, 24, 13, 22, 3, 15, 18, 28, 16, 17, 23, 14, 25, 27, 26,
+            39, 38, 34, 33, 31, 35, 9, 11, 19, 21, 29, 8, 36, 7, 5, 10, 32, 4, 20, 30, 2, 1, 0, 12,
+            6, 24, 13, 22, 3, 15, 18, 28, 16, 17, 23, 14, 25, 27, 26,
         ];
         assert_eq!(got, want);
         assert_eq!(hash_double(1.0f64.to_bits()), 8386164645967068059);
@@ -943,13 +959,13 @@ mod tests {
         // MuJoCo 4.2.1's `mesh_graph` of the same vertices.
         assert_eq!(g.vert_globalid, [3, 2, 0, 1, 5, 4, 7, 6]);
         let edges = [
-            1, 2, 3, 4, 6, 7, -1, 0, 2, 7, -1, 0, 1, 3, 4, 5, 7, -1, 0, 2, 4, -1, 3, 2,
-            5, 0, 6, 7, -1, 4, 2, 7, -1, 4, 0, 7, -1, 1, 2, 5, 0, 6, 4, -1,
+            1, 2, 3, 4, 6, 7, -1, 0, 2, 7, -1, 0, 1, 3, 4, 5, 7, -1, 0, 2, 4, -1, 3, 2, 5, 0, 6, 7,
+            -1, 4, 2, 7, -1, 4, 0, 7, -1, 1, 2, 5, 0, 6, 4, -1,
         ];
         assert_eq!(g.edge_localid, edges);
         let faces = [
-            2, 3, 0, 3, 1, 0, 1, 5, 0, 5, 4, 0, 3, 5, 1, 5, 3, 7, 6, 2, 0, 4, 6, 0, 6,
-            3, 2, 3, 6, 7, 5, 6, 4, 6, 5, 7,
+            2, 3, 0, 3, 1, 0, 1, 5, 0, 5, 4, 0, 3, 5, 1, 5, 3, 7, 6, 2, 0, 4, 6, 0, 6, 3, 2, 3, 6,
+            7, 5, 6, 4, 6, 5, 7,
         ];
         assert_eq!(g.faces.concat(), faces);
         assert_eq!(m.polyvert.len(), 6);
@@ -971,7 +987,14 @@ mod tests {
         let mut src = cube(&[]);
         src.vertices.clear();
         for z in [-1.0, 1.0] {
-            for [x, y] in [[2.0, 0.0], [1.0, 2.0], [-1.0, 2.0], [-2.0, 0.0], [-1.0, -2.0], [1.0, -2.0]] {
+            for [x, y] in [
+                [2.0, 0.0],
+                [1.0, 2.0],
+                [-1.0, 2.0],
+                [-2.0, 0.0],
+                [-1.0, -2.0],
+                [1.0, -2.0],
+            ] {
                 src.vertices.push([x, y, z]);
             }
         }
@@ -979,16 +1002,15 @@ mod tests {
         let g = m.graph.as_ref().unwrap();
         assert_eq!(g.vert_globalid, [2, 5, 0, 4, 3, 1, 10, 9, 7, 6, 11, 8]);
         let edges = [
-            1, 2, 3, 4, 5, 11, -1, 0, 2, 3, 10, -1, 0, 1, 5, 8, 9, 10, -1, 0, 4, 1, 6,
-            10, -1, 0, 3, 6, 7, 11, -1, 0, 2, 8, 11, -1, 3, 4, 7, 10, 11, -1, 6, 4, 11,
-            -1, 5, 2, 9, 11, -1, 8, 2, 10, 11, -1, 1, 2, 9, 3, 6, 11, -1, 6, 7, 8, 9,
-            10, 0, 4, 5, -1,
+            1, 2, 3, 4, 5, 11, -1, 0, 2, 3, 10, -1, 0, 1, 5, 8, 9, 10, -1, 0, 4, 1, 6, 10, -1, 0,
+            3, 6, 7, 11, -1, 0, 2, 8, 11, -1, 3, 4, 7, 10, 11, -1, 6, 4, 11, -1, 5, 2, 9, 11, -1,
+            8, 2, 10, 11, -1, 1, 2, 9, 3, 6, 11, -1, 6, 7, 8, 9, 10, 0, 4, 5, -1,
         ];
         assert_eq!(g.edge_localid, edges);
         let faces = [
-            5, 2, 0, 2, 4, 3, 2, 1, 0, 2, 5, 4, 4, 10, 3, 10, 9, 3, 1, 7, 0, 7, 6, 0,
-            11, 5, 0, 6, 11, 0, 5, 11, 4, 11, 10, 4, 10, 8, 9, 7, 8, 6, 8, 11, 6, 11,
-            8, 10, 8, 2, 3, 9, 8, 3, 2, 8, 1, 8, 7, 1,
+            5, 2, 0, 2, 4, 3, 2, 1, 0, 2, 5, 4, 4, 10, 3, 10, 9, 3, 1, 7, 0, 7, 6, 0, 11, 5, 0, 6,
+            11, 0, 5, 11, 4, 11, 10, 4, 10, 8, 9, 7, 8, 6, 8, 11, 6, 11, 8, 10, 8, 2, 3, 9, 8, 3,
+            2, 8, 1, 8, 7, 1,
         ];
         assert_eq!(g.faces.concat(), faces);
         let polygons: [&[usize]; 8] = [

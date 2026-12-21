@@ -83,7 +83,13 @@ impl ExrLoader {
     /// the height and the values.
     pub fn parse_layer_f32(bytes: &[u8], layer: &str) -> Result<(u32, u32, Vec<f32>), ExrError> {
         let t = Self::decode_as(bytes, 2, layer)?;
-        let values = t.data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let values = t
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
         Ok((t.width, t.height, values))
     }
 
@@ -336,7 +342,12 @@ impl ExrLoader {
         }
 
         if mode == 2 {
-            return Ok(Texture::new(width as u32, height as u32, TextureFormat::Rgba32Float, rgba));
+            return Ok(Texture::new(
+                width as u32,
+                height as u32,
+                TextureFormat::Rgba32Float,
+                rgba,
+            ));
         }
         if hdr {
             return Ok(Texture::new(
@@ -370,7 +381,7 @@ fn header(bytes: &[u8]) -> Result<Header, ExrError> {
     if bytes.len() < 8 || bytes[0..4] != MAGIC {
         return Err(ExrError::BadMagic);
     }
-let mut pos = 8usize;
+    let mut pos = 8usize;
     // Attribute table: triples of (name\0, type\0, size: u32 LE, data...)
     // until a single null byte.
     let mut data_window: Option<[i32; 4]> = None;
@@ -408,9 +419,8 @@ let mut pos = 8usize;
         if pos + 4 > bytes.len() {
             return Err(ExrError::BadHeader);
         }
-        let size =
-            u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
-                as usize;
+        let size = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         pos += 4;
         if pos + size > bytes.len() {
             return Err(ExrError::BadHeader);

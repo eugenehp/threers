@@ -501,7 +501,12 @@ impl Ui {
         let t = self.transform3d(node).filter(|t| t.shadow)?;
         let (r, blur, _) = self.lift_shadow(node, t);
         let reach = 1.5 * blur + 2.0;
-        Some(Rect { x: r.x - reach, y: r.y - reach, width: r.width + 2.0 * reach, height: r.height + 2.0 * reach })
+        Some(Rect {
+            x: r.x - reach,
+            y: r.y - reach,
+            width: r.width + 2.0 * reach,
+            height: r.height + 2.0 * reach,
+        })
     }
 
     /// Its lift's shadow: its box, blur and darkness.
@@ -1050,7 +1055,6 @@ impl Light {
 /// [`Ui::set_depth_of_field`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DepthOfField(pub Option<(f32, f32)>);
-
 
 #[cfg(test)]
 mod backface_tests {

@@ -128,3 +128,4 @@ frame_scale_links 800    5      1e-12  mj-only
 frame_scale_actuators 600 5    1e-12  mj-only
 hfield_texture    400    5      1e-12  mj-only
 frame_scale_assets 600   5      1e-12  mj-only
+frame_scale_dcmotor 600  5      1e-12  mj-only

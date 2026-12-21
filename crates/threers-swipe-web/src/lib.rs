@@ -57,7 +57,10 @@ impl Demo {
         );
         let title = ui.add_box(root, style! { font-size: 22px; font-weight: bold; });
         ui.add_text(title, "Swipe and next word");
-        let hint = ui.add_box(root, style! { font-size: 13px; color: #6c6c70; white-space: normal; line-height: 18px; });
+        let hint = ui.add_box(
+            root,
+            style! { font-size: 13px; color: #6c6c70; white-space: normal; line-height: 18px; },
+        );
         ui.add_text(
             hint,
             "Draw a word across the letters, or tap. The bar offers the next word from the words before it, as an iPhone's does.",
@@ -71,7 +74,10 @@ impl Demo {
         input.on_key(target, |f: &mut TextField, _, key, m, _| {
             !matches!(f.key(key, m, |_| true), FieldKey::Ignored)
         });
-        let status_box = ui.add_box(root, style! { font-size: 12px; color: #8e8e93; white-space: normal; });
+        let status_box = ui.add_box(
+            root,
+            style! { font-size: 12px; color: #8e8e93; white-space: normal; },
+        );
         let status = ui.add_text(status_box, "Loading the models…");
         let keyboard = VirtualKeyboard::with_config(&mut ui, &mut input, KeyboardConfig::iphone());
         keyboard.set_enabled(true);
@@ -123,7 +129,10 @@ impl Demo {
     /// The keyboard decoding swipes, and with next-word models given, the
     /// bar predicting from them mixed; what it runs, for the status line.
     pub fn start(&mut self) -> Result<String, String> {
-        let (model, lexicon) = self.swipe.take().ok_or("no swipe model: load_swipe first")?;
+        let (model, lexicon) = self
+            .swipe
+            .take()
+            .ok_or("no swipe model: load_swipe first")?;
         let mut about = format!("{} words to swipe", lexicon.len());
         let mut typing = SwipeTyping::new(model).language("en", lexicon);
         if !self.next.is_empty() {
@@ -142,7 +151,8 @@ impl Demo {
         typing = typing.user("en", self.user.clone(), USER_WEIGHT);
         typing.attach(&self.keyboard);
         // Read the field again, so the bar offers its first words now.
-        self.keyboard.set_context(|f: &TextField, _| Some(f.before_caret()));
+        self.keyboard
+            .set_context(|f: &TextField, _| Some(f.before_caret()));
         *self.loaded.borrow_mut() = Some(about.clone());
         Ok(about)
     }
@@ -153,7 +163,11 @@ impl Demo {
         self.last = Some(time);
         self.input.tick(&mut self.ui, &mut self.field, time);
         self.ui.step(dt as f32);
-        let text = format!("{}▏{}", self.field.before_caret(), &self.field.text[self.field.before_caret().len()..]);
+        let text = format!(
+            "{}▏{}",
+            self.field.before_caret(),
+            &self.field.text[self.field.before_caret().len()..]
+        );
         if text != self.shown.0 {
             self.ui.set_text(self.text, text.clone());
             self.shown.0 = text;
@@ -197,7 +211,13 @@ impl Demo {
             "end" => TouchPhase::End,
             _ => TouchPhase::Cancel,
         };
-        self.event(Event::Touch { id, phase, x, y, time });
+        self.event(Event::Touch {
+            id,
+            phase,
+            x,
+            y,
+            time,
+        });
     }
 
     pub fn needs_frame(&self) -> bool {
@@ -239,15 +259,21 @@ mod web {
         }
 
         pub fn load_swipe(&mut self, swipe: &[u8], words: &str) -> Result<(), JsValue> {
-            self.demo.load_swipe(swipe, words).map_err(|e| JsValue::from_str(&e))
+            self.demo
+                .load_swipe(swipe, words)
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         pub fn add_ngram(&mut self, bytes: &[u8], weight: f32) -> Result<(), JsValue> {
-            self.demo.add_ngram(bytes, weight).map_err(|e| JsValue::from_str(&e))
+            self.demo
+                .add_ngram(bytes, weight)
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         pub fn add_neural(&mut self, bytes: &[u8], weight: f32) -> Result<(), JsValue> {
-            self.demo.add_neural(bytes, weight).map_err(|e| JsValue::from_str(&e))
+            self.demo
+                .add_neural(bytes, weight)
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         pub fn start(&mut self) -> Result<String, JsValue> {
@@ -257,7 +283,8 @@ mod web {
         /// Draws a frame; whether another is wanted soon.
         pub fn frame(&mut self, time: f64, width: f32, height: f32, dpr: f64) -> bool {
             self.demo.ui.set_pixel_ratio(dpr as f32);
-            self.demo.frame(time / 1000.0, width, height, &mut self.painter);
+            self.demo
+                .frame(time / 1000.0, width, height, &mut self.painter);
             let (w, h) = (
                 (width as f64 * dpr).round() as u32,
                 (height as f64 * dpr).round() as u32,
@@ -293,7 +320,8 @@ mod web {
 
         /// A kept user model back, before [`start`](Self::start).
         pub fn load_user(&mut self, text: &str) -> Result<(), JsValue> {
-            let m = threers_swipe::user::UserModel::from_text(text).map_err(|e| JsValue::from_str(&e))?;
+            let m = threers_swipe::user::UserModel::from_text(text)
+                .map_err(|e| JsValue::from_str(&e))?;
             self.demo.user = std::rc::Rc::new(m);
             Ok(())
         }
@@ -350,13 +378,12 @@ mod tests {
     }
 
     fn tap(d: &mut Demo, t: &mut f64, name: &str) {
-        let n = d
-            .ui
-            .accessibility_tree()
-            .into_iter()
-            .find(|a| a.name == name && a.role == Role::Button)
-            .unwrap_or_else(|| panic!("no key {name}"))
-            .id;
+        let n =
+            d.ui.accessibility_tree()
+                .into_iter()
+                .find(|a| a.name == name && a.role == Role::Button)
+                .unwrap_or_else(|| panic!("no key {name}"))
+                .id;
         let r = d.ui.rect(n);
         let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
         d.pointer("down", x, y);
@@ -369,26 +396,52 @@ mod tests {
         let mut d = Demo::new();
         let mut t = 0.0;
         settle(&mut d, &mut t);
-        let lm = NgramModel::train("I am going to the shop. I am going to bed.", &Default::default());
-        let swipe = Model::new(threers_swipe::ModelConfig::tiny(), 1).to_safetensors().unwrap();
+        let lm = NgramModel::train(
+            "I am going to the shop. I am going to bed.",
+            &Default::default(),
+        );
+        let swipe = Model::new(threers_swipe::ModelConfig::tiny(), 1)
+            .to_safetensors()
+            .unwrap();
         d.load_swipe(&swipe, "i 10\nam 5\ngoing 5\nto 9\n").unwrap();
         d.add_ngram(&lm.to_bytes(), 0.7).unwrap();
         // A second model that knows other words: the mix offers both.
         let chat = NgramModel::train("I am going home. Going home now.", &Default::default());
         d.add_ngram(&chat.to_text().into_bytes(), 0.3).unwrap();
         let about = d.start().unwrap();
-        assert!(about.contains("3-gram") && about.contains("(70%)"), "{about}");
+        assert!(
+            about.contains("3-gram") && about.contains("(70%)"),
+            "{about}"
+        );
         settle(&mut d, &mut t);
-        assert_eq!(bar_words(&d.ui).first().map(String::as_str), Some("I"), "a sentence starts with a capital");
-        for k in ["I", "Space", "a", "m", "Space", "g", "o", "i", "n", "g", "Space"] {
+        assert_eq!(
+            bar_words(&d.ui).first().map(String::as_str),
+            Some("I"),
+            "a sentence starts with a capital"
+        );
+        for k in [
+            "I", "Space", "a", "m", "Space", "g", "o", "i", "n", "g", "Space",
+        ] {
             tap(&mut d, &mut t, k);
         }
         assert_eq!(d.field.text, "I am going ");
         assert_eq!(bar_words(&d.ui).first().map(String::as_str), Some("to"));
-        assert!(bar_words(&d.ui).contains(&"home".to_owned()), "the second model's word too: {:?}", bar_words(&d.ui));
+        assert!(
+            bar_words(&d.ui).contains(&"home".to_owned()),
+            "the second model's word too: {:?}",
+            bar_words(&d.ui)
+        );
         tap(&mut d, &mut t, "Suggestion: to");
         assert_eq!(d.field.text, "I am going to ");
-        assert_eq!(d.user.len(), 4, "I, am, going, to learnt as they were finished");
-        assert!(bar_words(&d.ui).contains(&"the".to_owned()), "{:?}", bar_words(&d.ui));
+        assert_eq!(
+            d.user.len(),
+            4,
+            "I, am, going, to learnt as they were finished"
+        );
+        assert!(
+            bar_words(&d.ui).contains(&"the".to_owned()),
+            "{:?}",
+            bar_words(&d.ui)
+        );
     }
 }

@@ -79,7 +79,10 @@ fn scene() -> (Scene, ObjectId) {
         standard(0x6a9a58, 0.6, 0.0),
         Vector3::new(-0.6, 1.2, -5.0),
     );
-    for (x, y, z, hex) in [(1.6f32, 2.2f32, -1.0f32, 0xffb070), (-2.6, 0.28, -2.6, 0x52e0ff)] {
+    for (x, y, z, hex) in [
+        (1.6f32, 2.2f32, -1.0f32, 0xffb070),
+        (-2.6, 0.28, -2.6, 0x52e0ff),
+    ] {
         let mut o = Object3D::mesh(Mesh::new(
             SphereGeometry::new(0.2, 32, 16),
             BasicMaterial::new(Color::from_hex(hex).scaled(12.0)).into(),
@@ -112,7 +115,10 @@ fn main() {
     type Chain = Box<dyn Fn() -> Vec<Box<dyn Pass>>>;
     let panels: Vec<(&str, Chain)> = vec![
         ("as rendered", Box::new(Vec::new)),
-        ("lens flare", Box::new(|| vec![Box::new(LensFlarePass::new())])),
+        (
+            "lens flare",
+            Box::new(|| vec![Box::new(LensFlarePass::new())]),
+        ),
         (
             "lens distortion",
             Box::new(|| {
@@ -122,7 +128,10 @@ fn main() {
                 )]
             }),
         ),
-        ("ink edges", Box::new(|| vec![Box::new(InkEdgesPass::new(0, 0))])),
+        (
+            "ink edges",
+            Box::new(|| vec![Box::new(InkEdgesPass::new(0, 0))]),
+        ),
         (
             "ink on paper",
             Box::new(|| {

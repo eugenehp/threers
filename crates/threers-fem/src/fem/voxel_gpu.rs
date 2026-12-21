@@ -62,7 +62,17 @@ pub(super) struct Gpu {
     pipelines: [wgpu::ComputePipeline; 9],
 }
 
-const KERNELS: [&str; 9] = ["apply", "reduce", "finish", "seed", "alpha", "beta", "init", "update_xr", "update_p"];
+const KERNELS: [&str; 9] = [
+    "apply",
+    "reduce",
+    "finish",
+    "seed",
+    "alpha",
+    "beta",
+    "init",
+    "update_xr",
+    "update_p",
+];
 
 /// The device, or `None` without an adapter.
 pub(super) fn device() -> Option<&'static Gpu> {
@@ -146,7 +156,12 @@ impl Gpu {
                 cache: None,
             })
         });
-        Some(Gpu { device, queue, layout, pipelines })
+        Some(Gpu {
+            device,
+            queue,
+            layout,
+            pipelines,
+        })
     }
 }
 
@@ -188,8 +203,23 @@ pub(super) fn displacements(
     table.extend(body.elements.iter().flatten().copied());
     let ke: Vec<f32> = el.k.iter().flatten().map(|v| (v * scale) as f32).collect();
     // Zero where a direction is held: the preconditioner and the mask in one.
-    let inverse: Vec<f32> = diag.iter().zip(fixed).map(|(d, held)| if *held || *d == 0.0 { 0.0 } else { (1.0 / d) as f32 }).collect();
-    let free = |v: &[f64]| -> Vec<f64> { v.iter().zip(fixed).map(|(v, held)| if *held { 0.0 } else { *v }).collect() };
+    let inverse: Vec<f32> = diag
+        .iter()
+        .zip(fixed)
+        .map(|(d, held)| {
+            if *held || *d == 0.0 {
+                0.0
+            } else {
+                (1.0 / d) as f32
+            }
+        })
+        .collect();
+    let free = |v: &[f64]| -> Vec<f64> {
+        v.iter()
+            .zip(fixed)
+            .map(|(v, held)| if *held { 0.0 } else { *v })
+            .collect()
+    };
     let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
     let f = free(f);
     let size = norm(&f);
@@ -200,10 +230,18 @@ pub(super) fn displacements(
     let device = &gpu.device;
     let storage = wgpu::BufferUsages::STORAGE;
     let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents,
+            usage,
+        })
     };
     let zeros = bytes_f32(&vec![0.0f32; total]);
-    let params = init("params", &bytes_u32(&[nodes as u32, total as u32, cubes_at, 0]), wgpu::BufferUsages::UNIFORM);
+    let params = init(
+        "params",
+        &bytes_u32(&[nodes as u32, total as u32, cubes_at, 0]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let ke_b = init("ke", &bytes_f32(&ke), storage);
     let table_b = init("cubes", &bytes_u32(&table), storage);
     let inverse_b = init("inverse diagonal", &bytes_f32(&inverse), storage);
@@ -212,8 +250,16 @@ pub(super) fn displacements(
     let z = init("z", &zeros, storage);
     let p = init("p", &zeros, storage);
     let q = init("q", &zeros, storage);
-    let partials = init("partials", &bytes_f32(&vec![0.0f32; 3 * REDUCE_GROUPS as usize]), storage);
-    let scalars = init("scalars", &bytes_f32(&[0.0f32; 8]), storage | wgpu::BufferUsages::COPY_SRC);
+    let partials = init(
+        "partials",
+        &bytes_f32(&vec![0.0f32; 3 * REDUCE_GROUPS as usize]),
+        storage,
+    );
+    let scalars = init(
+        "scalars",
+        &bytes_f32(&[0.0f32; 8]),
+        storage | wgpu::BufferUsages::COPY_SRC,
+    );
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
         size: 32,
@@ -226,14 +272,19 @@ pub(super) fn displacements(
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let buffers = [&params, &ke_b, &table_b, &inverse_b, &x, &r, &z, &p, &q, &partials, &scalars];
+    let buffers = [
+        &params, &ke_b, &table_b, &inverse_b, &x, &r, &z, &p, &q, &partials, &scalars,
+    ];
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("threers-fem voxel bind"),
         layout: &gpu.layout,
         entries: &buffers
             .iter()
             .enumerate()
-            .map(|(binding, b)| wgpu::BindGroupEntry { binding: binding as u32, resource: b.as_entire_binding() })
+            .map(|(binding, b)| wgpu::BindGroupEntry {
+                binding: binding as u32,
+                resource: b.as_entire_binding(),
+            })
             .collect::<Vec<_>>(),
     });
     let [apply, reduce, finish, seed, alpha, beta, init_k, update_xr, update_p] = &gpu.pipelines;
@@ -241,10 +292,14 @@ pub(super) fn displacements(
     let node_groups = (nodes as u32).div_ceil(GROUP);
     // Every kernel of a batch in one compute pass: a pass costs more to set
     // up than the arithmetic between two dispatches.
-    let run = |steps: &[(&wgpu::ComputePipeline, u32)], copy: Option<(&wgpu::Buffer, &wgpu::Buffer, u64)>| {
+    let run = |steps: &[(&wgpu::ComputePipeline, u32)],
+               copy: Option<(&wgpu::Buffer, &wgpu::Buffer, u64)>| {
         let mut encoder = device.create_command_encoder(&Default::default());
         {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("threers-fem voxel cg"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("threers-fem voxel cg"),
+                timestamp_writes: None,
+            });
             pass.set_bind_group(0, &bind, &[]);
             for (pipeline, groups) in steps {
                 pass.set_pipeline(pipeline);
@@ -262,7 +317,15 @@ pub(super) fn displacements(
         let target = norm(rhs) * TOLERANCE;
         let rhs32: Vec<f32> = rhs.iter().map(|v| *v as f32).collect();
         gpu.queue.write_buffer(&r, 0, &bytes_f32(&rhs32));
-        run(&[(init_k, vector_groups), (reduce, REDUCE_GROUPS), (finish, 1), (seed, 1)], None);
+        run(
+            &[
+                (init_k, vector_groups),
+                (reduce, REDUCE_GROUPS),
+                (finish, 1),
+                (seed, 1),
+            ],
+            None,
+        );
         let mut done = 0usize;
         loop {
             if done >= INNER {
@@ -343,7 +406,12 @@ fn read(gpu: &Gpu, buffer: &wgpu::Buffer, count: usize) -> Option<Vec<f32>> {
     rx.recv().ok()?.ok()?;
     let out = {
         let view = buffer.slice(..).get_mapped_range().ok()?;
-        view.as_chunks::<4>().0.iter().take(count).map(|b| f32::from_le_bytes(*b)).collect()
+        view.as_chunks::<4>()
+            .0
+            .iter()
+            .take(count)
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
     };
     buffer.unmap();
     Some(out)
@@ -526,27 +594,38 @@ fn cycle_pipelines(gpu: &'static Gpu) -> &'static CyclePipelines {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers-fem voxel multigrid"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Owned(CYCLE_SHADER.replace("GROUP_N", &GROUP.to_string()))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(
+                CYCLE_SHADER.replace("GROUP_N", &GROUP.to_string()),
+            )),
         });
         // 7, 8 … the read-only tables; 4, 5, 6, 13, 14 worked on.
         let writable = [4u32, 5, 6, 13, 14];
         let mut entries = vec![wgpu::BindGroupLayoutEntry {
             binding: 0,
             visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         }];
         entries.extend((1..=16u32).map(|binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: !writable.contains(&binding) },
+                ty: wgpu::BufferBindingType::Storage {
+                    read_only: !writable.contains(&binding),
+                },
                 has_dynamic_offset: false,
                 min_binding_size: None,
             },
             count: None,
         }));
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("threers-fem multigrid layout"), entries: &entries });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("threers-fem multigrid layout"),
+            entries: &entries,
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("threers-fem multigrid pipelines"),
             bind_group_layouts: &[Some(&layout)],
@@ -562,7 +641,14 @@ fn cycle_pipelines(gpu: &'static Gpu) -> &'static CyclePipelines {
                 cache: None,
             })
         };
-        CyclePipelines { zero: pipeline("zero"), apply: pipeline("apply"), jacobi: pipeline("jacobi"), restrict: pipeline("to_coarse"), prolong: pipeline("prolong"), layout }
+        CyclePipelines {
+            zero: pipeline("zero"),
+            apply: pipeline("apply"),
+            jacobi: pipeline("jacobi"),
+            restrict: pipeline("to_coarse"),
+            prolong: pipeline("prolong"),
+            layout,
+        }
     })
 }
 
@@ -588,10 +674,22 @@ impl DeviceCycle {
         let storage = wgpu::BufferUsages::STORAGE;
         let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
             // A binding cannot be empty.
-            let contents = if contents.is_empty() { &[0u8; 4][..] } else { contents };
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+            let contents = if contents.is_empty() {
+                &[0u8; 4][..]
+            } else {
+                contents
+            };
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
         };
-        let ke = init("ke", &bytes_f32(&el.k.iter().flatten().map(|v| *v as f32).collect::<Vec<_>>()), storage);
+        let ke = init(
+            "ke",
+            &bytes_f32(&el.k.iter().flatten().map(|v| *v as f32).collect::<Vec<_>>()),
+            storage,
+        );
         let levels = &mg.levels;
         // Each level's own buffers.
         struct Own {
@@ -634,18 +732,38 @@ impl DeviceCycle {
             }
             let [po, pi, pw] = csr(&level.from_coarse);
             let [ro, ri, rwgt] = csr(&back);
-            let params: Vec<u8> = [nodes as u32, cubes_at, coarse as u32].iter().flat_map(|v| v.to_le_bytes()).chain((level.damping as f32).to_le_bytes()).collect();
+            let params: Vec<u8> = [nodes as u32, cubes_at, coarse as u32]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .chain((level.damping as f32).to_le_bytes())
+                .collect();
             let zeros = bytes_f32(&vec![0.0f32; nodes * 3]);
             own.push(Own {
                 params: init("params", &params, wgpu::BufferUsages::UNIFORM),
                 table: init("table", &bytes_u32(&table), storage),
-                factor: init("factor", &bytes_f32(&level.factor.iter().map(|v| *v as f32).collect::<Vec<_>>()), storage),
-                inverse: init("inverse", &bytes_f32(&level.inverse.iter().map(|v| *v as f32).collect::<Vec<_>>()), storage),
+                factor: init(
+                    "factor",
+                    &bytes_f32(&level.factor.iter().map(|v| *v as f32).collect::<Vec<_>>()),
+                    storage,
+                ),
+                inverse: init(
+                    "inverse",
+                    &bytes_f32(&level.inverse.iter().map(|v| *v as f32).collect::<Vec<_>>()),
+                    storage,
+                ),
                 x: init("x", &zeros, rw),
                 b: init("b", &zeros, rw),
                 q: init("q", &zeros, rw),
-                prolong: [init("p off", &po, storage), init("p idx", &pi, storage), init("p w", &pw, storage)],
-                restrict: [init("r off", &ro, storage), init("r idx", &ri, storage), init("r w", &rwgt, storage)],
+                prolong: [
+                    init("p off", &po, storage),
+                    init("p idx", &pi, storage),
+                    init("p w", &pw, storage),
+                ],
+                restrict: [
+                    init("r off", &ro, storage),
+                    init("r idx", &ri, storage),
+                    init("r w", &rwgt, storage),
+                ],
             });
         }
         // A stand-in for the coarsest level's coarser neighbour.
@@ -677,7 +795,14 @@ impl DeviceCycle {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("threers-fem multigrid level"),
                     layout: &pipelines.layout,
-                    entries: &resources.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect::<Vec<_>>(),
+                    entries: &resources
+                        .iter()
+                        .enumerate()
+                        .map(|(i, b)| wgpu::BindGroupEntry {
+                            binding: i as u32,
+                            resource: b.as_entire_binding(),
+                        })
+                        .collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -691,7 +816,15 @@ impl DeviceCycle {
         let nodes = levels.iter().map(|l| l.around.len() as u32).collect();
         let mut own = own.into_iter();
         let first = own.next()?;
-        Some(DeviceCycle { gpu, pipelines, binds, nodes, b0: first.b, x0: first.x, readback })
+        Some(DeviceCycle {
+            gpu,
+            pipelines,
+            binds,
+            nodes,
+            b0: first.b,
+            x0: first.x,
+            readback,
+        })
     }
 
     /// One V-cycle for the residual `r`, as [`super::Multigrid::cycle`]
@@ -702,7 +835,10 @@ impl DeviceCycle {
         gpu.queue.write_buffer(&self.b0, 0, &bytes_f32(&r32));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("threers-fem v-cycle"), timestamp_writes: None });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("threers-fem v-cycle"),
+                timestamp_writes: None,
+            });
             self.encode(&mut pass, 0);
         }
         encoder.copy_buffer_to_buffer(&self.x0, 0, &self.readback, 0, (r.len() * 4) as u64);
@@ -718,12 +854,15 @@ impl DeviceCycle {
         let p = self.pipelines;
         let nodes = self.nodes[level];
         let (by_node, by_dof) = (nodes.div_ceil(GROUP), (nodes * 3).div_ceil(GROUP));
-        let mut run = |pass: &mut wgpu::ComputePass, pipeline: &wgpu::ComputePipeline, groups: u32| {
-            pass.set_bind_group(0, &self.binds[level], &[]);
-            pass.set_pipeline(pipeline);
-            pass.dispatch_workgroups(groups.max(1), 1, 1);
-        };
-        let smooth = |pass: &mut wgpu::ComputePass, run: &mut dyn FnMut(&mut wgpu::ComputePass, &wgpu::ComputePipeline, u32), sweeps: usize| {
+        let mut run =
+            |pass: &mut wgpu::ComputePass, pipeline: &wgpu::ComputePipeline, groups: u32| {
+                pass.set_bind_group(0, &self.binds[level], &[]);
+                pass.set_pipeline(pipeline);
+                pass.dispatch_workgroups(groups.max(1), 1, 1);
+            };
+        let smooth = |pass: &mut wgpu::ComputePass,
+                      run: &mut dyn FnMut(&mut wgpu::ComputePass, &wgpu::ComputePipeline, u32),
+                      sweeps: usize| {
             for _ in 0..sweeps {
                 run(pass, &p.apply, by_node);
                 run(pass, &p.jacobi, by_dof);

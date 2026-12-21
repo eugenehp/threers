@@ -616,10 +616,16 @@ impl ShaderKind {
                 ("pixel", Float(1.0)),
                 (
                     "colors",
-                    Floats(vec![0.0, 0.0, 0.0, 0.33, 0.33, 0.33, 0.67, 0.67, 0.67, 1.0, 1.0, 1.0]),
+                    Floats(vec![
+                        0.0, 0.0, 0.0, 0.33, 0.33, 0.33, 0.67, 0.67, 0.67, 1.0, 1.0, 1.0,
+                    ]),
                 ),
             ],
-            Self::Mosaic => vec![("mode", Int(0)), ("cell", Float(16.0)), ("lead", Float(1.5))],
+            Self::Mosaic => vec![
+                ("mode", Int(0)),
+                ("cell", Float(16.0)),
+                ("lead", Float(1.5)),
+            ],
             Self::SelectiveColor => vec![
                 ("hue", Float(0.0)),
                 ("range", Float(20.0)),
@@ -879,9 +885,11 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             u.f("scale"),
             u.f("chromatic"),
         ]),
-        ShaderKind::Kuwahara => Fx::new(kinds::KUWAHARA)
-            .input(read)
-            .p2([u.f("radius"), 0.0, 0.0, 0.0]),
+        ShaderKind::Kuwahara => {
+            Fx::new(kinds::KUWAHARA)
+                .input(read)
+                .p2([u.f("radius"), 0.0, 0.0, 0.0])
+        }
         ShaderKind::Crt => Fx::new(kinds::CRT).input(read).p2([
             u.f("curvature"),
             u.f("scanlines"),
@@ -903,12 +911,11 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             if u.b("mono") { 1.0 } else { 0.0 },
             0.0,
         ]),
-        ShaderKind::Posterize => Fx::new(kinds::POSTERIZE).input(read).p2([
-            u.f("levels"),
-            u.f("gamma"),
-            0.0,
-            0.0,
-        ]),
+        ShaderKind::Posterize => {
+            Fx::new(kinds::POSTERIZE)
+                .input(read)
+                .p2([u.f("levels"), u.f("gamma"), 0.0, 0.0])
+        }
         ShaderKind::Hatching => {
             let ink = u.v3("ink");
             Fx::new(kinds::HATCHING)
@@ -933,7 +940,12 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             let (a, b) = (u.v3("ink1"), u.v3("ink2"));
             let mut fx = Fx::new(kinds::PRINT)
                 .input(read)
-                .p2([u.f("mode"), u.f("misregistration"), u.f("dot"), u.f("grain")])
+                .p2([
+                    u.f("mode"),
+                    u.f("misregistration"),
+                    u.f("dot"),
+                    u.f("grain"),
+                ])
                 .p3([a[0], a[1], a[2], 0.0]);
             // The second ink rides in the camera block, as the halftone's
             // greyscale flag does.
@@ -988,7 +1000,11 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             Fx::new(kinds::PANINI).input(read).p2([
                 u.f("mode"),
                 u.f("fov"),
-                if fisheye { u.f("fisheye") } else { u.f("distance") },
+                if fisheye {
+                    u.f("fisheye")
+                } else {
+                    u.f("distance")
+                },
                 u.f("fill"),
             ])
         }
@@ -1009,9 +1025,11 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             }
             fx
         }
-        ShaderKind::Mosaic => Fx::new(kinds::MOSAIC)
-            .input(read)
-            .p2([u.f("mode"), u.f("cell"), u.f("lead"), 0.0]),
+        ShaderKind::Mosaic => {
+            Fx::new(kinds::MOSAIC)
+                .input(read)
+                .p2([u.f("mode"), u.f("cell"), u.f("lead"), 0.0])
+        }
         ShaderKind::SelectiveColor => Fx::new(kinds::SELECTIVE_COLOR).input(read).p2([
             u.f("hue"),
             u.f("range"),
@@ -1031,7 +1049,12 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             let c = u.v3("color");
             Fx::new(kinds::ASCII)
                 .input(read)
-                .p2([u.f("cell"), if u.b("colored") { 1.0 } else { 0.0 }, 0.0, 0.0])
+                .p2([
+                    u.f("cell"),
+                    if u.b("colored") { 1.0 } else { 0.0 },
+                    0.0,
+                    0.0,
+                ])
                 .p3([c[0], c[1], c[2], 0.0])
         }
         ShaderKind::LensVignette => Fx::new(kinds::LENS_VIGNETTE).input(read).p2([

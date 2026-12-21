@@ -261,7 +261,9 @@ pub fn wake_tendon(m: &Model, d: &mut Data) -> bool {
                 || (d.tree_awake[t1] != d.tree_awake[t2]
                     && (t.capadr..t.capadr + t.capnum).any(|c| {
                         d.cap_beta[c] > 0.0
-                            && d.ten_jslip[c * m.nv..(c + 1) * m.nv].iter().any(|x| *x != 0.0)
+                            && d.ten_jslip[c * m.nv..(c + 1) * m.nv]
+                                .iter()
+                                .any(|x| *x != 0.0)
                     })));
         let limit = m.opt.constraint && m.opt.limit && tendon_limit(t, d.ten_length[i]) != 0;
         if !limit && !friction && !metric {
@@ -697,7 +699,9 @@ pub fn sensor(m: &Model, d: &Data, s: &Sensor) -> State {
             (a.first().map(side), b.first().map(side))
         }
         SensorType::Contact { obj1, obj2, .. } => {
-            if matches!(obj1, Some(ContactObj::Site(_))) || matches!(obj2, Some(ContactObj::Site(_))) {
+            if matches!(obj1, Some(ContactObj::Site(_)))
+                || matches!(obj2, Some(ContactObj::Site(_)))
+            {
                 return State::Awake;
             }
             (contact_obj(obj1), contact_obj(obj2))

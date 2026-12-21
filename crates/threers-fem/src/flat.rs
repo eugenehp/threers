@@ -38,9 +38,18 @@ fn cuboid(p: V3, lo: V3, hi: V3) -> f64 {
 /// The built-in parts, by name, with a one-line description each.
 pub const SHAPES: [(&str, &str); 4] = [
     ("beam", "10 × 1 × 1 bar on an exact grid"),
-    ("plate", "100 × 40 × 5 plate with a 20 mm hole: a stress concentration"),
-    ("bracket", "L-bracket, 60 mm arm on a 50 mm upright, 6 mm thick, with a hole"),
-    ("hook", "a ring of 20 mm mean radius, 6 mm section, with a gap"),
+    (
+        "plate",
+        "100 × 40 × 5 plate with a 20 mm hole: a stress concentration",
+    ),
+    (
+        "bracket",
+        "L-bracket, 60 mm arm on a 50 mm upright, 6 mm thick, with a hole",
+    ),
+    (
+        "hook",
+        "a ring of 20 mm mean radius, 6 mm section, with a gap",
+    ),
 ];
 
 enum Support {
@@ -107,7 +116,11 @@ pub struct HeatResult {
 impl Model {
     pub fn new(mesh: TetMesh) -> Self {
         let (s, back) = mesh.boundary_surface();
-        let surface = s.triangles.iter().flat_map(|t| t.map(|v| back[v as usize])).collect();
+        let surface = s
+            .triangles
+            .iter()
+            .flat_map(|t| t.map(|v| back[v as usize]))
+            .collect();
         let (lo, hi) = mesh.bounds();
         Self {
             tol: 1e-6 * dist(lo, hi).max(1e-300),
@@ -125,9 +138,15 @@ impl Model {
 
     /// Mesh a closed triangle surface: `positions` as `x, y, z` triples,
     /// `indices` as triangles.
-    pub fn from_triangles(positions: &[f64], indices: &[u32], spacing: f64) -> Result<Self, FemError> {
+    pub fn from_triangles(
+        positions: &[f64],
+        indices: &[u32],
+        spacing: f64,
+    ) -> Result<Self, FemError> {
         if !positions.len().is_multiple_of(3) || !indices.len().is_multiple_of(3) {
-            return Err(FemError::InvalidInput("positions and indices must come in threes"));
+            return Err(FemError::InvalidInput(
+                "positions and indices must come in threes",
+            ));
         }
         let pts = triples(positions);
         let s = TriSurface::welded(&pts, indices);
@@ -213,7 +232,11 @@ impl Model {
 
     /// Ten-node elements when true (the default), four-node when false.
     pub fn set_quadratic(&mut self, quadratic: bool) {
-        self.order = if quadratic { Order::Quadratic } else { Order::Linear };
+        self.order = if quadratic {
+            Order::Quadratic
+        } else {
+            Order::Linear
+        };
     }
 
     /// Remove every support, load and thermal condition.
@@ -285,7 +308,8 @@ impl Model {
     }
 
     fn elastic(&self) -> Elastic<'_> {
-        let inside = |[lo, hi]: [V3; 2]| move |p: V3| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]);
+        let inside =
+            |[lo, hi]: [V3; 2]| move |p: V3| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]);
         let mut e = Elastic::new(&self.mesh, self.material).order(self.order);
         for s in &self.supports {
             let Support::Fix(r, d) = s;
@@ -322,13 +346,18 @@ impl Model {
         let m = self.elastic().modes(count)?;
         Ok(ModalResult {
             frequencies: m.frequencies(),
-            shapes: m.modes.iter().map(|m| m.shape.iter().flatten().copied().collect()).collect(),
+            shapes: m
+                .modes
+                .iter()
+                .map(|m| m.shape.iter().flatten().copied().collect())
+                .collect(),
         })
     }
 
     /// Steady conduction with conductivity `k` under the thermal conditions.
     pub fn solve_heat(&self, k: f64) -> Result<HeatResult, FemError> {
-        let inside = |[lo, hi]: [V3; 2]| move |p: V3| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]);
+        let inside =
+            |[lo, hi]: [V3; 2]| move |p: V3| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]);
         let mut h = Heat::new(&self.mesh, k).order(self.order);
         for t in &self.thermal {
             h = match t {
@@ -369,7 +398,9 @@ pub struct AcousticResult {
 impl SurfaceModel {
     pub fn from_triangles(positions: &[f64], indices: &[u32]) -> Result<Self, FemError> {
         if !positions.len().is_multiple_of(3) || !indices.len().is_multiple_of(3) {
-            return Err(FemError::InvalidInput("positions and indices must come in threes"));
+            return Err(FemError::InvalidInput(
+                "positions and indices must come in threes",
+            ));
         }
         let pts = triples(positions);
         let surface = TriSurface::welded(&pts, indices);
@@ -496,7 +527,11 @@ impl SurfaceModel {
                 let ctr = scale(add(add(a, b), c), 1.0 / 3.0);
                 let (n, _) = self.surface.normal_area(t);
                 let inside = (0..3).all(|k| ctr[k] >= lo[k] && ctr[k] <= hi[k]);
-                if inside && dot(n, f) > std::f64::consts::FRAC_1_SQRT_2 { velocity } else { 0.0 }
+                if inside && dot(n, f) > std::f64::consts::FRAC_1_SQRT_2 {
+                    velocity
+                } else {
+                    0.0
+                }
             })
             .collect()
     }
@@ -508,7 +543,10 @@ impl AcousticResult {
     pub fn field(&self, points: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let pts = triples(points);
         let p = self.solution.pressure_at_points(&pts);
-        (p.iter().map(|z| z.re).collect(), p.iter().map(|z| z.im).collect())
+        (
+            p.iter().map(|z| z.re).collect(),
+            p.iter().map(|z| z.im).collect(),
+        )
     }
 
     /// Far-field amplitude `|F|` per direction (`x, y, z` triples), with
@@ -565,7 +603,12 @@ mod tests {
     #[test]
     fn piston_on_a_box_radiates() {
         let s = SurfaceModel::cuboid([0.2, 0.3, 0.2], 30.0).unwrap();
-        let v = s.piston([-0.06, -0.06, 0.0], [0.06, 0.06, 1.0], [0.0, 0.0, 1.0], 1e-3);
+        let v = s.piston(
+            [-0.06, -0.06, 0.0],
+            [0.06, 0.06, 1.0],
+            [0.0, 0.0, 1.0],
+            1e-3,
+        );
         assert!(v.iter().filter(|x| **x != 0.0).count() > 4);
         let zero = vec![0.0; v.len()];
         let r = s.radiate(200.0, 343.0, 1.2, &v, &zero).unwrap();

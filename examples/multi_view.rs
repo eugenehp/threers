@@ -56,7 +56,12 @@ fn world() -> World {
     let mut key = Object3D::light(DirectionalLight::new(Color::from_hex(0xffffff), 1.2));
     key.position = Vector3::new(3.0, 4.0, 5.0);
     scene.add(key);
-    scene.add(GridHelper::new(4.0, 8, Color::from_hex(0x3a4150), Color::from_hex(0x262b35)));
+    scene.add(GridHelper::new(
+        4.0,
+        8,
+        Color::from_hex(0x3a4150),
+        Color::from_hex(0x262b35),
+    ));
     let knot = scene.add(Object3D::mesh(Mesh::new(
         TorusKnotGeometry::new(0.8, 0.28, 256, 32, 2, 3),
         StandardMaterial::new(Color::from_hex(0xd0763a))
@@ -114,19 +119,20 @@ fn main() {
         for _ in 1..4 {
             frames.push(producer.add_view());
         }
-        let render = RenderThread::spawn(RenderLoop::new(producer, world(), |w: &mut World, view| {
-            // Turn the knot once a round, on the perspective view's clock.
-            if view.id() == ViewId::PRIMARY && w.spinning {
-                w.angle += view.dt * 0.6;
-                let a = w.angle;
-                if let Some(knot) = w.scene.get_mut(w.knot) {
-                    knot.quaternion = Euler::new(a * 0.5, a, 0.0).to_quaternion();
+        let render =
+            RenderThread::spawn(RenderLoop::new(producer, world(), |w: &mut World, view| {
+                // Turn the knot once a round, on the perspective view's clock.
+                if view.id() == ViewId::PRIMARY && w.spinning {
+                    w.angle += view.dt * 0.6;
+                    let a = w.angle;
+                    if let Some(knot) = w.scene.get_mut(w.knot) {
+                        knot.quaternion = Euler::new(a * 0.5, a, 0.0).to_quaternion();
+                    }
                 }
-            }
-            let camera = &mut w.cameras[view.id().index()];
-            camera.set_aspect(view.aspect());
-            view.render(&mut w.scene, camera.as_ref());
-        }));
+                let camera = &mut w.cameras[view.id().index()];
+                camera.set_aspect(view.aspect());
+                view.render(&mut w.scene, camera.as_ref());
+            }));
         render.set_fps(ViewId::PRIMARY, 60.0);
         for (id, _) in &frames[1..] {
             render.set_fps(*id, 15.0);
@@ -144,14 +150,23 @@ fn main() {
             style! { display: flex; flex-direction: column; gap: 8px; padding: 16px; width: 220px; },
         );
         let status = ui.add_text(side, "");
-        ui.add_text(side, "1–4 hide/show, b budget, s side views on change, space spin, o UI on change");
+        ui.add_text(
+            side,
+            "1–4 hide/show, b budget, s side views on change, space spin, o UI on change",
+        );
         let grid = ui.add_box(
             root,
             style! { flex-grow: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px; },
         );
         let rows = [
-            ui.add_box(grid, style! { flex-grow: 1; display: flex; flex-direction: row; gap: 8px; }),
-            ui.add_box(grid, style! { flex-grow: 1; display: flex; flex-direction: row; gap: 8px; }),
+            ui.add_box(
+                grid,
+                style! { flex-grow: 1; display: flex; flex-direction: row; gap: 8px; },
+            ),
+            ui.add_box(
+                grid,
+                style! { flex-grow: 1; display: flex; flex-direction: row; gap: 8px; },
+            ),
         ];
         let mut cells: Vec<Cell> = frames
             .into_iter()
@@ -168,7 +183,13 @@ fn main() {
                     style! { flex-grow: 1; border-radius: 8px; background: #1b1f27; },
                     frames,
                 );
-                Cell { cell, label, surface, id, hidden: false }
+                Cell {
+                    cell,
+                    label,
+                    surface,
+                    id,
+                    hidden: false,
+                }
             })
             .collect();
 
@@ -197,7 +218,9 @@ fn main() {
                             c.surface.frames().set_priority(if over { 10 } else { 0 });
                         }
                     }
-                    WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                    WindowEvent::KeyboardInput { event, .. }
+                        if event.state == ElementState::Pressed =>
+                    {
                         match event.logical_key.as_ref() {
                             Key::Character(k @ ("1" | "2" | "3" | "4")) => {
                                 let c = &mut cells[k.parse::<usize>().unwrap() - 1];
@@ -215,7 +238,11 @@ fn main() {
                             }
                             Key::Character("s") => {
                                 side_on_change = !side_on_change;
-                                let redraw_mode = if side_on_change { Redraw::OnDemand } else { Redraw::Continuous };
+                                let redraw_mode = if side_on_change {
+                                    Redraw::OnDemand
+                                } else {
+                                    Redraw::Continuous
+                                };
                                 for c in &cells[1..] {
                                     render.set_redraw(c.id, redraw_mode);
                                 }
@@ -240,7 +267,9 @@ fn main() {
                             let s = c.surface.stats();
                             let text = match c.surface.failure() {
                                 Some(why) => format!("{}: {why}", NAMES[i]),
-                                None if !c.surface.frames().is_visible() => format!("{}: hidden, not drawn", NAMES[i]),
+                                None if !c.surface.frames().is_visible() => {
+                                    format!("{}: hidden, not drawn", NAMES[i])
+                                }
                                 None => format!(
                                     "{}  {:.0} fps  {:.0}%  {:.1} ms",
                                     NAMES[i],
@@ -261,18 +290,35 @@ fn main() {
                                     RedrawMode::OnChange => "on change",
                                 },
                                 if budget { "8 ms" } else { "off" },
-                                if side_on_change { "on change" } else { "15 fps" },
+                                if side_on_change {
+                                    "on change"
+                                } else {
+                                    "15 fps"
+                                },
                             ),
                         );
                         let scale = window_for_loop.scale_factor() as f32;
                         let (w, h) = view.size();
-                        ui.layout(w as f32 / scale, h as f32 / scale, &mut pass.text_measure(scale));
+                        ui.layout(
+                            w as f32 / scale,
+                            h as f32 / scale,
+                            &mut pass.text_measure(scale),
+                        );
                         for c in &mut cells {
                             c.surface.update(&ui, &mut pass, scale);
                         }
                         let scene = ui.scene();
                         view.present_with(|device, queue, target, size, format| {
-                            pass.draw_retained(device, queue, &scene, scale, target, size, format, [0.07, 0.08, 0.1, 1.0]);
+                            pass.draw_retained(
+                                device,
+                                queue,
+                                &scene,
+                                scale,
+                                target,
+                                size,
+                                format,
+                                [0.07, 0.08, 0.1, 1.0],
+                            );
                         });
                     }
                     _ => {}

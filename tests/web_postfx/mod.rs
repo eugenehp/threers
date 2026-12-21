@@ -1392,7 +1392,10 @@ async fn composer_chains_keep_the_marker_top_left() {
         // pixels along a row is what it is for.
         ("god rays", |_, _| vec![WebPass::god_rays_pass()]),
         ("lens flare", |_, _| vec![WebPass::lens_flare_pass()]),
-        ("depth of field", |_, _| vec![WebPass::depth_of_field_pass()]),
+        (
+            "depth of field",
+            |_, _| vec![WebPass::depth_of_field_pass()],
+        ),
         ("ink edges", |_, _| vec![WebPass::ink_edges_pass()]),
         ("halation", |_, _| vec![WebPass::halation_pass()]),
         // Dark fog and no sun: this camera looks along -z, into the default
@@ -1405,22 +1408,33 @@ async fn composer_chains_keep_the_marker_top_left() {
             assert!(p.set("color", dark.into()) && p.set("sunColor", none.into()));
             vec![p]
         }),
-        ("contact shadows", |_, _| vec![WebPass::contact_shadows_pass()]),
+        ("contact shadows", |_, _| {
+            vec![WebPass::contact_shadows_pass()]
+        }),
         ("ssgi", |_, _| vec![WebPass::ssgi_pass()]),
         ("subsurface", |_, _| vec![WebPass::subsurface_pass()]),
         ("temporal aa", |_, _| vec![WebPass::temporal_aa_pass()]),
         ("oil paint", |_, _| vec![WebPass::oil_paint_pass()]),
         ("auto exposure", |_, _| vec![WebPass::auto_exposure_pass()]),
-        ("local tone map", |_, _| vec![WebPass::local_tone_map_pass()]),
-        ("temporal upscale", |_, _| vec![WebPass::temporal_upscale_pass()]),
+        (
+            "local tone map",
+            |_, _| vec![WebPass::local_tone_map_pass()],
+        ),
+        ("temporal upscale", |_, _| {
+            vec![WebPass::temporal_upscale_pass()]
+        }),
         ("starburst", |_, _| vec![WebPass::starburst_pass()]),
         ("scopes", |_, _| vec![WebPass::scopes_pass()]),
         ("watercolor", |_, _| vec![WebPass::watercolor_pass()]),
         ("cel shading", |_, _| vec![WebPass::cel_shading_pass()]),
-        ("rolling shutter", |_, _| vec![WebPass::rolling_shutter_pass()]),
+        ("rolling shutter", |_, _| {
+            vec![WebPass::rolling_shutter_pass()]
+        }),
         ("underwater", |_, _| vec![WebPass::underwater_pass()]),
         ("datamosh", |_, _| vec![WebPass::datamosh_pass()]),
-        ("frame interpolation", |_, _| vec![WebPass::frame_interpolation_pass()]),
+        ("frame interpolation", |_, _| {
+            vec![WebPass::frame_interpolation_pass()]
+        }),
         ("precipitation", |_, _| vec![WebPass::precipitation_pass()]),
         ("pencil", |_, _| vec![WebPass::pencil_sketch_pass()]),
         ("own shaders", |_, _| {

@@ -481,11 +481,18 @@ impl Solid {
             let mut ev = CsgEvaluator::new();
             self.evaluate(&mut ev)
         });
-        if crate::exact_csg::is_watertight(&g) || g.get_attribute("position").is_none_or(|p| p.array.is_empty()) {
+        if crate::exact_csg::is_watertight(&g)
+            || g.get_attribute("position")
+                .is_none_or(|p| p.array.is_empty())
+        {
             return g;
         }
         let exact = run_csg(move || eval_exact(tree));
-        if crate::exact_csg::is_watertight(&exact) { exact } else { g }
+        if crate::exact_csg::is_watertight(&exact) {
+            exact
+        } else {
+            g
+        }
     }
 
     /// Evaluate to a `BufferGeometry`, reusing an existing evaluator.
@@ -1175,14 +1182,18 @@ fn eval_solid(s: Solid, ev: &mut CsgEvaluator) -> BufferGeometry {
 /// rest of the edge collapse, and leaves every other edge paired as before.
 /// Triangles that were already degenerate are left alone.
 fn drop_collapsed(g: &mut BufferGeometry, before: &[f32]) {
-    let Some(pos) = g.get_attribute("position") else { return };
+    let Some(pos) = g.get_attribute("position") else {
+        return;
+    };
     let now = &pos.array;
     if now.len() != before.len() {
         return;
     }
     let same = |p: &[f32], i: usize, j: usize| p[i * 3..i * 3 + 3] == p[j * 3..j * 3 + 3];
     let collapsed = |t: [usize; 3]| {
-        [(0, 1), (1, 2), (2, 0)].into_iter().any(|(a, b)| same(now, t[a], t[b]) && !same(before, t[a], t[b]))
+        [(0, 1), (1, 2), (2, 0)]
+            .into_iter()
+            .any(|(a, b)| same(now, t[a], t[b]) && !same(before, t[a], t[b]))
     };
     match &g.index {
         Some(ix) => {
@@ -1201,7 +1212,9 @@ fn drop_collapsed(g: &mut BufferGeometry, before: &[f32]) {
         }
         None => {
             let n = now.len() / 3;
-            let keep: Vec<bool> = (0..n / 3).map(|t| !collapsed([t * 3, t * 3 + 1, t * 3 + 2])).collect();
+            let keep: Vec<bool> = (0..n / 3)
+                .map(|t| !collapsed([t * 3, t * 3 + 1, t * 3 + 2]))
+                .collect();
             if keep.iter().all(|&k| k) {
                 return;
             }
@@ -1213,7 +1226,12 @@ fn drop_collapsed(g: &mut BufferGeometry, before: &[f32]) {
                         continue;
                     }
                     let old = std::mem::take(&mut a.array);
-                    a.array = old.chunks(3 * w).zip(&keep).filter(|p| *p.1).flat_map(|p| p.0.iter().copied()).collect();
+                    a.array = old
+                        .chunks(3 * w)
+                        .zip(&keep)
+                        .filter(|p| *p.1)
+                        .flat_map(|p| p.0.iter().copied())
+                        .collect();
                 }
             }
             g.bump_version();
@@ -1253,7 +1271,10 @@ fn fold(children: Vec<Solid>, ev: &mut CsgEvaluator, op: u8) -> BufferGeometry {
 /// balanced tree leaves a mesh that is not watertight, the parts are joined
 /// again one at a time, each step checked, and the watertight result kept.
 fn union_checked(mut parts: Vec<BufferGeometry>, ev: &mut CsgEvaluator) -> BufferGeometry {
-    parts.retain(|g| g.get_attribute("position").is_some_and(|p| !p.array.is_empty()));
+    parts.retain(|g| {
+        g.get_attribute("position")
+            .is_some_and(|p| !p.array.is_empty())
+    });
     if parts.is_empty() {
         return BufferGeometry::new();
     }
@@ -1267,7 +1288,11 @@ fn union_checked(mut parts: Vec<BufferGeometry>, ev: &mut CsgEvaluator) -> Buffe
     for p in it {
         acc = union_tree(vec![acc, p], ev);
     }
-    if tight(&acc) { acc } else { balanced }
+    if tight(&acc) {
+        acc
+    } else {
+        balanced
+    }
 }
 
 /// The balanced union tree of [`union_checked`].
@@ -1333,7 +1358,10 @@ fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) 
     // Operands that are themselves float results can carry T-junctions,
     // which the watertight check heals but the exact kernel will not take:
     // healed, they go through.
-    let (ha, hb) = (crate::exact_csg::repair_geometry(a), crate::exact_csg::repair_geometry(b));
+    let (ha, hb) = (
+        crate::exact_csg::repair_geometry(a),
+        crate::exact_csg::repair_geometry(b),
+    );
     let (a, b) = (ha.as_ref().unwrap_or(a), hb.as_ref().unwrap_or(b));
     if let BooleanOutcome::Exact(g) = exact_boolean(a, b, exact_op) {
         return g;
@@ -1356,7 +1384,10 @@ fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) 
 /// direction: off any plane, edge or vertex it was exactly on.
 fn nudge(g: &BufferGeometry) -> Option<BufferGeometry> {
     let (lo, hi) = geom_bounds(g)?;
-    let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max).max(1e-3);
+    let size = (0..3)
+        .map(|k| hi[k] - lo[k])
+        .fold(0.0f32, f32::max)
+        .max(1e-3);
     let e = size * 1e-4;
     let d = [e * 0.913, e * 0.577, e * 0.351];
     let mut out = g.clone();
@@ -1726,10 +1757,27 @@ mod tests {
         let tight = |g: BufferGeometry| crate::exact_csg::is_watertight(&g);
         assert!(tight(cylinder(10.0, 5.0).to_geometry()), "cylinder");
         assert!(tight(frustum(10.0, 5.0, 2.0, 64).to_geometry()), "frustum");
-        assert!(tight(frustum(10.0, 0.3, 7.1, 37).to_geometry()), "odd frustum");
+        assert!(
+            tight(frustum(10.0, 0.3, 7.1, 37).to_geometry()),
+            "odd frustum"
+        );
         assert!(tight(sphere_fn(5.0, 24).to_geometry()), "sphere");
-        assert!(tight(cylinder(10.0, 5.0).union(sphere_fn(5.0, 24).translate([0.0, 5.0, 0.0])).to_geometry()), "cylinder ∪ sphere");
-        assert!(tight(cylinder(10.0, 5.0).difference(cylinder(12.0, 3.0)).to_geometry()), "tube");
+        assert!(
+            tight(
+                cylinder(10.0, 5.0)
+                    .union(sphere_fn(5.0, 24).translate([0.0, 5.0, 0.0]))
+                    .to_geometry()
+            ),
+            "cylinder ∪ sphere"
+        );
+        assert!(
+            tight(
+                cylinder(10.0, 5.0)
+                    .difference(cylinder(12.0, 3.0))
+                    .to_geometry()
+            ),
+            "tube"
+        );
     }
 
     /// A cylinder capped exactly at a sphere's centre puts its cap through
@@ -1740,7 +1788,9 @@ mod tests {
         let (h, r) = (24.0f32, 1.8f32);
         let shaft = frustum(h, r * 0.97, r * 0.97, 32).translate([0.0, h / 2.0, 0.0]);
         let ball = sphere_fn(r, 32).translate([0.0, h, 0.0]);
-        assert!(crate::exact_csg::is_watertight(&shaft.union(ball).to_geometry()));
+        assert!(crate::exact_csg::is_watertight(
+            &shaft.union(ball).to_geometry()
+        ));
     }
 
     /// Two capsules joined end to end at a common sphere, as a bent tube is
@@ -1748,10 +1798,20 @@ mod tests {
     /// kernel alone left cracks round the joint.
     #[test]
     fn a_bent_tube_is_watertight() {
-        let cap = |a: [f32; 3], b: [f32; 3], r: f32| hull(vec![sphere_fn(r, 24).translate(a), sphere_fn(r, 24).translate(b)]);
+        let cap = |a: [f32; 3], b: [f32; 3], r: f32| {
+            hull(vec![
+                sphere_fn(r, 24).translate(a),
+                sphere_fn(r, 24).translate(b),
+            ])
+        };
         let bend = [470.0, 1050.0, 330.0];
-        let u = cap([450.0, 900.0, 420.0], bend, 17.0).union(cap(bend, [430.0, 1230.0, -60.0], 17.0)).to_geometry();
-        assert!(crate::exact_csg::is_closed_manifold(&crate::exact_csg::triangles(&u)), "cracked joint");
+        let u = cap([450.0, 900.0, 420.0], bend, 17.0)
+            .union(cap(bend, [430.0, 1230.0, -60.0], 17.0))
+            .to_geometry();
+        assert!(
+            crate::exact_csg::is_closed_manifold(&crate::exact_csg::triangles(&u)),
+            "cracked joint"
+        );
     }
 
     /// A ring profile (a closed polygon, not touching the axis) revolves into
@@ -1766,7 +1826,13 @@ mod tests {
             .collect();
         let g = rotate_extrude_fn(std::f32::consts::TAU, &profile, 24).to_geometry();
         let p = &g.attributes.get("position").unwrap().array;
-        let key = |i: usize| [(p[i * 3] * 1e4).round() as i64, (p[i * 3 + 1] * 1e4).round() as i64, (p[i * 3 + 2] * 1e4).round() as i64];
+        let key = |i: usize| {
+            [
+                (p[i * 3] * 1e4).round() as i64,
+                (p[i * 3 + 1] * 1e4).round() as i64,
+                (p[i * 3 + 2] * 1e4).round() as i64,
+            ]
+        };
         let idx: Vec<usize> = match &g.index {
             Some(ix) => ix.iter().map(|&i| i as usize).collect(),
             None => (0..p.len() / 3).collect(),
@@ -1776,7 +1842,9 @@ mod tests {
             for k in 0..3 {
                 let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
                 if a != b {
-                    *edges.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+                    *edges
+                        .entry(if a < b { (a, b) } else { (b, a) })
+                        .or_insert(0) += 1;
                 }
             }
         }

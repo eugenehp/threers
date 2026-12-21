@@ -44,17 +44,32 @@ pub fn irregular_droplet_geometry(
     // the largest excursion is `irregularity`.
     let mut state = seed ^ 0x2545_f491_4f6c_dd1d;
     let mut next = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((state >> 40) as f32 + 0.5) / (1u64 << 24) as f32
     };
-    let waves: Vec<(f32, f32, f32)> = (2..=5).map(|k| (k as f32, next() / k as f32, next() * TAU)).collect();
+    let waves: Vec<(f32, f32, f32)> = (2..=5)
+        .map(|k| (k as f32, next() / k as f32, next() * TAU))
+        .collect();
     let peak: f32 = waves.iter().map(|w| w.1).sum::<f32>().max(1e-6);
     let wobble = irregularity.clamp(0.0, 0.6) / peak;
-    let rim = move |phi: f32| 1.0 + wobble * waves.iter().map(|&(k, a, p)| a * (k * phi + p).cos()).sum::<f32>();
+    let rim = move |phi: f32| {
+        1.0 + wobble
+            * waves
+                .iter()
+                .map(|&(k, a, p)| a * (k * phi + p).cos())
+                .sum::<f32>()
+    };
     droplet_with_rim(contact_angle, segments, rings, rim)
 }
 
-fn droplet_with_rim(contact_angle: f32, segments: usize, rings: usize, rim: impl Fn(f32) -> f32) -> BufferGeometry {
+fn droplet_with_rim(
+    contact_angle: f32,
+    segments: usize,
+    rings: usize,
+    rim: impl Fn(f32) -> f32,
+) -> BufferGeometry {
     let theta_c = contact_angle.clamp(0.05, PI - 0.05);
     let segments = segments.max(3);
     let rings = rings.max(1);
@@ -88,7 +103,11 @@ fn droplet_with_rim(contact_angle: f32, segments: usize, rings: usize, rim: impl
                 let dt = at(theta + h, phi) - at(theta - h, phi);
                 let dp = at(theta, phi + h) - at(theta, phi - h);
                 let n = dt.cross(dp);
-                if n.length_sq() > 1e-20 { n.normalize() } else { Vector3::new(0.0, 1.0, 0.0) }
+                if n.length_sq() > 1e-20 {
+                    n.normalize()
+                } else {
+                    Vector3::new(0.0, 1.0, 0.0)
+                }
             };
             pos.extend([p.x, p.y, p.z]);
             nrm.extend([n.x, n.y, n.z]);
@@ -202,7 +221,10 @@ pub fn condensation(
     scatter.align_to_normal = 1.0;
     scatter.tilt = 0.0;
     // Placement only: the sizes are drawn below.
-    let (lo, hi) = (scatter.scale.0.max(1e-6), scatter.scale.1.max(scatter.scale.0.max(1e-6)));
+    let (lo, hi) = (
+        scatter.scale.0.max(1e-6),
+        scatter.scale.1.max(scatter.scale.0.max(1e-6)),
+    );
     scatter.scale = (1.0, 1.0);
     let placed = scatter_matrices(surface, transform, &scatter);
     let geometry = irregular_droplet_geometry(
@@ -216,7 +238,9 @@ pub fn condensation(
     let up = scatter.up.normalize();
     let mut state = options.scatter.seed ^ 0x9e37_79b9_7f4a_7c15;
     let mut uniform = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((state >> 40) as f32 + 0.5) / (1u64 << 24) as f32
     };
     let k = options.size_exponent;
@@ -256,10 +280,22 @@ pub fn condensation(
         let o = origin + normal * (r * 1e-3);
         let frame = Matrix4 {
             elements: [
-                x.x * sx, x.y * sx, x.z * sx, 0.0,
-                normal.x * r, normal.y * r, normal.z * r, 0.0,
-                z.x * sz, z.y * sz, z.z * sz, 0.0,
-                o.x, o.y, o.z, 1.0,
+                x.x * sx,
+                x.y * sx,
+                x.z * sx,
+                0.0,
+                normal.x * r,
+                normal.y * r,
+                normal.z * r,
+                0.0,
+                z.x * sz,
+                z.y * sz,
+                z.z * sz,
+                0.0,
+                o.x,
+                o.y,
+                o.z,
+                1.0,
             ],
         };
         mesh.set_matrix_at(i, frame);
@@ -290,8 +326,15 @@ mod tests {
         let p = &g.get_attribute("position").unwrap().array;
         let top = |a: &[f32]| a.chunks(3).map(|v| v[1]).fold(f32::MIN, f32::max);
         assert!((top(p) - top(&round.get_attribute("position").unwrap().array)).abs() < 1e-5);
-        let radii: Vec<f32> = p.chunks(3).filter(|v| v[1].abs() < 1e-6).map(|v| (v[0] * v[0] + v[2] * v[2]).sqrt()).filter(|r| *r > 1e-3).collect();
-        let (lo, hi) = radii.iter().fold((f32::MAX, 0.0f32), |(a, b), &r| (a.min(r), b.max(r)));
+        let radii: Vec<f32> = p
+            .chunks(3)
+            .filter(|v| v[1].abs() < 1e-6)
+            .map(|v| (v[0] * v[0] + v[2] * v[2]).sqrt())
+            .filter(|r| *r > 1e-3)
+            .collect();
+        let (lo, hi) = radii
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(a, b), &r| (a.min(r), b.max(r)));
         assert!(hi - lo > 0.2 && hi < 1.35 && lo > 0.65, "rim {lo}..{hi}");
         let inside = Vector3::new(0.0, top(p) * 0.3, 0.0);
         for t in 0..g.index.as_ref().unwrap().len() / 3 {
@@ -300,7 +343,10 @@ mod tests {
             if n.length_sq() < 1e-14 {
                 continue;
             }
-            assert!(n.dot((a + b + c) * (1.0 / 3.0) - inside) > 0.0, "triangle {t} faces in");
+            assert!(
+                n.dot((a + b + c) * (1.0 / 3.0) - inside) > 0.0,
+                "triangle {t} faces in"
+            );
         }
         // The normals still point out of the cap.
         let nrm = &g.get_attribute("normal").unwrap().array;
@@ -320,7 +366,11 @@ mod tests {
             let top = p.chunks(3).map(|v| v[1]).fold(f32::MIN, f32::max);
             let want = (1.0 - angle.cos()) / angle.sin();
             assert!((top - want).abs() < 1e-4, "height {top}, the cap's {want}");
-            let base = p.chunks(3).filter(|v| v[1].abs() < 1e-6).map(|v| (v[0] * v[0] + v[2] * v[2]).sqrt()).fold(0.0, f32::max);
+            let base = p
+                .chunks(3)
+                .filter(|v| v[1].abs() < 1e-6)
+                .map(|v| (v[0] * v[0] + v[2] * v[2]).sqrt())
+                .fold(0.0, f32::max);
             assert!((base - 1.0).abs() < 1e-4);
             // Inside: a point on the axis, between base and top.
             let inside = Vector3::new(0.0, top * 0.3, 0.0);
@@ -332,7 +382,10 @@ mod tests {
                     continue; // the degenerate top fan
                 }
                 let centre = (a + b + c) * (1.0 / 3.0);
-                assert!(n.dot(centre - inside) > 0.0, "angle {angle}: triangle {t} faces in");
+                assert!(
+                    n.dot(centre - inside) > 0.0,
+                    "angle {angle}: triangle {t} faces in"
+                );
             }
         }
     }
@@ -362,10 +415,21 @@ mod tests {
             let up = Vector3::new(e[4], e[5], e[6]);
             let r = up.length();
             assert!((0.0099..=0.0501).contains(&r), "radius {r}");
-            assert!((o.length() - 1.0).abs() < 0.01, "a drop {} off the ball", o.length() - 1.0);
-            assert!(up.normalize().dot(o.normalize()) > 0.99, "a drop not along the normal");
+            assert!(
+                (o.length() - 1.0).abs() < 0.01,
+                "a drop {} off the ball",
+                o.length() - 1.0
+            );
+            assert!(
+                up.normalize().dot(o.normalize()) > 0.99,
+                "a drop not along the normal"
+            );
             small += (r < 0.025) as usize;
         }
-        assert!(small * 3 > mesh.count() * 2, "{small} of {} small: not skewed small", mesh.count());
+        assert!(
+            small * 3 > mesh.count() * 2,
+            "{small} of {} small: not skewed small",
+            mesh.count()
+        );
     }
 }

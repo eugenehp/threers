@@ -20,7 +20,9 @@
 //! scattered through the body are chosen automatically; set
 //! [`chief_points`](Helmholtz::chief_points) to choose them, or to none.
 
-use super::{integrate, integrate_far, integrate_self, interior_points, inv_r_self, rows, Elements};
+use super::{
+    integrate, integrate_far, integrate_self, interior_points, inv_r_self, rows, Elements,
+};
 use crate::complex::Complex;
 use crate::dense::Matrix;
 use crate::surface::TriSurface;
@@ -133,7 +135,11 @@ impl Helmholtz {
     /// unit `direction` by the body as a rigid, motionless obstacle. The
     /// solution holds the *scattered* field; [`HelmholtzSolution::total_at`]
     /// adds the incident one back.
-    pub fn scatter_plane_wave(&self, direction: V3, amplitude: Complex) -> Result<HelmholtzSolution, FemError> {
+    pub fn scatter_plane_wave(
+        &self,
+        direction: V3,
+        amplitude: Complex,
+    ) -> Result<HelmholtzSolution, FemError> {
         let d = normalize(direction);
         let k = self.k;
         let incident = move |x: V3| amplitude * Complex::cis(k * dot(d, x));
@@ -147,7 +153,11 @@ impl Helmholtz {
         self.solve_neumann(q, Some((d, amplitude)))
     }
 
-    fn solve_neumann(&self, q: Vec<Complex>, incident: Option<(V3, Complex)>) -> Result<HelmholtzSolution, FemError> {
+    fn solve_neumann(
+        &self,
+        q: Vec<Complex>,
+        incident: Option<(V3, Complex)>,
+    ) -> Result<HelmholtzSolution, FemError> {
         let n = self.len();
         let k = self.k;
         let e = &self.e;
@@ -207,7 +217,11 @@ impl Helmholtz {
             m.row_mut(n + c).copy_from_slice(a);
             rhs[n + c] = g.iter().zip(&q).map(|(g, q)| *g * *q).sum::<Complex>();
         }
-        let p = if m_rows > n { m.least_squares(&rhs)? } else { m.solve(&rhs)? };
+        let p = if m_rows > n {
+            m.least_squares(&rhs)?
+        } else {
+            m.solve(&rhs)?
+        };
         Ok(HelmholtzSolution {
             e: e.clone(),
             k,

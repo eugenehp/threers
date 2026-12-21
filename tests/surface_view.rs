@@ -44,9 +44,17 @@ fn read(gpu: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         },
     );
     gpu.queue.submit(Some(encoder.finish()));
-    buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-    buffer.slice(..).get_mapped_range().expect("mapped").to_vec()
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
+    buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("mapped")
+        .to_vec()
 }
 
 fn px(img: &[u8], x: u32, y: u32) -> [u8; 3] {
@@ -107,7 +115,10 @@ fn a_threaded_view_shows_inside_its_box() {
     // The view fills the right half; the left is the UI's background.
     let mut ui = Ui::new();
     let root = ui.root();
-    ui.set_style(root, style! { display: flex; flex-direction: row; background: #0000ff; });
+    ui.set_style(
+        root,
+        style! { display: flex; flex-direction: row; background: #0000ff; },
+    );
     ui.add_box(root, style! { width: 128px; });
     let mut view = SurfaceView::new(&mut ui, root, style! { flex-grow: 1; }, frames);
     let mut pass = UiPass::new(&gpu.device);
@@ -119,13 +130,24 @@ fn a_threaded_view_shows_inside_its_box() {
         loop {
             ui.layout(W as f32, H as f32, &mut pass.text_measure(1.0));
             let shown = view.update(&ui, &mut pass, 1.0);
-            pass.draw(&gpu.device, &gpu.queue, &ui.scene(), 1.0, &target_view, (W, H), FORMAT);
+            pass.draw(
+                &gpu.device,
+                &gpu.queue,
+                &ui.scene(),
+                1.0,
+                &target_view,
+                (W, H),
+                FORMAT,
+            );
             let img = read(&gpu, &target);
             let want = [(colour >> 16) as u8, (colour >> 8) as u8, colour as u8];
             if shown.is_some() && near(px(&img, 200, 50), want) {
                 return img;
             }
-            assert!(Instant::now() < deadline, "the view never showed {colour:06x}");
+            assert!(
+                Instant::now() < deadline,
+                "the view never showed {colour:06x}"
+            );
             view.frames().request_redraw();
             let _ = rx.recv_timeout(Duration::from_millis(500));
         }
@@ -135,7 +157,10 @@ fn a_threaded_view_shows_inside_its_box() {
     assert_eq!(px(&img, 200, 50), [255, 0, 0]);
     assert_eq!(px(&img, 20, 50), [0, 0, 255], "the UI around the box");
     let img = ui_frame(0x00ff00);
-    assert!(near(px(&img, 129, 1), [0, 255, 0]), "the box's corner is the view's");
+    assert!(
+        near(px(&img, 129, 1), [0, 255, 0]),
+        "the box's corner is the view's"
+    );
     assert_eq!(px(&img, 20, 50), [0, 0, 255]);
 
     drop(view);
@@ -217,6 +242,9 @@ fn a_box_that_cannot_be_seen_is_not_drawn() {
     // Back in, then hidden by an ancestor's display.
     ui.set_style(ui.children(list)[0], style! { height: 0px; });
     assert!(seen(&mut ui, &mut view));
-    ui.set_style(list, style! { height: 100px; overflow: hidden; display: none; });
+    ui.set_style(
+        list,
+        style! { height: 100px; overflow: hidden; display: none; },
+    );
     assert!(!seen(&mut ui, &mut view));
 }

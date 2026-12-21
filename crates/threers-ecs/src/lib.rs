@@ -140,9 +140,9 @@ mod query;
 pub mod registry;
 pub mod replay;
 pub mod saves;
+mod schedule;
 #[cfg(feature = "script")]
 pub mod script;
-mod schedule;
 pub mod share;
 mod spawn;
 mod states;

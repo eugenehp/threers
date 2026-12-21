@@ -9,8 +9,8 @@ mod dxf;
 mod exr;
 mod exr_codec;
 mod exr_dwa;
-mod gcode;
 pub mod fbx;
+mod gcode;
 mod gltf;
 pub mod gltf_write;
 mod gpos;
@@ -18,6 +18,7 @@ mod hdr;
 pub mod json;
 pub mod ktx2;
 pub(crate) mod lz4_block;
+pub mod materialx;
 pub mod meshopt;
 mod obj;
 mod ply;
@@ -25,7 +26,6 @@ mod stl;
 #[cfg(feature = "usd")]
 pub mod usd;
 pub mod vdb;
-pub mod materialx;
 // Font loading only asks whether a face has mark positioning; reading the
 // attachments is for `captions`.
 #[cfg_attr(not(feature = "captions"), allow(dead_code))]
@@ -59,9 +59,7 @@ pub use draco::{DracoError, Header as DracoHeader};
 pub use dxf::{parse_dxf, DxfError, DxfRead};
 pub use exr::{ExrError, ExrLoader};
 pub use fbx::{FbxError, FbxLoader, FbxScene};
-pub use gcode::{
-    GcodeLayer, GcodeLoader, GcodeToolpath, GCODE_EXTRUDED_COLOR, GCODE_TRAVEL_COLOR,
-};
+pub use gcode::{GcodeLayer, GcodeLoader, GcodeToolpath, GCODE_EXTRUDED_COLOR, GCODE_TRAVEL_COLOR};
 pub use gltf::{
     add_to_scene as gltf_add_to_scene, add_to_scene_mapped, GltfError, GltfImages, GltfLoader,
     GltfOptions, GltfScene,

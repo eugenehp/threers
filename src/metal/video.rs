@@ -86,12 +86,22 @@ impl MetalStreams {
         })
     }
 
-    fn convert(&mut self, device: &MetalDevice, tex: &Owned, src: &Texture, frame: &YuvFrame) -> Result<(), MetalError> {
+    fn convert(
+        &mut self,
+        device: &MetalDevice,
+        tex: &Owned,
+        src: &Texture,
+        frame: &YuvFrame,
+    ) -> Result<(), MetalError> {
         if !frame.is_valid() {
             return Ok(());
         }
         let (cw, ch) = frame.chroma_size();
-        let chroma = if frame.is_monochrome() { (1, 1) } else { (cw, ch) };
+        let chroma = if frame.is_monochrome() {
+            (1, 1)
+        } else {
+            (cw, ch)
+        };
         let sizes = if frame.interleaved {
             [(frame.width.max(1), frame.height.max(1)), chroma, (1, 1)]
         } else {
@@ -103,8 +113,16 @@ impl MetalStreams {
         } else {
             (pixel_format::R16_UINT, pixel_format::RG16_UINT)
         };
-        let formats = if frame.interleaved { [one, two, one] } else { [one; 3] };
-        if self.planes.get(&src.id).is_none_or(|p| p.sizes != sizes || p.formats != formats) {
+        let formats = if frame.interleaved {
+            [one, two, one]
+        } else {
+            [one; 3]
+        };
+        if self
+            .planes
+            .get(&src.id)
+            .is_none_or(|p| p.sizes != sizes || p.formats != formats)
+        {
             let make = |(w, h): (u32, u32), format: NSUInteger| {
                 new_texture_2d(
                     device,
@@ -117,7 +135,11 @@ impl MetalStreams {
                     1,
                 )
             };
-            let textures = [make(sizes[0], formats[0])?, make(sizes[1], formats[1])?, make(sizes[2], formats[2])?];
+            let textures = [
+                make(sizes[0], formats[0])?,
+                make(sizes[1], formats[1])?,
+                make(sizes[2], formats[2])?,
+            ];
             self.planes.insert(
                 src.id,
                 Planes {
@@ -132,7 +154,13 @@ impl MetalStreams {
         let pipeline = match self.pipelines.entry(format) {
             std::collections::hash_map::Entry::Occupied(p) => p.get().id(),
             std::collections::hash_map::Entry::Vacant(slot) => slot
-                .insert(fullscreen_pipeline_blend(device, "vs_fullscreen", "fs_yuv", format, false)?)
+                .insert(fullscreen_pipeline_blend(
+                    device,
+                    "vs_fullscreen",
+                    "fs_yuv",
+                    format,
+                    false,
+                )?)
                 .id(),
         };
         let planes = self.planes.get_mut(&src.id).expect("made above");
@@ -143,13 +171,23 @@ impl MetalStreams {
         }
         let blank = [0u8; 4];
         let data: [&[u8]; 3] = if frame.is_monochrome() {
-            [frame.y.as_bytes(), &blank[..bytes as usize], &blank[..bytes as usize]]
+            [
+                frame.y.as_bytes(),
+                &blank[..bytes as usize],
+                &blank[..bytes as usize],
+            ]
         } else if frame.interleaved {
-            [frame.y.as_bytes(), frame.u.as_bytes(), &blank[..bytes as usize]]
+            [
+                frame.y.as_bytes(),
+                frame.u.as_bytes(),
+                &blank[..bytes as usize],
+            ]
         } else {
             [frame.y.as_bytes(), frame.u.as_bytes(), frame.v.as_bytes()]
         };
-        for (((plane, &(w, h)), samples), format) in planes.textures.iter().zip(&sizes).zip(data).zip(formats) {
+        for (((plane, &(w, h)), samples), format) in
+            planes.textures.iter().zip(&sizes).zip(data).zip(formats)
+        {
             let texel = if format == two { bytes * 2 } else { bytes };
             unsafe {
                 let _: () = msg4(
@@ -162,9 +200,23 @@ impl MetalStreams {
                 );
             }
         }
-        let (tw, th): (NSUInteger, NSUInteger) = unsafe { (msg0(tex.id(), sel!("width")), msg0(tex.id(), sel!("height"))) };
-        let scale = frame.width.div_ceil(tw.max(1) as u32).max(frame.height.div_ceil(th.max(1) as u32));
-        let params = YuvParams::new(frame, src.flip_y, scale, pixel_format::is_srgb(format), th as u32);
+        let (tw, th): (NSUInteger, NSUInteger) = unsafe {
+            (
+                msg0(tex.id(), sel!("width")),
+                msg0(tex.id(), sel!("height")),
+            )
+        };
+        let scale = frame
+            .width
+            .div_ceil(tw.max(1) as u32)
+            .max(frame.height.div_ceil(th.max(1) as u32));
+        let params = YuvParams::new(
+            frame,
+            src.flip_y,
+            scale,
+            pixel_format::is_srgb(format),
+            th as u32,
+        );
         unsafe {
             let cmd = device.command_buffer();
             if cmd.is_null() {
@@ -173,13 +225,24 @@ impl MetalStreams {
             let desc = render_pass_descriptor(tex.id());
             let enc: Id = msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), desc);
             if enc.is_null() {
-                return Err(MetalError::Unsupported("video conversion encoder failed".into()));
+                return Err(MetalError::Unsupported(
+                    "video conversion encoder failed".into(),
+                ));
             }
             let _: () = msg1(enc, sel!("setRenderPipelineState:"), pipeline);
             // Interleaved: the Cb/Cr plane at both chroma slots.
-            let bound = if frame.interleaved { [0, 1, 1] } else { [0, 1, 2] };
+            let bound = if frame.interleaved {
+                [0, 1, 1]
+            } else {
+                [0, 1, 2]
+            };
             for (i, which) in bound.into_iter().enumerate() {
-                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), planes.textures[which].id(), i as NSUInteger);
+                let _: () = msg2(
+                    enc,
+                    sel!("setFragmentTexture:atIndex:"),
+                    planes.textures[which].id(),
+                    i as NSUInteger,
+                );
             }
             let _: () = msg3(
                 enc,
@@ -219,7 +282,12 @@ fn write_rgba(tex: &Owned, src: &Texture, rgba: &[u8]) -> Result<(), MetalError>
     }
     let turned;
     let bytes = if src.flip_y && src.height > 1 {
-        turned = rgba.chunks_exact(stride).rev().flatten().copied().collect::<Vec<u8>>();
+        turned = rgba
+            .chunks_exact(stride)
+            .rev()
+            .flatten()
+            .copied()
+            .collect::<Vec<u8>>();
         &turned[..]
     } else {
         rgba

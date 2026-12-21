@@ -70,7 +70,12 @@ impl PostAaFilter {
     /// composer does, so it works on linear values; FXAA works on the stored
     /// bytes, as three.js runs it over a canvas. A flat area comes back byte
     /// for byte either way.
-    pub fn apply(&mut self, renderer: &mut Renderer, method: PostAa, texture: &wgpu::Texture) -> bool {
+    pub fn apply(
+        &mut self,
+        renderer: &mut Renderer,
+        method: PostAa,
+        texture: &wgpu::Texture,
+    ) -> bool {
         if method == PostAa::None {
             return true;
         }
@@ -84,12 +89,16 @@ impl PostAaFilter {
         if method == PostAa::Cmaa2 {
             let device = renderer.device_arc();
             let queue = renderer.queue_arc();
-            let cmaa2 = self.cmaa2.get_or_insert_with(|| super::cmaa2::Cmaa2::new(&device));
+            let cmaa2 = self
+                .cmaa2
+                .get_or_insert_with(|| super::cmaa2::Cmaa2::new(&device));
             return match cmaa2 {
                 Some(c) => c.apply(&device, &queue, texture),
                 None => {
                     static SAID: std::sync::Once = std::sync::Once::new();
-                    SAID.call_once(|| eprintln!("threers: CMAA2 needs compute storage this device lacks; skipped"));
+                    SAID.call_once(|| {
+                        eprintln!("threers: CMAA2 needs compute storage this device lacks; skipped")
+                    });
                     false
                 }
             };

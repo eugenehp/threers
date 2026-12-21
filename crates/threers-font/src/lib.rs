@@ -5,6 +5,7 @@
 //! and vertically (variable fonts' instances too), and the choice of a
 //! face for a family name.
 
+pub mod cff;
 pub mod color;
 pub mod fixed;
 pub mod fontconfig;
@@ -16,7 +17,6 @@ pub mod sfnt;
 pub mod shape;
 pub mod size;
 pub mod subset;
-pub mod cff;
 mod trig;
 pub mod var;
 

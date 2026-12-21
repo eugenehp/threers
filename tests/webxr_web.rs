@@ -115,7 +115,8 @@ fn get(o: &JsValue, key: &str) -> JsValue {
 async fn settle() {
     // promises the session awaits, resolved before the next frame
     for _ in 0..4 {
-        let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::NULL)).await;
+        let _ =
+            wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::NULL)).await;
     }
 }
 
@@ -135,22 +136,48 @@ struct Seen {
 async fn an_ar_session_finds_surfaces_and_keeps_anchors() {
     install_fake_xr();
     let document = web_sys::window().unwrap().document().unwrap();
-    let canvas: web_sys::HtmlCanvasElement = document.create_element("canvas").unwrap().unchecked_into();
+    let canvas: web_sys::HtmlCanvasElement =
+        document.create_element("canvas").unwrap().unchecked_into();
     let overlay = document.create_element("div").unwrap();
-    let session = XrSession::request_with_overlay("immersive-ar", canvas, "local-floor", 1.0, &[], Some(&overlay))
-        .await
-        .expect("a session");
+    let session = XrSession::request_with_overlay(
+        "immersive-ar",
+        canvas,
+        "local-floor",
+        1.0,
+        &[],
+        Some(&overlay),
+    )
+    .await
+    .expect("a session");
     assert_eq!(session.mode(), "immersive-ar");
     // what it asked for: hit tests, anchors and the overlay, on the page's element
     let fake = fake_session();
     let init = get(&fake, "init");
-    let asked: Vec<String> = js_sys::Array::from(&get(&init, "optionalFeatures")).iter().filter_map(|f| f.as_string()).collect();
-    for f in ["local-floor", "hand-tracking", "hit-test", "anchors", "dom-overlay"] {
+    let asked: Vec<String> = js_sys::Array::from(&get(&init, "optionalFeatures"))
+        .iter()
+        .filter_map(|f| f.as_string())
+        .collect();
+    for f in [
+        "local-floor",
+        "hand-tracking",
+        "hit-test",
+        "anchors",
+        "dom-overlay",
+    ] {
         assert!(asked.iter().any(|a| a == f), "{f} in {asked:?}");
     }
-    assert!(get(&get(&init, "domOverlay"), "root") == JsValue::from(overlay.clone()), "the overlay's root");
-    session.start_hit_test().await.expect("hit tests from the view");
-    session.start_tap_hit_test("generic-touchscreen").await.expect("hit tests from taps");
+    assert!(
+        get(&get(&init, "domOverlay"), "root") == JsValue::from(overlay.clone()),
+        "the overlay's root"
+    );
+    session
+        .start_hit_test()
+        .await
+        .expect("hit tests from the view");
+    session
+        .start_tap_hit_test("generic-touchscreen")
+        .await
+        .expect("hit tests from taps");
 
     let seen = Rc::new(RefCell::new(Seen::default()));
     let (s2, seen2) = (session.clone(), seen.clone());
@@ -180,19 +207,29 @@ async fn an_ar_session_finds_surfaces_and_keeps_anchors() {
     assert_eq!(seen.head.unwrap()[13], 1.6, "the head");
     assert_eq!(seen.views, 2, "both eyes");
     assert_eq!(seen.hits.len(), 2, "the floor, then the table");
-    assert_eq!((seen.hits[0][12], seen.hits[0][13], seen.hits[0][14]), (0.0, 0.0, -2.0));
+    assert_eq!(
+        (seen.hits[0][12], seen.hits[0][13], seen.hits[0][14]),
+        (0.0, 0.0, -2.0)
+    );
     assert_eq!(seen.taps.len(), 1);
     assert_eq!(seen.taps[0].0, Some(0), "the tap's input, by its slot");
     assert_eq!(seen.taps[0].1[0][12], 0.5);
     // made in the first frame, there with its pose by the next
     assert_eq!(seen.anchors.len(), 1);
     let pose = seen.anchors[0].1.expect("its pose");
-    assert_eq!((pose[12], pose[13], pose[14]), (0.0, 0.0, -2.0), "where the floor was hit");
+    assert_eq!(
+        (pose[12], pose[13], pose[14]),
+        (0.0, 0.0, -2.0),
+        "where the floor was hit"
+    );
     assert_eq!(seen.thumbstick, (0.5, -0.25));
     assert!(seen.buzzed);
     let pulses = js_sys::Array::from(&get(&fake, "pulses"));
     assert_eq!(pulses.length(), 1, "one buzz");
-    assert_eq!(js_sys::Array::from(&pulses.get(0)).get(0).as_f64(), Some(0.5));
+    assert_eq!(
+        js_sys::Array::from(&pulses.get(0)).get(0).as_f64(),
+        Some(0.5)
+    );
     // let go: the browser's anchor is deleted
     session.remove_anchor(seen.anchored.unwrap());
     let anchors = js_sys::Array::from(&get(&fake, "anchors"));
@@ -204,15 +241,28 @@ async fn an_ar_session_finds_surfaces_and_keeps_anchors() {
 async fn a_session_says_when_it_is_covered_recentred_and_how_fast() {
     install_fake_xr();
     let document = web_sys::window().unwrap().document().unwrap();
-    let canvas: web_sys::HtmlCanvasElement = document.create_element("canvas").unwrap().unchecked_into();
-    let session = XrSession::request("immersive-vr", canvas, "local-floor", 1.0, &[]).await.expect("a session");
+    let canvas: web_sys::HtmlCanvasElement =
+        document.create_element("canvas").unwrap().unchecked_into();
+    let session = XrSession::request("immersive-vr", canvas, "local-floor", 1.0, &[])
+        .await
+        .expect("a session");
     let fake = fake_session();
     // a VR session asks for neither hit tests nor anchors
-    let asked: Vec<String> = js_sys::Array::from(&get(&get(&fake, "init"), "optionalFeatures")).iter().filter_map(|f| f.as_string()).collect();
-    assert!(!asked.iter().any(|a| a == "hit-test" || a == "anchors"), "{asked:?}");
+    let asked: Vec<String> = js_sys::Array::from(&get(&get(&fake, "init"), "optionalFeatures"))
+        .iter()
+        .filter_map(|f| f.as_string())
+        .collect();
+    assert!(
+        !asked.iter().any(|a| a == "hit-test" || a == "anchors"),
+        "{asked:?}"
+    );
     assert_eq!(session.visibility(), "visible");
     js_sys::Reflect::set(&fake, &"visibilityState".into(), &"visible-blurred".into()).unwrap();
-    assert_eq!(session.visibility(), "visible-blurred", "a system menu over it");
+    assert_eq!(
+        session.visibility(),
+        "visible-blurred",
+        "a system menu over it"
+    );
     assert!(!session.take_recentered());
     fake_reset();
     assert!(session.take_recentered(), "recentred");
@@ -221,8 +271,14 @@ async fn a_session_says_when_it_is_covered_recentred_and_how_fast() {
     assert!(session.set_frame_rate(90.0));
     assert_eq!(get(&fake, "frameRate").as_f64(), Some(90.0));
     session.set_foveation(0.75);
-    assert_eq!(get(&get(&fake, "layer"), "fixedFoveation").as_f64(), Some(0.75));
+    assert_eq!(
+        get(&get(&fake, "layer"), "fixedFoveation").as_f64(),
+        Some(0.75)
+    );
     // no hits before they are started, nor outside a frame
     assert!(session.hits().is_empty() && session.tap_hits().is_empty());
-    assert!(session.add_anchor([0.0; 16]).is_err(), "an anchor outside a frame");
+    assert!(
+        session.add_anchor([0.0; 16]).is_err(),
+        "an anchor outside a frame"
+    );
 }

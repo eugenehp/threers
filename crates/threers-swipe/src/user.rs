@@ -49,7 +49,12 @@ impl Counts {
             self.entries += 1;
         }
         *c += n;
-        *self.bi.entry(b.to_owned()).or_default().entry(w.to_owned()).or_default() += n;
+        *self
+            .bi
+            .entry(b.to_owned())
+            .or_default()
+            .entry(w.to_owned())
+            .or_default() += n;
         *self.uni.entry(w.to_owned()).or_default() += n;
         self.total += n as u64;
     }
@@ -171,7 +176,8 @@ impl UserModel {
             let (g, n) = line.rsplit_once('\t').ok_or_else(bad)?;
             let n: u32 = n.trim().parse().map_err(|_| bad())?;
             let mut it = g.split(' ');
-            let (Some(a), Some(b), Some(w), None) = (it.next(), it.next(), it.next(), it.next()) else {
+            let (Some(a), Some(b), Some(w), None) = (it.next(), it.next(), it.next(), it.next())
+            else {
                 return Err(bad());
             };
             if n > 0 {
@@ -366,15 +372,25 @@ mod tests {
 
     #[test]
     fn words_finish_on_a_space_or_the_next_swipe() {
-        assert_eq!(finished_words("I am goi", "I am going "), vec![(vec!["i".to_owned(), "am".into()], "going".to_owned())]);
+        assert_eq!(
+            finished_words("I am goi", "I am going "),
+            vec![(vec!["i".to_owned(), "am".into()], "going".to_owned())]
+        );
         assert_eq!(finished_words("Fine. ", "Fine. Thanks"), vec![]);
         // A swipe after a word: the space and the swiped word at once.
         assert_eq!(
             finished_words("Hi there", "Hi there you"),
             vec![(vec![BOS.to_owned(), "hi".into()], "there".to_owned())]
         );
-        assert_eq!(finished_words("Hi there ", "Hi the"), vec![], "deleting teaches nothing");
-        assert_eq!(finished_words("", "Ok. "), vec![(vec![BOS.to_owned()], "ok".to_owned())]);
+        assert_eq!(
+            finished_words("Hi there ", "Hi the"),
+            vec![],
+            "deleting teaches nothing"
+        );
+        assert_eq!(
+            finished_words("", "Ok. "),
+            vec![(vec![BOS.to_owned()], "ok".to_owned())]
+        );
     }
 
     #[test]
@@ -388,9 +404,17 @@ mod tests {
         for _ in 0..3 {
             me.learn_sentence(&["see", "you", "tmrw"]);
         }
-        let mixed = WithUser { base: &base, user: &me, weight: 0.3 };
+        let mixed = WithUser {
+            base: &base,
+            user: &me,
+            weight: 0.3,
+        };
         assert_eq!(mixed.predict(&["see", "you"], "", 1)[0].0, "tmrw");
-        let none = WithUser { base: &base, user: &UserModel::new(), weight: 0.3 };
+        let none = WithUser {
+            base: &base,
+            user: &UserModel::new(),
+            weight: 0.3,
+        };
         let p = none.predict(&["see", "you"], "", 2);
         assert_eq!(p.len(), 2, "an empty user model changes nothing: {p:?}");
     }

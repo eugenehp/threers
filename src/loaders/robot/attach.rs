@@ -41,7 +41,14 @@ const REFS: &[&str] = &[
 
 /// The sections whose elements refer to the tree, in the order MuJoCo
 /// copies them.
-const LISTS: &[&str] = &["deformable", "contact", "tendon", "equality", "actuator", "sensor"];
+const LISTS: &[&str] = &[
+    "deformable",
+    "contact",
+    "tendon",
+    "equality",
+    "actuator",
+    "sensor",
+];
 
 /// The element that stands in the tree where an attachment's flexes join the
 /// list, and the attribute by which a `<flex>` names it. One without comes
@@ -135,7 +142,9 @@ pub(super) fn flexcomp_makes(flex: &str, name: &str) -> bool {
     name.strip_prefix(flex)
         .and_then(|r| r.strip_prefix('_'))
         .is_some_and(|r| {
-            let r = r.strip_prefix("twist").map_or(r, |t| t.trim_start_matches('_'));
+            let r = r
+                .strip_prefix("twist")
+                .map_or(r, |t| t.trim_start_matches('_'));
             r.chars().all(|c| c.is_ascii_digit() || c == '_')
         })
 }
@@ -171,7 +180,13 @@ fn references(e: &Element) -> Vec<(&'static str, Kind)> {
         add(k, Kind::Geom);
     }
     for k in [
-        "site", "site1", "site2", "sidesite", "refsite", "cranksite", "slidersite",
+        "site",
+        "site1",
+        "site2",
+        "sidesite",
+        "refsite",
+        "cranksite",
+        "slidersite",
     ] {
         add(k, Kind::Site);
     }
@@ -201,10 +216,17 @@ fn references(e: &Element) -> Vec<(&'static str, Kind)> {
 fn carriers(e: &Element) -> Vec<String> {
     if e.name == "skin" {
         let bones = e.find_children("bone");
-        return bones.iter().map(|b| b.attributes.get("body").cloned().unwrap_or_default()).collect();
+        return bones
+            .iter()
+            .map(|b| b.attributes.get("body").cloned().unwrap_or_default())
+            .collect();
     }
-    let lists = ["body", "node"].into_iter().filter_map(|k| e.attributes.get(k));
-    lists.flat_map(|v| v.split_whitespace().map(String::from)).collect()
+    let lists = ["body", "node"]
+        .into_iter()
+        .filter_map(|k| e.attributes.get(k));
+    lists
+        .flat_map(|v| v.split_whitespace().map(String::from))
+        .collect()
 }
 
 /// A `<flex>` or `<skin>` for an attachment, as [`namespaced`] for the rest:
@@ -233,13 +255,17 @@ fn carried(e: &Element, made: &Names, space: &Space, file: bool) -> Option<Eleme
         }
         let before = e.attributes.get(BONE_PREFIX).map_or("", String::as_str);
         let after = e.attributes.get(BONE_SUFFIX).map_or("", String::as_str);
-        out.attributes.insert(BONE_PREFIX.into(), format!("{}{before}", space.prefix));
-        out.attributes.insert(BONE_SUFFIX.into(), format!("{after}{}", space.suffix));
+        out.attributes
+            .insert(BONE_PREFIX.into(), format!("{}{before}", space.prefix));
+        out.attributes
+            .insert(BONE_SUFFIX.into(), format!("{after}{}", space.suffix));
         return Some(out);
     }
     for key in ["body", "node"] {
         if let Some(v) = out.attributes.get_mut(key) {
-            let names = v.split_whitespace().map(|b| if world(b) { b.into() } else { space.of(b) });
+            let names = v
+                .split_whitespace()
+                .map(|b| if world(b) { b.into() } else { space.of(b) });
             *v = names.collect::<Vec<_>>().join(" ");
         }
     }
@@ -260,7 +286,11 @@ fn namespaced(section: &str, e: &Element, made: &Names, space: &Space) -> Option
         let mut found = 0;
         for c in &mut out.children {
             let refs = references(c);
-            if refs.is_empty() || !refs.iter().all(|(k, kind)| made.has(*kind, &c.attributes[*k])) {
+            if refs.is_empty()
+                || !refs
+                    .iter()
+                    .all(|(k, kind)| made.has(*kind, &c.attributes[*k]))
+            {
                 continue;
             }
             for (k, _) in refs {
@@ -276,7 +306,8 @@ fn namespaced(section: &str, e: &Element, made: &Names, space: &Space) -> Option
         .iter()
         .map(|(k, kind)| made.has(*kind, &e.attributes[*k]))
         .collect();
-    let world = |(k, kind): &(&'static str, Kind)| *kind == Kind::Body && e.attributes[*k] == "world";
+    let world =
+        |(k, kind): &(&'static str, Kind)| *kind == Kind::Body && e.attributes[*k] == "world";
     let keep = match section {
         // Both namespaced, or one of them left as written.
         "contact" => hits.iter().any(|h| *h),
@@ -285,7 +316,10 @@ fn namespaced(section: &str, e: &Element, made: &Names, space: &Space) -> Option
         // Everything namespaced but the world.
         _ => {
             hits.iter().any(|h| *h)
-                && refs.iter().zip(&hits).all(|(r, h)| *h || (section == "equality" && world(r)))
+                && refs
+                    .iter()
+                    .zip(&hits)
+                    .all(|(r, h)| *h || (section == "equality" && world(r)))
         }
     };
     if !keep {
@@ -397,14 +431,19 @@ impl Lists {
             };
             list.retain(|e| {
                 let refers = |e: &Element| {
-                    references(e).iter().any(|(k, kind)| gone.has(*kind, &e.attributes[*k]))
+                    references(e)
+                        .iter()
+                        .any(|(k, kind)| gone.has(*kind, &e.attributes[*k]))
                 };
                 let out = match *section {
                     "deformable" => carriers(e).iter().any(|b| gone.has(Kind::Body, b)),
                     "tendon" => refers(e) || e.children.iter().any(refers),
                     _ => refers(e),
                 };
-                if out && e.name != "skin" && let (Some(k), Some(n)) = (kind, e.attributes.get("name")) {
+                if out
+                    && e.name != "skin"
+                    && let (Some(k), Some(n)) = (kind, e.attributes.get("name"))
+                {
                     gone.set.insert((k, n.clone()));
                 }
                 !out
@@ -488,11 +527,11 @@ fn compatible(
     child: &Child,
     model: &str,
 ) -> Result<(), RobotLoadError> {
-    let files = child
-        .root
-        .find_children("asset")
-        .iter()
-        .any(|a| a.children.iter().any(|c| c.attributes.contains_key("file") && c.name != "model"));
+    let files = child.root.find_children("asset").iter().any(|a| {
+        a.children
+            .iter()
+            .any(|c| c.attributes.contains_key("file") && c.name != "model")
+    });
     for (key, default) in [
         ("angle", "degree"),
         ("eulerseq", "xyz"),
@@ -618,14 +657,25 @@ impl Reader<'_> {
             .get_mut(model)
             .ok_or_else(|| invalid(format!("could not find model '{model}'")))?;
         compatible(&self.compiler, child, model)?;
-        let theirs: Vec<Element> =
-            child.root.children.iter().filter(|c| super::conflict::holds(c)).cloned().collect();
-        let policy = self.compiler.get("conflict").map_or("warning", String::as_str);
-        self.settings.extend(super::conflict::resolve(&self.settings, &theirs, policy)?);
+        let theirs: Vec<Element> = child
+            .root
+            .children
+            .iter()
+            .filter(|c| super::conflict::holds(c))
+            .cloned()
+            .collect();
+        let policy = self
+            .compiler
+            .get("conflict")
+            .map_or("warning", String::as_str);
+        self.settings
+            .extend(super::conflict::resolve(&self.settings, &theirs, policy)?);
         let main = format!("{prefix}main");
         let part = match source {
             Some((tag, name)) => find(&child.world, tag, name, None).ok_or_else(|| {
-                invalid(format!("could not find {tag} '{name}' in model asset '{model}'"))
+                invalid(format!(
+                    "could not find {tag} '{name}' in model asset '{model}'"
+                ))
             })?,
             None => Element {
                 name: "frame".into(),
@@ -736,8 +786,14 @@ impl Reader<'_> {
         inner.push(slot);
         self.read(c, root, &mut inner)?;
         let mut part = at(root, path).children.pop().unwrap();
-        if part.children.iter().any(|e| matches!(e.name.as_str(), "joint" | "freejoint")) {
-            return Err(invalid("joint cannot be a direct child of replicate".into()));
+        if part
+            .children
+            .iter()
+            .any(|e| matches!(e.name.as_str(), "joint" | "freejoint"))
+        {
+            return Err(invalid(
+                "joint cannot be a direct child of replicate".into(),
+            ));
         }
         let mut made = Names::default();
         made.collect(&part);
@@ -778,7 +834,10 @@ impl Reader<'_> {
 /// The place called `head` put before `part`'s contents, when a flex among
 /// `new` goes there.
 fn place_flexes(new: &[(&'static str, Element)], head: &str, part: &mut Element) {
-    if new.iter().any(|(_, e)| e.attributes.get(FLEX_PLACE).is_some_and(|p| p == head)) {
+    if new
+        .iter()
+        .any(|(_, e)| e.attributes.get(FLEX_PLACE).is_some_and(|p| p == head))
+    {
         let mut place = element(FLEX_PLACE);
         place.attributes.insert("name".into(), head.into());
         part.children.insert(0, place);
@@ -838,7 +897,9 @@ fn forget_keys(e: &mut Element) {
 /// Keyframe `id`'s taken off.
 fn forget_key(e: &mut Element, id: &str) {
     e.attributes.retain(|k, _| {
-        k.strip_prefix("key:").and_then(|k| k.rsplit_once(':')).is_none_or(|(i, _)| i != id)
+        k.strip_prefix("key:")
+            .and_then(|k| k.rsplit_once(':'))
+            .is_none_or(|(i, _)| i != id)
     });
     for c in &mut e.children {
         forget_key(c, id);
@@ -922,7 +983,9 @@ fn store_keys(
         let id = serial.to_string();
         let name = key.attributes.get("name").cloned().unwrap_or_default();
         let list = |k: &str| -> Result<Vec<f64>, RobotLoadError> {
-            key.attributes.get(k).map_or(Ok(Vec::new()), |v| super::doubles(v))
+            key.attributes
+                .get(k)
+                .map_or(Ok(Vec::new()), |v| super::doubles(v))
         };
         let (qpos, qvel, ctrl) = (list("qpos")?, list("qvel")?, list("ctrl")?);
         let (mpos, mquat) = (list("mpos")?, list("mquat")?);
@@ -973,7 +1036,14 @@ fn store_keys(
             q += a;
             v += b;
         });
-        for (e, x) in child.lists.of.get_mut("actuator").into_iter().flatten().zip(&ctrl) {
+        for (e, x) in child
+            .lists
+            .of
+            .get_mut("actuator")
+            .into_iter()
+            .flatten()
+            .zip(&ctrl)
+        {
             e.attributes.insert(key_attr(&id, "ctrl"), x.to_string());
         }
         let mut k = element("key");
@@ -1019,7 +1089,12 @@ fn expand_child(
         compiler: compiler_of(&root),
         lists: Lists::default(),
         sections: Vec::new(),
-        settings: root.children.iter().filter(|c| super::conflict::holds(c)).cloned().collect(),
+        settings: root
+            .children
+            .iter()
+            .filter(|c| super::conflict::holds(c))
+            .cloned()
+            .collect(),
         attached: 0,
         assets,
     };
@@ -1053,7 +1128,12 @@ fn expand_child(
     out.text = root.text.clone();
     for c in &root.children {
         match LISTS.iter().find(|l| **l == c.name) {
-            Some(l) => reader.lists.of.entry(l).or_default().extend(c.children.iter().cloned()),
+            Some(l) => reader
+                .lists
+                .of
+                .entry(l)
+                .or_default()
+                .extend(c.children.iter().cloned()),
             None if c.name == "worldbody" => {}
             None => out.children.push(c.clone()),
         }

@@ -46,7 +46,10 @@ impl Words {
         let mut i = 0;
         while i < data.len() {
             let shared = data[i] as usize;
-            let end = data[i + 1..].iter().position(|&b| b == b'\n').map_or(data.len(), |p| i + 1 + p);
+            let end = data[i + 1..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(data.len(), |p| i + 1 + p);
             prev.truncate(shared);
             prev.extend_from_slice(&data[i + 1..end]);
             starts.push(text.len() as u32);
@@ -90,7 +93,12 @@ pub fn front_code(words: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prev = "";
     for w in words {
-        let shared = prev.bytes().zip(w.bytes()).take_while(|(a, b)| a == b).count().min(255);
+        let shared = prev
+            .bytes()
+            .zip(w.bytes())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(255);
         out.push(shared as u8);
         out.extend_from_slice(&w.as_bytes()[shared..]);
         out.push(b'\n');
@@ -145,16 +153,24 @@ fn suffixed(w: &str, depth: u8) -> bool {
         return base(s) || base(&format!("{s}s"));
     }
     if let Some(s) = strip("ies").or_else(|| strip("ied"))
-        && base(&format!("{s}y")) {
-            return true;
-        }
+        && base(&format!("{s}y"))
+    {
+        return true;
+    }
     // comparatives of -y adjectives, from bases of four letters or more
     // (easy, busy, happy): else "thier" would be "thy" compared
-    if let Some(s) = strip("ier").or_else(|| strip("iest")).or_else(|| strip("ily"))
-        && s.len() >= 3 && base(&format!("{s}y")) {
-            return true;
-        }
-    for suffix in ["es", "s", "ed", "d", "ing", "er", "ers", "est", "ly", "ness", "ment", "ments", "able", "ings", "ful"] {
+    if let Some(s) = strip("ier")
+        .or_else(|| strip("iest"))
+        .or_else(|| strip("ily"))
+        && s.len() >= 3
+        && base(&format!("{s}y"))
+    {
+        return true;
+    }
+    for suffix in [
+        "es", "s", "ed", "d", "ing", "er", "ers", "est", "ly", "ness", "ment", "ments", "able",
+        "ings", "ful",
+    ] {
         if let Some(s) = strip(suffix) {
             // -d only after an e (baked), -ed not after one ("wierd" isn't "wier" + d)
             let fits = match suffix {
@@ -166,7 +182,11 @@ fn suffixed(w: &str, depth: u8) -> bool {
                 return true;
             }
             // dropped e: baking, larger, usable
-            if matches!(suffix, "ing" | "er" | "ers" | "est" | "ed" | "able" | "ings") && base(&format!("{s}e")) {
+            if matches!(
+                suffix,
+                "ing" | "er" | "ers" | "est" | "ed" | "able" | "ings"
+            ) && base(&format!("{s}e"))
+            {
                 return true;
             }
         }
@@ -177,11 +197,16 @@ fn suffixed(w: &str, depth: u8) -> bool {
 /// A prefix on a word (unencrypted, reconnect, nonzero), or two words in
 /// one (desktop, clipboard, sidebar): words the list can't have them all of.
 fn english_derived(w: &str) -> bool {
-    for prefix in ["un", "re", "non", "pre", "sub", "over", "under", "multi", "auto", "self", "out", "mis", "dis", "de", "co", "inter"] {
+    for prefix in [
+        "un", "re", "non", "pre", "sub", "over", "under", "multi", "auto", "self", "out", "mis",
+        "dis", "de", "co", "inter",
+    ] {
         if let Some(rest) = w.strip_prefix(prefix)
-            && rest.len() >= 3 && english_inflected(rest) {
-                return true;
-            }
+            && rest.len() >= 3
+            && english_inflected(rest)
+        {
+            return true;
+        }
     }
     if w.len() >= 6 {
         // (split between letters: an accented one is two bytes or more)
@@ -203,14 +228,24 @@ pub fn words_in(text: &str) -> impl Iterator<Item = &str> {
 
 /// Where each letter is on a QWERTY keyboard (its rows staggered).
 fn key_at(c: u8) -> Option<(f32, f32)> {
-    const ROWS: [(&[u8], f32); 3] = [(b"qwertyuiop", 0.0), (b"asdfghjkl", 0.25), (b"zxcvbnm", 0.75)];
-    ROWS.iter().enumerate().find_map(|(y, (row, dx))| row.iter().position(|&k| k == c).map(|x| (x as f32 + dx, y as f32)))
+    const ROWS: [(&[u8], f32); 3] = [
+        (b"qwertyuiop", 0.0),
+        (b"asdfghjkl", 0.25),
+        (b"zxcvbnm", 0.75),
+    ];
+    ROWS.iter().enumerate().find_map(|(y, (row, dx))| {
+        row.iter()
+            .position(|&k| k == c)
+            .map(|x| (x as f32 + dx, y as f32))
+    })
 }
 
 /// Whether `a` and `b` are keys next to each other.
 fn neighbours(a: u8, b: u8) -> bool {
     match (key_at(a), key_at(b)) {
-        (Some((ax, ay)), Some((bx, by))) => (ax - bx).abs() <= 1.0 && (ay - by).abs() <= 1.0 && (a != b),
+        (Some((ax, ay)), Some((bx, by))) => {
+            (ax - bx).abs() <= 1.0 && (ay - by).abs() <= 1.0 && (a != b)
+        }
         _ => false,
     }
 }
@@ -229,7 +264,11 @@ const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 impl Speller {
     /// A speller knowing English (if `english`) and nothing else yet.
     pub fn new(english: bool) -> Self {
-        Speller { english, own: HashMap::new(), screen: HashMap::new() }
+        Speller {
+            english,
+            own: HashMap::new(),
+            screen: HashMap::new(),
+        }
     }
 
     pub fn set_english(&mut self, on: bool) {
@@ -270,7 +309,9 @@ impl Speller {
     /// As `knows`, without working out prefixes and compounds (for the
     /// many words two edits away).
     fn knows_listed(&self, w: &str) -> bool {
-        self.own.contains_key(w) || self.screen.contains_key(w) || (self.english && english_inflected(w))
+        self.own.contains_key(w)
+            || self.screen.contains_key(w)
+            || (self.english && english_inflected(w))
     }
 
     /// Whether `w` (lowercase) is a word this speller knows.
@@ -293,9 +334,10 @@ impl Speller {
     fn prior(&self, w: &str) -> f32 {
         let mut p = 0.0;
         if self.english
-            && let Some(rank) = english::common_rank(w) {
-                p -= 0.6 - 0.3 * (rank as f32 / english::COMMON.len() as f32);
-            }
+            && let Some(rank) = english::common_rank(w)
+        {
+            p -= 0.6 - 0.3 * (rank as f32 / english::COMMON.len() as f32);
+        }
         if let Some(c) = self.own.get(w) {
             p -= (0.15 * (1.0 + c).ln()).min(0.6);
         } else if self.english && !self.screen.contains_key(w) && !english_inflected(w) {
@@ -355,13 +397,14 @@ impl Speller {
         Self::edits(w.as_bytes(), &mut one);
         for (e, cost) in &one {
             if let Ok(s) = std::str::from_utf8(e)
-                && self.knows(s) {
-                    let c = cost + self.prior(s);
-                    let slot = best.entry(e.clone()).or_insert((f32::MAX, f32::MAX));
-                    if c < slot.0 {
-                        *slot = (c, *cost);
-                    }
+                && self.knows(s)
+            {
+                let c = cost + self.prior(s);
+                let slot = best.entry(e.clone()).or_insert((f32::MAX, f32::MAX));
+                if c < slot.0 {
+                    *slot = (c, *cost);
                 }
+            }
         }
         // two edits away, only for words long enough not to be anything:
         // the second a likely slip (swapped, a neighbour, a double), and
@@ -380,18 +423,22 @@ impl Speller {
                         continue;
                     }
                     if let Ok(s) = std::str::from_utf8(e2)
-                        && s != w && self.knows_listed(s) {
-                            let c = cost + cost2 + self.prior(s);
-                            let slot = best.entry(e2.clone()).or_insert((f32::MAX, f32::MAX));
-                            if c < slot.0 {
-                                *slot = (c, cost + cost2);
-                            }
+                        && s != w
+                        && self.knows_listed(s)
+                    {
+                        let c = cost + cost2 + self.prior(s);
+                        let slot = best.entry(e2.clone()).or_insert((f32::MAX, f32::MAX));
+                        if c < slot.0 {
+                            *slot = (c, cost + cost2);
                         }
+                    }
                 }
             }
         }
-        let mut v: Vec<(String, f32, f32)> =
-            best.into_iter().filter_map(|(k, (c, raw))| String::from_utf8(k).ok().map(|s| (s, c, raw))).collect();
+        let mut v: Vec<(String, f32, f32)> = best
+            .into_iter()
+            .filter_map(|(k, (c, raw))| String::from_utf8(k).ok().map(|s| (s, c, raw)))
+            .collect();
         v.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         v
     }
@@ -402,7 +449,11 @@ impl Speller {
         if self.is_correct(word) {
             return Vec::new();
         }
-        self.ranked(word).into_iter().take(n).map(|(s, ..)| in_case_of(word, &s)).collect()
+        self.ranked(word)
+            .into_iter()
+            .take(n)
+            .map(|(s, ..)| in_case_of(word, &s))
+            .collect()
     }
 
     /// The fix to make as `word` is ended (by a space), if one is sure
@@ -413,9 +464,11 @@ impl Speller {
         let w = word.to_lowercase();
         if self.english
             && let Some(c) = english::contraction(&w)
-                && !self.own.contains_key(&w) && !self.screen.contains_key(&w) {
-                    return Some(in_case_of(word, c));
-                }
+            && !self.own.contains_key(&w)
+            && !self.screen.contains_key(&w)
+        {
+            return Some(in_case_of(word, c));
+        }
         let letters = word.chars().count();
         // a capital past the first letter: an identifier or acronym (NSView, userId, NASA)
         if letters < 3 || word.chars().skip(1).any(|c| c.is_uppercase()) || self.is_correct(word) {
@@ -424,7 +477,9 @@ impl Speller {
         let ranked = self.ranked(word);
         let (fix, cost, raw) = ranked.first()?;
         // a word everyone types, or one of the app's own
-        let familiar = english::common_rank(fix).is_some() || english::NEWER.contains(&fix.as_str()) || self.own.contains_key(fix);
+        let familiar = english::common_rank(fix).is_some()
+            || english::NEWER.contains(&fix.as_str())
+            || self.own.contains_key(fix);
         let capital = word.chars().next().is_some_and(|c| c.is_uppercase());
         // short words and Names are jargon and names as often as slips: only
         // a slip a phone fixes (swapped, a neighbour, a double) to a common word
@@ -447,7 +502,11 @@ fn in_case_of(typed: &str, fix: &str) -> String {
     let mut c = typed.chars();
     match c.next() {
         Some(f) if f.is_uppercase() => {
-            let mut out: String = fix.chars().next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+            let mut out: String = fix
+                .chars()
+                .next()
+                .map(|f| f.to_uppercase().collect())
+                .unwrap_or_default();
             out.push_str(&fix[fix.chars().next().map_or(0, |f| f.len_utf8())..]);
             out
         }
@@ -461,16 +520,33 @@ mod tests {
 
     #[test]
     fn front_coding_round_trips() {
-        let words: Vec<String> = ["a", "ab", "abc", "abd", "b", "ba"].iter().map(|s| s.to_string()).collect();
+        let words: Vec<String> = ["a", "ab", "abc", "abd", "b", "ba"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let w = Words::decode(&front_code(&words));
-        assert_eq!((0..w.len()).map(|i| w.get(i)).collect::<Vec<_>>(), ["a", "ab", "abc", "abd", "b", "ba"]);
+        assert_eq!(
+            (0..w.len()).map(|i| w.get(i)).collect::<Vec<_>>(),
+            ["a", "ab", "abc", "abd", "b", "ba"]
+        );
         assert!(w.contains("abd") && !w.contains("abe") && !w.contains(""));
     }
 
     #[test]
     fn accented_letters_never_split_mid_letter() {
         let s = Speller::new(true);
-        for w in ["àre", "ñit", "reñdered", "Reñdered", "naïveté", "überdrücken", "ññññññ", "caféteria", "ßßßßßß", "日本語の単語です"] {
+        for w in [
+            "àre",
+            "ñit",
+            "reñdered",
+            "Reñdered",
+            "naïveté",
+            "überdrücken",
+            "ññññññ",
+            "caféteria",
+            "ßßßßßß",
+            "日本語の単語です",
+        ] {
             let _ = s.is_correct(w);
             let _ = s.autocorrect(w);
             let _ = s.suggestions(w, 3);
@@ -481,8 +557,26 @@ mod tests {
     fn english_with_its_inflections() {
         let s = Speller::new(true);
         for w in [
-            "the", "cats", "walked", "running", "houses", "computers", "typed", "typing", "tried", "happier",
-            "bigger", "stopped", "baking", "quickly", "email", "website", "dog's", "workers", "Walked", "don't",
+            "the",
+            "cats",
+            "walked",
+            "running",
+            "houses",
+            "computers",
+            "typed",
+            "typing",
+            "tried",
+            "happier",
+            "bigger",
+            "stopped",
+            "baking",
+            "quickly",
+            "email",
+            "website",
+            "dog's",
+            "workers",
+            "Walked",
+            "don't",
         ] {
             assert!(s.is_correct(w), "{w}");
         }
@@ -518,13 +612,38 @@ mod tests {
         // left as they are: right, too short, acronyms and identifiers, not
         // words of letters, three letters a neighbouring key from a word
         // (terminals are full of those: dir, src, enc)
-        for w in ["the", "ok", "NASA", "ls", "git", "/etc/hosts", "walked", "NSView", "userId", "dir", "src", "tge"] {
+        for w in [
+            "the",
+            "ok",
+            "NASA",
+            "ls",
+            "git",
+            "/etc/hosts",
+            "walked",
+            "NSView",
+            "userId",
+            "dir",
+            "src",
+            "tge",
+        ] {
             assert_eq!(s.autocorrect(w), None, "{w}");
         }
         // though offered
-        assert_eq!(s.suggestions("tge", 3).first().map(String::as_str), Some("the"));
+        assert_eq!(
+            s.suggestions("tge", 3).first().map(String::as_str),
+            Some("the")
+        );
         // words the list lacks, and aren't slips
-        for w in ["desktop", "clipboard", "sidebar", "unencrypted", "held", "colour", "dialog", "passphrase"] {
+        for w in [
+            "desktop",
+            "clipboard",
+            "sidebar",
+            "unencrypted",
+            "held",
+            "colour",
+            "dialog",
+            "passphrase",
+        ] {
             assert_eq!(s.autocorrect(w), None, "{w}");
         }
     }

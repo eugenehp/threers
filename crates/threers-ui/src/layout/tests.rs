@@ -17,19 +17,41 @@ fn auto_margins_take_the_free_space() {
     let mut ui = Ui::new();
     let root = ui.root();
     ui.set_style(root, styled("display: block; width: 300px"));
-    let row = ui.add_box(root, styled("display: flex; height: 100px; align-items: flex-start"));
+    let row = ui.add_box(
+        root,
+        styled("display: flex; height: 100px; align-items: flex-start"),
+    );
     let a = ui.add_box(row, styled("width: 50px; height: 20px"));
-    let b = ui.add_box(row, styled("width: 50px; height: 20px; margin-left: auto; margin-top: auto; margin-bottom: auto"));
+    let b = ui.add_box(
+        row,
+        styled(
+            "width: 50px; height: 20px; margin-left: auto; margin-top: auto; margin-bottom: auto",
+        ),
+    );
     let shared = ui.add_box(root, styled("display: flex; justify-content: center"));
     let c = ui.add_box(shared, styled("width: 40px; height: 10px; margin: 0 auto"));
-    let d = ui.add_box(shared, styled("width: 60px; height: 10px; margin-left: auto"));
+    let d = ui.add_box(
+        shared,
+        styled("width: 60px; height: 10px; margin-left: auto"),
+    );
     let centred = ui.add_box(root, styled("width: 100px; height: 10px; margin: 0 auto"));
-    let right = ui.add_box(root, styled("width: 100px; height: 10px; margin-left: auto"));
+    let right = ui.add_box(
+        root,
+        styled("width: 100px; height: 10px; margin-left: auto"),
+    );
     ui.layout(300.0, 400.0, &mut FixedWidthText(7.0));
     assert_eq!(ui.rect(a).x, 0.0);
-    assert_eq!((ui.rect(b).x, ui.rect(b).y), (250.0, 40.0), "pushed to the end, centred across");
+    assert_eq!(
+        (ui.rect(b).x, ui.rect(b).y),
+        (250.0, 40.0),
+        "pushed to the end, centred across"
+    );
     // 200 free, three auto margins: c at 66.7, d after c's right one
-    assert!((ui.rect(c).x - 200.0 / 3.0).abs() < 0.01, "{:?}", ui.rect(c));
+    assert!(
+        (ui.rect(c).x - 200.0 / 3.0).abs() < 0.01,
+        "{:?}",
+        ui.rect(c)
+    );
     assert!((ui.rect(d).x - 240.0).abs() < 0.01, "{:?}", ui.rect(d));
     assert_eq!(ui.rect(centred).x, 100.0);
     assert_eq!(ui.rect(right).x, 200.0);
@@ -72,7 +94,14 @@ fn a_paragraph_laid_out_again_is_not_wrapped_again() {
         let mut ui = Ui::new();
         ui.set_layout_units(units);
         let root = ui.root();
-        let b = ui.add_box(root, Style { width: px(160.0), wrap: true, ..Style::default() });
+        let b = ui.add_box(
+            root,
+            Style {
+                width: px(160.0),
+                wrap: true,
+                ..Style::default()
+            },
+        );
         ui.add_text(b, &text);
         let mut first = Counted(0);
         ui.layout(400.0, 800.0, &mut first);
@@ -80,12 +109,24 @@ fn a_paragraph_laid_out_again_is_not_wrapped_again() {
         // the tree built again, as an app rebuilds it on every change
         let mut ui2 = ui.fresh();
         let root = ui2.root();
-        let b2 = ui2.add_box(root, Style { width: px(160.0), wrap: true, ..Style::default() });
+        let b2 = ui2.add_box(
+            root,
+            Style {
+                width: px(160.0),
+                wrap: true,
+                ..Style::default()
+            },
+        );
         ui2.add_text(b2, &text);
         let mut again = Counted(0);
         ui2.layout(400.0, 800.0, &mut again);
         assert_eq!(ui2.rect(b2).height, lines, "the same lines");
-        assert!(again.0 * 10 < first.0, "units {units}: {} measures again, {} the first time", again.0, first.0);
+        assert!(
+            again.0 * 10 < first.0,
+            "units {units}: {} measures again, {} the first time",
+            again.0,
+            first.0
+        );
         // narrower: wrapped anew
         ui2.update_style(b2, |s| s.width = px(120.0));
         ui2.layout(400.0, 800.0, &mut Kerned);
@@ -499,12 +540,18 @@ fn line_breaks_kept_by_pre_make_the_box_as_tall_as_its_lines() {
     let mut ui = Ui::new();
     let root = ui.root();
     ui.set_style(root, Style::flex(FlexDirection::Column));
-    let pre = ui.add_box(root, crate::style! { white-space: pre; align-self: flex-start; });
+    let pre = ui.add_box(
+        root,
+        crate::style! { white-space: pre; align-self: flex-start; },
+    );
     let t = ui.add_text(pre, "one\nthree\ntwo");
     let after = ui.add_box(root, crate::style! { height: 10px; });
     let wrapped = ui.add_box(root, crate::style! { white-space: pre-wrap; width: 50px; });
     let w = ui.add_text(wrapped, "short\nfour more words");
-    let run = ui.add_box(root, crate::style! { white-space: nowrap; align-self: flex-start; });
+    let run = ui.add_box(
+        root,
+        crate::style! { white-space: nowrap; align-self: flex-start; },
+    );
     let r = ui.add_text(run, "a\nb");
     ui.layout(200.0, 400.0, &mut FixedWidthText(10.0));
     // Three lines of 19.2, as wide as "three".

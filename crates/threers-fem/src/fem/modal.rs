@@ -52,7 +52,9 @@ pub(crate) fn solve(problem: &Elastic, count: usize) -> Result<Modes, FemError> 
     }
     let density = problem.material().density;
     if density.is_nan() || density <= 0.0 {
-        return Err(FemError::InvalidInput("modal analysis needs a positive density"));
+        return Err(FemError::InvalidInput(
+            "modal analysis needs a positive density",
+        ));
     }
     let sys = problem.assemble()?;
     let space = &sys.space;
@@ -106,7 +108,10 @@ pub(crate) fn solve(problem: &Elastic, count: usize) -> Result<Modes, FemError> 
     let sigma = 1e-6 * top;
     let a = add_scaled(&k, &m, sigma);
     let all_coords = space.dof_coords(3);
-    let coords: Vec<V3> = (0..ndof).filter(|&i| free[i]).map(|i| all_coords[i]).collect();
+    let coords: Vec<V3> = (0..ndof)
+        .filter(|&i| free[i])
+        .map(|i| all_coords[i])
+        .collect();
     // Every iteration solves `p` systems, so a direct factor pays off at a
     // larger size than for one static solve.
     let factor = SpdFactor::with_coords(a, &coords, problem.solver_(), 30.0 * p as f64)?;
@@ -249,7 +254,10 @@ fn add_scaled(a: &Csr, b: &Csr, s: f64) -> Csr {
 
 /// `A q = μ B q` for small dense symmetric `A` and positive definite `B`,
 /// ascending, with `B`-orthonormal vectors.
-fn generalized_eigen(a: &Matrix<f64>, b: &Matrix<f64>) -> Result<(Vec<f64>, Matrix<f64>), FemError> {
+fn generalized_eigen(
+    a: &Matrix<f64>,
+    b: &Matrix<f64>,
+) -> Result<(Vec<f64>, Matrix<f64>), FemError> {
     let n = a.rows;
     let l = cholesky(b).ok_or(FemError::NotPositiveDefinite)?;
     // C = L⁻¹ A L⁻ᵀ.

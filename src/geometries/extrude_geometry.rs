@@ -659,7 +659,13 @@ mod hole_tests {
 
     fn triangles(g: &crate::core::BufferGeometry) -> Vec<[[f32; 3]; 3]> {
         let pos = &g.get_attribute("position").unwrap().array;
-        let v = |i: u32| [pos[i as usize * 3], pos[i as usize * 3 + 1], pos[i as usize * 3 + 2]];
+        let v = |i: u32| {
+            [
+                pos[i as usize * 3],
+                pos[i as usize * 3 + 1],
+                pos[i as usize * 3 + 2],
+            ]
+        };
         let n = (pos.len() / 3) as u32;
         let idx = g.index.clone().unwrap_or_else(|| (0..n).collect());
         assert!(!idx.is_empty(), "something was built");
@@ -673,7 +679,13 @@ mod hole_tests {
             let mut top = 0.0;
             let mut volume = 0.0;
             for [a, b, c] in &tris {
-                let cross = |u: [f32; 3], w: [f32; 3]| [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+                let cross = |u: [f32; 3], w: [f32; 3]| {
+                    [
+                        u[1] * w[2] - u[2] * w[1],
+                        u[2] * w[0] - u[0] * w[2],
+                        u[0] * w[1] - u[1] * w[0],
+                    ]
+                };
                 let d = |p: [f32; 3], q: [f32; 3]| [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
                 let n = cross(d(*a, *b), d(*a, *c));
                 if a[2] == 1.0 && b[2] == 1.0 && c[2] == 1.0 {
@@ -701,7 +713,11 @@ mod hole_tests {
             }
         }
         for (&(a, b), &n) in &edges {
-            assert_eq!((n, edges.get(&(b, a)).copied()), (1, Some(1)), "edge {a:?} {b:?}");
+            assert_eq!(
+                (n, edges.get(&(b, a)).copied()),
+                (1, Some(1)),
+                "edge {a:?} {b:?}"
+            );
         }
     }
 }

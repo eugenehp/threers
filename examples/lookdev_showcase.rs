@@ -36,13 +36,14 @@ use threers::geometries::{
 use threers::lights::{Light, SpotLight};
 use threers::materials::{bake_layers, MaskChannel, MaterialLayer};
 use threers::math::{Matrix4, Quaternion};
-use threers::raytrace::{BackgroundMode, LightAov, Medium, RaytraceRenderer, RaytraceScene, RaytraceSettings};
+use threers::raytrace::{
+    BackgroundMode, LightAov, Medium, RaytraceRenderer, RaytraceScene, RaytraceSettings,
+};
 use threers::textures::{Texture, TextureFormat};
 use threers::{
     encode_png, AmbientLight, BasicMaterial, BoxGeometry, BufferGeometry, CircleGeometry, Color,
-    CylinderGeometry,
-    InstancedMesh, Material, Mesh, Object3D, PerspectiveCamera, PhysicalMaterial, PlaneGeometry,
-    Scene, StandardMaterial, Vector3,
+    CylinderGeometry, InstancedMesh, Material, Mesh, Object3D, PerspectiveCamera, PhysicalMaterial,
+    PlaneGeometry, Scene, StandardMaterial, Vector3,
 };
 
 const W: u32 = 640;
@@ -53,12 +54,19 @@ fn texture(size: u32, srgb: bool, f: impl Fn(f32, f32) -> f32) -> Arc<Texture> {
     let mut data = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let (u, v) = ((x as f32 + 0.5) / size as f32, 1.0 - (y as f32 + 0.5) / size as f32);
+            let (u, v) = (
+                (x as f32 + 0.5) / size as f32,
+                1.0 - (y as f32 + 0.5) / size as f32,
+            );
             let a = (f(u, v).clamp(0.0, 1.0) * 255.0) as u8;
             data.extend([a, a, a, 255]);
         }
     }
-    let format = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
+    let format = if srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
     Arc::new(Texture::new(size, size, format, data))
 }
 
@@ -67,10 +75,20 @@ fn texture(size: u32, srgb: bool, f: impl Fn(f32, f32) -> f32) -> Arc<Texture> {
 fn palm_cookie() -> Arc<Texture> {
     // Segments (spine and leaflets) as capsules: ((x0, y0), (x1, y1), radius).
     let mut strokes = Vec::new();
-    for (angle, length) in [(-1.1f32, 0.9f32), (-0.5, 1.0), (0.1, 1.05), (0.7, 0.95), (1.2, 0.8)] {
+    for (angle, length) in [
+        (-1.1f32, 0.9f32),
+        (-0.5, 1.0),
+        (0.1, 1.05),
+        (0.7, 0.95),
+        (1.2, 0.8),
+    ] {
         let point = |t: f32| {
             let bend = angle + t * t * 0.5 * angle.signum();
-            (0.5 + 0.5 * t * length * bend.sin(), 0.5 * t * length * bend.cos(), bend)
+            (
+                0.5 + 0.5 * t * length * bend.sin(),
+                0.5 * t * length * bend.cos(),
+                bend,
+            )
         };
         for i in 0..40 {
             let (t0, t1) = (i as f32 / 40.0, (i + 1) as f32 / 40.0);
@@ -103,17 +121,24 @@ fn palm_cookie() -> Arc<Texture> {
 /// alone: the lids are their own meshes, plain metal, since a closed
 /// cylinder's caps share the side's UV square and would carry the label.
 fn can(scene: &mut Scene) {
-    let mut m = StandardMaterial::new(Color::from_hex(0xd4d6da)).with_metalness(1.0).with_roughness(0.3);
+    let mut m = StandardMaterial::new(Color::from_hex(0xd4d6da))
+        .with_metalness(1.0)
+        .with_roughness(0.3);
     let soft = |d: f32| (d * 300.0).clamp(0.0, 1.0);
     bake_layers(
         &mut m,
         &[
-            MaterialLayer::new(texture(512, false, |_, v| soft(v - 0.16) * soft(0.84 - v)), MaskChannel::Red)
-                .with_color(Color::from_hex(0x0f4c5c))
-                .with_roughness(0.5)
-                .with_metalness(0.2),
             MaterialLayer::new(
-                texture(512, false, |u, v| soft(0.04 - (v - 0.32 - 0.05 * (u * std::f32::consts::TAU * 3.0).sin()).abs())),
+                texture(512, false, |_, v| soft(v - 0.16) * soft(0.84 - v)),
+                MaskChannel::Red,
+            )
+            .with_color(Color::from_hex(0x0f4c5c))
+            .with_roughness(0.5)
+            .with_metalness(0.2),
+            MaterialLayer::new(
+                texture(512, false, |u, v| {
+                    soft(0.04 - (v - 0.32 - 0.05 * (u * std::f32::consts::TAU * 3.0).sin()).abs())
+                }),
                 MaskChannel::Red,
             )
             .with_color(Color::from_hex(0xff7b54))
@@ -143,7 +168,10 @@ fn can(scene: &mut Scene) {
     for (y, turn) in [(0.7f32, -1.0f32), (-0.7, 1.0)] {
         let mut lid = Object3D::mesh(Mesh::new(
             CircleGeometry::new(0.45, 96, 0.0, std::f32::consts::TAU),
-            StandardMaterial::new(Color::from_hex(0xc9ccd1)).with_metalness(1.0).with_roughness(0.22).into(),
+            StandardMaterial::new(Color::from_hex(0xc9ccd1))
+                .with_metalness(1.0)
+                .with_roughness(0.22)
+                .into(),
         ));
         lid.rotate_x(turn * std::f32::consts::FRAC_PI_2);
         lid.position = Vector3::new(0.0, y, 0.0);
@@ -161,16 +189,25 @@ fn medallion() -> Object3D {
         let r = (x * x + y * y).sqrt();
         let band = |r0: f32, w: f32| (1.0 - (r - r0).abs() / w).clamp(0.0, 1.0);
         let star_r = 0.2 + 0.25 * (0.5 + 0.5 * (y.atan2(x) * 5.0).cos()).powi(3);
-        (band(0.86, 0.07) + 0.6 * (band(0.7, 0.02) + band(0.62, 0.02)) + 0.8 * ((star_r - r) / 0.02).clamp(0.0, 1.0))
-            .min(1.0)
+        (band(0.86, 0.07)
+            + 0.6 * (band(0.7, 0.02) + band(0.62, 0.02))
+            + 0.8 * ((star_r - r) / 0.02).clamp(0.0, 1.0))
+        .min(1.0)
     });
-    let mut m = StandardMaterial::new(Color::from_hex(0xc8a050)).with_metalness(1.0).with_roughness(0.35);
+    let mut m = StandardMaterial::new(Color::from_hex(0xc8a050))
+        .with_metalness(1.0)
+        .with_roughness(0.35);
     m.displacement_map = Some(height);
     m.displacement_scale = 0.035;
     let mut mesh = Mesh::new(PlaneGeometry::new(0.8, 0.8), m.into());
     bake_displacement(
         &mut mesh,
-        &TessellateOptions { max_edge: 0.012, tolerance: 0.001, scale: 0.035, ..Default::default() },
+        &TessellateOptions {
+            max_edge: 0.012,
+            tolerance: 0.001,
+            scale: 0.035,
+            ..Default::default()
+        },
     );
     let mut o = Object3D::mesh(mesh);
     o.rotate_x(-std::f32::consts::FRAC_PI_2);
@@ -186,7 +223,9 @@ fn rock(scene: &mut Scene) {
     if let Some(p) = g.attributes.get_mut("position") {
         for v in p.array.chunks_mut(3) {
             let (x, y, z) = (v[0], v[1], v[2]);
-            let bump = 1.0 + 0.13 * (x * 4.0 + z * 1.5).sin() * (y * 3.5).cos() + 0.05 * (x * 11.0 - y * 7.0 + z * 9.0).sin();
+            let bump = 1.0
+                + 0.13 * (x * 4.0 + z * 1.5).sin() * (y * 3.5).cos()
+                + 0.05 * (x * 11.0 - y * 7.0 + z * 9.0).sin();
             v[0] = x * bump * 1.3;
             v[1] = y * bump * 0.75 + 0.35;
             v[2] = z * bump;
@@ -203,7 +242,10 @@ fn rock(scene: &mut Scene) {
         &g,
         place,
         ConeGeometry::new(0.03, 0.1, 6, 1, false, 0.0, std::f32::consts::TAU),
-        StandardMaterial::new(Color::from_hex(0x5a7a26)).with_roughness(0.95).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x5a7a26))
+            .with_roughness(0.95)
+            .with_metalness(0.0)
+            .into(),
         &ScatterOptions {
             count: 1800,
             seed: 7,
@@ -216,7 +258,10 @@ fn rock(scene: &mut Scene) {
     );
     let mut o = Object3D::mesh(Mesh::new(
         g,
-        StandardMaterial::new(Color::from_hex(0x6f6a62)).with_roughness(0.9).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x6f6a62))
+            .with_roughness(0.9)
+            .with_metalness(0.0)
+            .into(),
     ));
     let (p, q, s) = place.decompose();
     (o.position, o.quaternion, o.scale) = (p, q, s);
@@ -356,7 +401,10 @@ fn scene() -> Scene {
     }
     let mut sweep = Object3D::mesh(Mesh::new(
         sweep,
-        StandardMaterial::new(Color::from_hex(0x8c877e)).with_roughness(0.8).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x8c877e))
+            .with_roughness(0.8)
+            .with_metalness(0.0)
+            .into(),
     ));
     sweep.receive_shadow = true;
     s.add(sweep);
@@ -374,10 +422,16 @@ fn camera() -> PerspectiveCamera {
 fn display(hdr: &[f32]) -> Vec<u8> {
     let enc = |c: f32| {
         let c = (c / (1.0 + c)).clamp(0.0, 1.0);
-        let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        let s = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
         (s * 255.0).round() as u8
     };
-    hdr.chunks(4).flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), 255]).collect()
+    hdr.chunks(4)
+        .flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), 255])
+        .collect()
 }
 
 fn main() {
@@ -394,7 +448,10 @@ fn main() {
     }
 
     let settings = RaytraceSettings {
-        samples_per_pixel: std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(256),
+        samples_per_pixel: std::env::var("SPP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(256),
         max_bounces: 8,
         background: BackgroundMode::Color,
         light_aovs: true,
@@ -406,7 +463,10 @@ fn main() {
         // thousands, and the denoiser then keeps as white specks. Clamping
         // what an indirect sample may carry (V-Ray's max ray intensity,
         // Arnold's indirect clamp) removes them for a little lost bounce light.
-        clamp_indirect: std::env::var("CLAMP").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0),
+        clamp_indirect: std::env::var("CLAMP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1.0),
         ..Default::default()
     };
     let built = RaytraceScene::build(&mut scene(), &settings);
@@ -427,13 +487,23 @@ fn main() {
     r.set_settings(settings);
     let t = std::time::Instant::now();
     r.render(&mut scene(), &cam).expect("render");
-    println!("path traced in {:.1} s on the {} backend", t.elapsed().as_secs_f32(), r.backend_name());
+    println!(
+        "path traced in {:.1} s on the {} backend",
+        t.elapsed().as_secs_f32(),
+        r.backend_name()
+    );
 
     let beauty = r.resolve_hdr_denoised(true);
-    std::fs::write("out/lookdev_showcase.png", encode_png(W, H, &display(&beauty))).unwrap();
+    std::fs::write(
+        "out/lookdev_showcase.png",
+        encode_png(W, H, &display(&beauty)),
+    )
+    .unwrap();
 
     // The passes add up to the frame: the compositor's first check.
-    let passes: Vec<(LightAov, Vec<f32>)> = r.resolve_light_aovs_denoised(true).expect("light_aovs is on");
+    let passes: Vec<(LightAov, Vec<f32>)> = r
+        .resolve_light_aovs_denoised(true)
+        .expect("light_aovs is on");
     let mut worst = 0.0f32;
     for i in 0..beauty.len() {
         if i % 4 != 3 {
@@ -444,12 +514,24 @@ fn main() {
     println!("light-path passes sum to the frame within {worst:.1e}");
 
     // The light groups side by side, then the mattes as red, green, blue.
-    let groups = r.resolve_light_groups_denoised(true).expect("light groups are set");
+    let groups = r
+        .resolve_light_groups_denoised(true)
+        .expect("light groups are set");
     let mattes: Vec<Vec<f32>> = (0..3).map(|k| r.resolve_matte(k).unwrap()).collect();
     let matte_px: Vec<u8> = (0..(W * H) as usize)
-        .flat_map(|i| [0, 1, 2].map(|k| (mattes[k][i].clamp(0.0, 1.0) * 255.0) as u8).into_iter().chain([255]))
+        .flat_map(|i| {
+            [0, 1, 2]
+                .map(|k| (mattes[k][i].clamp(0.0, 1.0) * 255.0) as u8)
+                .into_iter()
+                .chain([255])
+        })
         .collect();
-    let tiles = [display(&groups[0]), display(&groups[1]), display(&groups[2]), matte_px];
+    let tiles = [
+        display(&groups[0]),
+        display(&groups[1]),
+        display(&groups[2]),
+        matte_px,
+    ];
     let (sw, sh) = (W * 2, H * 2);
     let mut sheet = vec![0u8; (sw * sh * 4) as usize];
     for (t, px) in tiles.iter().enumerate() {
@@ -460,7 +542,11 @@ fn main() {
             sheet[dst..dst + (W * 4) as usize].copy_from_slice(&px[src..src + (W * 4) as usize]);
         }
     }
-    std::fs::write("out/lookdev_showcase_passes.png", encode_png(sw, sh, &sheet)).unwrap();
+    std::fs::write(
+        "out/lookdev_showcase_passes.png",
+        encode_png(sw, sh, &sheet),
+    )
+    .unwrap();
     std::fs::write("out/lookdev_showcase.exr", r.encode_exr().unwrap()).unwrap();
     println!("wrote out/lookdev_showcase.png, out/lookdev_showcase_passes.png and out/lookdev_showcase.exr");
 }

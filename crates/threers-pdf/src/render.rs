@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::color::{Space, space};
+use crate::color::{space, Space};
 use crate::document::{Document, PageInfo};
 use crate::font::{Font, Program};
 use crate::image::{self, Image};
@@ -85,15 +85,28 @@ const MAX_OPS: usize = 20_000_000;
 fn off_groups(doc: &Document) -> Vec<Ref> {
     let refs = |o: Obj| -> Vec<Ref> {
         match o {
-            Obj::Array(a) => a.iter().filter_map(|o| if let Obj::Ref(r) = o { Some(*r) } else { None }).collect(),
+            Obj::Array(a) => a
+                .iter()
+                .filter_map(|o| if let Obj::Ref(r) = o { Some(*r) } else { None })
+                .collect(),
             _ => Vec::new(),
         }
     };
-    let Some(oc) = doc.get_dict(&doc.get_dict(&doc.trailer, "Root").unwrap_or_default(), "OCProperties") else { return Vec::new() };
-    let Some(d) = doc.get_dict(&oc, "D") else { return Vec::new() };
+    let Some(oc) = doc.get_dict(
+        &doc.get_dict(&doc.trailer, "Root").unwrap_or_default(),
+        "OCProperties",
+    ) else {
+        return Vec::new();
+    };
+    let Some(d) = doc.get_dict(&oc, "D") else {
+        return Vec::new();
+    };
     if doc.get(&d, "BaseState").as_name() == Some("OFF") {
         let on = refs(doc.get(&d, "ON"));
-        return refs(doc.get(&oc, "OCGs")).into_iter().filter(|g| !on.contains(g)).collect();
+        return refs(doc.get(&oc, "OCGs"))
+            .into_iter()
+            .filter(|g| !on.contains(g))
+            .collect();
     }
     refs(doc.get(&d, "OFF"))
 }
@@ -114,7 +127,10 @@ fn shifted(ctm: &Matrix, b: Bounds) -> Matrix {
 
 impl<'a> Renderer<'a> {
     fn new(doc: &'a Document, pix: &'a mut Pixmap, ctm: Matrix) -> Renderer<'a> {
-        let clip = Clip { bounds: pix.bounds(), mask: None };
+        let clip = Clip {
+            bounds: pix.bounds(),
+            mask: None,
+        };
         let gray = Arc::new(Space::Gray);
         let off = off_groups(doc);
         Renderer {
@@ -159,7 +175,12 @@ impl<'a> Renderer<'a> {
     }
 
     /// The paint an ink makes, for the pixels; `None` where it paints nothing.
-    fn with_paint<R>(&mut self, ink: &Ink, res: &Dict, f: impl FnOnce(&mut Pixmap, &Paint) -> R) -> Option<R> {
+    fn with_paint<R>(
+        &mut self,
+        ink: &Ink,
+        res: &Dict,
+        f: impl FnOnce(&mut Pixmap, &Paint) -> R,
+    ) -> Option<R> {
         if let Some(c) = self.forced {
             return Some(f(self.pix, &Paint::Solid(c)));
         }
@@ -171,7 +192,8 @@ impl<'a> Renderer<'a> {
             Ink::Pattern(o, under) => {
                 let p = self.doc.resolve(o);
                 let d = p.as_dict()?.clone();
-                let m = obj_matrix(&self.doc.numbers(&self.doc.get(&d, "Matrix"))).unwrap_or(raster::IDENTITY);
+                let m = obj_matrix(&self.doc.numbers(&self.doc.get(&d, "Matrix")))
+                    .unwrap_or(raster::IDENTITY);
                 let to_dev = raster::mul(&m, &self.base);
                 let inv = raster::invert(&to_dev)?;
                 match self.doc.get(&d, "PatternType").as_i64() {
@@ -182,13 +204,17 @@ impl<'a> Renderer<'a> {
                             let tris = tris.to_vec();
                             let each = move |x: i32, y: i32| {
                                 let (u, v) = raster::apply(&inv, x as f64 + 0.5, y as f64 + 0.5);
-                                tris.iter().find_map(|t| shading::in_triangle(t, u, v)).map(|c| [c[0], c[1], c[2], 255])
+                                tris.iter()
+                                    .find_map(|t| shading::in_triangle(t, u, v))
+                                    .map(|c| [c[0], c[1], c[2], 255])
                             };
                             return Some(f(self.pix, &Paint::Each(&each)));
                         }
                         let each = |x: i32, y: i32| {
                             let (u, v) = raster::apply(&inv, x as f64 + 0.5, y as f64 + 0.5);
-                            sh.at(u, v).or(sh.background).map(|c| [c[0], c[1], c[2], 255])
+                            sh.at(u, v)
+                                .or(sh.background)
+                                .map(|c| [c[0], c[1], c[2], 255])
                         };
                         Some(f(self.pix, &Paint::Each(&each)))
                     }
@@ -214,13 +240,26 @@ impl<'a> Renderer<'a> {
             return None;
         }
         let (x0, y0) = (bbox[0].min(bbox[2]), bbox[1].min(bbox[3]));
-        let xstep = self.doc.get(d, "XStep").as_f64().unwrap_or(bbox[2] - bbox[0]).abs();
-        let ystep = self.doc.get(d, "YStep").as_f64().unwrap_or(bbox[3] - bbox[1]).abs();
+        let xstep = self
+            .doc
+            .get(d, "XStep")
+            .as_f64()
+            .unwrap_or(bbox[2] - bbox[0])
+            .abs();
+        let ystep = self
+            .doc
+            .get(d, "YStep")
+            .as_f64()
+            .unwrap_or(bbox[3] - bbox[1])
+            .abs();
         if xstep < 1e-6 || ystep < 1e-6 {
             return None;
         }
         let k = raster::scale_of(to_dev).clamp(0.01, 64.0);
-        let (tw, th) = ((xstep * k).ceil().clamp(1.0, 2048.0) as u32, (ystep * k).ceil().clamp(1.0, 2048.0) as u32);
+        let (tw, th) = (
+            (xstep * k).ceil().clamp(1.0, 2048.0) as u32,
+            (ystep * k).ceil().clamp(1.0, 2048.0) as u32,
+        );
         let (sx, sy) = (tw as f64 / xstep, th as f64 / ystep);
         let mut cell = Pixmap::clear(tw, th);
         let ctm = [sx, 0.0, 0.0, -sy, -x0 * sx, (y0 + ystep) * sy];
@@ -235,11 +274,25 @@ impl<'a> Renderer<'a> {
                 r.forced = Some(under.unwrap_or([0; 3]));
             }
             // within the cell's box
-            let b = [(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3])].map(|(x, y)| raster::apply(&ctm, x, y));
+            let b = [
+                (bbox[0], bbox[1]),
+                (bbox[2], bbox[1]),
+                (bbox[2], bbox[3]),
+                (bbox[0], bbox[3]),
+            ]
+            .map(|(x, y)| raster::apply(&ctm, x, y));
             r.st.clip = raster::clip_with(&r.st.clip, &[b.to_vec()], false);
             r.run(&content, &res);
         }
-        Some(Tile { pix: cell, x0, y0, xstep, ystep, sx, sy })
+        Some(Tile {
+            pix: cell,
+            x0,
+            y0,
+            xstep,
+            ystep,
+            sx,
+            sy,
+        })
     }
 
     fn fill_path(&mut self, even_odd: bool, res: &Dict) {
@@ -253,8 +306,14 @@ impl<'a> Renderer<'a> {
         }
         let area = self.st.clip.bounds.intersect(&self.pix.bounds());
         let mask = raster::coverage(&polys, even_odd, area);
-        let (clip, alpha, ink) = (self.st.clip.clone(), self.st.fill_alpha, self.st.fill.clone());
-        self.with_paint(&ink, res, |pix, paint| pix.paint(&mask, &clip, paint, alpha));
+        let (clip, alpha, ink) = (
+            self.st.clip.clone(),
+            self.st.fill_alpha,
+            self.st.fill.clone(),
+        );
+        self.with_paint(&ink, res, |pix, paint| {
+            pix.paint(&mask, &clip, paint, alpha)
+        });
     }
 
     /// A path (user space) stroked as the state has it.
@@ -273,12 +332,25 @@ impl<'a> Renderer<'a> {
         }
         let lines = path.flatten(0.15 / k);
         let polys = raster::stroke_polys(lines, &style, 0.15 / k);
-        let dev: Vec<Vec<(f64, f64)>> = polys.into_iter().map(|p| p.into_iter().map(|(x, y)| raster::apply(ctm, x, y)).collect()).collect();
+        let dev: Vec<Vec<(f64, f64)>> = polys
+            .into_iter()
+            .map(|p| {
+                p.into_iter()
+                    .map(|(x, y)| raster::apply(ctm, x, y))
+                    .collect()
+            })
+            .collect();
         // (a matrix that mirrors turns every polygon the other way: still one way)
         let area = self.st.clip.bounds.intersect(&self.pix.bounds());
         let mask = raster::coverage(&dev, false, area);
-        let (clip, alpha, ink) = (self.st.clip.clone(), self.st.stroke_alpha, self.st.stroke.clone());
-        self.with_paint(&ink, res, |pix, paint| pix.paint(&mask, &clip, paint, alpha));
+        let (clip, alpha, ink) = (
+            self.st.clip.clone(),
+            self.st.stroke_alpha,
+            self.st.stroke.clone(),
+        );
+        self.with_paint(&ink, res, |pix, paint| {
+            pix.paint(&mask, &clip, paint, alpha)
+        });
     }
 
     fn end_path(&mut self) {
@@ -291,7 +363,11 @@ impl<'a> Renderer<'a> {
     }
 
     fn set_color(&mut self, stroke: bool, args: &[Obj], res: &Dict) {
-        let cur = if stroke { &self.st.stroke } else { &self.st.fill };
+        let cur = if stroke {
+            &self.st.stroke
+        } else {
+            &self.st.fill
+        };
         let sp = match cur {
             Ink::Color(sp, _) => sp.clone(),
             Ink::Pattern(..) => Arc::new(Space::Pattern(None)),
@@ -314,7 +390,12 @@ impl<'a> Renderer<'a> {
     }
 
     fn set_space(&mut self, stroke: bool, name: &Obj, res: &Dict) {
-        let sp = Arc::new(space(self.doc, name, &named(self.doc, res, "ColorSpace"), 0));
+        let sp = Arc::new(space(
+            self.doc,
+            name,
+            &named(self.doc, res, "ColorSpace"),
+            0,
+        ));
         let ink = match &*sp {
             Space::Pattern(_) => Ink::Pattern(Obj::Null, None),
             s => Ink::Color(sp.clone(), s.initial()),
@@ -339,7 +420,9 @@ impl<'a> Renderer<'a> {
     }
 
     fn ext_gstate(&mut self, name: &str, res: &Dict) {
-        let Some(gs) = named(self.doc, res, "ExtGState")(name).map(|o| self.doc.resolve(&o)) else { return };
+        let Some(gs) = named(self.doc, res, "ExtGState")(name).map(|o| self.doc.resolve(&o)) else {
+            return;
+        };
         let Some(d) = gs.as_dict() else { return };
         for (k, v) in &d.0 {
             let v = self.doc.resolve(v);
@@ -350,7 +433,8 @@ impl<'a> Renderer<'a> {
                 "ML" => self.st.style.miter = v.as_f64().unwrap_or(10.0),
                 "D" => {
                     if let Obj::Array(a) = &v {
-                        self.st.style.dash = Arc::new(a.first().map(|x| self.doc.numbers(x)).unwrap_or_default());
+                        self.st.style.dash =
+                            Arc::new(a.first().map(|x| self.doc.numbers(x)).unwrap_or_default());
                         self.st.style.phase = a.get(1).and_then(Obj::as_f64).unwrap_or(0.0);
                     }
                 }
@@ -366,7 +450,11 @@ impl<'a> Renderer<'a> {
                     Obj::Dict(m) => {
                         let bounds = self.st.before_mask.as_ref().unwrap_or(&self.st.clip).bounds;
                         if let Some(mask) = self.soft_mask(m, bounds) {
-                            let before = self.st.before_mask.take().unwrap_or_else(|| self.st.clip.clone());
+                            let before = self
+                                .st
+                                .before_mask
+                                .take()
+                                .unwrap_or_else(|| self.st.clip.clone());
                             self.st.clip = raster::clip_by_mask(&before, &mask);
                             self.st.before_mask = Some(before);
                         }
@@ -400,9 +488,15 @@ impl<'a> Renderer<'a> {
         if bbox.len() < 4 {
             return within;
         }
-        let m = obj_matrix(&self.doc.numbers(&self.doc.get(d, "Matrix"))).unwrap_or(raster::IDENTITY);
+        let m =
+            obj_matrix(&self.doc.numbers(&self.doc.get(d, "Matrix"))).unwrap_or(raster::IDENTITY);
         let ctm = raster::mul(&m, &self.st.ctm);
-        let corners = [(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3])];
+        let corners = [
+            (bbox[0], bbox[1]),
+            (bbox[2], bbox[1]),
+            (bbox[2], bbox[3]),
+            (bbox[0], bbox[3]),
+        ];
         Bounds::of(corners.into_iter().map(|(x, y)| raster::apply(&ctm, x, y))).intersect(&within)
     }
 
@@ -412,14 +506,20 @@ impl<'a> Renderer<'a> {
         if self.depth > 8 {
             return None;
         }
-        let Obj::Stream(g) = self.doc.get(m, "G") else { return None };
+        let Obj::Stream(g) = self.doc.get(m, "G") else {
+            return None;
+        };
         let luminosity = self.doc.get(m, "S").as_name() != Some("Alpha");
         // the backdrop: the colour given (in the group's space), else black
         let backdrop = luminosity.then(|| {
             let group = self.doc.get_dict(&g.dict, "Group").unwrap_or_default();
             let sp = space(self.doc, &self.doc.get(&group, "CS"), &|_| None, 0);
             let bc = self.doc.numbers(&self.doc.get(m, "BC"));
-            if bc.len() == sp.n() && !bc.is_empty() { sp.rgb(&bc) } else { [0; 3] }
+            if bc.len() == sp.n() && !bc.is_empty() {
+                sp.rgb(&bc)
+            } else {
+                [0; 3]
+            }
         });
         // drawn over the group's box only, where outside it masks all (a
         // backdrop not black lets some through everywhere)
@@ -428,7 +528,10 @@ impl<'a> Renderer<'a> {
             _ => self.form_bounds(&g.dict, within),
         };
         if b.is_empty() {
-            return Some(Mask { bounds: b, alpha: Vec::new() });
+            return Some(Mask {
+                bounds: b,
+                alpha: Vec::new(),
+            });
         }
         let (w, h) = ((b.x1 - b.x0) as u32, (b.y1 - b.y0) as u32);
         let mut off = match backdrop {
@@ -451,8 +554,16 @@ impl<'a> Renderer<'a> {
         }
         let alpha = off
             .data
-            .as_chunks::<4>().0.iter()
-            .map(|p| if luminosity { ((p[0] as u32 * 77 + p[1] as u32 * 151 + p[2] as u32 * 28) >> 8) as u8 } else { p[3] })
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                if luminosity {
+                    ((p[0] as u32 * 77 + p[1] as u32 * 151 + p[2] as u32 * 28) >> 8) as u8
+                } else {
+                    p[3]
+                }
+            })
             .collect();
         Some(Mask { bounds: b, alpha })
     }
@@ -475,7 +586,10 @@ impl<'a> Renderer<'a> {
             r.st.stroke = self.st.stroke.clone();
             r.form(content, d, res, None);
         }
-        let mask = Mask { bounds: b, alpha: vec![255; (w * h) as usize] };
+        let mask = Mask {
+            bounds: b,
+            alpha: vec![255; (w * h) as usize],
+        };
         let each = |x: i32, y: i32| {
             let p = &off.data[(((y - b.y0) as u32 * w + (x - b.x0) as u32) * 4) as usize..][..4];
             if p[3] == 0 {
@@ -486,14 +600,18 @@ impl<'a> Renderer<'a> {
         };
         self.pix.blend = self.st.blend;
         let clip = self.st.clip.clone();
-        self.pix.paint(&mask, &clip, &Paint::Each(&each), self.st.fill_alpha);
+        self.pix
+            .paint(&mask, &clip, &Paint::Each(&each), self.st.fill_alpha);
     }
 
     fn font(&self, r: Ref, dict: Option<&Dict>) -> Arc<Font> {
         if let Some(f) = self.doc.fonts.lock().unwrap().get(&r) {
             return f.clone();
         }
-        let d = dict.cloned().or_else(|| self.doc.object(r.0).as_dict().cloned()).unwrap_or_default();
+        let d = dict
+            .cloned()
+            .or_else(|| self.doc.object(r.0).as_dict().cloned())
+            .unwrap_or_default();
         let f = Arc::new(Font::load(self.doc, &d));
         self.doc.fonts.lock().unwrap().insert(r, f.clone());
         f
@@ -501,7 +619,9 @@ impl<'a> Renderer<'a> {
 
     fn set_font(&mut self, name: &str, size: f64, res: &Dict) {
         self.st.size = size;
-        let Some(fonts) = self.doc.get_dict(res, "Font") else { return };
+        let Some(fonts) = self.doc.get_dict(res, "Font") else {
+            return;
+        };
         match fonts.get(name) {
             Some(Obj::Ref(r)) => self.st.font = Some(self.font(*r, None)),
             Some(Obj::Dict(d)) => self.st.font = Some(Arc::new(Font::load(self.doc, d))),
@@ -510,14 +630,30 @@ impl<'a> Renderer<'a> {
     }
 
     fn show(&mut self, s: &[u8], res: &Dict) {
-        let Some(font) = self.st.font.clone() else { return };
+        let Some(font) = self.st.font.clone() else {
+            return;
+        };
         let (size, th, rise) = (self.st.size, self.st.hscale, self.st.rise);
         let vertical = font.vertical();
         for (code, space, raw) in font.codes(s) {
             let w0 = font.width(code);
             let trm = raster::mul(&[size * th, 0.0, 0.0, size, 0.0, rise], &self.tm);
             // (vertical: the glyph hung from its middle)
-            let trm = if vertical { raster::mul(&[1.0, 0.0, 0.0, 1.0, -w0 / 2.0 * size * th / (size * th).max(1e-9), -0.88], &trm) } else { trm };
+            let trm = if vertical {
+                raster::mul(
+                    &[
+                        1.0,
+                        0.0,
+                        0.0,
+                        1.0,
+                        -w0 / 2.0 * size * th / (size * th).max(1e-9),
+                        -0.88,
+                    ],
+                    &trm,
+                )
+            } else {
+                trm
+            };
             if self.text.is_some() {
                 if self.hidden.is_none()
                     && let Some(t) = font.unicode(raw, code)
@@ -525,9 +661,29 @@ impl<'a> Renderer<'a> {
                     // its box: its advance across, the font's ascent to descent
                     let m = raster::mul(&trm, &self.st.ctm);
                     let w = if w0 > 0.0 { w0 } else { 0.5 };
-                    let pts = [(0.0, font.descent), (w, font.descent), (w, font.ascent), (0.0, font.ascent)].map(|(x, y)| raster::apply(&m, x, y));
-                    let b = |f: fn(f64, f64) -> f64, k: usize| pts.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(if f(0.0, 1.0) == 0.0 { f64::MAX } else { f64::MIN }, f) as f32;
-                    let rect = [b(f64::min, 0), b(f64::min, 1), b(f64::max, 0), b(f64::max, 1)];
+                    let pts = [
+                        (0.0, font.descent),
+                        (w, font.descent),
+                        (w, font.ascent),
+                        (0.0, font.ascent),
+                    ]
+                    .map(|(x, y)| raster::apply(&m, x, y));
+                    let b = |f: fn(f64, f64) -> f64, k: usize| {
+                        pts.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(
+                            if f(0.0, 1.0) == 0.0 {
+                                f64::MAX
+                            } else {
+                                f64::MIN
+                            },
+                            f,
+                        ) as f32
+                    };
+                    let rect = [
+                        b(f64::min, 0),
+                        b(f64::min, 1),
+                        b(f64::max, 0),
+                        b(f64::max, 1),
+                    ];
                     if let Some(out) = self.text.as_mut() {
                         out.push(TextChar { text: t, rect });
                     }
@@ -551,19 +707,28 @@ impl<'a> Renderer<'a> {
     fn glyph_clip(&mut self, font: &Font, code: u32, trm: &Matrix) {
         if let Some(p) = font.glyph(code) {
             let m = raster::mul(&raster::mul(&font.matrix, trm), &self.st.ctm);
-            self.text_clip.extend(p.transformed(&m).flatten(0.15).into_iter().map(|p| p.0));
+            self.text_clip
+                .extend(p.transformed(&m).flatten(0.15).into_iter().map(|p| p.0));
         }
     }
 
     fn glyph(&mut self, font: &Font, code: u32, trm: &Matrix, res: &Dict) {
         if let Program::Type3 { resources, .. } = &font.program {
-            let Some(proc_) = font.proc(self.doc, code) else { return };
+            let Some(proc_) = font.proc(self.doc, code) else {
+                return;
+            };
             if self.depth > 8 {
                 return;
             }
             let res = resources.clone().unwrap_or_else(|| res.clone());
             let content = self.doc.stream_bytes(&proc_);
-            let saved = (self.st.clone(), self.tm, self.tlm, self.path.clone(), self.base);
+            let saved = (
+                self.st.clone(),
+                self.tm,
+                self.tlm,
+                self.path.clone(),
+                self.base,
+            );
             self.st.ctm = raster::mul(&raster::mul(&font.matrix, trm), &self.st.ctm);
             let forced = self.forced;
             // (its colour the text's: a glyph that sets one keeps it)
@@ -579,14 +744,25 @@ impl<'a> Renderer<'a> {
         let mode = self.st.mode;
         if matches!(mode, 0 | 2 | 4 | 6) {
             let dev = raster::mul(&to_user, &self.st.ctm);
-            let polys: Vec<Vec<(f64, f64)>> = p.transformed(&dev).flatten(0.1).into_iter().map(|p| p.0).collect();
+            let polys: Vec<Vec<(f64, f64)>> = p
+                .transformed(&dev)
+                .flatten(0.1)
+                .into_iter()
+                .map(|p| p.0)
+                .collect();
             if mode >= 4 {
                 self.text_clip.extend(polys.iter().cloned());
             }
             let area = self.st.clip.bounds.intersect(&self.pix.bounds());
             let mask = raster::coverage(&polys, false, area);
-            let (clip, alpha, ink) = (self.st.clip.clone(), self.st.fill_alpha, self.st.fill.clone());
-            self.with_paint(&ink, res, |pix, paint| pix.paint(&mask, &clip, paint, alpha));
+            let (clip, alpha, ink) = (
+                self.st.clip.clone(),
+                self.st.fill_alpha,
+                self.st.fill.clone(),
+            );
+            self.with_paint(&ink, res, |pix, paint| {
+                pix.paint(&mask, &clip, paint, alpha)
+            });
         }
         if matches!(mode, 1 | 2 | 5 | 6) {
             let user = p.transformed(&to_user);
@@ -595,14 +771,19 @@ impl<'a> Renderer<'a> {
         }
         if matches!(mode, 5) {
             let dev = raster::mul(&to_user, &self.st.ctm);
-            self.text_clip.extend(p.transformed(&dev).flatten(0.15).into_iter().map(|p| p.0));
+            self.text_clip
+                .extend(p.transformed(&dev).flatten(0.15).into_iter().map(|p| p.0));
         }
     }
 
     fn do_xobject(&mut self, name: &str, res: &Dict) {
-        let Some(o) = named(self.doc, res, "XObject")(name) else { return };
+        let Some(o) = named(self.doc, res, "XObject")(name) else {
+            return;
+        };
         let r = if let Obj::Ref(r) = o { Some(r) } else { None };
-        let Obj::Stream(s) = self.doc.resolve(&o) else { return };
+        let Obj::Stream(s) = self.doc.resolve(&o) else {
+            return;
+        };
         // (in a layer that's off)
         if let Some(Obj::Ref(oc)) = s.dict.get("OC")
             && self.oc_off(*oc)
@@ -630,9 +811,14 @@ impl<'a> Renderer<'a> {
                     None => {
                         // (one ter can't read: its place shown)
                         let ctm = self.st.ctm;
-                        let poly: Vec<(f64, f64)> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].iter().map(|&(x, y)| raster::apply(&ctm, x, y)).collect();
+                        let poly: Vec<(f64, f64)> =
+                            [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                                .iter()
+                                .map(|&(x, y)| raster::apply(&ctm, x, y))
+                                .collect();
                         let mask = raster::coverage(&[poly], false, self.st.clip.bounds);
-                        self.pix.paint(&mask, &self.st.clip, &Paint::Solid([220, 220, 220]), 1.0);
+                        self.pix
+                            .paint(&mask, &self.st.clip, &Paint::Solid([220, 220, 220]), 1.0);
                     }
                 }
             }
@@ -643,10 +829,20 @@ impl<'a> Renderer<'a> {
                 // (an optional one that's off)
 
                 let content = self.doc.stream_bytes(&s);
-                let form_res = self.doc.get_dict(&s.dict, "Resources").unwrap_or_else(|| res.clone());
+                let form_res = self
+                    .doc
+                    .get_dict(&s.dict, "Resources")
+                    .unwrap_or_else(|| res.clone());
                 // a group shown see-through, or blended: drawn by itself first
-                let group = self.doc.get_dict(&s.dict, "Group").is_some_and(|g| g.name("S") == Some("Transparency"));
-                if group && self.text.is_none() && (self.st.fill_alpha < 1.0 || self.st.blend != raster::Blend::Normal) && self.depth < 8 {
+                let group = self
+                    .doc
+                    .get_dict(&s.dict, "Group")
+                    .is_some_and(|g| g.name("S") == Some("Transparency"));
+                if group
+                    && self.text.is_none()
+                    && (self.st.fill_alpha < 1.0 || self.st.blend != raster::Blend::Normal)
+                    && self.depth < 8
+                {
                     self.group(&content, &s.dict, &form_res);
                 } else {
                     self.form(&content, &s.dict, &form_res, None);
@@ -658,8 +854,16 @@ impl<'a> Renderer<'a> {
 
     /// A form's content in its box, `extra` before its matrix.
     fn form(&mut self, content: &[u8], d: &Dict, res: &Dict, extra: Option<Matrix>) {
-        let saved = (self.st.clone(), self.saved.len(), self.base, self.path.clone(), self.tm, self.tlm);
-        let m = obj_matrix(&self.doc.numbers(&self.doc.get(d, "Matrix"))).unwrap_or(raster::IDENTITY);
+        let saved = (
+            self.st.clone(),
+            self.saved.len(),
+            self.base,
+            self.path.clone(),
+            self.tm,
+            self.tlm,
+        );
+        let m =
+            obj_matrix(&self.doc.numbers(&self.doc.get(d, "Matrix"))).unwrap_or(raster::IDENTITY);
         let m = match extra {
             Some(e) => raster::mul(&m, &e),
             None => m,
@@ -669,7 +873,13 @@ impl<'a> Renderer<'a> {
         let bbox = self.doc.numbers(&self.doc.get(d, "BBox"));
         if bbox.len() >= 4 {
             let ctm = self.st.ctm;
-            let b = [(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3])].map(|(x, y)| raster::apply(&ctm, x, y));
+            let b = [
+                (bbox[0], bbox[1]),
+                (bbox[2], bbox[1]),
+                (bbox[2], bbox[3]),
+                (bbox[0], bbox[3]),
+            ]
+            .map(|(x, y)| raster::apply(&ctm, x, y));
             self.st.clip = raster::clip_with(&self.st.clip, &[b.to_vec()], false);
         }
         self.path = Path::default();
@@ -677,7 +887,8 @@ impl<'a> Renderer<'a> {
         self.run(content, res);
         self.depth -= 1;
         self.saved.truncate(saved.1);
-        (self.st, self.base, self.path, self.tm, self.tlm) = (saved.0, saved.2, saved.3, saved.4, saved.5);
+        (self.st, self.base, self.path, self.tm, self.tlm) =
+            (saved.0, saved.2, saved.3, saved.4, saved.5);
     }
 
     fn draw_image(&mut self, img: &Image, res: &Dict) {
@@ -687,7 +898,9 @@ impl<'a> Renderer<'a> {
         let (ctm, clip, alpha) = (self.st.ctm, self.st.clip.clone(), self.st.fill_alpha);
         if img.stencil {
             let ink = self.st.fill.clone();
-            self.with_paint(&ink, res, |pix, paint| image::draw(pix, img, &ctm, &clip, alpha, Some(paint)));
+            self.with_paint(&ink, res, |pix, paint| {
+                image::draw(pix, img, &ctm, &clip, alpha, Some(paint))
+            });
         } else {
             image::draw(self.pix, img, &ctm, &clip, alpha, None);
         }
@@ -700,10 +913,16 @@ impl<'a> Renderer<'a> {
         if self.hidden.is_some() {
             return;
         }
-        let Some(o) = named(self.doc, res, "Shading")(name) else { return };
+        let Some(o) = named(self.doc, res, "Shading")(name) else {
+            return;
+        };
         let named = named(self.doc, res, "ColorSpace");
-        let Some(sh) = Shading::load(self.doc, &o, &named) else { return };
-        let Some(inv) = raster::invert(&self.st.ctm) else { return };
+        let Some(sh) = Shading::load(self.doc, &o, &named) else {
+            return;
+        };
+        let Some(inv) = raster::invert(&self.st.ctm) else {
+            return;
+        };
         // over the clip (or the shading's box)
         let area = self.st.clip.bounds.intersect(&self.pix.bounds());
         if area.is_empty() {
@@ -712,22 +931,29 @@ impl<'a> Renderer<'a> {
         let mask = match sh.bbox {
             Some(b) => {
                 let ctm = self.st.ctm;
-                let p = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])].map(|(x, y)| raster::apply(&ctm, x, y));
+                let p = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
+                    .map(|(x, y)| raster::apply(&ctm, x, y));
                 raster::coverage(&[p.to_vec()], false, area)
             }
-            None => Mask { bounds: area, alpha: vec![255; ((area.x1 - area.x0) * (area.y1 - area.y0)) as usize] },
+            None => Mask {
+                bounds: area,
+                alpha: vec![255; ((area.x1 - area.x0) * (area.y1 - area.y0)) as usize],
+            },
         };
         let clip = self.st.clip.clone();
         let alpha = self.st.fill_alpha;
         if let Some(tris) = sh.triangles() {
             let ctm = self.st.ctm;
             for t in tris {
-                let dev: Vec<(f64, f64)> = t.iter().map(|v| raster::apply(&ctm, v.0, v.1)).collect();
+                let dev: Vec<(f64, f64)> =
+                    t.iter().map(|v| raster::apply(&ctm, v.0, v.1)).collect();
                 let m = raster::coverage(&[dev], false, mask.bounds);
                 let each = |x: i32, y: i32| {
                     let (u, v) = raster::apply(&inv, x as f64 + 0.5, y as f64 + 0.5);
                     // (just outside: its nearest corner's)
-                    shading::in_triangle(t, u, v).or(Some(t[0].2)).map(|c| [c[0], c[1], c[2], 255])
+                    shading::in_triangle(t, u, v)
+                        .or(Some(t[0].2))
+                        .map(|c| [c[0], c[1], c[2], 255])
                 };
                 self.pix.paint(&m, &clip, &Paint::Each(&each), alpha);
             }
@@ -761,7 +987,10 @@ impl<'a> Renderer<'a> {
         let mut end = start;
         let mut found = b.len();
         while end + 2 <= b.len() {
-            if &b[end..end + 2] == b"EI" && (end == 0 || crate::object::is_white(b[end - 1])) && b.get(end + 2).is_none_or(|&c| crate::object::is_white(c)) {
+            if &b[end..end + 2] == b"EI"
+                && (end == 0 || crate::object::is_white(b[end - 1]))
+                && b.get(end + 2).is_none_or(|&c| crate::object::is_white(c))
+            {
                 found = end;
                 break;
             }
@@ -801,7 +1030,10 @@ impl<'a> Renderer<'a> {
                 return;
             }
             let r = match prop {
-                Obj::Name(n) => self.doc.get_dict(res, "Properties").and_then(|p| p.get(n).cloned()),
+                Obj::Name(n) => self
+                    .doc
+                    .get_dict(res, "Properties")
+                    .and_then(|p| p.get(n).cloned()),
                 o => Some(o.clone()),
             };
             let Some(Obj::Ref(r)) = r else { return };
@@ -820,7 +1052,10 @@ impl<'a> Renderer<'a> {
                 let d = ocg.as_dict().unwrap();
                 let ocgs: Vec<Ref> = match d.get("OCGs") {
                     Some(Obj::Ref(x)) => vec![*x],
-                    Some(Obj::Array(a)) => a.iter().filter_map(|o| if let Obj::Ref(x) = o { Some(*x) } else { None }).collect(),
+                    Some(Obj::Array(a)) => a
+                        .iter()
+                        .filter_map(|o| if let Obj::Ref(x) = o { Some(*x) } else { None })
+                        .collect(),
                     _ => Vec::new(),
                 };
                 match d.name("P").unwrap_or("AnyOn") {
@@ -912,15 +1147,21 @@ impl<'a> Renderer<'a> {
                 self.at = (n(0), n(1));
             }
             b"c" => {
-                self.path.segs.push(Seg::Cubic(n(0), n(1), n(2), n(3), n(4), n(5)));
+                self.path
+                    .segs
+                    .push(Seg::Cubic(n(0), n(1), n(2), n(3), n(4), n(5)));
                 self.at = (n(4), n(5));
             }
             b"v" => {
-                self.path.segs.push(Seg::Cubic(self.at.0, self.at.1, n(0), n(1), n(2), n(3)));
+                self.path
+                    .segs
+                    .push(Seg::Cubic(self.at.0, self.at.1, n(0), n(1), n(2), n(3)));
                 self.at = (n(2), n(3));
             }
             b"y" => {
-                self.path.segs.push(Seg::Cubic(n(0), n(1), n(2), n(3), n(2), n(3)));
+                self.path
+                    .segs
+                    .push(Seg::Cubic(n(0), n(1), n(2), n(3), n(2), n(3)));
                 self.at = (n(2), n(3));
             }
             b"h" => {
@@ -929,7 +1170,13 @@ impl<'a> Renderer<'a> {
             }
             b"re" => {
                 let (x, y, w, h) = (n(0), n(1), n(2), n(3));
-                self.path.segs.extend([Seg::Move(x, y), Seg::Line(x + w, y), Seg::Line(x + w, y + h), Seg::Line(x, y + h), Seg::Close]);
+                self.path.segs.extend([
+                    Seg::Move(x, y),
+                    Seg::Line(x + w, y),
+                    Seg::Line(x + w, y + h),
+                    Seg::Line(x, y + h),
+                    Seg::Close,
+                ]);
                 (self.at, self.start) = ((x, y), (x, y));
             }
             b"S" | b"s" => {
@@ -1025,7 +1272,11 @@ impl<'a> Renderer<'a> {
                             o => {
                                 if let Some(v) = o.as_f64() {
                                     let d = -v / 1000.0 * self.st.size;
-                                    let m = if vertical { [1.0, 0.0, 0.0, 1.0, 0.0, d] } else { [1.0, 0.0, 0.0, 1.0, d * self.st.hscale, 0.0] };
+                                    let m = if vertical {
+                                        [1.0, 0.0, 0.0, 1.0, 0.0, d]
+                                    } else {
+                                        [1.0, 0.0, 0.0, 1.0, d * self.st.hscale, 0.0]
+                                    };
                                     self.tm = raster::mul(&m, &self.tm);
                                 }
                             }
@@ -1129,7 +1380,11 @@ pub fn page_matrix(page: &PageInfo, scale: f64) -> (Matrix, u32, u32) {
         270 => ([0.0, -s, -s, 0.0, s * c[3], s * c[2]], h, w),
         _ => ([s, 0.0, 0.0, -s, -s * c[0], s * c[3]], w, h),
     };
-    (m, (pw * s).round().max(1.0) as u32, (ph * s).round().max(1.0) as u32)
+    (
+        m,
+        (pw * s).round().max(1.0) as u32,
+        (ph * s).round().max(1.0) as u32,
+    )
 }
 
 /// Page `i`'s text, in the order it's drawn.
@@ -1150,7 +1405,17 @@ pub fn text(doc: &Document, i: usize) -> Vec<TextChar> {
 pub fn render(doc: &Document, i: usize, scale: f64) -> Option<Pixmap> {
     let page = doc.pages.get(i)?;
     let (_, w, h) = page_matrix(page, scale);
-    render_area(doc, i, scale, Bounds { x0: 0, y0: 0, x1: w as i32, y1: h as i32 })
+    render_area(
+        doc,
+        i,
+        scale,
+        Bounds {
+            x0: 0,
+            y0: 0,
+            x1: w as i32,
+            y1: h as i32,
+        },
+    )
 }
 
 /// The pixels `area` of page `i` drawn at `scale` (as [`render`] would draw
@@ -1188,7 +1453,8 @@ fn run_page(r: &mut Renderer, doc: &Document, page: &PageInfo, ctm: Matrix) {
     };
     // (the crop box clips)
     let c = page.crop;
-    let b = [(c[0], c[1]), (c[2], c[1]), (c[2], c[3]), (c[0], c[3])].map(|(x, y)| raster::apply(&ctm, x, y));
+    let b = [(c[0], c[1]), (c[2], c[1]), (c[2], c[3]), (c[0], c[3])]
+        .map(|(x, y)| raster::apply(&ctm, x, y));
     r.st.clip = raster::clip_with(&r.st.clip, &[b.to_vec()], false);
     let res = page.resources.clone();
     r.run(&content, &res);
@@ -1212,7 +1478,9 @@ fn annotation(r: &mut Renderer, a: &Obj) {
     if flags & 2 != 0 || flags & 32 != 0 || d.name("Subtype") == Some("Popup") {
         return;
     }
-    let Some(ap) = doc.get_dict(d, "AP") else { return };
+    let Some(ap) = doc.get_dict(d, "AP") else {
+        return;
+    };
     let n = doc.get(&ap, "N");
     let s = match n {
         Obj::Stream(s) => s,
@@ -1232,13 +1500,39 @@ fn annotation(r: &mut Renderer, a: &Obj) {
     }
     // the box, through the form's matrix, fitted to the annotation's rectangle (§12.5.5)
     let m = obj_matrix(&doc.numbers(&doc.get(&s.dict, "Matrix"))).unwrap_or(raster::IDENTITY);
-    let corners = [(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3])].map(|(x, y)| raster::apply(&m, x, y));
+    let corners = [
+        (bbox[0], bbox[1]),
+        (bbox[2], bbox[1]),
+        (bbox[2], bbox[3]),
+        (bbox[0], bbox[3]),
+    ]
+    .map(|(x, y)| raster::apply(&m, x, y));
     let tb = Bounds::of(corners.iter().copied());
-    let (bx0, by0) = corners.iter().fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
-    let (bx1, by1) = corners.iter().fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+    let (bx0, by0) = corners
+        .iter()
+        .fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+    let (bx1, by1) = corners
+        .iter()
+        .fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
     let _ = tb;
-    let (rx0, ry0, rx1, ry1) = (rect[0].min(rect[2]), rect[1].min(rect[3]), rect[0].max(rect[2]), rect[1].max(rect[3]));
-    let (sx, sy) = (if bx1 > bx0 { (rx1 - rx0) / (bx1 - bx0) } else { 1.0 }, if by1 > by0 { (ry1 - ry0) / (by1 - by0) } else { 1.0 });
+    let (rx0, ry0, rx1, ry1) = (
+        rect[0].min(rect[2]),
+        rect[1].min(rect[3]),
+        rect[0].max(rect[2]),
+        rect[1].max(rect[3]),
+    );
+    let (sx, sy) = (
+        if bx1 > bx0 {
+            (rx1 - rx0) / (bx1 - bx0)
+        } else {
+            1.0
+        },
+        if by1 > by0 {
+            (ry1 - ry0) / (by1 - by0)
+        } else {
+            1.0
+        },
+    );
     let fit = [sx, 0.0, 0.0, sy, rx0 - bx0 * sx, ry0 - by0 * sy];
     let content = doc.stream_bytes(&s);
     let res = doc.get_dict(&s.dict, "Resources").unwrap_or_default();

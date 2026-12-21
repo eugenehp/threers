@@ -64,12 +64,20 @@ impl SpatialScaler {
             let _: () = msg1(d, sel!("setOutputHeight:"), output.1 as NSUInteger);
             let _: () = msg1(d, sel!("setColorTextureFormat:"), format);
             let _: () = msg1(d, sel!("setOutputTextureFormat:"), format);
-            let _: () = msg1(d, sel!("setColorProcessingMode:"), color_processing::PERCEPTUAL);
+            let _: () = msg1(
+                d,
+                sel!("setColorProcessingMode:"),
+                color_processing::PERCEPTUAL,
+            );
             // `new…` returns +1.
             let scaler: Id = msg1(d, sel!("newSpatialScalerWithDevice:"), device);
             let scaler = Owned::from_retained(scaler)?;
             let output_usage: NSUInteger = msg0(scaler.id(), sel!("outputTextureUsage"));
-            Some(Self { scaler, output_usage, input })
+            Some(Self {
+                scaler,
+                output_usage,
+                input,
+            })
         }
     }
 
@@ -89,7 +97,11 @@ impl SpatialScaler {
             let _: () = msg1(s, sel!("setColorTexture:"), color);
             let _: () = msg1(s, sel!("setOutputTexture:"), output);
             let _: () = msg1(s, sel!("setInputContentWidth:"), self.input.0 as NSUInteger);
-            let _: () = msg1(s, sel!("setInputContentHeight:"), self.input.1 as NSUInteger);
+            let _: () = msg1(
+                s,
+                sel!("setInputContentHeight:"),
+                self.input.1 as NSUInteger,
+            );
             let _: () = msg1(s, sel!("encodeToCommandBuffer:"), cmd);
         }
     }
@@ -138,7 +150,11 @@ impl TemporalScaler {
             let scaler: Id = msg1(d, sel!("newTemporalScalerWithDevice:"), device);
             let scaler = Owned::from_retained(scaler)?;
             let output_usage: NSUInteger = msg0(scaler.id(), sel!("outputTextureUsage"));
-            Some(Self { scaler, output_usage, input })
+            Some(Self {
+                scaler,
+                output_usage,
+                input,
+            })
         }
     }
 
@@ -172,15 +188,22 @@ impl TemporalScaler {
             let _: () = msg1(s, sel!("setMotionTexture:"), motion);
             let _: () = msg1(s, sel!("setOutputTexture:"), output);
             let _: () = msg1(s, sel!("setInputContentWidth:"), self.input.0 as NSUInteger);
-            let _: () = msg1(s, sel!("setInputContentHeight:"), self.input.1 as NSUInteger);
+            let _: () = msg1(
+                s,
+                sel!("setInputContentHeight:"),
+                self.input.1 as NSUInteger,
+            );
             let _: () = msg1(s, sel!("setJitterOffsetX:"), jitter.0);
             let _: () = msg1(s, sel!("setJitterOffsetY:"), jitter.1);
             let _: () = msg1(s, sel!("setMotionVectorScaleX:"), motion_scale);
             let _: () = msg1(s, sel!("setMotionVectorScaleY:"), motion_scale);
             let _: () = msg1(s, sel!("setDepthReversed:"), 0 as Bool);
-            let _: () = msg1(s, sel!("setReset:"), if reset { 1 as Bool } else { 0 as Bool });
+            let _: () = msg1(
+                s,
+                sel!("setReset:"),
+                if reset { 1 as Bool } else { 0 as Bool },
+            );
             let _: () = msg1(s, sel!("encodeToCommandBuffer:"), cmd);
         }
     }
 }
-

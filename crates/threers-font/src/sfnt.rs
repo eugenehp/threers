@@ -163,7 +163,11 @@ impl Face {
             }
         }
 
-        let tab = |tag: &[u8; 4]| tables.get(tag).map(|&(start, len)| &data[start..start + len]);
+        let tab = |tag: &[u8; 4]| {
+            tables
+                .get(tag)
+                .map(|&(start, len)| &data[start..start + len])
+        };
         let mut f = Face {
             data: Vec::new(),
             tables: BTreeMap::new(),
@@ -257,7 +261,9 @@ impl Face {
 
     /// A table's bytes.
     pub fn table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
-        self.tables.get(tag).map(|&(start, len)| &self.data[start..start + len])
+        self.tables
+            .get(tag)
+            .map(|&(start, len)| &self.data[start..start + len])
     }
 
     /// The Unicode subtable `FT_Select_Charmap( FT_ENCODING_UNICODE )`
@@ -314,7 +320,9 @@ impl Face {
             return false;
         }
 
-        let Some(cmap) = self.table(b"cmap") else { return false };
+        let Some(cmap) = self.table(b"cmap") else {
+            return false;
+        };
         let r = Reader::new(cmap);
         let count = r.u16(2).unwrap_or(0) as usize;
         (0..count).any(|i| r.u16(4 + 8 * i).ok() == Some(3) && r.u16(6 + 8 * i).ok() == Some(0))
@@ -326,7 +334,9 @@ impl Face {
     /// U+00FF at U+F000 to U+F0FF where they are, as HarfBuzz and Windows
     /// read them.
     pub fn glyph_index(&self, c: u32) -> u16 {
-        let Some(cmap) = self.table(b"cmap") else { return 0 };
+        let Some(cmap) = self.table(b"cmap") else {
+            return 0;
+        };
         let r = Reader::new(cmap);
         let find = |(offset, format): (usize, u16), c: u32| -> u16 {
             let found = match format {
@@ -334,7 +344,11 @@ impl Face {
                 13 => cmap13(r, offset, c),
                 _ => cmap12(r, offset, c),
             };
-            found.ok().flatten().filter(|g| *g < self.num_glyphs).unwrap_or(0)
+            found
+                .ok()
+                .flatten()
+                .filter(|g| *g < self.num_glyphs)
+                .unwrap_or(0)
         };
         if let Some(sub) = self.cmap {
             return find(sub, c);
@@ -363,15 +377,23 @@ impl Face {
     /// size, in font units (interpolated between the sizes and the tracks
     /// the table has, as HarfBuzz does).
     pub fn tracking(&self) -> f32 {
-        let Some(trak) = self.table(b"trak") else { return 0.0 };
+        let Some(trak) = self.table(b"trak") else {
+            return 0.0;
+        };
         let r = Reader::new(trak);
-        let ptem = if self.point_size > 0.0 { self.point_size } else { 12.0 };
+        let ptem = if self.point_size > 0.0 {
+            self.point_size
+        } else {
+            12.0
+        };
         let Ok(h) = r.u16(6) else { return 0.0 };
         if h == 0 {
             return 0.0;
         }
         let h = h as usize;
-        let (Ok(tracks), Ok(sizes), Ok(size_table)) = (r.u16(h), r.u16(h + 2), r.u32(h + 4)) else { return 0.0 };
+        let (Ok(tracks), Ok(sizes), Ok(size_table)) = (r.u16(h), r.u16(h + 2), r.u32(h + 4)) else {
+            return 0.0;
+        };
         let fixed = |at: usize| r.u32(at).map(|v| v as i32 as f32 / 65536.0).unwrap_or(0.0);
         let n = sizes as usize;
         let size = |i: usize| fixed(size_table as usize + 4 * i);
@@ -387,7 +409,11 @@ impl Face {
                     Some(0) => value(0),
                     Some(i) => {
                         let (s0, s1) = (size(i - 1), size(i));
-                        let t = if s1 == s0 { 0.0 } else { (ptem - s0) / (s1 - s0) };
+                        let t = if s1 == s0 {
+                            0.0
+                        } else {
+                            (ptem - s0) / (s1 - s0)
+                        };
                         t * value(i) + (1.0 - t) * value(i - 1)
                     }
                 },
@@ -432,13 +458,20 @@ impl Face {
         if self.coords.is_empty() {
             return (advance, lsb);
         }
-        let Some(hvar) = self.table(b"HVAR") else { return (advance, lsb) };
+        let Some(hvar) = self.table(b"HVAR") else {
+            return (advance, lsb);
+        };
         let d = crate::var::advance_delta(hvar, gid, &self.coords);
-        ((f32::from(advance) + crate::var::hb_round(d)).max(0.0) as u16, lsb)
+        (
+            (f32::from(advance) + crate::var::hb_round(d)).max(0.0) as u16,
+            lsb,
+        )
     }
 
     fn default_h_metrics(&self, gid: u16) -> (u16, i16) {
-        let Some(hmtx) = self.table(b"hmtx") else { return (0, 0) };
+        let Some(hmtx) = self.table(b"hmtx") else {
+            return (0, 0);
+        };
         let r = Reader::new(hmtx);
         let n = self.number_of_h_metrics.max(1);
 
@@ -454,14 +487,22 @@ impl Face {
 
     /// The `glyf` data of a glyph through `loca`; empty for none.
     pub fn glyph_data(&self, gid: u16) -> &[u8] {
-        let (Some(loca), Some(glyf)) = (self.table(b"loca"), self.table(b"glyf")) else { return &[] };
+        let (Some(loca), Some(glyf)) = (self.table(b"loca"), self.table(b"glyf")) else {
+            return &[];
+        };
         let r = Reader::new(loca);
         let g = gid as usize;
 
         let (start, end) = if self.index_to_loc_format == 0 {
-            (r.u16(2 * g).map(|v| 2 * v as usize), r.u16(2 * g + 2).map(|v| 2 * v as usize))
+            (
+                r.u16(2 * g).map(|v| 2 * v as usize),
+                r.u16(2 * g + 2).map(|v| 2 * v as usize),
+            )
         } else {
-            (r.u32(4 * g).map(|v| v as usize), r.u32(4 * g + 4).map(|v| v as usize))
+            (
+                r.u32(4 * g).map(|v| v as usize),
+                r.u32(4 * g + 4).map(|v| v as usize),
+            )
         };
 
         match (start, end) {
@@ -507,7 +548,11 @@ fn cmap4(r: Reader, offset: usize, c: u32) -> Result<Option<u16>, Error> {
 
         let at = ranges + i + range + 2 * (c - start) as usize;
         let g = r.u16(at)?;
-        return Ok(if g == 0 { None } else { Some(g.wrapping_add(delta)) });
+        return Ok(if g == 0 {
+            None
+        } else {
+            Some(g.wrapping_add(delta))
+        });
     }
 
     Ok(None)

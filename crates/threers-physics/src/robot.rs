@@ -1422,7 +1422,9 @@ fn height_field(
 }
 
 /// A geom's contact settings as this engine's contact model.
-pub(crate) fn contact_model(c: &threers::loaders::robot::GeomContact) -> crate::contact_model::ContactModel {
+pub(crate) fn contact_model(
+    c: &threers::loaders::robot::GeomContact,
+) -> crate::contact_model::ContactModel {
     crate::contact_model::ContactModel {
         condim: c.condim.clamp(1, 6) as u8,
         friction: c.friction,
@@ -1438,7 +1440,12 @@ fn y_to_z() -> Quaternion {
     Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), std::f32::consts::FRAC_PI_2)
 }
 
-pub(crate) fn collider(g: &RobotGeom, local: &Pose, fixed: bool, contacts: bool) -> Result<Collider, String> {
+pub(crate) fn collider(
+    g: &RobotGeom,
+    local: &Pose,
+    fixed: bool,
+    contacts: bool,
+) -> Result<Collider, String> {
     let mut rotation = local.rotation;
     let shape = match &g.shape {
         GeomShape::Sphere { radius } => Shape::ball(*radius),

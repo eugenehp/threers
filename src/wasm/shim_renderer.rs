@@ -24,7 +24,16 @@ pub fn shim_perspective_projection(
     film_offset: f64,
     view_offset: &[f64],
 ) -> Vec<f64> {
-    let p = r::Perspective { fov, aspect, near, far, zoom, film_gauge, film_offset, view: view(view_offset) };
+    let p = r::Perspective {
+        fov,
+        aspect,
+        near,
+        far,
+        zoom,
+        film_gauge,
+        film_offset,
+        view: view(view_offset),
+    };
     let mut out = r::with_inverse(p.projection()).to_vec();
     out.push(r::lens_shift(film_gauge, film_offset));
     out
@@ -83,7 +92,14 @@ pub fn shim_effective_fov(fov: f64, zoom: f64) -> f64 {
 
 /// `StereoCamera.update`: `[left eye xyz, right eye xyz, target xyz, aspect]`.
 #[wasm_bindgen(js_name = shimStereoEyes)]
-pub fn shim_stereo_eyes(eye: &[f64], forward: &[f64], up: &[f64], eye_sep: f64, aspect: f64, stereo_aspect: f64) -> Vec<f64> {
+pub fn shim_stereo_eyes(
+    eye: &[f64],
+    forward: &[f64],
+    up: &[f64],
+    eye_sep: f64,
+    aspect: f64,
+    stereo_aspect: f64,
+) -> Vec<f64> {
     let v = |a: &[f64]| [a[0], a[1], a[2]];
     r::stereo_eyes(v(eye), v(forward), v(up), eye_sep, aspect, stereo_aspect).to_vec()
 }
@@ -97,7 +113,10 @@ pub fn shim_cube_camera_faces() -> Vec<f64> {
 /// The look-at point of face `face` (0..6, +X −X +Y −Y +Z −Z) from `(x, y, z)`.
 #[wasm_bindgen(js_name = shimCubeFaceTarget)]
 pub fn shim_cube_face_target(x: f64, y: f64, z: f64, face: usize) -> Vec<f64> {
-    r::cube_face_targets([x, y, z]).chunks_exact(3).nth(face).map_or_else(Vec::new, <[f64]>::to_vec)
+    r::cube_face_targets([x, y, z])
+        .chunks_exact(3)
+        .nth(face)
+        .map_or_else(Vec::new, <[f64]>::to_vec)
 }
 
 #[wasm_bindgen(js_name = shimRenderTargetSize)]
@@ -139,8 +158,15 @@ pub fn shim_fur_step(now_ms: f64, start: Option<f64>, last: Option<f64>) -> Vec<
 /// `_syncClearBackground`: `[hex, alpha, fromClearColor]`, or empty to leave
 /// the scene as it is.
 #[wasm_bindgen(js_name = shimClearBackground)]
-pub fn shim_clear_background(clear_set: bool, clear_hex: u32, clear_alpha: f64, from_clear: bool, scene_alpha: Option<f64>) -> Vec<f64> {
-    r::clear_background(clear_set, clear_hex, clear_alpha, from_clear, scene_alpha).map_or_else(Vec::new, |p| p.to_vec())
+pub fn shim_clear_background(
+    clear_set: bool,
+    clear_hex: u32,
+    clear_alpha: f64,
+    from_clear: bool,
+    scene_alpha: Option<f64>,
+) -> Vec<f64> {
+    r::clear_background(clear_set, clear_hex, clear_alpha, from_clear, scene_alpha)
+        .map_or_else(Vec::new, |p| p.to_vec())
 }
 
 #[wasm_bindgen(js_name = shimClearColorHex)]

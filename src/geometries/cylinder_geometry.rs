@@ -126,7 +126,13 @@ impl CylinderGeometry {
         // side, and no boolean on it can be watertight. `new` keeps three.js's
         // seam, bit for bit.
         let full = single && (tl as f32 - std::f32::consts::TAU).abs() < 1e-6;
-        let around = |x: usize| if full && x == rs { 0.0 } else { x as f64 / rs as f64 };
+        let around = |x: usize| {
+            if full && x == rs {
+                0.0
+            } else {
+                x as f64 / rs as f64
+            }
+        };
         let mut out = JsBuffers::default();
         let mut polygons = super::polygons::CellPolygons::new();
 
@@ -148,7 +154,11 @@ impl CylinderGeometry {
                     // The end rows take the end radii exactly, as the caps do:
                     // `v (rb − rt) + rt` need not round to `rb` at v = 1.
                     let r = if y == hs { rbf } else { vf * (rbf - rtf) + rtf };
-                    let yy = if y == hs { -hf * 0.5 } else { -vf * hf + hf * 0.5 };
+                    let yy = if y == hs {
+                        -hf * 0.5
+                    } else {
+                        -vf * hf + hf * 0.5
+                    };
                     at(around(x), r as f64, yy as f64)
                 } else {
                     [radius * sin, -v * h + half_h, radius * cos]

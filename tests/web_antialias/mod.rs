@@ -25,7 +25,10 @@ fn read_canvas(canvas: &web_sys::HtmlCanvasElement) -> Vec<u8> {
     copy.set_height(h);
     let ctx: JsValue = copy.get_context("2d").unwrap().unwrap().into();
     let call = |name: &str, args: &[JsValue]| -> JsValue {
-        let f: js_sys::Function = js_sys::Reflect::get(&ctx, &name.into()).unwrap().dyn_into().unwrap();
+        let f: js_sys::Function = js_sys::Reflect::get(&ctx, &name.into())
+            .unwrap()
+            .dyn_into()
+            .unwrap();
         let arr = js_sys::Array::new();
         for a in args {
             arr.push(a);
@@ -33,7 +36,10 @@ fn read_canvas(canvas: &web_sys::HtmlCanvasElement) -> Vec<u8> {
         f.apply(&ctx, &arr).expect(name)
     };
     call("drawImage", &[canvas.into(), 0.into(), 0.into()]);
-    let image = call("getImageData", &[0.into(), 0.into(), (w as f64).into(), (h as f64).into()]);
+    let image = call(
+        "getImageData",
+        &[0.into(), 0.into(), (w as f64).into(), (h as f64).into()],
+    );
     let data = js_sys::Reflect::get(&image, &"data".into()).unwrap();
     js_sys::Uint8ClampedArray::new(&data).to_vec()
 }
@@ -44,7 +50,10 @@ fn slanted_triangle() -> (WebScene, WebCamera) {
         "position",
         WebBufferAttribute::new(vec![-0.8, -0.7, 0.0, 0.9, -0.4, 0.0, -0.2, 0.85, 0.0], 3),
     );
-    g.set_attribute("normal", WebBufferAttribute::new([0.0, 0.0, 1.0].repeat(3), 3));
+    g.set_attribute(
+        "normal",
+        WebBufferAttribute::new([0.0, 0.0, 1.0].repeat(3), 3),
+    );
     let mut scene = WebScene::new();
     scene.set_background(&WebColor::new(0.0, 0.0, 0.0));
     scene.add(&WebMesh::new(
@@ -81,12 +90,21 @@ async fn set_antialias_smooths_the_canvas() {
         }
         counts.push((level, partial(&read_canvas(&canvas))));
     }
-    assert!(!renderer.set_antialias("ultra"), "an unknown level is refused");
+    assert!(
+        !renderer.set_antialias("ultra"),
+        "an unknown level is refused"
+    );
     renderer.set_antialias("off");
 
     let (off, fast, high) = (counts[0].1, counts[1].1, counts[2].1);
     web_sys::console::log_1(&format!("partial-coverage pixels: {counts:?}").into());
     assert!(off < 10, "no antialiasing asked for: {off} partial pixels");
-    assert!(fast > off + 30, "MSAA smooths the edge: {fast} against {off}");
-    assert!(high > off + 30, "MSAA and temporal AA smooth it too: {high} against {off}");
+    assert!(
+        fast > off + 30,
+        "MSAA smooths the edge: {fast} against {off}"
+    );
+    assert!(
+        high > off + 30,
+        "MSAA and temporal AA smooth it too: {high} against {off}"
+    );
 }

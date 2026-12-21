@@ -60,7 +60,10 @@ impl Rng {
 fn hardware_decoder(gpu: &threers::gpu::GpuContext, what: &str) -> bool {
     let info = gpu.adapter.get_info();
     if info.device_type == wgpu::DeviceType::Cpu {
-        eprintln!("skipping {what}: {} decodes blocks in software, which is no reference", info.name);
+        eprintln!(
+            "skipping {what}: {} decodes blocks in software, which is no reference",
+            info.name
+        );
         return false;
     }
     true

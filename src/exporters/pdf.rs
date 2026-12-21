@@ -48,7 +48,9 @@ use std::sync::Arc;
 use super::drawing::{self, Affine, Item, Paint, Resolved, Seg};
 use super::fonts::{self, DrawingFonts, Face};
 use super::pdf_fonts;
-use super::svg::{SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgTextAnchor};
+use super::svg::{
+    SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgTextAnchor,
+};
 use crate::utils::png::PngImage;
 
 /// How [`write_pdf_pages_with`] writes.
@@ -64,7 +66,11 @@ pub struct PdfOptions {
 
 impl Default for PdfOptions {
     fn default() -> Self {
-        PdfOptions { title: None, compress: true, text: PdfText::Embedded(DrawingFonts::new()) }
+        PdfOptions {
+            title: None,
+            compress: true,
+            text: PdfText::Embedded(DrawingFonts::new()),
+        }
     }
 }
 
@@ -89,8 +95,12 @@ pub fn write_pdf_pages(pages: &[SvgDocument]) -> Vec<u8> {
 }
 
 pub fn write_pdf_pages_with(pages: &[SvgDocument], options: &PdfOptions) -> Vec<u8> {
-    let mut res = Resources { text: options.text.clone(), ..Default::default() };
-    let contents: Vec<(String, [f64; 2])> = pages.iter().map(|d| page_content(d, &mut res)).collect();
+    let mut res = Resources {
+        text: options.text.clone(),
+        ..Default::default()
+    };
+    let contents: Vec<(String, [f64; 2])> =
+        pages.iter().map(|d| page_content(d, &mut res)).collect();
 
     let mut w = ObjWriter::new();
     // 1: catalog, 2: page tree, 3: resources, 4: info, then each page and its
@@ -98,11 +108,23 @@ pub fn write_pdf_pages_with(pages: &[SvgDocument], options: &PdfOptions) -> Vec<
     let n_fixed = 4;
     let page_id = |k: usize| n_fixed + 1 + 2 * k;
     res.first_extra = n_fixed + 2 * pages.len() + 1;
-    let kids: Vec<String> = (0..pages.len()).map(|k| format!("{} 0 R", page_id(k))).collect();
+    let kids: Vec<String> = (0..pages.len())
+        .map(|k| format!("{} 0 R", page_id(k)))
+        .collect();
     w.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
-    w.object(2, &format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()));
+    w.object(
+        2,
+        &format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
+        ),
+    );
     w.object(3, &res.dict());
-    let title = options.title.clone().or_else(|| pages.first().and_then(|p| p.title.clone()));
+    let title = options
+        .title
+        .clone()
+        .or_else(|| pages.first().and_then(|p| p.title.clone()));
     let mut info = String::from("<< /Producer (threers)");
     if let Some(t) = &title {
         let _ = write!(info, " /Title {}", text_string(t));
@@ -171,7 +193,11 @@ const OBJECTS_PER_FACE: usize = 5;
 
 impl Resources {
     /// An embedded face's resource name, noting the glyphs it shows.
-    fn embedded_font(&mut self, face: &Arc<Face>, glyphs: impl Iterator<Item = (u16, char)>) -> String {
+    fn embedded_font(
+        &mut self,
+        face: &Arc<Face>,
+        glyphs: impl Iterator<Item = (u16, char)>,
+    ) -> String {
         let k = match self.embedded.iter().position(|(f, _)| Arc::ptr_eq(f, face)) {
             Some(k) => k,
             None => {
@@ -190,14 +216,24 @@ impl Resources {
         let masks = patterns + self.patterns.len();
         let forms = masks + 2 * self.masks.len();
         let images = forms + self.forms.len();
-        Layout { patterns, masks, forms, images, end: images + 2 * self.images.len() }
+        Layout {
+            patterns,
+            masks,
+            forms,
+            images,
+            end: images + 2 * self.images.len(),
+        }
     }
 
     fn pattern(&mut self, g: &SvgGradient, m: Affine) -> String {
-        let k = self.patterns.iter().position(|(h, n)| h == g && *n == m).unwrap_or_else(|| {
-            self.patterns.push((g.clone(), m));
-            self.patterns.len() - 1
-        });
+        let k = self
+            .patterns
+            .iter()
+            .position(|(h, n)| h == g && *n == m)
+            .unwrap_or_else(|| {
+                self.patterns.push((g.clone(), m));
+                self.patterns.len() - 1
+            });
         format!("/P{k}")
     }
 
@@ -210,10 +246,14 @@ impl Resources {
     }
 
     fn image(&mut self, image: &PngImage) -> String {
-        let k = self.images.iter().position(|i| **i == *image).unwrap_or_else(|| {
-            self.images.push(Arc::new(image.clone()));
-            self.images.len() - 1
-        });
+        let k = self
+            .images
+            .iter()
+            .position(|i| **i == *image)
+            .unwrap_or_else(|| {
+                self.images.push(Arc::new(image.clone()));
+                self.images.len() - 1
+            });
         format!("/I{k}")
     }
 
@@ -233,15 +273,28 @@ impl Resources {
                 for g in &gids {
                     h = (h ^ *g as u32).wrapping_mul(16777619);
                 }
-                (0..6).map(|k| (b'A' + ((h >> (k * 5)) % 26) as u8) as char).collect()
+                (0..6)
+                    .map(|k| (b'A' + ((h >> (k * 5)) % 26) as u8) as char)
+                    .collect()
             };
             let name = format!("{tag}+{}", face.postscript_name);
             let head = face.table(b"head").unwrap_or_default();
-            let i16_at = |t: &[u8], at: usize| t.get(at..at + 2).map_or(0, |b| i16::from_be_bytes([b[0], b[1]])) as f64;
-            let bbox: Vec<String> = [36, 38, 40, 42].iter().map(|&at| scale(i16_at(head, at))).collect();
+            let i16_at = |t: &[u8], at: usize| {
+                t.get(at..at + 2)
+                    .map_or(0, |b| i16::from_be_bytes([b[0], b[1]])) as f64
+            };
+            let bbox: Vec<String> = [36, 38, 40, 42]
+                .iter()
+                .map(|&at| scale(i16_at(head, at)))
+                .collect();
             let os2 = face.table(b"OS/2");
-            let cap = os2.filter(|t| t.len() >= 90).map_or(face.ttf.ascender as f64, |t| i16_at(t, 88));
-            let widths: Vec<String> = gids.iter().map(|&g| format!("{g} [{}]", scale(face.ttf.advance(g) as f64))).collect();
+            let cap = os2
+                .filter(|t| t.len() >= 90)
+                .map_or(face.ttf.ascender as f64, |t| i16_at(t, 88));
+            let widths: Vec<String> = gids
+                .iter()
+                .map(|&g| format!("{g} [{}]", scale(face.ttf.advance(g) as f64)))
+                .collect();
             let (font, cid, desc, ff, tu) = (id, id + 1, id + 2, id + 3, id + 4);
             w.object(
                 font,
@@ -269,11 +322,23 @@ impl Resources {
             id += OBJECTS_PER_FACE;
         }
         for (k, (g, m)) in self.patterns.iter().enumerate() {
-            w.object(layout.patterns + k, &format!("<< /PatternType 2 /Shading {} /Matrix [{}] >>", shading(g, false), matrix(m)));
+            w.object(
+                layout.patterns + k,
+                &format!(
+                    "<< /PatternType 2 /Shading {} /Matrix [{}] >>",
+                    shading(g, false),
+                    matrix(m)
+                ),
+            );
         }
         for (k, g) in self.masks.iter().enumerate() {
             let (gs, form) = (layout.masks + 2 * k, layout.masks + 2 * k + 1);
-            w.object(gs, &format!("<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {form} 0 R >> >>"));
+            w.object(
+                gs,
+                &format!(
+                    "<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {form} 0 R >> >>"
+                ),
+            );
             let content = match &g.transform {
                 Some(t) => format!("{} cm /S0 sh\n", matrix(t)),
                 None => "/S0 sh\n".into(),
@@ -293,8 +358,15 @@ impl Resources {
             let px = img.rgba.as_chunks::<4>().0;
             let rgb: Vec<u8> = px.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             let alpha: Vec<u8> = px.iter().map(|p| p[3]).collect();
-            let head = |cs: &str| format!(" /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /{cs} /BitsPerComponent 8 /Interpolate true", img.width, img.height);
-            w.stream_with(id, &rgb, compress, &format!("{} /SMask {mask} 0 R", head("DeviceRGB")));
+            let head = |cs: &str| {
+                format!(" /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /{cs} /BitsPerComponent 8 /Interpolate true", img.width, img.height)
+            };
+            w.stream_with(
+                id,
+                &rgb,
+                compress,
+                &format!("{} /SMask {mask} 0 R", head("DeviceRGB")),
+            );
             w.stream_with(mask, &alpha, compress, &head("DeviceGray"));
         }
         layout.end - 1
@@ -306,7 +378,10 @@ impl Resources {
     }
 
     fn state(&mut self, fill: f64, stroke: f64) -> String {
-        let key = ((fill * 1000.0).round() as u16, (stroke * 1000.0).round() as u16);
+        let key = (
+            (fill * 1000.0).round() as u16,
+            (stroke * 1000.0).round() as u16,
+        );
         let n = self.states.len();
         format!("/GS{}", self.states.entry(key).or_insert(n))
     }
@@ -327,7 +402,12 @@ impl Resources {
         if !self.states.is_empty() || !self.masks.is_empty() {
             d.push_str(" /ExtGState <<");
             for ((ca, sa), k) in &self.states {
-                let _ = write!(d, " /GS{k} << /Type /ExtGState /ca {} /CA {} >>", num(*ca as f64 / 1000.0), num(*sa as f64 / 1000.0));
+                let _ = write!(
+                    d,
+                    " /GS{k} << /Type /ExtGState /ca {} /CA {} >>",
+                    num(*ca as f64 / 1000.0),
+                    num(*sa as f64 / 1000.0)
+                );
             }
             for k in 0..self.masks.len() {
                 let _ = write!(d, " /M{k} {} 0 R", layout.masks + 2 * k);
@@ -368,7 +448,13 @@ fn page_content(doc: &SvgDocument, res: &mut Resources) -> (String, [f64; 2]) {
     };
     // PDF's y points up from the bottom of the page.
     let base = drawing::compose(&[1.0, 0.0, 0.0, -1.0, 0.0, size[1]], &view);
-    let mut page = Page { res, doc, base, bufs: vec![format!("{} cm\n", matrix(&base))], frames: Vec::new() };
+    let mut page = Page {
+        res,
+        doc,
+        base,
+        bufs: vec![format!("{} cm\n", matrix(&base))],
+        frames: Vec::new(),
+    };
     drawing::walk(doc, &mut |item| page.item(item));
     while !page.frames.is_empty() {
         page.item(Item::Pop);
@@ -404,16 +490,32 @@ impl Page<'_> {
     /// The transform from the view box to the default space of the stream
     /// being written: the page's, or a group's own (which is the view box).
     fn container(&self) -> Affine {
-        if self.bufs.len() > 1 { drawing::IDENTITY } else { self.base }
+        if self.bufs.len() > 1 {
+            drawing::IDENTITY
+        } else {
+            self.base
+        }
     }
 
     fn item(&mut self, item: Item) {
         match item {
             Item::Shape { ctm, style, segs } => self.shape(&ctm, &style, &segs),
-            Item::Text { ctm, style, pos, text, size, anchor, rotation, font_family } => {
-                self.text_run(&ctm, &style, pos, text, size, anchor, rotation, font_family)
-            }
-            Item::Image { ctm, origin, size, image } => {
+            Item::Text {
+                ctm,
+                style,
+                pos,
+                text,
+                size,
+                anchor,
+                rotation,
+                font_family,
+            } => self.text_run(&ctm, &style, pos, text, size, anchor, rotation, font_family),
+            Item::Image {
+                ctm,
+                origin,
+                size,
+                image,
+            } => {
                 let name = self.res.image(image);
                 let mut s = String::from("q\n");
                 if ctm != drawing::IDENTITY {
@@ -429,7 +531,11 @@ impl Page<'_> {
                     let moved: Vec<Seg> = segs.iter().map(|s| transform_seg(s, &ctm)).collect();
                     let mut s = String::from("q\n");
                     path(&mut s, &moved);
-                    s.push_str(if rule == SvgFillRule::EvenOdd { "W* n\n" } else { "W n\n" });
+                    s.push_str(if rule == SvgFillRule::EvenOdd {
+                        "W* n\n"
+                    } else {
+                        "W n\n"
+                    });
                     self.out().push_str(&s);
                 }
                 let group = opacity < 1.0;
@@ -439,13 +545,19 @@ impl Page<'_> {
                 self.frames.push((opacity, clipped, group));
             }
             Item::Pop => {
-                let Some((opacity, clipped, group)) = self.frames.pop() else { return };
+                let Some((opacity, clipped, group)) = self.frames.pop() else {
+                    return;
+                };
                 if group {
                     let content = self.bufs.pop().unwrap_or_default();
                     self.res.forms.push(content);
                     let k = self.res.forms.len() - 1;
                     let gs = self.res.state(opacity, opacity);
-                    let s = if clipped { format!("{gs} gs /X{k} Do\nQ\n") } else { format!("q {gs} gs /X{k} Do Q\n") };
+                    let s = if clipped {
+                        format!("{gs} gs /X{k} Do\nQ\n")
+                    } else {
+                        format!("q {gs} gs /X{k} Do Q\n")
+                    };
                     self.out().push_str(&s);
                 } else if clipped {
                     self.out().push_str("Q\n");
@@ -460,7 +572,9 @@ impl Page<'_> {
         let (fill, stroke) = (style.fills(), style.strokes());
         let masked = |p: Option<Paint>| matches!(p, Some(Paint::Gradient(k)) if self.doc.gradients.get(k).is_some_and(has_alpha));
         match (fill, stroke) {
-            (true, true) if masked(style.fill) || masked(style.stroke) => vec![Pass::Fill, Pass::Stroke],
+            (true, true) if masked(style.fill) || masked(style.stroke) => {
+                vec![Pass::Fill, Pass::Stroke]
+            }
             (true, true) => vec![Pass::Both],
             (true, false) => vec![Pass::Fill],
             (false, true) => vec![Pass::Stroke],
@@ -513,7 +627,12 @@ impl Page<'_> {
                 SvgLineJoin::Round => 1,
                 SvgLineJoin::Bevel => 2,
             };
-            let _ = writeln!(s, "{} w {cap} J {join} j {} M", num(style.stroke_width), num(style.miter_limit));
+            let _ = writeln!(
+                s,
+                "{} w {cap} J {join} j {} M",
+                num(style.stroke_width),
+                num(style.miter_limit)
+            );
             if !style.dash.is_empty() {
                 let d: Vec<String> = style.dash.iter().map(|v| num(*v)).collect();
                 let _ = writeln!(s, "[{}] 0 d", d.join(" "));
@@ -528,14 +647,25 @@ impl Page<'_> {
                 let _ = writeln!(s, "{} {}", rgb(c), if stroking { "RG" } else { "rg" });
             }
             Paint::Gradient(k) => {
-                let Some(g) = self.doc.gradients.get(k) else { return };
+                let Some(g) = self.doc.gradients.get(k) else {
+                    return;
+                };
                 let to_container = drawing::compose(&self.container(), ctm);
                 let m = match &g.transform {
                     Some(t) => drawing::compose(&to_container, t),
                     None => to_container,
                 };
                 let name = self.res.pattern(g, m);
-                let _ = writeln!(s, "{} {name} {}", if stroking { "/Pattern CS" } else { "/Pattern cs" }, if stroking { "SCN" } else { "scn" });
+                let _ = writeln!(
+                    s,
+                    "{} {name} {}",
+                    if stroking {
+                        "/Pattern CS"
+                    } else {
+                        "/Pattern cs"
+                    },
+                    if stroking { "SCN" } else { "scn" }
+                );
                 if has_alpha(g) {
                     let _ = writeln!(s, "{} gs", self.res.mask(g));
                 }
@@ -573,8 +703,14 @@ impl Page<'_> {
             }
             Some(face) => {
                 let run = fonts::layout(&face, text);
-                let name = self.res.embedded_font(&face, run.glyphs.iter().map(|&(g, c, _)| (g, c)));
-                (tj_array(&face, &run), run.advance * size / face.units_per_em(), name)
+                let name = self
+                    .res
+                    .embedded_font(&face, run.glyphs.iter().map(|&(g, c, _)| (g, c)));
+                (
+                    tj_array(&face, &run),
+                    run.advance * size / face.units_per_em(),
+                    name,
+                )
             }
         };
         let shift = match anchor {
@@ -585,7 +721,14 @@ impl Page<'_> {
         // Text space is y-up and the user space y-down: flip, then SVG's
         // rotate(r x y), then the anchor's shift along the baseline.
         let (sin, cos) = rotation.to_radians().sin_cos();
-        let tm = [cos, sin, sin, -cos, pos[0] + cos * shift, pos[1] + sin * shift];
+        let tm = [
+            cos,
+            sin,
+            sin,
+            -cos,
+            pos[0] + cos * shift,
+            pos[1] + sin * shift,
+        ];
         let op = if shown.starts_with('[') { "TJ" } else { "Tj" };
         for pass in passes {
             let mut s = String::from("q\n");
@@ -598,7 +741,12 @@ impl Page<'_> {
                 Pass::Stroke => 1,
                 Pass::Fill => 0,
             };
-            let _ = writeln!(s, "BT {name} {} Tf {mode} Tr {} Tm {shown} {op} ET", num(size), matrix(&tm));
+            let _ = writeln!(
+                s,
+                "BT {name} {} Tf {mode} Tr {} Tm {shown} {op} ET",
+                num(size),
+                matrix(&tm)
+            );
             s.push_str("Q\n");
             self.out().push_str(&s);
         }
@@ -611,7 +759,16 @@ fn path(s: &mut String, segs: &[Seg]) {
         let _ = match seg {
             Seg::Move(p) => writeln!(s, "{} {} m", num(p[0]), num(p[1])),
             Seg::Line(p) => writeln!(s, "{} {} l", num(p[0]), num(p[1])),
-            Seg::Cubic(a, b, p) => writeln!(s, "{} {} {} {} {} {} c", num(a[0]), num(a[1]), num(b[0]), num(b[1]), num(p[0]), num(p[1])),
+            Seg::Cubic(a, b, p) => writeln!(
+                s,
+                "{} {} {} {} {} {} c",
+                num(a[0]),
+                num(a[1]),
+                num(b[0]),
+                num(b[1]),
+                num(p[0]),
+                num(p[1])
+            ),
             Seg::Close => writeln!(s, "h"),
         };
     }
@@ -621,7 +778,11 @@ fn transform_seg(s: &Seg, m: &Affine) -> Seg {
     match *s {
         Seg::Move(p) => Seg::Move(drawing::apply(m, p)),
         Seg::Line(p) => Seg::Line(drawing::apply(m, p)),
-        Seg::Cubic(a, b, p) => Seg::Cubic(drawing::apply(m, a), drawing::apply(m, b), drawing::apply(m, p)),
+        Seg::Cubic(a, b, p) => Seg::Cubic(
+            drawing::apply(m, a),
+            drawing::apply(m, b),
+            drawing::apply(m, p),
+        ),
         Seg::Close => Seg::Close,
     }
 }
@@ -640,40 +801,109 @@ fn shading(g: &SvgGradient, alpha: bool) -> String {
         if alpha {
             num(st.opacity)
         } else {
-            st.color.iter().map(|c| num((*c as f64 / 255.0 * 10000.0).round() / 10000.0)).collect::<Vec<_>>().join(" ")
+            st.color
+                .iter()
+                .map(|c| num((*c as f64 / 255.0 * 10000.0).round() / 10000.0))
+                .collect::<Vec<_>>()
+                .join(" ")
         }
     };
     let cs = if alpha { "/DeviceGray" } else { "/DeviceRGB" };
-    let constant = |v: String| format!("<< /FunctionType 2 /Domain [0 1] /C0 [{v}] /C1 [{v}] /N 1 >>");
+    let constant =
+        |v: String| format!("<< /FunctionType 2 /Domain [0 1] /C0 [{v}] /C1 [{v}] /N 1 >>");
     let function = match stops.as_slice() {
         [] => constant(if alpha { "0".into() } else { "0 0 0".into() }),
         [only] => constant(value(only)),
         _ => {
             let mut st = stops.clone();
             if st[0].offset > 0.0 {
-                st.insert(0, super::svg::SvgStop { offset: 0.0, ..st[0] });
+                st.insert(
+                    0,
+                    super::svg::SvgStop {
+                        offset: 0.0,
+                        ..st[0]
+                    },
+                );
             }
             if st[st.len() - 1].offset < 1.0 {
-                st.push(super::svg::SvgStop { offset: 1.0, ..st[st.len() - 1] });
+                st.push(super::svg::SvgStop {
+                    offset: 1.0,
+                    ..st[st.len() - 1]
+                });
             }
             let parts: Vec<String> = st
                 .windows(2)
-                .map(|w| format!("<< /FunctionType 2 /Domain [0 1] /C0 [{}] /C1 [{}] /N 1 >>", value(&w[0]), value(&w[1])))
+                .map(|w| {
+                    format!(
+                        "<< /FunctionType 2 /Domain [0 1] /C0 [{}] /C1 [{}] /N 1 >>",
+                        value(&w[0]),
+                        value(&w[1])
+                    )
+                })
                 .collect();
             let bounds: Vec<String> = st[1..st.len() - 1].iter().map(|s| num(s.offset)).collect();
             let encode = vec!["0 1"; parts.len()].join(" ");
             format!("<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{encode}] >>", parts.join(" "), bounds.join(" "))
         }
     };
-    let last = stops.last().map(value).unwrap_or_else(|| if alpha { "0".into() } else { "0 0 0".into() });
+    let last =
+        stops
+            .last()
+            .map(value)
+            .unwrap_or_else(|| if alpha { "0".into() } else { "0 0 0".into() });
     let (kind, coords, function) = match &g.kind {
-        SvgGradientKind::Linear { start, end } if start != end => (2, format!("{} {} {} {}", num(start[0]), num(start[1]), num(end[0]), num(end[1])), function),
-        SvgGradientKind::Linear { start, .. } => (2, format!("{} {} {} {}", num(start[0]), num(start[1]), num(start[0] + 1.0), num(start[1])), constant(last)),
-        SvgGradientKind::Radial { center, radius, focus } if *radius > 0.0 => {
+        SvgGradientKind::Linear { start, end } if start != end => (
+            2,
+            format!(
+                "{} {} {} {}",
+                num(start[0]),
+                num(start[1]),
+                num(end[0]),
+                num(end[1])
+            ),
+            function,
+        ),
+        SvgGradientKind::Linear { start, .. } => (
+            2,
+            format!(
+                "{} {} {} {}",
+                num(start[0]),
+                num(start[1]),
+                num(start[0] + 1.0),
+                num(start[1])
+            ),
+            constant(last),
+        ),
+        SvgGradientKind::Radial {
+            center,
+            radius,
+            focus,
+        } if *radius > 0.0 => {
             let f = drawing::radial_focus(*center, *radius, *focus);
-            (3, format!("{} {} 0 {} {} {}", num(f[0]), num(f[1]), num(center[0]), num(center[1]), num(*radius)), function)
+            (
+                3,
+                format!(
+                    "{} {} 0 {} {} {}",
+                    num(f[0]),
+                    num(f[1]),
+                    num(center[0]),
+                    num(center[1]),
+                    num(*radius)
+                ),
+                function,
+            )
         }
-        SvgGradientKind::Radial { center, .. } => (3, format!("{} {} 0 {} {} 1", num(center[0]), num(center[1]), num(center[0]), num(center[1])), constant(last)),
+        SvgGradientKind::Radial { center, .. } => (
+            3,
+            format!(
+                "{} {} 0 {} {} 1",
+                num(center[0]),
+                num(center[1]),
+                num(center[0]),
+                num(center[1])
+            ),
+            constant(last),
+        ),
     };
     format!("<< /ShadingType {kind} /ColorSpace {cs} /Coords [{coords}] /Function {function} /Extend [true true] >>")
 }
@@ -705,7 +935,11 @@ fn to_unicode(used: &BTreeMap<u16, char>) -> String {
     for chunk in pairs.chunks(100) {
         let _ = writeln!(s, "{} beginbfchar", chunk.len());
         for (g, c) in chunk {
-            let units: Vec<String> = c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("{u:04X}")).collect();
+            let units: Vec<String> = c
+                .encode_utf16(&mut [0; 2])
+                .iter()
+                .map(|u| format!("{u:04X}"))
+                .collect();
             let _ = writeln!(s, "<{g:04X}> <{}>", units.join(""));
         }
         s.push_str("endbfchar\n");
@@ -748,14 +982,25 @@ impl Font {
             Font::Times => &pdf_fonts::TIMES,
             Font::Courier => &pdf_fonts::COURIER,
         };
-        bytes.iter().map(|&b| if b >= 32 { table[b as usize - 32] as f64 } else { 0.0 }).sum::<f64>() / 1000.0
+        bytes
+            .iter()
+            .map(|&b| {
+                if b >= 32 {
+                    table[b as usize - 32] as f64
+                } else {
+                    0.0
+                }
+            })
+            .sum::<f64>()
+            / 1000.0
     }
 }
 
 /// WinAnsiEncoding's codes 128 to 159, as Unicode (0 where unassigned).
 const WIN_ANSI_HIGH: [u16; 32] = [
-    0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019,
-    0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+    0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
+    0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC,
+    0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
 ];
 
 /// `text` in WinAnsiEncoding: ASCII and Latin-1 as themselves, the
@@ -764,7 +1009,10 @@ fn win_ansi(text: &str) -> Vec<u8> {
     text.chars()
         .map(|c| match c as u32 {
             u @ 32..=126 | u @ 160..=255 => u as u8,
-            u => WIN_ANSI_HIGH.iter().position(|&h| h != 0 && h as u32 == u).map_or(b'?', |k| 128 + k as u8),
+            u => WIN_ANSI_HIGH
+                .iter()
+                .position(|&h| h != 0 && h as u32 == u)
+                .map_or(b'?', |k| 128 + k as u8),
         })
         .collect()
 }
@@ -811,7 +1059,11 @@ fn num(v: f64) -> String {
     }
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" || s.is_empty() { "0".into() } else { s.to_string() }
+    if s == "-0" || s.is_empty() {
+        "0".into()
+    } else {
+        s.to_string()
+    }
 }
 
 fn matrix(m: &Affine) -> String {
@@ -819,7 +1071,10 @@ fn matrix(m: &Affine) -> String {
 }
 
 fn rgb(c: [u8; 3]) -> String {
-    c.iter().map(|v| num((*v as f64 / 255.0 * 10000.0).round() / 10000.0)).collect::<Vec<_>>().join(" ")
+    c.iter()
+        .map(|v| num((*v as f64 / 255.0 * 10000.0).round() / 10000.0))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Objects written in id order with their offsets kept for the xref table.
@@ -831,13 +1086,21 @@ struct ObjWriter {
 impl ObjWriter {
     fn new() -> Self {
         // the comment's high bytes mark the file binary for transfer tools
-        ObjWriter { out: b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec(), offsets: Vec::new() }
+        ObjWriter {
+            out: b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec(),
+            offsets: Vec::new(),
+        }
     }
 
     fn begin(&mut self, id: usize) {
-        debug_assert_eq!(id, self.offsets.len() + 1, "objects are written in id order");
+        debug_assert_eq!(
+            id,
+            self.offsets.len() + 1,
+            "objects are written in id order"
+        );
         self.offsets.push(self.out.len());
-        self.out.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        self.out
+            .extend_from_slice(format!("{id} 0 obj\n").as_bytes());
     }
 
     fn object(&mut self, id: usize, body: &str) {
@@ -853,8 +1116,14 @@ impl ObjWriter {
     /// A stream with more entries in its dictionary.
     fn stream_with(&mut self, id: usize, data: &[u8], compress: bool, extra: &str) {
         self.begin(id);
-        let (data, filter) = if compress { (crate::utils::png::zlib(data), " /Filter /FlateDecode") } else { (data.to_vec(), "") };
-        self.out.extend_from_slice(format!("<< /Length {}{filter}{extra} >>\nstream\n", data.len()).as_bytes());
+        let (data, filter) = if compress {
+            (crate::utils::png::zlib(data), " /Filter /FlateDecode")
+        } else {
+            (data.to_vec(), "")
+        };
+        self.out.extend_from_slice(
+            format!("<< /Length {}{filter}{extra} >>\nstream\n", data.len()).as_bytes(),
+        );
         self.out.extend_from_slice(&data);
         self.out.extend_from_slice(b"\nendstream\nendobj\n");
     }
@@ -866,7 +1135,11 @@ impl ObjWriter {
         for o in &self.offsets {
             let _ = writeln!(t, "{o:010} 00000 n ");
         }
-        let _ = write!(t, "trailer\n<< /Size {} /Root {root} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n", count + 1);
+        let _ = write!(
+            t,
+            "trailer\n<< /Size {} /Root {root} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            count + 1
+        );
         self.out.extend_from_slice(t.as_bytes());
         self.out
     }
@@ -878,7 +1151,14 @@ mod tests {
     use crate::exporters::{SvgNode, SvgPath, SvgStyle, SvgUnit};
 
     fn content(doc: &SvgDocument) -> String {
-        let pdf = write_pdf_pages_with(std::slice::from_ref(doc), &PdfOptions { compress: false, text: PdfText::Standard, ..Default::default() });
+        let pdf = write_pdf_pages_with(
+            std::slice::from_ref(doc),
+            &PdfOptions {
+                compress: false,
+                text: PdfText::Standard,
+                ..Default::default()
+            },
+        );
         String::from_utf8_lossy(&pdf).into_owned()
     }
 
@@ -906,14 +1186,33 @@ mod tests {
         doc.circle([25.0, 25.0], 10.0, SvgStyle::fill([255, 0, 0]));
         let pdf = write_pdf_pages(&[doc.clone(), doc]);
         // offsets are bytes, and the header's marker and the deflated streams are not UTF-8
-        let rfind = |needle: &[u8]| pdf.windows(needle.len()).rposition(|w| w == needle).unwrap();
-        let ascii = |from: usize| pdf[from..].iter().take_while(|b| b.is_ascii() && **b != 0).map(|&b| b as char).collect::<String>();
+        let rfind = |needle: &[u8]| {
+            pdf.windows(needle.len())
+                .rposition(|w| w == needle)
+                .unwrap()
+        };
+        let ascii = |from: usize| {
+            pdf[from..]
+                .iter()
+                .take_while(|b| b.is_ascii() && **b != 0)
+                .map(|&b| b as char)
+                .collect::<String>()
+        };
         let xref = rfind(b"\nxref\n") + 1;
         let start = rfind(b"startxref\n") + 10;
         assert_eq!(ascii(start).lines().next().unwrap(), xref.to_string());
-        for (k, line) in ascii(xref).lines().skip(3).take_while(|l| l.ends_with(" n ")).enumerate() {
+        for (k, line) in ascii(xref)
+            .lines()
+            .skip(3)
+            .take_while(|l| l.ends_with(" n "))
+            .enumerate()
+        {
             let at: usize = line[..10].parse().unwrap();
-            assert!(pdf[at..].starts_with(format!("{} 0 obj", k + 1).as_bytes()), "object {} at {at}", k + 1);
+            assert!(
+                pdf[at..].starts_with(format!("{} 0 obj", k + 1).as_bytes()),
+                "object {} at {at}",
+                k + 1
+            );
         }
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/Count 2"));
@@ -922,14 +1221,38 @@ mod tests {
     #[test]
     fn styles_become_operators() {
         let mut doc = SvgDocument::new(10.0, 10.0, SvgUnit::None);
-        doc.circle([5.0, 5.0], 2.0, SvgStyle::fill([255, 0, 0]).with_opacity(0.5).with_fill_rule(SvgFillRule::EvenOdd));
-        doc.line([0.0, 0.0], [10.0, 10.0], SvgStyle::stroke([0, 0, 255], 0.25).with_dash(&[1.0, 0.5]));
-        doc.rect([1.0, 1.0], [2.0, 2.0], 0.0, SvgStyle { fill: Some(crate::exporters::SvgPaint::None), ..Default::default() });
+        doc.circle(
+            [5.0, 5.0],
+            2.0,
+            SvgStyle::fill([255, 0, 0])
+                .with_opacity(0.5)
+                .with_fill_rule(SvgFillRule::EvenOdd),
+        );
+        doc.line(
+            [0.0, 0.0],
+            [10.0, 10.0],
+            SvgStyle::stroke([0, 0, 255], 0.25).with_dash(&[1.0, 0.5]),
+        );
+        doc.rect(
+            [1.0, 1.0],
+            [2.0, 2.0],
+            0.0,
+            SvgStyle {
+                fill: Some(crate::exporters::SvgPaint::None),
+                ..Default::default()
+            },
+        );
         let c = content(&doc);
         assert!(c.contains("/GS0 gs\n1 0 0 rg\n"), "{c}");
         assert!(c.contains("f*\n"));
-        assert!(c.contains("0 0 1 RG\n0.25 w 1 J 1 j 4 M\n[1 0.5] 0 d\n"), "{c}");
-        assert!(c.contains("/ExtGState << /GS0 << /Type /ExtGState /ca 0.5 /CA 1 >> >>"), "{c}");
+        assert!(
+            c.contains("0 0 1 RG\n0.25 w 1 J 1 j 4 M\n[1 0.5] 0 d\n"),
+            "{c}"
+        );
+        assert!(
+            c.contains("/ExtGState << /GS0 << /Type /ExtGState /ca 0.5 /CA 1 >> >>"),
+            "{c}"
+        );
         // nothing painted, nothing written
         assert_eq!(c.matches("\nq\n").count(), 2);
     }
@@ -948,19 +1271,36 @@ mod tests {
         });
         let c = content(&doc);
         // A 667 + V 667 + space 278 + ( 333 + é 556 + ) 333 = 2834 / 1000 em
-        assert!(c.contains("BT /F0 10 Tf 0 Tr 1 0 0 -1 35.83 20 Tm (AV \\(\\351\\)) Tj ET"), "{c}");
+        assert!(
+            c.contains("BT /F0 10 Tf 0 Tr 1 0 0 -1 35.83 20 Tm (AV \\(\\351\\)) Tj ET"),
+            "{c}"
+        );
         assert!(c.contains("/BaseFont /Helvetica /Encoding /WinAnsiEncoding"));
     }
 
     fn label(text: &str, anchor: SvgTextAnchor) -> SvgDocument {
         let mut doc = SvgDocument::new(100.0, 100.0, SvgUnit::None);
-        doc.children.push(SvgNode::Text { pos: [50.0, 20.0], text: text.into(), size: 10.0, anchor, rotation: 0.0, font_family: None, style: SvgStyle::default() });
+        doc.children.push(SvgNode::Text {
+            pos: [50.0, 20.0],
+            text: text.into(),
+            size: 10.0,
+            anchor,
+            rotation: 0.0,
+            font_family: None,
+            style: SvgStyle::default(),
+        });
         doc
     }
 
     #[test]
     fn embedded_text_is_a_subset_with_unicode_and_kerning() {
-        let pdf = write_pdf_pages_with(&[label("AV ж€", SvgTextAnchor::Start)], &PdfOptions { compress: false, ..Default::default() });
+        let pdf = write_pdf_pages_with(
+            &[label("AV ж€", SvgTextAnchor::Start)],
+            &PdfOptions {
+                compress: false,
+                ..Default::default()
+            },
+        );
         let c = String::from_utf8_lossy(&pdf);
         assert!(c.contains("/Subtype /Type0"), "{c}");
         assert!(c.contains("+DejaVuSans /Encoding /Identity-H"));
@@ -969,7 +1309,10 @@ mod tests {
         let g = |ch: char| face.ttf.glyph_id(ch).unwrap();
         // AV kerned apart by the face's own pair value, in thousandths the other way
         let kern = -(face.ttf.kern(g('A'), g('V')) as f64) * 1000.0 / face.units_per_em();
-        assert!(c.contains(&format!("[<{:04X}> {} <{:04X}", g('A'), num(kern), g('V'))), "{c}");
+        assert!(
+            c.contains(&format!("[<{:04X}> {} <{:04X}", g('A'), num(kern), g('V'))),
+            "{c}"
+        );
         // every glyph shown maps back to its character
         assert!(c.contains(&format!("<{:04X}> <0436>", g('ж'))));
         assert!(c.contains(&format!("<{:04X}> <20AC>", g('€'))));
@@ -980,9 +1323,18 @@ mod tests {
         let face = fonts::bundled();
         let run = fonts::layout(&face, "Wavy");
         let width = run.advance * 10.0 / face.units_per_em();
-        let pdf = write_pdf_pages_with(&[label("Wavy", SvgTextAnchor::End)], &PdfOptions { compress: false, ..Default::default() });
+        let pdf = write_pdf_pages_with(
+            &[label("Wavy", SvgTextAnchor::End)],
+            &PdfOptions {
+                compress: false,
+                ..Default::default()
+            },
+        );
         let c = String::from_utf8_lossy(&pdf);
-        assert!(c.contains(&format!("1 0 0 -1 {} 20 Tm", num(50.0 - width))), "{c}");
+        assert!(
+            c.contains(&format!("1 0 0 -1 {} 20 Tm", num(50.0 - width))),
+            "{c}"
+        );
     }
 
     #[test]

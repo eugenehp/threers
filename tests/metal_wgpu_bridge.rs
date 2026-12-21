@@ -21,7 +21,11 @@ fn the_ui_draws_over_a_metal_scene_in_one_queue() {
         Err(MetalError::NoDevice) => return eprintln!("skipping: no Metal device"),
         Err(e) => panic!("{e}"),
     };
-    let mut metal = MetalHeadlessRenderer::builder().size(N, N).msaa(1).build_on(&device).unwrap();
+    let mut metal = MetalHeadlessRenderer::builder()
+        .size(N, N)
+        .msaa(1)
+        .build_on(&device)
+        .unwrap();
     // the scene: red all over
     let mut scene = Scene::new();
     scene.background = Color::new(1.0, 0.0, 0.0);
@@ -30,24 +34,52 @@ fn the_ui_draws_over_a_metal_scene_in_one_queue() {
     // wgpu on the same device and queue, once
     let (gpu, queue) = wgpu_on(&device).expect("wgpu on Metal");
     let (again, _) = wgpu_on(&device).unwrap();
-    assert!(Arc::ptr_eq(&gpu, &again), "one wgpu device for one Metal device");
+    assert!(
+        Arc::ptr_eq(&gpu, &again),
+        "one wgpu device for one Metal device"
+    );
     // the UI: a white box over the left half, drawn into the Metal target
     let mut ui = Ui::new();
     let root = ui.root();
-    ui.add_box(root, style! { width: 32px; height: 64px; background: #ffffff; });
+    ui.add_box(
+        root,
+        style! { width: 32px; height: 64px; background: #ffffff; },
+    );
     let mut pass = UiPass::new(&gpu);
     ui.layout(N as f32, N as f32, &mut pass.text_measure(1.0));
     // SAFETY: the target's colour texture, on this device, alive meanwhile.
-    let texture = unsafe { wgpu_texture(&gpu, metal.target().color_texture(), wgpu::TextureUsages::RENDER_ATTACHMENT) }.expect("a format wgpu names");
+    let texture = unsafe {
+        wgpu_texture(
+            &gpu,
+            metal.target().color_texture(),
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        )
+    }
+    .expect("a format wgpu names");
     let view = texture.create_view(&Default::default());
-    pass.draw(&gpu, &queue, &ui.scene(), 1.0, &view, (N, N), texture.format());
+    pass.draw(
+        &gpu,
+        &queue,
+        &ui.scene(),
+        1.0,
+        &view,
+        (N, N),
+        texture.format(),
+    );
     gpu.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     // read on the Metal side: what both drew, in the order they were sent
     let px = metal.target().read_rgba(&device).unwrap();
     let at = |x: u32, y: u32| &px[((y * N + x) * 4) as usize..][..4];
-    assert_eq!(at(8, 32), [255, 255, 255, 255], "the UI's box, over the scene");
+    assert_eq!(
+        at(8, 32),
+        [255, 255, 255, 255],
+        "the UI's box, over the scene"
+    );
     let right = at(56, 32);
-    assert!(right[0] > 240 && right[1] < 15 && right[2] < 15, "the scene beside it: {right:?}");
+    assert!(
+        right[0] > 240 && right[1] < 15 && right[2] < 15,
+        "the scene beside it: {right:?}"
+    );
 }
 
 /// The wgpu scene renderer, on the Metal device's wgpu: what a window on
@@ -62,7 +94,8 @@ fn a_view_renders_with_wgpu_on_the_metal_device() {
         Err(e) => panic!("{e}"),
     };
     let (gpu, queue) = wgpu_on(&device).unwrap();
-    let (mut producer, mut frames) = ViewProducer::on(&SharedGpu::new(gpu.clone(), queue), ViewOptions::default());
+    let (mut producer, mut frames) =
+        ViewProducer::on(&SharedGpu::new(gpu.clone(), queue), ViewOptions::default());
     frames.set_size(N, N);
     let mut scene = Scene::new();
     scene.background = Color::new(0.0, 0.0, 1.0);

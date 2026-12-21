@@ -93,7 +93,8 @@ impl MetalRenderer {
             scene.update_lods(sum * (1.0 / views.len() as f32), views[0].zoom);
         }
         self.ensure_environment(scene);
-        let (mut frame_u, mut items, mut stats, casters, spot_cookies) = self.collect(scene, views, pass);
+        let (mut frame_u, mut items, mut stats, casters, spot_cookies) =
+            self.collect(scene, views, pass);
         self.sync_cookies(&mut frame_u, &spot_cookies)?;
         // Each casting light's record — layers, matrices, biases, filter —
         // and the passes that draw its maps, as the wgpu renderer builds them.
@@ -120,7 +121,10 @@ impl MetalRenderer {
                     let (depth_range, width) = if cascades > 1 {
                         (12.0, 2.0)
                     } else {
-                        (settings.camera_far - settings.camera_near, 2.0 * settings.camera_size)
+                        (
+                            settings.camera_far - settings.camera_near,
+                            2.0 * settings.camera_size,
+                        )
                     };
                     let scale = angle * depth_range / width.max(1e-6);
                     rec.info = [0, layer as u32, cascades as u32, filter];
@@ -147,15 +151,26 @@ impl MetalRenderer {
                         // A fixed cube on the origin, matching the wgpu path.
                         let eye = dir.normalize() * (-s * 1.5);
                         let view = Matrix4::look_at(eye, Vector3::ZERO, Vector3::UP);
-                        let proj =
-                            Matrix4::orthographic(-s, s, s, -s, settings.camera_near, settings.camera_far);
+                        let proj = Matrix4::orthographic(
+                            -s,
+                            s,
+                            s,
+                            -s,
+                            settings.camera_near,
+                            settings.camera_far,
+                        );
                         let vp = proj.multiply(&view).elements;
                         rec.vp[0] = vp;
                         rec.extra = [f32::MAX; 4];
                         shadow_passes.push((0, layer, vp, [0.0; 4]));
                     }
                 }
-                Caster::Spot { pos, dir, angle, settings } => {
+                Caster::Spot {
+                    pos,
+                    dir,
+                    angle,
+                    settings,
+                } => {
                     let texel = 1.0 / self.spot_shadow_size.max(1) as f32;
                     let layer = next_layer[1];
                     next_layer[1] += 1;
@@ -165,22 +180,39 @@ impl MetalRenderer {
                     let proj =
                         Matrix4::perspective(fov, 1.0, settings.camera_near, settings.camera_far);
                     let vp = proj.multiply(&view).elements;
-                    let size = if settings.light_size > 0.0 { settings.light_size } else { 0.5 };
+                    let size = if settings.light_size > 0.0 {
+                        settings.light_size
+                    } else {
+                        0.5
+                    };
                     let scale = size / (2.0 * (fov * 0.5).tan());
                     rec.info = [1, layer as u32, 1, filter];
                     rec.params = [bias, normal_bias, settings.radius.max(0.0) * texel, texel];
-                    rec.pcss = [(scale * 0.05).clamp(2.0 * texel, 0.1), settings.camera_near, settings.camera_far, scale];
+                    rec.pcss = [
+                        (scale * 0.05).clamp(2.0 * texel, 0.1),
+                        settings.camera_near,
+                        settings.camera_far,
+                        scale,
+                    ];
                     rec.vp[0] = vp;
                     shadow_passes.push((1, layer, vp, [0.0; 4]));
                 }
-                Caster::Point { pos, radius, settings } => {
+                Caster::Point {
+                    pos,
+                    radius,
+                    settings,
+                } => {
                     // A face texel (`2 / size` of a unit cube face) per unit
                     // of radius, across the direction to the light.
                     let texel = 2.0 / POINT_SHADOW_SIZE as f32;
                     let k = next_layer[2];
                     next_layer[2] += 6;
                     let at = [pos.x, pos.y, pos.z, radius];
-                    let size = if settings.light_size > 0.0 { settings.light_size } else { 0.5 };
+                    let size = if settings.light_size > 0.0 {
+                        settings.light_size
+                    } else {
+                        0.5
+                    };
                     rec.info = [2, k as u32, 1, filter];
                     rec.params = [bias, normal_bias, settings.radius.max(0.0) * texel, texel];
                     rec.extra = at;
@@ -198,7 +230,12 @@ impl MetalRenderer {
                         (Vector3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0)),
                         (Vector3::new(0.0, 0.0, -1.0), Vector3::new(0.0, 1.0, 0.0)),
                     ];
-                    let proj = Matrix4::perspective(std::f32::consts::FRAC_PI_2, 1.0, 0.1, radius.max(1.0));
+                    let proj = Matrix4::perspective(
+                        std::f32::consts::FRAC_PI_2,
+                        1.0,
+                        0.1,
+                        radius.max(1.0),
+                    );
                     for (face, &(forward, up)) in faces.iter().enumerate() {
                         let view = Matrix4::look_at(pos, pos + forward, up);
                         let vp = mirror_clip_x(proj.multiply(&view)).elements;
@@ -248,7 +285,9 @@ impl MetalRenderer {
                 } else {
                     // A group or a draw range: the line list of that span
                     // alone, for this frame.
-                    let flat = item.geometry.wireframe_indices_in(item.range.0, item.range.1);
+                    let flat = item
+                        .geometry
+                        .wireframe_indices_in(item.range.0, item.range.1);
                     if !flat.is_empty() {
                         let buf = self.device.new_buffer(bytemuck::cast_slice(&flat))?;
                         item.wire_span = Some((self.transients[slot].len(), flat.len()));
@@ -301,7 +340,9 @@ impl MetalRenderer {
                 }
                 // Linear and repeat for `textures` as for `maps`: a cascade
                 // or wake map tiles, and an edge-clamped one goes flat.
-                if (!m.maps.is_empty() || !m.textures.is_empty()) && !self.samplers.contains_key(&USER_SAMPLER) {
+                if (!m.maps.is_empty() || !m.textures.is_empty())
+                    && !self.samplers.contains_key(&USER_SAMPLER)
+                {
                     let sampler = new_sampler(&self.device, USER_SAMPLER)?;
                     self.samplers.insert(USER_SAMPLER, sampler);
                 }
@@ -311,7 +352,10 @@ impl MetalRenderer {
                     }
                 }
                 if !m.volume_maps.is_empty() {
-                    let gpu = self.volume_gpu.get_or_insert_with(|| crate::marks::gpu::Gpu::from(&self.device)).clone();
+                    let gpu = self
+                        .volume_gpu
+                        .get_or_insert_with(|| crate::marks::gpu::Gpu::from(&self.device))
+                        .clone();
                     for v in m.volume_maps.iter().take(2) {
                         if self.volume_maps.ensure(&gpu, v) {
                             stats.texture_uploads += 1;
@@ -377,15 +421,23 @@ impl MetalRenderer {
         // Each pass's own content: the casters and its light's matrix. Only
         // the passes whose changed are redrawn — a cascade following the
         // camera does not take a still point light's faces with it.
-        let sig = (next_layer[0], next_layer[1], next_layer[2], self.shadow_size, self.spot_shadow_size);
+        let sig = (
+            next_layer[0],
+            next_layer[1],
+            next_layer[2],
+            self.shadow_size,
+            self.spot_shadow_size,
+        );
         let valid = self.shadow_sig == Some(sig);
         let pass_hashes: Vec<Option<u64>> = shadow_passes
             .iter()
             .map(|(kind, layer, vp, at)| {
                 shadow_content.map(|c| {
-                    let mut h = (c.rotate_left(5) ^ (*layer as u64 | (*kind as u64) << 32)).wrapping_mul(0x517c_c1b7_2722_0a95);
+                    let mut h = (c.rotate_left(5) ^ (*layer as u64 | (*kind as u64) << 32))
+                        .wrapping_mul(0x517c_c1b7_2722_0a95);
                     for v in vp.iter().chain(at) {
-                        h = (h.rotate_left(5) ^ v.to_bits() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+                        h = (h.rotate_left(5) ^ v.to_bits() as u64)
+                            .wrapping_mul(0x517c_c1b7_2722_0a95);
                     }
                     h
                 })
@@ -398,7 +450,8 @@ impl MetalRenderer {
             .collect();
         let update_shadows = !shadow_passes.is_empty() && {
             self.shadow_sig = Some(sig);
-            self.shadow_flags.take_update(valid, !changed.iter().any(|&c| c))
+            self.shadow_flags
+                .take_update(valid, !changed.iter().any(|&c| c))
         };
         // A forced update (`needs_update` with `auto_update` off) redraws
         // every pass; an automatic one, the ones that changed.
@@ -423,8 +476,13 @@ impl MetalRenderer {
                 1 => self.spot_shadow_map.as_ref(),
                 _ => self.point_shadow_map.as_ref(),
             };
-            let Some(map) = map.map(|t| t.id()) else { continue };
-            let pass_u = ShadowPassGpu { shadow_vp: vp, point_shadow_pos: at };
+            let Some(map) = map.map(|t| t.id()) else {
+                continue;
+            };
+            let pass_u = ShadowPassGpu {
+                shadow_vp: vp,
+                point_shadow_pos: at,
+            };
             // Casters outside this light's frustum are not drawn into it.
             let frustum = crate::math::Frustum::from_projection_matrix(&Matrix4 { elements: vp });
             unsafe { self.encode_shadow(&pass_u, &items, slot, map, layer, kind == 2, &frustum) }?;
@@ -476,18 +534,20 @@ impl MetalRenderer {
             && items.iter().any(|i| i.oit && !i.capture_skip);
         let store_depth = self.store_depth;
         self.store_depth |= self.oit_active;
-        let result = unsafe { self.encode_views(
-            cmd,
-            pass,
-            views,
-            frame_u,
-            items,
-            scene,
-            slot,
-            stats,
-            vp,
-            layered_pass,
-        ) };
+        let result = unsafe {
+            self.encode_views(
+                cmd,
+                pass,
+                views,
+                frame_u,
+                items,
+                scene,
+                slot,
+                stats,
+                vp,
+                layered_pass,
+            )
+        };
         self.store_depth = store_depth;
         self.oit_active = false;
         result?;
@@ -515,22 +575,25 @@ impl MetalRenderer {
         layered_pass: bool,
     ) -> Result<(), MetalError> {
         if layered_pass {
-            let descriptor =
-                unsafe { self.render_pass_descriptor(pass, scene, &views[0], true, false, views.len() as u32) };
-            unsafe { self.encode_pass(
-                cmd,
-                descriptor,
-                pass,
-                frame_u,
-                views[0].viewport,
-                None,
-                items,
-                slot,
-                stats,
-                views.len() as u32,
-                None,
-                None,
-            ) }?;
+            let descriptor = unsafe {
+                self.render_pass_descriptor(pass, scene, &views[0], true, false, views.len() as u32)
+            };
+            unsafe {
+                self.encode_pass(
+                    cmd,
+                    descriptor,
+                    pass,
+                    frame_u,
+                    views[0].viewport,
+                    None,
+                    items,
+                    slot,
+                    stats,
+                    views.len() as u32,
+                    None,
+                    None,
+                )
+            }?;
         } else {
             // One pass per view. The clear happens the first time a given
             // (texture, slice) is targeted; a second view sharing it loads
@@ -563,7 +626,14 @@ impl MetalRenderer {
                 // to survive the resolve — `MULTISAMPLE_RESOLVE` alone discards
                 // it and the next pane would load garbage.
                 let keep = views[index + 1..].iter().any(|v| {
-                    (if v.color.is_null() { pass.color } else { v.color }, v.slice) == target
+                    (
+                        if v.color.is_null() {
+                            pass.color
+                        } else {
+                            v.color
+                        },
+                        v.slice,
+                    ) == target
                 });
 
                 // The mono shaders read view 0, so the view being drawn moves
@@ -581,22 +651,26 @@ impl MetalRenderer {
                 let descriptor =
                     // Kept multisampled when the OIT composite loads it next.
                     unsafe { self.render_pass_descriptor(pass, scene, view, clear, keep || self.oit_active, 1) };
-                unsafe { self.encode_pass(
-                    cmd,
-                    descriptor,
-                    pass,
-                    &per_view,
-                    view.viewport,
-                    Some(view.layers),
-                    items,
-                    slot,
-                    stats,
-                    1,
-                    fill,
-                    vp.and_then(|(_, s)| s),
-                ) }?;
+                unsafe {
+                    self.encode_pass(
+                        cmd,
+                        descriptor,
+                        pass,
+                        &per_view,
+                        view.viewport,
+                        Some(view.layers),
+                        items,
+                        slot,
+                        stats,
+                        1,
+                        fill,
+                        vp.and_then(|(_, s)| s),
+                    )
+                }?;
                 if self.oit_active {
-                    unsafe { self.encode_oit(cmd, pass, view, &per_view, items, slot, stats, keep) }?;
+                    unsafe {
+                        self.encode_oit(cmd, pass, view, &per_view, items, slot, stats, keep)
+                    }?;
                 }
             }
         }
@@ -615,7 +689,9 @@ impl MetalRenderer {
         {
             return None;
         }
-        let g = self.geometries.get(&(Arc::as_ptr(&item.geometry) as usize))?;
+        let g = self
+            .geometries
+            .get(&(Arc::as_ptr(&item.geometry) as usize))?;
         Some(g.sphere?.apply_matrix4(&item.world))
     }
 
@@ -636,7 +712,10 @@ impl MetalRenderer {
         stats: &mut MetalRenderStats,
         keep_multisampled: bool,
     ) -> Result<(), MetalError> {
-        if !items.iter().any(|i| i.oit && !i.capture_skip && view.layers.test(&i.layers)) {
+        if !items
+            .iter()
+            .any(|i| i.oit && !i.capture_skip && view.layers.test(&i.layers))
+        {
             return Ok(());
         }
         let samples = pass.sample_count.max(1);
@@ -656,27 +735,74 @@ impl MetalRenderer {
                 )
             };
             let (accum, reveal) = (mk(1)?, mk(1)?);
-            let (accum_ms, reveal_ms) = if samples > 1 { (Some(mk(samples)?), Some(mk(samples)?)) } else { (None, None) };
-            self.oit_targets = Some(OitTargets { size: (w, h, samples), accum, reveal, accum_ms, reveal_ms });
+            let (accum_ms, reveal_ms) = if samples > 1 {
+                (Some(mk(samples)?), Some(mk(samples)?))
+            } else {
+                (None, None)
+            };
+            self.oit_targets = Some(OitTargets {
+                size: (w, h, samples),
+                accum,
+                reveal,
+                accum_ms,
+                reveal_ms,
+            });
         }
         let key = (pass.color_format, samples);
         if !self.oit_composite.contains_key(&key) {
-            let tint = crate::metal::resources::oit_composite_pipeline(&self.device, pass.color_format, samples, false)?;
-            let light = crate::metal::resources::oit_composite_pipeline(&self.device, pass.color_format, samples, true)?;
+            let tint = crate::metal::resources::oit_composite_pipeline(
+                &self.device,
+                pass.color_format,
+                samples,
+                false,
+            )?;
+            let light = crate::metal::resources::oit_composite_pipeline(
+                &self.device,
+                pass.color_format,
+                samples,
+                true,
+            )?;
             self.oit_composite.insert(key, (tint, light));
         }
         let t = self.oit_targets.as_ref().expect("made above");
         let (accum, reveal) = (t.accum.id(), t.reveal.id());
-        let (accum_ms, reveal_ms) = (t.accum_ms.as_ref().map(|t| t.id()), t.reveal_ms.as_ref().map(|t| t.id()));
+        let (accum_ms, reveal_ms) = (
+            t.accum_ms.as_ref().map(|t| t.id()),
+            t.reveal_ms.as_ref().map(|t| t.id()),
+        );
 
         // 1) Accumulation, against the main pass's depth.
-        let rpd: Id = unsafe { msg0(class!("MTLRenderPassDescriptor"), sel!("renderPassDescriptor")) };
+        let rpd: Id = unsafe {
+            msg0(
+                class!("MTLRenderPassDescriptor"),
+                sel!("renderPassDescriptor"),
+            )
+        };
         let attachments: Id = unsafe { msg0(rpd, sel!("colorAttachments")) };
-        for (index, (single, multi, clear)) in
-            [(accum, accum_ms, MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 }),
-             (reveal, reveal_ms, MTLClearColor { red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0 })]
-            .into_iter()
-            .enumerate()
+        for (index, (single, multi, clear)) in [
+            (
+                accum,
+                accum_ms,
+                MTLClearColor {
+                    red: 0.0,
+                    green: 0.0,
+                    blue: 0.0,
+                    alpha: 0.0,
+                },
+            ),
+            (
+                reveal,
+                reveal_ms,
+                MTLClearColor {
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                },
+            ),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let a: Id = unsafe { msg1(attachments, sel!("objectAtIndexedSubscript:"), index) };
             let _: () = unsafe { msg1(a, sel!("setLoadAction:"), load_action::CLEAR) };
@@ -685,7 +811,13 @@ impl MetalRenderer {
                 Some(m) => {
                     let _: () = unsafe { msg1(a, sel!("setTexture:"), m) };
                     let _: () = unsafe { msg1(a, sel!("setResolveTexture:"), single) };
-                    let _: () = unsafe { msg1(a, sel!("setStoreAction:"), store_action::MULTISAMPLE_RESOLVE) };
+                    let _: () = unsafe {
+                        msg1(
+                            a,
+                            sel!("setStoreAction:"),
+                            store_action::MULTISAMPLE_RESOLVE,
+                        )
+                    };
                 }
                 None => {
                     let _: () = unsafe { msg1(a, sel!("setTexture:"), single) };
@@ -693,23 +825,55 @@ impl MetalRenderer {
                 }
             }
         }
-        let depth_texture = if view.depth.is_null() { pass.depth } else { view.depth };
+        let depth_texture = if view.depth.is_null() {
+            pass.depth
+        } else {
+            view.depth
+        };
         let depth: Id = unsafe { msg0(rpd, sel!("depthAttachment")) };
         let _: () = unsafe { msg1(depth, sel!("setTexture:"), depth_texture) };
         let _: () = unsafe { msg1(depth, sel!("setSlice:"), view.slice as NSUInteger) };
         let _: () = unsafe { msg1(depth, sel!("setLoadAction:"), load_action::LOAD) };
-        let keep_depth = if self.keep_attachments { store_action::STORE } else { store_action::DONT_CARE };
+        let keep_depth = if self.keep_attachments {
+            store_action::STORE
+        } else {
+            store_action::DONT_CARE
+        };
         let _: () = unsafe { msg1(depth, sel!("setStoreAction:"), keep_depth) };
         self.oit_phase = 1;
-        let accumulated = unsafe { self.encode_pass(cmd, rpd, pass, frame_u, view.viewport, Some(view.layers), items, slot, stats, 1, None, None) };
+        let accumulated = unsafe {
+            self.encode_pass(
+                cmd,
+                rpd,
+                pass,
+                frame_u,
+                view.viewport,
+                Some(view.layers),
+                items,
+                slot,
+                stats,
+                1,
+                None,
+                None,
+            )
+        };
         self.oit_phase = 0;
         accumulated?;
 
         // 2) The composite, over the colour the main pass drew.
-        let rpd: Id = unsafe { msg0(class!("MTLRenderPassDescriptor"), sel!("renderPassDescriptor")) };
+        let rpd: Id = unsafe {
+            msg0(
+                class!("MTLRenderPassDescriptor"),
+                sel!("renderPassDescriptor"),
+            )
+        };
         let attachments: Id = unsafe { msg0(rpd, sel!("colorAttachments")) };
         let color: Id = unsafe { msg1(attachments, sel!("objectAtIndexedSubscript:"), 0usize) };
-        let color_texture = if view.color.is_null() { pass.color } else { view.color };
+        let color_texture = if view.color.is_null() {
+            pass.color
+        } else {
+            view.color
+        };
         let _: () = unsafe { msg1(color, sel!("setTexture:"), color_texture) };
         let _: () = unsafe { msg1(color, sel!("setSlice:"), view.slice as NSUInteger) };
         let _: () = unsafe { msg1(color, sel!("setLoadAction:"), load_action::LOAD) };
@@ -718,15 +882,17 @@ impl MetalRenderer {
         } else {
             let _: () = unsafe { msg1(color, sel!("setResolveTexture:"), pass.resolve) };
             let _: () = unsafe { msg1(color, sel!("setResolveSlice:"), view.slice as NSUInteger) };
-            let _: () = unsafe { msg1(
-                color,
-                sel!("setStoreAction:"),
-                if keep_multisampled || self.keep_attachments {
-                    store_action::STORE_AND_MULTISAMPLE_RESOLVE
-                } else {
-                    store_action::MULTISAMPLE_RESOLVE
-                },
-            ) };
+            let _: () = unsafe {
+                msg1(
+                    color,
+                    sel!("setStoreAction:"),
+                    if keep_multisampled || self.keep_attachments {
+                        store_action::STORE_AND_MULTISAMPLE_RESOLVE
+                    } else {
+                        store_action::MULTISAMPLE_RESOLVE
+                    },
+                )
+            };
         }
         let encoder: Id = unsafe { msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), rpd) };
         if encoder.is_null() {
@@ -740,7 +906,15 @@ impl MetalRenderer {
         let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), reveal, 1usize) };
         for pipe in [tint.id(), light.id()] {
             let _: () = unsafe { msg1(encoder, sel!("setRenderPipelineState:"), pipe) };
-            let _: () = unsafe { msg3(encoder, sel!("drawPrimitives:vertexStart:vertexCount:"), primitive::TRIANGLE, 0usize, 3usize) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("drawPrimitives:vertexStart:vertexCount:"),
+                    primitive::TRIANGLE,
+                    0usize,
+                    3usize,
+                )
+            };
         }
         let _: () = unsafe { msg0(encoder, sel!("endEncoding")) };
         Ok(())
@@ -777,18 +951,21 @@ impl MetalRenderer {
             )?),
             None => None,
         };
-        let encoder: Id = unsafe { msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), descriptor) };
+        let encoder: Id =
+            unsafe { msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), descriptor) };
         if encoder.is_null() {
             return Err(MetalError::Unsupported(
                 "render command encoder could not be created for these attachments".into(),
             ));
         }
 
-        let _: () = unsafe { msg1(
-            encoder,
-            sel!("setFrontFacingWinding:"),
-            winding::COUNTER_CLOCKWISE,
-        ) };
+        let _: () = unsafe {
+            msg1(
+                encoder,
+                sel!("setFrontFacingWinding:"),
+                winding::COUNTER_CLOCKWISE,
+            )
+        };
         // The scissored clear, before anything draws: the background over the
         // scissor rectangle and nowhere else.
         if let (Some((rect, color)), Some(pipeline)) = (fill, fill_pipeline) {
@@ -819,10 +996,12 @@ impl MetalRenderer {
         // The frame uniforms outgrow `setVertexBytes`'s 4 KB with the shadow
         // records, so they go in a buffer of this frame's, kept until the
         // frame in flight is done with it.
-        let frame_bytes = unsafe { std::slice::from_raw_parts(
-            frame_u as *const FrameUniforms as *const u8,
-            std::mem::size_of::<FrameUniforms>(),
-        ) };
+        let frame_bytes = unsafe {
+            std::slice::from_raw_parts(
+                frame_u as *const FrameUniforms as *const u8,
+                std::mem::size_of::<FrameUniforms>(),
+            )
+        };
         let frame_buf = match self.device.new_buffer(frame_bytes) {
             Ok(b) => b,
             Err(e) => {
@@ -830,8 +1009,24 @@ impl MetalRenderer {
                 return Err(e);
             }
         };
-        let _: () = unsafe { msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), frame_buf.id(), 0usize, VB_FRAME) };
-        let _: () = unsafe { msg3(encoder, sel!("setFragmentBuffer:offset:atIndex:"), frame_buf.id(), 0usize, FB_FRAME) };
+        let _: () = unsafe {
+            msg3(
+                encoder,
+                sel!("setVertexBuffer:offset:atIndex:"),
+                frame_buf.id(),
+                0usize,
+                VB_FRAME,
+            )
+        };
+        let _: () = unsafe {
+            msg3(
+                encoder,
+                sel!("setFragmentBuffer:offset:atIndex:"),
+                frame_buf.id(),
+                0usize,
+                FB_FRAME,
+            )
+        };
         self.transients[slot].push(frame_buf);
 
         let mut last_pipeline = NIL;
@@ -846,14 +1041,20 @@ impl MetalRenderer {
         // Frustum culling, against this view's view-projection: an item whose
         // bounds are outside it is not encoded at all. Not in a layered pass,
         // where one draw serves both eyes and either could see it.
-        let cull = (views_per_draw == 1)
-            .then(|| crate::math::Frustum::from_projection_matrix(&Matrix4 { elements: frame_u.view_proj[0] }));
+        let cull = (views_per_draw == 1).then(|| {
+            crate::math::Frustum::from_projection_matrix(&Matrix4 {
+                elements: frame_u.view_proj[0],
+            })
+        });
         for item in items {
             if let Some(f) = &cull
-                && self.item_sphere(item).is_some_and(|s| !f.intersects_sphere(&s)) {
-                    stats.culled += 1;
-                    continue;
-                }
+                && self
+                    .item_sphere(item)
+                    .is_some_and(|s| !f.intersects_sphere(&s))
+            {
+                stats.culled += 1;
+                continue;
+            }
             // With an OIT pass this frame, its items draw there and nowhere
             // else.
             if self.oit_active && item.oit != (self.oit_phase == 1) {
@@ -863,9 +1064,10 @@ impl MetalRenderer {
                 continue;
             }
             if let Some(layers) = view_layers
-                && !layers.test(&item.layers) {
-                    continue;
-                }
+                && !layers.test(&item.layers)
+            {
+                continue;
+            }
             let key = Arc::as_ptr(&item.geometry) as usize;
             // Nothing uploaded for this geometry — an attribute set the vertex
             // builder could make nothing of. Counted, not drawn, not fatal.
@@ -931,11 +1133,15 @@ impl MetalRenderer {
             // with weights and no skeleton has nothing to blend *through*.
             // Read before `self.pipeline`, which borrows `self` mutably.
             let is_skinned = item.bone_slot.is_some() && skin_buffer.is_some() && !layered_draw;
-            let fur_draw = item.fur.is_some() && !layered_draw && !point_sprites && item.primitive == primitive::TRIANGLE;
+            let fur_draw = item.fur.is_some()
+                && !layered_draw
+                && !point_sprites
+                && item.primitive == primitive::TRIANGLE;
             // An `fx` surface draws in screen space from its own uniforms; a
             // layered (stereo) pass has no single viewport for it, so it is
             // skipped there.
-            if item.fx_surface.is_some() && (layered_draw || item.primitive != primitive::TRIANGLE) {
+            if item.fx_surface.is_some() && (layered_draw || item.primitive != primitive::TRIANGLE)
+            {
                 continue;
             }
             let fx_draw = item.fx_surface.is_some();
@@ -1017,7 +1223,8 @@ impl MetalRenderer {
                     }
                 };
                 if depth_state != last_depth {
-                    let _: () = unsafe { msg1(encoder, sel!("setDepthStencilState:"), depth_state) };
+                    let _: () =
+                        unsafe { msg1(encoder, sel!("setDepthStencilState:"), depth_state) };
                     last_depth = depth_state;
                 }
                 // three.js `polygonOffset`: Metal's depth bias is
@@ -1030,13 +1237,15 @@ impl MetalRenderer {
                     .map(|o| (o.units * sign, o.factor * sign))
                     .unwrap_or((0.0, 0.0));
                 if bias != last_bias {
-                    let _: () = unsafe { msg3(
-                        encoder,
-                        sel!("setDepthBias:slopeScale:clamp:"),
-                        bias.0,
-                        bias.1,
-                        0.0f32,
-                    ) };
+                    let _: () = unsafe {
+                        msg3(
+                            encoder,
+                            sel!("setDepthBias:slopeScale:clamp:"),
+                            bias.0,
+                            bias.1,
+                            0.0f32,
+                        )
+                    };
                     last_bias = bias;
                 }
             }
@@ -1060,13 +1269,15 @@ impl MetalRenderer {
                 last_fill = fill;
             }
 
-            let _: () = unsafe { msg3(
-                encoder,
-                sel!("setVertexBuffer:offset:atIndex:"),
-                vertices,
-                0usize,
-                VB_VERTICES,
-            ) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    vertices,
+                    0usize,
+                    VB_VERTICES,
+                )
+            };
 
             // Instanced draws read their matrices from this frame's transient
             // buffer; everything else still binds the 1x1 identity, because the
@@ -1077,56 +1288,66 @@ impl MetalRenderer {
                 .and_then(|i| self.transients[slot].get(i))
                 .map(|b| b.id());
             let instance_buffer = instanced.unwrap_or(self.identity_instance.id());
-            let _: () = unsafe { msg3(
-                encoder,
-                sel!("setVertexBuffer:offset:atIndex:"),
-                instance_buffer,
-                0usize,
-                VB_INSTANCES,
-            ) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    instance_buffer,
+                    0usize,
+                    VB_INSTANCES,
+                )
+            };
             // Metal requires every resource a function declares to be bound,
             // and `vs_skinned` declares both — so bind them whenever they
             // exist, and fall back to the vertex buffer itself when they do
             // not. The non-skinned vertex functions never read either index.
             let skin_buffer = skin_buffer.unwrap_or(vertices);
-            let _: () = unsafe { msg3(
-                encoder,
-                sel!("setVertexBuffer:offset:atIndex:"),
-                skin_buffer,
-                0usize,
-                VB_SKIN,
-            ) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    skin_buffer,
+                    0usize,
+                    VB_SKIN,
+                )
+            };
             let bone_buffer = item
                 .bone_slot
                 .and_then(|i| self.transients[slot].get(i))
                 .map(|b| b.id())
                 .unwrap_or(self.identity_instance.id());
-            let _: () = unsafe { msg3(
-                encoder,
-                sel!("setVertexBuffer:offset:atIndex:"),
-                bone_buffer,
-                0usize,
-                VB_BONES,
-            ) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    bone_buffer,
+                    0usize,
+                    VB_BONES,
+                )
+            };
             // Morph targets: the geometry's buffer, or a stand-in with count
             // 0 — the mesh functions declare both.
-            let _: () = unsafe { msg3(
-                encoder,
-                sel!("setVertexBuffer:offset:atIndex:"),
-                morph_buffer,
-                0usize,
-                VB_MORPH_DATA,
-            ) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    morph_buffer,
+                    0usize,
+                    VB_MORPH_DATA,
+                )
+            };
             unsafe { set_bytes(encoder, true, &morph_u, VB_MORPH) };
             // The extra uv sets, or a stand-in the shader never reads
             // (`phys_flags.z` is 0 without them).
-            let _: () = unsafe { msg3(
-                encoder,
-                sel!("setVertexBuffer:offset:atIndex:"),
-                uv_sets.map_or(self.identity_instance.id(), |(b, _)| b),
-                0usize,
-                VB_UV_SETS,
-            ) };
+            let _: () = unsafe {
+                msg3(
+                    encoder,
+                    sel!("setVertexBuffer:offset:atIndex:"),
+                    uv_sets.map_or(self.identity_instance.id(), |(b, _)| b),
+                    0usize,
+                    VB_UV_SETS,
+                )
+            };
             if let (true, Some(fur)) = (fur_draw, &item.fur) {
                 unsafe { set_bytes(encoder, true, fur, VB_FUR) };
                 unsafe { set_bytes(encoder, false, fur, FB_FUR) };
@@ -1140,84 +1361,103 @@ impl MetalRenderer {
             // A custom shader's `data` at the fur slot, its storage arrays at
             // 3–5 and their lengths at 6 (`SharedShader::msl`'s `fs_custom`).
             if custom_draw != 0
-                && let Material::Shader(m) = &*item.material {
-                    // The uniform block as it is now, live or from the field.
-                    let data = m.data_slots();
-                    unsafe { set_bytes(encoder, false, &data, FB_FUR) };
-                    // The vertex stage sees the same data (a custom vertex
-                    // stage may read it), and the instances' custom columns.
-                    unsafe { set_bytes(encoder, true, &data, 11) };
-                    let custom_buf = match &item.instance_custom {
-                        Some(c) if !c.is_empty() => match self.device.new_buffer(bytemuck::cast_slice(c)) {
+                && let Material::Shader(m) = &*item.material
+            {
+                // The uniform block as it is now, live or from the field.
+                let data = m.data_slots();
+                unsafe { set_bytes(encoder, false, &data, FB_FUR) };
+                // The vertex stage sees the same data (a custom vertex
+                // stage may read it), and the instances' custom columns.
+                unsafe { set_bytes(encoder, true, &data, 11) };
+                let custom_buf = match &item.instance_custom {
+                    Some(c) if !c.is_empty() => {
+                        match self.device.new_buffer(bytemuck::cast_slice(c)) {
                             Ok(b) => {
                                 let id = b.id();
                                 self.transients[slot].push(b);
                                 id
                             }
                             Err(_) => self.identity_instance.id(),
-                        },
-                        _ => self.identity_instance.id(),
-                    };
-                    let _: () = unsafe { msg3(encoder, sel!("setVertexBuffer:offset:atIndex:"), custom_buf, 0usize, 10usize) };
-                    let mut lens = [0u32; 4];
-                    // As the material is now: live values set through its
-                    // setters, else its fields.
-                    let storage = [m.storage(0), m.storage(1), m.storage(2)];
-                    for (k, values) in storage.iter().enumerate() {
-                        let values: &[f32] = values;
-                        lens[k] = values.len() as u32;
-                        let buffer = if values.is_empty() {
-                            self.identity_instance.id()
-                        } else {
-                            match self.device.new_buffer(bytemuck::cast_slice(values)) {
-                                Ok(b) => {
-                                    let id = b.id();
-                                    self.transients[slot].push(b);
-                                    id
-                                }
-                                Err(_) => {
-                                    lens[k] = 0;
-                                    self.identity_instance.id()
-                                }
+                        }
+                    }
+                    _ => self.identity_instance.id(),
+                };
+                let _: () = unsafe {
+                    msg3(
+                        encoder,
+                        sel!("setVertexBuffer:offset:atIndex:"),
+                        custom_buf,
+                        0usize,
+                        10usize,
+                    )
+                };
+                let mut lens = [0u32; 4];
+                // As the material is now: live values set through its
+                // setters, else its fields.
+                let storage = [m.storage(0), m.storage(1), m.storage(2)];
+                for (k, values) in storage.iter().enumerate() {
+                    let values: &[f32] = values;
+                    lens[k] = values.len() as u32;
+                    let buffer = if values.is_empty() {
+                        self.identity_instance.id()
+                    } else {
+                        match self.device.new_buffer(bytemuck::cast_slice(values)) {
+                            Ok(b) => {
+                                let id = b.id();
+                                self.transients[slot].push(b);
+                                id
                             }
-                        };
-                        let _: () = unsafe { msg3(
+                            Err(_) => {
+                                lens[k] = 0;
+                                self.identity_instance.id()
+                            }
+                        }
+                    };
+                    let _: () = unsafe {
+                        msg3(
                             encoder,
                             sel!("setFragmentBuffer:offset:atIndex:"),
                             buffer,
                             0usize,
                             3 + k as NSUInteger,
-                        ) };
-                        let _: () = unsafe { msg3(
+                        )
+                    };
+                    let _: () = unsafe {
+                        msg3(
                             encoder,
                             sel!("setVertexBuffer:offset:atIndex:"),
                             buffer,
                             0usize,
                             12 + k as NSUInteger,
-                        ) };
-                    }
-                    unsafe { set_bytes(encoder, false, &lens, 6) };
-                    unsafe { set_bytes(encoder, true, &lens, 15) };
+                        )
+                    };
                 }
+                unsafe { set_bytes(encoder, false, &lens, 6) };
+                unsafe { set_bytes(encoder, true, &lens, 15) };
+            }
 
             let (texture, sampler) = self.material_texture(material);
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                texture,
-                0usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    texture,
+                    0usize,
+                )
+            };
             // three.js gives every texture its own filter and wrap: each map
             // takes its sampler's place in the pool, the base map's first.
             let mut pool = SamplerPool::new(sampler);
             let (extra, present) = self.material_maps(material);
             for (i, slot) in extra.iter().enumerate() {
-                let _: () = unsafe { msg2(
-                    encoder,
-                    sel!("setFragmentTexture:atIndex:"),
-                    slot.map_or(self.white.id(), |(t, _)| t),
-                    i + 1,
-                ) };
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setFragmentTexture:atIndex:"),
+                        slot.map_or(self.white.id(), |(t, _)| t),
+                        i + 1,
+                    )
+                };
                 // Emissive, normal, metallic-roughness, ambient occlusion.
                 pool.set(1 + i, slot.map_or(sampler, |(_, s)| s));
             }
@@ -1228,27 +1468,53 @@ impl MetalRenderer {
                 self.material_envs
                     .get(&crate::renderer::gpu_texture::cube_cache_key(&c))
                     .map(|e| {
-                        (e, intensity, crate::materials::environment_lookup_rows(rotation, e.atlas.is_none()))
+                        (
+                            e,
+                            intensity,
+                            crate::materials::environment_lookup_rows(rotation, e.atlas.is_none()),
+                        )
                     })
             });
-            let pbr_env = own_env.map(|e| e.0).or(self.env_cube.as_ref().map(|(_, e)| e));
+            let pbr_env = own_env
+                .map(|e| e.0)
+                .or(self.env_cube.as_ref().map(|(_, e)| e));
             let env = pbr_env.map(|e| e.cube.id());
             // Its PMREM atlas, which `ibl` reads (texture 15, sampler 13).
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                pbr_env.and_then(|e| e.atlas.as_ref()).map_or(self.white.id(), |a| a.id()),
-                15usize,
-            ) };
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), self.ltc.id(), 28usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    pbr_env
+                        .and_then(|e| e.atlas.as_ref())
+                        .map_or(self.white.id(), |a| a.id()),
+                    15usize,
+                )
+            };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    self.ltc.id(),
+                    28usize,
+                )
+            };
             // The transmission capture (three.js `transmissionSamplerMap`).
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                self.capture_bound.unwrap_or(self.capture_dummy.id()),
-                29usize,
-            ) };
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), self.transmission_sampler.id(), 14usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    self.capture_bound.unwrap_or(self.capture_dummy.id()),
+                    29usize,
+                )
+            };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentSamplerState:atIndex:"),
+                    self.transmission_sampler.id(),
+                    14usize,
+                )
+            };
             // The capture's depth, a screen-space `ShaderMaterial`'s
             // `ss_depth_tex`: single-slice captures only (a stereo capture's
             // depth array is not readable), a stand-in otherwise.
@@ -1257,19 +1523,35 @@ impl MetalRenderer {
                 .as_ref()
                 .filter(|c| c.slices == 1 && self.capture_bound.is_some())
                 .map_or(self.capture_depth_dummy.id(), |c| c.target.depth_texture());
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), capture_depth, 30usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    capture_depth,
+                    30usize,
+                )
+            };
             let atlas_sampler = self
                 .samplers
                 .get(&SamplerKey::default_linear())
                 .map_or(sampler, |s| s.id());
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), atlas_sampler, 13usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentSamplerState:atIndex:"),
+                    atlas_sampler,
+                    13usize,
+                )
+            };
             let env_atlas_params = pbr_env.map_or([0.0; 4], |e| e.params);
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                env.unwrap_or(self.black_cube.id()),
-                5usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    env.unwrap_or(self.black_cube.id()),
+                    5usize,
+                )
+            };
             // A mipmapped sampler for the cube: the environment is sampled by
             // roughness across its own chain, and a sampler that cannot see
             // past level 0 makes every surface a mirror.
@@ -1278,12 +1560,14 @@ impl MetalRenderer {
                 .get(&SamplerKey::environment())
                 .map(|s| s.id())
                 .unwrap_or(sampler);
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentSamplerState:atIndex:"),
-                env_sampler,
-                10usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentSamplerState:atIndex:"),
+                    env_sampler,
+                    10usize,
+                )
+            };
             // The shadow map and its comparison sampler. Bound even when
             // nothing casts, because Metal requires every declared resource to
             // be bound and `shadow_factor` returns early on the flag anyway.
@@ -1292,35 +1576,53 @@ impl MetalRenderer {
                 .as_ref()
                 .map(|t| t.id())
                 .unwrap_or(self.empty_shadow.id());
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                shadow_tex,
-                6usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    shadow_tex,
+                    6usize,
+                )
+            };
             let shadow_samp = self
                 .shadow_sampler
                 .as_ref()
                 .map(|s| s.id())
                 .unwrap_or(env_sampler);
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentSamplerState:atIndex:"),
-                shadow_samp,
-                11usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentSamplerState:atIndex:"),
+                    shadow_samp,
+                    11usize,
+                )
+            };
             let spot_tex = self
                 .spot_shadow_map
                 .as_ref()
                 .map(|t| t.id())
                 .unwrap_or(self.empty_shadow.id());
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), spot_tex, 7usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    spot_tex,
+                    7usize,
+                )
+            };
             let point_tex = self
                 .point_shadow_map
                 .as_ref()
                 .map(|t| t.id())
                 .unwrap_or(self.empty_shadow.id());
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), point_tex, 8usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    point_tex,
+                    8usize,
+                )
+            };
             // The variant-only maps: alpha, light, bump, specular at textures
             // 9–12, their samplers in the pool.
             let slots = material.texture_slots();
@@ -1333,24 +1635,28 @@ impl MetalRenderer {
             ]
             .map(|(m, linear)| self.slot_texture(m.as_ref(), linear));
             for (i, slot) in extras.iter().enumerate() {
-                let _: () = unsafe { msg2(
-                    encoder,
-                    sel!("setFragmentTexture:atIndex:"),
-                    slot.map_or(self.white.id(), |(t, _)| t),
-                    9 + i,
-                ) };
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setFragmentTexture:atIndex:"),
+                        slot.map_or(self.white.id(), |(t, _)| t),
+                        9 + i,
+                    )
+                };
                 pool.set(5 + i, slot.map_or(sampler, |(_, s)| s));
             }
             // MeshPhysicalMaterial's maps at textures 16–27.
             let mut phys_bits = 0u32;
             for (i, (map, linear)) in physical_maps(&slots).into_iter().enumerate() {
                 let slot = self.slot_texture(map, linear);
-                let _: () = unsafe { msg2(
-                    encoder,
-                    sel!("setFragmentTexture:atIndex:"),
-                    slot.map_or(self.white.id(), |(t, _)| t),
-                    PHYS_TEXTURE0 + i,
-                ) };
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setFragmentTexture:atIndex:"),
+                        slot.map_or(self.white.id(), |(t, _)| t),
+                        PHYS_TEXTURE0 + i,
+                    )
+                };
                 if let Some((_, smp)) = slot {
                     pool.set(MAP_PHYS0 + i, smp);
                     phys_bits |= 1 << i;
@@ -1366,15 +1672,47 @@ impl MetalRenderer {
                     for i in 0..4 {
                         let tex = match m.textures.get(i).and_then(|v| v.as_metal()) {
                             Some(t) => t.obj.id(),
-                            None => m.maps.get(i).and_then(|map| self.slot_texture(Some(map), false)).map_or(self.white.id(), |(t, _)| t),
+                            None => m
+                                .maps
+                                .get(i)
+                                .and_then(|map| self.slot_texture(Some(map), false))
+                                .map_or(self.white.id(), |(t, _)| t),
                         };
-                        let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), tex, USER_TEXTURE0 + i) };
-                        let _: () = unsafe { msg2(encoder, sel!("setVertexTexture:atIndex:"), tex, USER_TEXTURE0 + i) };
+                        let _: () = unsafe {
+                            msg2(
+                                encoder,
+                                sel!("setFragmentTexture:atIndex:"),
+                                tex,
+                                USER_TEXTURE0 + i,
+                            )
+                        };
+                        let _: () = unsafe {
+                            msg2(
+                                encoder,
+                                sel!("setVertexTexture:atIndex:"),
+                                tex,
+                                USER_TEXTURE0 + i,
+                            )
+                        };
                     }
                 }
                 let smp = self.samplers.get(&USER_SAMPLER).map_or(sampler, |s| s.id());
-                let _: () = unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), smp, USER_SAMPLER_SLOT) };
-                let _: () = unsafe { msg2(encoder, sel!("setVertexSamplerState:atIndex:"), smp, USER_SAMPLER_SLOT) };
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setFragmentSamplerState:atIndex:"),
+                        smp,
+                        USER_SAMPLER_SLOT,
+                    )
+                };
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setVertexSamplerState:atIndex:"),
+                        smp,
+                        USER_SAMPLER_SLOT,
+                    )
+                };
                 // Volumes made on this device (a wgpu view has no texture
                 // here, and reads zero, as an empty slot does), then the
                 // material's own uploaded where it has no view.
@@ -1383,14 +1721,51 @@ impl MetalRenderer {
                     _ => (&[][..], &[][..]),
                 };
                 for i in 0..2 {
-                    let view = volumes.get(i).or_else(|| maps.get(i).and_then(|v| self.volume_maps.get(v)).map(|v| &v.view));
-                    let tex = view.and_then(|v| v.as_metal()).map_or(self.zero_volume.id(), |t| t.obj.id());
-                    let _: () = unsafe { msg2(encoder, sel!("setFragmentTexture:atIndex:"), tex, USER_VOLUME0 + i) };
-                    let _: () = unsafe { msg2(encoder, sel!("setVertexTexture:atIndex:"), tex, USER_VOLUME0 + i) };
+                    let view = volumes.get(i).or_else(|| {
+                        maps.get(i)
+                            .and_then(|v| self.volume_maps.get(v))
+                            .map(|v| &v.view)
+                    });
+                    let tex = view
+                        .and_then(|v| v.as_metal())
+                        .map_or(self.zero_volume.id(), |t| t.obj.id());
+                    let _: () = unsafe {
+                        msg2(
+                            encoder,
+                            sel!("setFragmentTexture:atIndex:"),
+                            tex,
+                            USER_VOLUME0 + i,
+                        )
+                    };
+                    let _: () = unsafe {
+                        msg2(
+                            encoder,
+                            sel!("setVertexTexture:atIndex:"),
+                            tex,
+                            USER_VOLUME0 + i,
+                        )
+                    };
                 }
-                let smp = self.samplers.get(&USER_VOLUME_SAMPLER).map_or(sampler, |s| s.id());
-                let _: () = unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), smp, USER_VOLUME_SAMPLER_SLOT) };
-                let _: () = unsafe { msg2(encoder, sel!("setVertexSamplerState:atIndex:"), smp, USER_VOLUME_SAMPLER_SLOT) };
+                let smp = self
+                    .samplers
+                    .get(&USER_VOLUME_SAMPLER)
+                    .map_or(sampler, |s| s.id());
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setFragmentSamplerState:atIndex:"),
+                        smp,
+                        USER_VOLUME_SAMPLER_SLOT,
+                    )
+                };
+                let _: () = unsafe {
+                    msg2(
+                        encoder,
+                        sel!("setVertexSamplerState:atIndex:"),
+                        smp,
+                        USER_VOLUME_SAMPLER_SLOT,
+                    )
+                };
             }
 
             let mut draw_u = draw_uniforms(
@@ -1405,7 +1780,10 @@ impl MetalRenderer {
             let mat_env = slots
                 .env_map
                 .as_ref()
-                .and_then(|c| self.material_envs.get(&crate::renderer::gpu_texture::cube_cache_key(c)))
+                .and_then(|c| {
+                    self.material_envs
+                        .get(&crate::renderer::gpu_texture::cube_cache_key(c))
+                })
                 .map(|e| e.cube.id());
             draw_u.map_scalars[2] = mat_env.is_some() as u32 as f32;
             // A matcap's texture, sRGB like a colour map — or, on a toon
@@ -1414,34 +1792,64 @@ impl MetalRenderer {
             // The displacement map, at vertex texture 0 — bound for every draw,
             // white when there is none, because `vs_mesh` declares it.
             let disp = self.slot_texture(slots.displacement_map.as_ref(), true);
-            let _: () = unsafe { msg2(encoder, sel!("setVertexTexture:atIndex:"), disp.map_or(self.white.id(), |(t, _)| t), 0usize) };
-            let _: () = unsafe { msg2(encoder, sel!("setVertexSamplerState:atIndex:"), disp.map_or(sampler, |(_, s)| s), 0usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setVertexTexture:atIndex:"),
+                    disp.map_or(self.white.id(), |(t, _)| t),
+                    0usize,
+                )
+            };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setVertexSamplerState:atIndex:"),
+                    disp.map_or(sampler, |(_, s)| s),
+                    0usize,
+                )
+            };
             let matcap = self.slot_texture(
-                slots.matcap_map.as_ref().or(slots.gradient_map.as_ref()).or(slots.cloud_shadow_map.as_ref()),
+                slots
+                    .matcap_map
+                    .as_ref()
+                    .or(slots.gradient_map.as_ref())
+                    .or(slots.cloud_shadow_map.as_ref()),
                 false,
             );
             draw_u.map_scalars[3] = matcap.is_some() as u32 as f32;
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                matcap.map_or(self.white.id(), |(t, _)| t),
-                14usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    matcap.map_or(self.white.id(), |(t, _)| t),
+                    14usize,
+                )
+            };
             pool.set(9, matcap.map_or(sampler, |(_, s)| s));
-            let _: () = unsafe { msg2(
-                encoder,
-                sel!("setFragmentTexture:atIndex:"),
-                mat_env.unwrap_or(self.black_cube.id()),
-                13usize,
-            ) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentTexture:atIndex:"),
+                    mat_env.unwrap_or(self.black_cube.id()),
+                    13usize,
+                )
+            };
             let mat_env_sampler = slots
                 .env_map
                 .as_ref()
                 .and_then(|c| self.samplers.get(&SamplerKey::from_cube(c)))
                 .map_or(env_sampler, |s| s.id());
-            let _: () = unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), mat_env_sampler, 12usize) };
+            let _: () = unsafe {
+                msg2(
+                    encoder,
+                    sel!("setFragmentSamplerState:atIndex:"),
+                    mat_env_sampler,
+                    12usize,
+                )
+            };
             for (i, smp) in pool.slots().into_iter().enumerate() {
-                let _: () = unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), smp, i) };
+                let _: () =
+                    unsafe { msg2(encoder, sel!("setFragmentSamplerState:atIndex:"), smp, i) };
             }
             draw_u.map_samplers = pool.packed();
             draw_u.phys_flags = [
@@ -1457,7 +1865,11 @@ impl MetalRenderer {
             draw_u.map_params[3] = if env.is_some() { 1.0 } else { 0.0 };
             // A custom shader samples the scene's environment too
             // (`sample_env_cube`).
-            if matches!(material.kind(), MaterialKind::Standard | MaterialKind::Physical) || custom_draw != 0 {
+            if matches!(
+                material.kind(),
+                MaterialKind::Standard | MaterialKind::Physical
+            ) || custom_draw != 0
+            {
                 draw_u.env_dir = rows;
                 draw_u.env_params = env_atlas_params;
             }
@@ -1495,7 +1907,8 @@ impl MetalRenderer {
             match draw_indices {
                 Some(ibuf) if index_count > 0 || wire.is_some() => {
                     if draw_index_count > 0 {
-                        let _: () = unsafe { msg6(
+                        let _: () = unsafe {
+                            msg6(
                             encoder,
                             sel!(
                                 "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:"
@@ -1506,7 +1919,8 @@ impl MetalRenderer {
                             ibuf,
                             draw_first * std::mem::size_of::<u32>(),
                             instances as NSUInteger,
-                        ) };
+                        )
+                        };
                     }
                 }
                 _ => {
@@ -1514,26 +1928,37 @@ impl MetalRenderer {
                     // Six vertices per segment instead of two, as triangles —
                     // the vertex buffer is unchanged, only how it is read.
                     let (prim, first, count) = if wide {
-                        (primitive::TRIANGLE, (start / 2) * 6, (end.saturating_sub(start) / 2) * 6)
+                        (
+                            primitive::TRIANGLE,
+                            (start / 2) * 6,
+                            (end.saturating_sub(start) / 2) * 6,
+                        )
                     } else {
                         (item.primitive, start, end.saturating_sub(start))
                     };
                     if count > 0 {
-                        let _: () = unsafe { msg4(
-                            encoder,
-                            sel!("drawPrimitives:vertexStart:vertexCount:instanceCount:"),
-                            prim,
-                            first,
-                            count as NSUInteger,
-                            instances as NSUInteger,
-                        ) };
+                        let _: () = unsafe {
+                            msg4(
+                                encoder,
+                                sel!("drawPrimitives:vertexStart:vertexCount:instanceCount:"),
+                                prim,
+                                first,
+                                count as NSUInteger,
+                                instances as NSUInteger,
+                            )
+                        };
                     }
                 }
             }
 
             stats.draw_calls += 1;
             if item.primitive == primitive::TRIANGLE {
-                let verts = end.min(if index_count > 0 { index_count } else { vertex_count })
+                let verts = end
+                    .min(if index_count > 0 {
+                        index_count
+                    } else {
+                        vertex_count
+                    })
                     .saturating_sub(start);
                 stats.triangles += (verts / 3 * instances) as u32;
             }
@@ -1560,24 +1985,29 @@ impl MetalRenderer {
         keep_multisampled: bool,
         array_length: u32,
     ) -> Id {
-        let rpd: Id = unsafe { msg0(
-            class!("MTLRenderPassDescriptor"),
-            sel!("renderPassDescriptor"),
-        ) };
+        let rpd: Id = unsafe {
+            msg0(
+                class!("MTLRenderPassDescriptor"),
+                sel!("renderPassDescriptor"),
+            )
+        };
         // A layered pass renders into every slice at once, so it names how many
         // there are and starts at slice 0 — the shader's
         // `render_target_array_index` picks between them. Without this the
         // attachment is one slice deep and both eyes land on top of each other.
         if array_length > 1 {
-            let _: () = unsafe { msg1(
-                rpd,
-                sel!("setRenderTargetArrayLength:"),
-                array_length as NSUInteger,
-            ) };
+            let _: () = unsafe {
+                msg1(
+                    rpd,
+                    sel!("setRenderTargetArrayLength:"),
+                    array_length as NSUInteger,
+                )
+            };
         }
         let slice = if array_length > 1 { 0 } else { view.slice };
         let color_attachments: Id = unsafe { msg0(rpd, sel!("colorAttachments")) };
-        let color: Id = unsafe { msg1(color_attachments, sel!("objectAtIndexedSubscript:"), 0usize) };
+        let color: Id =
+            unsafe { msg1(color_attachments, sel!("objectAtIndexedSubscript:"), 0usize) };
         let color_texture = if view.color.is_null() {
             pass.color
         } else {
@@ -1585,34 +2015,40 @@ impl MetalRenderer {
         };
         let _: () = unsafe { msg1(color, sel!("setTexture:"), color_texture) };
         let _: () = unsafe { msg1(color, sel!("setSlice:"), slice as NSUInteger) };
-        let _: () = unsafe { msg1(
-            color,
-            sel!("setLoadAction:"),
-            if clear {
-                load_action::CLEAR
-            } else {
-                load_action::LOAD
-            },
-        ) };
-        let _: () = unsafe { msg1(
-            color,
-            sel!("setClearColor:"),
-            clear_color(scene.background, scene.background_alpha),
-        ) };
+        let _: () = unsafe {
+            msg1(
+                color,
+                sel!("setLoadAction:"),
+                if clear {
+                    load_action::CLEAR
+                } else {
+                    load_action::LOAD
+                },
+            )
+        };
+        let _: () = unsafe {
+            msg1(
+                color,
+                sel!("setClearColor:"),
+                clear_color(scene.background, scene.background_alpha),
+            )
+        };
         if pass.resolve.is_null() {
             let _: () = unsafe { msg1(color, sel!("setStoreAction:"), store_action::STORE) };
         } else {
             let _: () = unsafe { msg1(color, sel!("setResolveTexture:"), pass.resolve) };
             let _: () = unsafe { msg1(color, sel!("setResolveSlice:"), slice as NSUInteger) };
-            let _: () = unsafe { msg1(
-                color,
-                sel!("setStoreAction:"),
-                if keep_multisampled || self.keep_attachments {
-                    store_action::STORE_AND_MULTISAMPLE_RESOLVE
-                } else {
-                    store_action::MULTISAMPLE_RESOLVE
-                },
-            ) };
+            let _: () = unsafe {
+                msg1(
+                    color,
+                    sel!("setStoreAction:"),
+                    if keep_multisampled || self.keep_attachments {
+                        store_action::STORE_AND_MULTISAMPLE_RESOLVE
+                    } else {
+                        store_action::MULTISAMPLE_RESOLVE
+                    },
+                )
+            };
         }
 
         let depth_texture = if view.depth.is_null() {
@@ -1640,28 +2076,38 @@ impl MetalRenderer {
             // one kept as well while the OIT pass still has to test against
             // it.
             let store_depth = self.store_depth || self.keep_attachments;
-            let resolve_depth =
-                store_depth && view.depth.is_null() && !pass.depth_resolve.is_null() && pass.sample_count > 1;
+            let resolve_depth = store_depth
+                && view.depth.is_null()
+                && !pass.depth_resolve.is_null()
+                && pass.sample_count > 1;
             if resolve_depth {
                 let _: () = unsafe { msg1(depth, sel!("setResolveTexture:"), pass.depth_resolve) };
                 let _: () = unsafe { msg1(depth, sel!("setResolveSlice:"), slice as NSUInteger) };
             }
-            let _: () = unsafe { msg1(
-                depth,
-                sel!("setStoreAction:"),
-                match (store_depth, resolve_depth, self.oit_active || self.keep_attachments) {
-                    (false, ..) => store_action::DONT_CARE,
-                    (true, false, _) => store_action::STORE,
-                    (true, true, false) => store_action::MULTISAMPLE_RESOLVE,
-                    (true, true, true) => store_action::STORE_AND_MULTISAMPLE_RESOLVE,
-                },
-            ) };
+            let _: () = unsafe {
+                msg1(
+                    depth,
+                    sel!("setStoreAction:"),
+                    match (
+                        store_depth,
+                        resolve_depth,
+                        self.oit_active || self.keep_attachments,
+                    ) {
+                        (false, ..) => store_action::DONT_CARE,
+                        (true, false, _) => store_action::STORE,
+                        (true, true, false) => store_action::MULTISAMPLE_RESOLVE,
+                        (true, true, true) => store_action::STORE_AND_MULTISAMPLE_RESOLVE,
+                    },
+                )
+            };
             // Reverse-Z clears to the far plane, which is 0.
-            let _: () = unsafe { msg1(
-                depth,
-                sel!("setClearDepth:"),
-                if pass.reverse_z { 0.0f64 } else { 1.0f64 },
-            ) };
+            let _: () = unsafe {
+                msg1(
+                    depth,
+                    sel!("setClearDepth:"),
+                    if pass.reverse_z { 0.0f64 } else { 1.0f64 },
+                )
+            };
         }
         rpd
     }

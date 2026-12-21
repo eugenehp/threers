@@ -2,17 +2,17 @@
 
 mod box_geometry;
 mod box_line;
+mod box_uv;
 mod capsule_geometry;
 mod circle_geometry;
+mod condensation;
 mod cone_geometry;
 mod convex_geometry;
 mod cylinder_geometry;
 mod decal_geometry;
+pub(crate) mod displacement;
 /// Condensation grown by simulation: nucleation, growth, merging, runs.
 pub mod drop_physics;
-/// Liquid splashes as meshes: crowns, jets, drops and spray.
-pub mod splash;
-pub(crate) mod displacement;
 mod edges_geometry;
 mod extrude_geometry;
 pub mod frenet;
@@ -34,10 +34,10 @@ mod r165_parity_tests;
 mod ring_geometry;
 mod rounded_box_geometry;
 mod scatter;
-mod box_uv;
-mod condensation;
 mod shape_geometry;
 mod sphere_geometry;
+/// Liquid splashes as meshes: crowns, jets, drops and spray.
+pub mod splash;
 pub mod subdivision;
 mod teapot_data;
 mod teapot_geometry;
@@ -48,13 +48,23 @@ mod tube_geometry;
 
 pub use box_geometry::BoxGeometry;
 pub use box_line::BoxLineGeometry;
+pub use box_uv::box_project_uvs;
 pub use capsule_geometry::CapsuleGeometry;
 pub use circle_geometry::CircleGeometry;
+pub use condensation::{
+    condensation, droplet_geometry, irregular_droplet_geometry, water_material, CondensationOptions,
+};
 pub use cone_geometry::ConeGeometry;
 pub use convex_geometry::{ConvexGeometry, ConvexHull, HullFace};
 pub use cylinder_geometry::CylinderGeometry;
-pub use displacement::{bake_displacement, displace, tessellate_for_displacement, TessellateOptions, ViewDicing};
 pub use decal_geometry::{DecalGeometry, EulerOrder};
+pub use displacement::{
+    bake_displacement, displace, tessellate_for_displacement, TessellateOptions, ViewDicing,
+};
+pub use drop_physics::{
+    condensation_haze, drops_to_mesh, simulate_condensation, simulate_condensation_runs,
+    DropPhysics, Run, SimDrop,
+};
 pub use edges_geometry::{EdgesGeometry, WireframeGeometry};
 pub use extrude_geometry::{
     ExtrudeBuffers, ExtrudeFace, ExtrudeGeometry, ExtrudeOptions, ExtrudePath,
@@ -85,18 +95,16 @@ pub use polyhedron_geometry::{
 };
 pub use quad_geometry::QuadGeometry;
 pub use ring_geometry::RingGeometry;
-pub use box_uv::box_project_uvs;
-pub use drop_physics::{condensation_haze, drops_to_mesh, simulate_condensation, simulate_condensation_runs, DropPhysics, Run, SimDrop};
-pub use splash::{crown_splash, liquid_from_particles, particle_splash, particle_surface, CrownSplash, Impact, ParticleSplash};
-pub use condensation::{
-    condensation, droplet_geometry, irregular_droplet_geometry, water_material, CondensationOptions,
-};
+pub use rounded_box_geometry::{three_box_geometry, RoundedBoxGeometry};
 pub use scatter::{
     scatter_instanced_mesh, scatter_matrices, scatter_points, ScatterOptions, ScatterPoint,
 };
-pub use rounded_box_geometry::{three_box_geometry, RoundedBoxGeometry};
 pub use shape_geometry::ShapeGeometry;
 pub use sphere_geometry::SphereGeometry;
+pub use splash::{
+    crown_splash, liquid_from_particles, particle_splash, particle_surface, CrownSplash, Impact,
+    ParticleSplash,
+};
 pub use subdivision::SubdivisionOptions;
 pub use teapot_geometry::{TeapotGeometry, TeapotOptions};
 pub use text_geometry::{Glyph, TextGeometry, TextOptions};

@@ -210,7 +210,9 @@ impl GpuTimer {
             READY => {
                 if let Ok(view) = self.staging.slice(..).get_mapped_range() {
                     let ticks: Vec<u64> = (0..self.marks as usize)
-                        .map(|i| u64::from_le_bytes(view[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8])))
+                        .map(|i| {
+                            u64::from_le_bytes(view[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]))
+                        })
                         .collect();
                     let (first, last) = (ticks[0], ticks[ticks.len() - 1]);
                     // Timestamps can come back equal, out of order or stale

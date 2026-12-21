@@ -27,7 +27,8 @@ use super::{MetalDevice, MetalError};
 /// each, kept for the process (a device made twice would not share
 /// pipelines, and wgpu-core keeps devices it hands out alive anyway).
 #[allow(clippy::type_complexity)]
-static MADE: Mutex<Vec<(usize, usize, Arc<wgpu::Device>, Arc<wgpu::Queue>)>> = Mutex::new(Vec::new());
+static MADE: Mutex<Vec<(usize, usize, Arc<wgpu::Device>, Arc<wgpu::Queue>)>> =
+    Mutex::new(Vec::new());
 
 /// wgpu on `metal`'s device and command queue (made the first time, the
 /// same pair after): what the scene and the UI's GPU pass submit runs in
@@ -46,9 +47,11 @@ pub fn wgpu_on(metal: &MetalDevice) -> Result<(Arc<wgpu::Device>, Arc<wgpu::Queu
     // the adapter for this very MTLDevice
     let adapter = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::METAL))
         .into_iter()
-        .find(|a| unsafe { a.as_hal::<wgpu::hal::api::Metal>() }.is_some_and(|h| {
-            std::ptr::eq(h.raw_device() as *const _ as *const u8, dev as *const u8)
-        }))
+        .find(|a| {
+            unsafe { a.as_hal::<wgpu::hal::api::Metal>() }.is_some_and(|h| {
+                std::ptr::eq(h.raw_device() as *const _ as *const u8, dev as *const u8)
+            })
+        })
         .ok_or_else(|| MetalError::Unsupported("no wgpu adapter for this MTLDevice".into()))?;
     let mut limits = crate::gpu::renderer_limits(&adapter);
     limits.max_buffer_size = limits.max_buffer_size.max(adapter.limits().max_buffer_size);
@@ -109,17 +112,38 @@ fn format_of(f: MTLPixelFormat) -> Option<wgpu::TextureFormat> {
 /// `texture` must be a live 2D `MTLTexture` made on the device `device` was
 /// made from ([`wgpu_on`]), with every use `usage` names. It is retained for as
 /// long as the returned texture lives.
-pub unsafe fn wgpu_texture(device: &wgpu::Device, texture: super::objc::Id, usage: wgpu::TextureUsages) -> Option<wgpu::Texture> {
-    let raw: Retained<ProtocolObject<dyn MTLTexture>> = unsafe { Retained::retain(texture as *mut _) }?;
+pub unsafe fn wgpu_texture(
+    device: &wgpu::Device,
+    texture: super::objc::Id,
+    usage: wgpu::TextureUsages,
+) -> Option<wgpu::Texture> {
+    let raw: Retained<ProtocolObject<dyn MTLTexture>> =
+        unsafe { Retained::retain(texture as *mut _) }?;
     let format = format_of(raw.pixelFormat())?;
     let (w, h) = (raw.width() as u32, raw.height() as u32);
     let kind = raw.textureType();
     let hal = unsafe {
-        wgpu::hal::metal::Device::texture_from_raw(raw, format, kind, 1, 1, wgpu::hal::CopyExtent { width: w, height: h, depth: 1 }, None)
+        wgpu::hal::metal::Device::texture_from_raw(
+            raw,
+            format,
+            kind,
+            1,
+            1,
+            wgpu::hal::CopyExtent {
+                width: w,
+                height: h,
+                depth: 1,
+            },
+            None,
+        )
     };
     let desc = wgpu::TextureDescriptor {
         label: Some("threers Metal texture"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -127,5 +151,11 @@ pub unsafe fn wgpu_texture(device: &wgpu::Device, texture: super::objc::Id, usag
         usage,
         view_formats: &[],
     };
-    Some(unsafe { device.create_texture_from_hal::<wgpu::hal::api::Metal>(hal, &desc, wgpu::TextureUses::UNINITIALIZED) })
+    Some(unsafe {
+        device.create_texture_from_hal::<wgpu::hal::api::Metal>(
+            hal,
+            &desc,
+            wgpu::TextureUses::UNINITIALIZED,
+        )
+    })
 }

@@ -659,7 +659,11 @@ impl<'a> ItemVariationStore<'a> {
 
     /// The store at `off` again, its scalars already computed.
     pub(crate) fn with_scalars(bytes: &'a [u8], off: usize, scalars: &'a [f32]) -> Self {
-        Self { bytes, off, scalars: scalars.into() }
+        Self {
+            bytes,
+            off,
+            scalars: scalars.into(),
+        }
     }
 
     /// The region scalars of subtable `outer`, in that subtable's own region order.

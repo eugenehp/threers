@@ -93,7 +93,11 @@ pub fn hinge_weights(kb: V3, k: f64, kb0: f64) -> (V3, [f64; 9], [f64; 9]) {
             if r >= MINVAL {
                 wk[3 * i + j] = 2.0 * k * (tang * (delta - n[i] * n[j]) + rad * n[i] * n[j]);
             }
-            wd[3 * i + j] = if r < MINVAL { 2.0 * k * delta } else { 2.0 * k * n[i] * n[j] };
+            wd[3 * i + j] = if r < MINVAL {
+                2.0 * k * delta
+            } else {
+                2.0 * k * n[i] * n[j]
+            };
         }
     }
     (scl(kb, 2.0 * k * s), wk, wd)
@@ -128,7 +132,12 @@ pub(super) fn pair(x0: V3, x1: V3, x2: V3, x3: V3) -> Option<([f64; 4], [f64; 48
 /// `mj_rodPairWeights`: a hinge pair's energy gradient and Rayleigh
 /// damping weight in om space; `prm` is its rest, the two curvatures and
 /// the torsion about the shared edge, `kt` times its cosine and sine.
-pub(super) fn pair_weights(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> ([f64; 4], [f64; 16]) {
+pub(super) fn pair_weights(
+    om: &[f64; 4],
+    w0: f64,
+    w1: f64,
+    prm: &[f64; 4],
+) -> ([f64; 4], [f64; 16]) {
     let [r0a, r0b, tc, ts] = *prm;
     let kt = (tc * tc + ts * ts).sqrt();
     let (mut g, mut wd) = ([0.0; 4], [0.0; 16]);
@@ -141,7 +150,11 @@ pub(super) fn pair_weights(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> (
     // binormal `alp·om` and that one's 2×2 Jacobian.
     let side = |o: [f64; 2], r0: f64| {
         let r = (o[0] * o[0] + o[1] * o[1]).sqrt();
-        let n = if r >= MINVAL { [o[0] / r, o[1] / r] } else { [0.0; 2] };
+        let n = if r >= MINVAL {
+            [o[0] / r, o[1] / r]
+        } else {
+            [0.0; 2]
+        };
         let c = if r0 > 0.0 { r / r0 } else { 0.0 };
         let rho2 = c * c + e2;
         let rho = rho2.sqrt();
@@ -159,8 +172,14 @@ pub(super) fn pair_weights(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> (
     let (ra, na, ca, rhoa, sa, alpa, nta, ma) = side([om[0], om[1]], r0a);
     let (rb, nb, cb, rhob, sb, alpb, ntb, mb) = side([om[2], om[3]], r0b);
     // Bending along each binormal, torsion `kt |R(dphi0) nta - ntb|²`.
-    let da = [kt * nta[0] - (tc * ntb[0] + ts * ntb[1]), kt * nta[1] - (-ts * ntb[0] + tc * ntb[1])];
-    let db = [kt * ntb[0] - (tc * nta[0] - ts * nta[1]), kt * ntb[1] - (ts * nta[0] + tc * nta[1])];
+    let da = [
+        kt * nta[0] - (tc * ntb[0] + ts * ntb[1]),
+        kt * nta[1] - (-ts * ntb[0] + tc * ntb[1]),
+    ];
+    let db = [
+        kt * ntb[0] - (tc * nta[0] - ts * nta[1]),
+        kt * ntb[1] - (ts * nta[0] + tc * nta[1]),
+    ];
     g[0] = 2.0 * w0 * sa * om[0] + 2.0 * (ma[0] * da[0] + ma[1] * da[1]);
     g[1] = 2.0 * w0 * sa * om[1] + 2.0 * (ma[2] * da[0] + ma[3] * da[1]);
     g[2] = 2.0 * w1 * sb * om[2] + 2.0 * (mb[0] * db[0] + mb[1] * db[1]);
@@ -175,8 +194,16 @@ pub(super) fn pair_weights(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> (
     for i in 0..2 {
         for j in 0..2 {
             let delta = if i == j { 1.0 } else { 0.0 };
-            wd[4 * i + j] = if ra < MINVAL { 2.0 * w0 * delta } else { 2.0 * w0 * na[i] * na[j] };
-            wd[4 * (i + 2) + (j + 2)] = if rb < MINVAL { 2.0 * w1 * delta } else { 2.0 * w1 * nb[i] * nb[j] };
+            wd[4 * i + j] = if ra < MINVAL {
+                2.0 * w0 * delta
+            } else {
+                2.0 * w0 * na[i] * na[j]
+            };
+            wd[4 * (i + 2) + (j + 2)] = if rb < MINVAL {
+                2.0 * w1 * delta
+            } else {
+                2.0 * w1 * nb[i] * nb[j]
+            };
         }
     }
     for i in 0..4 {
@@ -217,7 +244,10 @@ fn pair_energy(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> f64 {
         let alpb = if r0b > 0.0 { gam / (rhob * r0b) } else { 0.0 };
         let nta = [alpa * om[0], alpa * om[1]];
         let ntb = [alpb * om[2], alpb * om[3]];
-        let rna = [(tc * nta[0] - ts * nta[1]) / kt, (ts * nta[0] + tc * nta[1]) / kt];
+        let rna = [
+            (tc * nta[0] - ts * nta[1]) / kt,
+            (ts * nta[0] + tc * nta[1]) / kt,
+        ];
         let (dx, dy) = (rna[0] - ntb[0], rna[1] - ntb[1]);
         energy += kt * (dx * dx + dy * dy);
     }
@@ -239,7 +269,12 @@ pub(super) fn single_kb0(hg: &[f64], yielded: Option<&[f64]>) -> f64 {
 }
 
 /// `mj_rodPairPrm`: hinge pair h's rest, yield included.
-pub(super) fn pair_prm(f: &super::flex::Flex, h: usize, hg: &[f64], yielded: Option<&[f64]>) -> [f64; 4] {
+pub(super) fn pair_prm(
+    f: &super::flex::Flex,
+    h: usize,
+    hg: &[f64],
+    yielded: Option<&[f64]>,
+) -> [f64; 4] {
     let mut prm = [hg[6], hg[7], hg[8], hg[9]];
     if let Some(p) = yielded {
         prm[0] = f64::max(0.0, prm[0] + p[hg[1] as usize]);
@@ -410,7 +445,11 @@ pub fn has_twist(f: &super::flex::Flex) -> bool {
 pub fn state_size(f: &super::flex::Flex) -> usize {
     let yields = f.plastic_mode & 1 != 0;
     if !has_twist(f) {
-        return if yields { f.vertbody.len() + f.edges.len() } else { 0 };
+        return if yields {
+            f.vertbody.len() + f.edges.len()
+        } else {
+            0
+        };
     }
     let nhinge = f.rod[0] as usize;
     6 * (nhinge + 1) + nhinge + if yields { 3 * nhinge } else { 0 }
@@ -428,7 +467,13 @@ struct RefFrame {
     om0: Vec<f64>,
 }
 
-fn ref_frame(m: &Model, fi: usize, v_chain: &[usize], propagate: bool, curvatures: bool) -> Option<RefFrame> {
+fn ref_frame(
+    m: &Model,
+    fi: usize,
+    v_chain: &[usize],
+    propagate: bool,
+    curvatures: bool,
+) -> Option<RefFrame> {
     let f = &m.flexes[fi];
     let b = &f.rod;
     let nhinge = v_chain.len() - 2;
@@ -436,7 +481,9 @@ fn ref_frame(m: &Model, fi: usize, v_chain: &[usize], propagate: bool, curvature
     let nvert_ref = if propagate { nhinge + 2 } else { 2 };
     let (_, q0_b0) = body_pose0(m, f.vertbody[v_chain[0]]);
     let r0_0 = quat_to_mat(q0_b0);
-    let xpos0: Vec<V3> = (0..nvert_ref).map(|k| vert_pos0(m, fi, v_chain[k])).collect();
+    let xpos0: Vec<V3> = (0..nvert_ref)
+        .map(|k| vert_pos0(m, fi, v_chain[k]))
+        .collect();
     let mut frame_loc = [0.0; 9];
     let e0_ref = sub(xpos0[1], xpos0[0]);
     let mut t_loc = mat_t_vec(&r0_0, e0_ref);
@@ -445,7 +492,11 @@ fn ref_frame(m: &Model, fi: usize, v_chain: &[usize], propagate: bool, curvature
     }
     frame_loc[..3].copy_from_slice(&t_loc);
     make_frame(&mut frame_loc);
-    let psi0: f64 = if b[1 + 9] < 0.0 { 0.5 * std::f64::consts::PI } else { 0.0 };
+    let psi0: f64 = if b[1 + 9] < 0.0 {
+        0.5 * std::f64::consts::PI
+    } else {
+        0.0
+    };
     let (c0, s0) = (psi0.cos(), psi0.sin());
     let (mut u_loc, mut v_loc) = ([0.0; 3], [0.0; 3]);
     for c in 0..3 {
@@ -479,7 +530,13 @@ fn ref_frame(m: &Model, fi: usize, v_chain: &[usize], propagate: bool, curvature
         t_ref[h + 1] = t_cur;
         u_ref[h + 1] = u_cur;
     }
-    Some(RefFrame { t_loc, u_loc, t_ref, u_ref, om0 })
+    Some(RefFrame {
+        t_loc,
+        u_loc,
+        t_ref,
+        u_ref,
+        om0,
+    })
 }
 
 /// What `rodChain` gives besides the forces.
@@ -566,7 +623,8 @@ pub fn chain(
     let b_t = f.vertbody[last_hinge[2] as usize];
 
     let need_j = frc.is_some() || want_wd || want_wk;
-    let need_eval = want_energy || frc.is_some() || qfrc.is_some() || want_wd || want_wk || want_ktheta;
+    let need_eval =
+        want_energy || frc.is_some() || qfrc.is_some() || want_wd || want_wk || want_ktheta;
     let need_dpsi = want_energy || frc.is_some() || qfrc.is_some() || want_state;
     let need_ref_chain = (need_eval && any_kb0) || tail_clamped;
 
@@ -574,7 +632,13 @@ pub fn chain(
 
     // The reference Bishop frame and curvatures om0 along the reference
     // edges, in qpos0 coordinates.
-    let RefFrame { t_loc, u_loc, t_ref, u_ref, om0 } = ref_frame(m, fi, &v_chain, need_ref_chain, need_eval)?;
+    let RefFrame {
+        t_loc,
+        u_loc,
+        t_ref,
+        u_ref,
+        om0,
+    } = ref_frame(m, fi, &v_chain, need_ref_chain, need_eval)?;
     let t0_ref = mat_vec(&d.xmat[b0], t_loc);
     let u0_ref = mat_vec(&d.xmat[b0], u_loc);
 
@@ -612,7 +676,11 @@ pub fn chain(
     for e in 0..nedge {
         let te = t_edge[e];
         if (e == 0 && root_clamped) || (e == nhinge && tail_clamped) {
-            let (tc, uc) = if e != 0 { (t_t_ref, u_t_ref) } else { (t0_ref, u0_ref) };
+            let (tc, uc) = if e != 0 {
+                (t_t_ref, u_t_ref)
+            } else {
+                (t0_ref, u0_ref)
+            };
             t_prev[e] = tc;
             anchored[e] = true;
             let (u, v) = parallel_transport(tc, te, uc)?;
@@ -671,8 +739,9 @@ pub fn chain(
         return Some(out);
     }
 
-    let twist_jnt: Vec<Option<usize>> =
-        (0..nedge).map(|e| edge_twist_jnt(b, nhinge, root_clamped, e)).collect();
+    let twist_jnt: Vec<Option<usize>> = (0..nedge)
+        .map(|e| edge_twist_jnt(b, nhinge, root_clamped, e))
+        .collect();
     let theta: Vec<f64> = twist_jnt
         .iter()
         .map(|j| match j {
@@ -708,7 +777,9 @@ pub fn chain(
         out.ktheta = vec![0.0; nedge];
     }
     // What has yielded of each hinge's rest.
-    let bend_plastic = state.filter(|_| f.plastic_mode & 1 != 0).map(|s| &s[6 * nedge + nhinge..]);
+    let bend_plastic = state
+        .filter(|_| f.plastic_mode & 1 != 0)
+        .map(|s| &s[6 * nedge + nhinge..]);
     for h in 0..nhinge {
         let hg = &b[1 + HINGE * h..];
         let (k1, k2, kt) = (hg[4], hg[4] + hg[5], hg[8]);
@@ -856,7 +927,18 @@ pub fn chain_weights(
     want_wk: bool,
     want_wd: bool,
 ) -> Option<(Vec<[f64; 9]>, Vec<[f64; 9]>)> {
-    chain(m, d, fi, false, None, None, want_wd, false, (want_wk, false)).map(|o| (o.wk, o.wd))
+    chain(
+        m,
+        d,
+        fi,
+        false,
+        None,
+        None,
+        want_wd,
+        false,
+        (want_wk, false),
+    )
+    .map(|o| (o.wk, o.wd))
 }
 
 /// A torque on a body as generalized forces, down its welded body's dof
@@ -941,7 +1023,10 @@ fn hinge_rate(j: &[f64; 27], vvel: &[V3], v: [usize; 3]) -> V3 {
     let mut udot = [0.0; 3];
     for r in 0..3 {
         for i in 0..3 {
-            udot[r] += dot([j[9 * r + 3 * i], j[9 * r + 3 * i + 1], j[9 * r + 3 * i + 2]], vvel[v[i]]);
+            udot[r] += dot(
+                [j[9 * r + 3 * i], j[9 * r + 3 * i + 1], j[9 * r + 3 * i + 2]],
+                vvel[v[i]],
+            );
         }
     }
     udot
@@ -962,7 +1047,11 @@ pub fn passive(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
     let b = &f.rod;
     let nhinge = b[0] as usize;
     let nvert = f.vertbody.len();
-    let vvel = if damper { gather(m, d, fi, &d.qvel) } else { Vec::new() };
+    let vvel = if damper {
+        gather(m, d, fi, &d.qvel)
+    } else {
+        Vec::new()
+    };
     let mut frc = vec![0.0; 3 * nvert];
     let mut dmp = vec![0.0; 3 * nvert];
     let mut qspring = std::mem::take(&mut d.qfrc_spring);
@@ -983,7 +1072,9 @@ pub fn passive(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
     if let Some(out) = done {
         if want_ktheta {
             for (e, k) in out.ktheta.iter().enumerate() {
-                let Some(ji) = chain_twist_jnt(m, fi, e) else { continue };
+                let Some(ji) = chain_twist_jnt(m, fi, e) else {
+                    continue;
+                };
                 let j = &m.joints[ji];
                 let kjnt = if j.stiffness != 0.0 || j.stiffness_poly != [0.0; 2] {
                     let x = d.qpos[j.qposadr] - super::tendon::joint_spring(m, d, ji)[0];
@@ -1041,7 +1132,8 @@ pub fn passive(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
                         }
                         let dv0 = sub(vvel[v[1]], vvel[v[0]]);
                         let dv1 = sub(vvel[v[2]], vvel[v[1]]);
-                        let gamma_dot = (w1 - w0) + dot(kb, dv0) / (2.0 * l0) + dot(kb, dv1) / (2.0 * l1);
+                        let gamma_dot =
+                            (w1 - w0) + dot(kb, dv0) / (2.0 * l0) + dot(kb, dv1) / (2.0 * l1);
                         let tau_unscaled = 2.0 * kt * gamma_dot;
                         let tau_d = damp * tau_unscaled;
                         if let Some(j1) = jnt1 {
@@ -1058,7 +1150,8 @@ pub fn passive(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
                             dmp[3 * v[0] + c] += kb[c] * (tau_unscaled / (2.0 * l0));
                         }
                         for c in 0..3 {
-                            dmp[3 * v[1] + c] += kb[c] * (-tau_unscaled / (2.0 * l0) + tau_unscaled / (2.0 * l1));
+                            dmp[3 * v[1] + c] +=
+                                kb[c] * (-tau_unscaled / (2.0 * l0) + tau_unscaled / (2.0 * l1));
                         }
                         for c in 0..3 {
                             dmp[3 * v[2] + c] += kb[c] * (-tau_unscaled / (2.0 * l1));
@@ -1084,7 +1177,12 @@ pub fn passive(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
     for h in 0..nhinge {
         let hg = &b[1 + HINGE * h..];
         if hg[3] >= 0.0 {
-            let v = [hg[0] as usize, hg[1] as usize, hg[2] as usize, hg[3] as usize];
+            let v = [
+                hg[0] as usize,
+                hg[1] as usize,
+                hg[2] as usize,
+                hg[3] as usize,
+            ];
             let Some((om, j)) = pair(xpos[v[0]], xpos[v[1]], xpos[v[2]], xpos[v[3]]) else {
                 continue;
             };
@@ -1169,8 +1267,11 @@ pub fn plastic_return(m: &Model, d: &Data, fi: usize, qvel: &[f64], state: &mut 
     let h_step = m.opt.timestep;
     let yield_bend = f64::max(0.0, f.exact.stressyield[1]);
     let vel = super::flex::gather(m, d, fi, qvel);
-    let xpos: Vec<V3> =
-        d.flexvert_xpos[fi].iter().zip(&vel).map(|(x, v)| add_scl(*x, *v, h_step)).collect();
+    let xpos: Vec<V3> = d.flexvert_xpos[fi]
+        .iter()
+        .zip(&vel)
+        .map(|(x, v)| add_scl(*x, *v, h_step))
+        .collect();
     let pi = std::f64::consts::PI;
 
     // A twisting chain: bending and torsion together, returned radially to
@@ -1206,8 +1307,12 @@ pub fn plastic_return(m: &Model, d: &Data, fi: usize, qvel: &[f64], state: &mut 
             if l_next[e] < MINVAL {
                 return;
             }
-            let Some((ts, us)) = edge_state(state, e) else { return };
-            let Some((u, v)) = parallel_transport(ts, t_next[e], us) else { return };
+            let Some((ts, us)) = edge_state(state, e) else {
+                return;
+            };
+            let Some((u, v)) = parallel_transport(ts, t_next[e], us) else {
+                return;
+            };
             u_next[e] = u;
             v_next[e] = v;
             if let Some(j) = edge_twist_jnt(b, nhinge, root_clamped, e) {
@@ -1237,10 +1342,12 @@ pub fn plastic_return(m: &Model, d: &Data, fi: usize, qvel: &[f64], state: &mut 
         let psi_state = &frames[6 * nedge..];
         let inv_sqrt3 = 1.0 / 3.0f64.sqrt();
         for h in 0..nhinge {
-            let Some((kb, _)) = hinge(xpos[v_chain[h]], xpos[v_chain[h + 1]], xpos[v_chain[h + 2]]) else {
+            let Some((kb, _)) = hinge(xpos[v_chain[h]], xpos[v_chain[h + 1]], xpos[v_chain[h + 2]])
+            else {
                 continue;
             };
-            let Some((u_trans, v_trans)) = parallel_transport(t_next[h], t_next[h + 1], u_next[h]) else {
+            let Some((u_trans, v_trans)) = parallel_transport(t_next[h], t_next[h + 1], u_next[h])
+            else {
                 continue;
             };
             let mut dpsi = dot(u_next[h + 1], v_trans).atan2(dot(u_next[h + 1], u_trans));
@@ -1257,11 +1364,19 @@ pub fn plastic_return(m: &Model, d: &Data, fi: usize, qvel: &[f64], state: &mut 
             let dw1 = 0.5 * w1_sum - (om0[2 * h] + bp[0]);
             let dw2 = 0.5 * w2_sum - (om0[2 * h + 1] + bp[1]);
             let kt = b[1 + HINGE * h + 8];
-            let dtheta = if kt > 0.0 { (theta[h + 1] - theta[h] + dpsi) - bp[2] } else { 0.0 };
+            let dtheta = if kt > 0.0 {
+                (theta[h + 1] - theta[h] + dpsi) - bp[2]
+            } else {
+                0.0
+            };
             let lbar = 0.5 * (l_next[h] + l_next[h + 1]);
             let e1 = c1 * dw1 / lbar;
             let e2 = c2 * dw2 / lbar;
-            let et = if kt > 0.0 { (ct * dtheta / lbar) * inv_sqrt3 } else { 0.0 };
+            let et = if kt > 0.0 {
+                (ct * dtheta / lbar) * inv_sqrt3
+            } else {
+                0.0
+            };
             let eps = (e1 * e1 + e2 * e2 + et * et).sqrt();
             if eps > yield_bend {
                 let scale = 1.0 - yield_bend / eps;
@@ -1378,10 +1493,16 @@ fn edge_director(m: &Model, d: &Data, fi: usize, c: usize) -> Option<(V3, V3, V3
         if k == nhinge && tail_clamped(f) {
             let r = ref_frame(m, fi, &v_chain, true, false)?;
             let r_rel = tail_turn(m, d, f.vertbody[v_chain[nhinge + 1]]);
-            (u, v) = parallel_transport(mat_vec(&r_rel, r.t_ref[nhinge]), t, mat_vec(&r_rel, r.u_ref[nhinge]))?;
+            (u, v) = parallel_transport(
+                mat_vec(&r_rel, r.t_ref[nhinge]),
+                t,
+                mat_vec(&r_rel, r.u_ref[nhinge]),
+            )?;
             break;
         }
-        if let Some(uv) = edge_state(&d.rod_state[fi], k).and_then(|(ts, us)| parallel_transport(ts, t, us)) {
+        if let Some(uv) =
+            edge_state(&d.rod_state[fi], k).and_then(|(ts, us)| parallel_transport(ts, t, us))
+        {
             (u, v) = uv;
             break;
         }
@@ -1409,8 +1530,9 @@ fn tail_turn(m: &Model, d: &Data, body: usize) -> M3 {
     let mut r_rel = [0.0; 9];
     for i in 0..3 {
         for j in 0..3 {
-            r_rel[3 * i + j] =
-                x[3 * i] * r0_t[3 * j] + x[3 * i + 1] * r0_t[3 * j + 1] + x[3 * i + 2] * r0_t[3 * j + 2];
+            r_rel[3 * i + j] = x[3 * i] * r0_t[3 * j]
+                + x[3 * i + 1] * r0_t[3 * j + 1]
+                + x[3 * i + 2] * r0_t[3 * j + 2];
         }
     }
     r_rel
@@ -1422,16 +1544,19 @@ fn elem_edge(f: &super::flex::Flex, e: usize) -> Option<(usize, f64)> {
     let b = &f.rod;
     let nhinge = b[0] as usize;
     let (v0, v1) = (f.elem[2 * e], f.elem[2 * e + 1]);
-    std::iter::once(e).chain(0..=nhinge).filter(|&k| k <= nhinge).find_map(|k| {
-        let (c0, c1) = (chain_vert(b, nhinge, k), chain_vert(b, nhinge, k + 1));
-        if c0 == v0 && c1 == v1 {
-            Some((k, 1.0))
-        } else if c0 == v1 && c1 == v0 {
-            Some((k, -1.0))
-        } else {
-            None
-        }
-    })
+    std::iter::once(e)
+        .chain(0..=nhinge)
+        .filter(|&k| k <= nhinge)
+        .find_map(|k| {
+            let (c0, c1) = (chain_vert(b, nhinge, k), chain_vert(b, nhinge, k + 1));
+            if c0 == v0 && c1 == v1 {
+                Some((k, 1.0))
+            } else if c0 == v1 && c1 == v0 {
+                Some((k, -1.0))
+            } else {
+                None
+            }
+        })
 }
 
 /// `mj_rodEdgeTwistJnt`: the twist hinge of element e, and whether it runs
@@ -1496,10 +1621,13 @@ pub fn vert_elem(f: &super::flex::Flex, v: usize) -> Option<usize> {
         if let Some(k) = k {
             let c = k.min(nhinge);
             let (c0, c1) = (chain_vert(b, nhinge, c), chain_vert(b, nhinge, c + 1));
-            let found = std::iter::once(c).chain(0..ne).filter(|&e| e < ne).find(|&e| {
-                let ed = [f.elem[2 * e], f.elem[2 * e + 1]];
-                ed == [c0, c1] || ed == [c1, c0]
-            });
+            let found = std::iter::once(c)
+                .chain(0..ne)
+                .filter(|&e| e < ne)
+                .find(|&e| {
+                    let ed = [f.elem[2 * e], f.elem[2 * e + 1]];
+                    ed == [c0, c1] || ed == [c1, c0]
+                });
             if found.is_some() {
                 return found;
             }
@@ -1510,14 +1638,22 @@ pub fn vert_elem(f: &super::flex::Flex, v: usize) -> Option<usize> {
 
 /// The element of a twisting rod that a contact side turns with, none when
 /// the other side is one of its own vertices.
-fn contact_elem(m: &Model, con: &super::constraint::Contact, side: usize) -> Option<(usize, usize)> {
+fn contact_elem(
+    m: &Model,
+    con: &super::constraint::Contact,
+    side: usize,
+) -> Option<(usize, usize)> {
     let fi = con.flex[side]?;
     let f = &m.flexes[fi];
     if !has_twist(f) {
         return None;
     }
     let e = con.elem[side].or_else(|| vert_elem(f, con.vert[side]?))?;
-    let other = if con.flex[1 - side] == Some(fi) { con.vert[1 - side] } else { None };
+    let other = if con.flex[1 - side] == Some(fi) {
+        con.vert[1 - side]
+    } else {
+        None
+    };
     let ed = [f.elem[2 * e], f.elem[2 * e + 1]];
     (!ed.iter().any(|&v| Some(v) == other)).then_some((fi, e))
 }
@@ -1569,7 +1705,11 @@ pub fn contact_jac(
         let g = con.geom[1 - side];
         if g != usize::MAX && m.geoms[g].ty == GeomType::Plane {
             let nsign = if side == 1 { 1.0 } else { -1.0 };
-            dvec = add_scl(dvec, [con.frame[0], con.frame[1], con.frame[2]], nsign * con.dist / 2.0);
+            dvec = add_scl(
+                dvec,
+                [con.frame[0], con.frame[1], con.frame[2]],
+                nsign * con.dist / 2.0,
+            );
         }
     } else {
         let s = dot(sub(con.pos, x0), t) / le;
@@ -1663,7 +1803,9 @@ pub fn contact_jac(
 /// How far a 1D flex's section reaches from its vertices, which its
 /// elements' boxes are grown by.
 pub fn reach(f: &super::flex::Flex) -> f64 {
-    box_size(f).map_or(f.radius, |s| f64::max(f.radius, (s[0] * s[0] + s[1] * s[1]).sqrt()))
+    box_size(f).map_or(f.radius, |s| {
+        f64::max(f.radius, (s[0] * s[0] + s[1] * s[1]).sqrt())
+    })
 }
 
 /// `mj_rodEnergy`: a rod's bending and twisting energy.
@@ -1688,7 +1830,11 @@ pub fn energy(m: &Model, d: &Data, fi: usize) -> f64 {
             }
             continue;
         }
-        let Some((kb, _)) = hinge(xpos[hg[0] as usize], xpos[hg[1] as usize], xpos[hg[2] as usize]) else {
+        let Some((kb, _)) = hinge(
+            xpos[hg[0] as usize],
+            xpos[hg[1] as usize],
+            xpos[hg[2] as usize],
+        ) else {
             continue;
         };
         // `rodHingeEnergy`.
@@ -1723,7 +1869,11 @@ fn pair_hessian(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> [f64; 16] {
     // unit binormal.
     let side = |o: [f64; 2], r0: f64, w: f64| {
         let r = (o[0] * o[0] + o[1] * o[1]).sqrt();
-        let n = if r >= MINVAL { [o[0] / r, o[1] / r] } else { [0.0; 2] };
+        let n = if r >= MINVAL {
+            [o[0] / r, o[1] / r]
+        } else {
+            [0.0; 2]
+        };
         let c = if r0 > 0.0 { r / r0 } else { 0.0 };
         let rho2 = c * c + e2;
         let rho = rho2.sqrt();
@@ -1737,7 +1887,11 @@ fn pair_hessian(om: &[f64; 4], w0: f64, w1: f64, prm: &[f64; 4]) -> [f64; 16] {
             alp * (1.0 - sc * n[1] * n[1]),
         ];
         let tang = if r0 > 0.0 { f64::max(0.0, s) } else { 1.0 };
-        let rad = if r0 > 0.0 { f64::max(0.0, 1.0 - gam * e2 / (rho * rho2)) } else { 1.0 };
+        let rad = if r0 > 0.0 {
+            f64::max(0.0, 1.0 - gam * e2 / (rho * rho2))
+        } else {
+            1.0
+        };
         let mut k = [0.0; 4];
         if !(r0 > 0.0 && r < MINVAL) {
             for i in 0..2 {
@@ -1791,7 +1945,11 @@ pub fn pair_metric(
 
 /// `ExtractOpenRodChain`: the ordered vertices of one connected open chain
 /// of two edges or more; none when the edges close, branch or fall apart.
-pub fn open_chain(nvert: usize, edges: &[[usize; 2]], preferred_start: Option<usize>) -> Option<Vec<usize>> {
+pub fn open_chain(
+    nvert: usize,
+    edges: &[[usize; 2]],
+    preferred_start: Option<usize>,
+) -> Option<Vec<usize>> {
     let nedge = edges.len();
     if nedge < 2 || nvert < 3 {
         return None;
@@ -1883,7 +2041,8 @@ pub fn compute_bending(
         if neighbors[v].len() != 2 {
             continue;
         }
-        let Some((kb, l0, l1)) = binormal(pos[neighbors[v][0]], pos[v], pos[neighbors[v][1]]) else {
+        let Some((kb, l0, l1)) = binormal(pos[neighbors[v][0]], pos[v], pos[neighbors[v][1]])
+        else {
             return Err(v);
         };
         stiffness[v] = ei1 / (l0 + l1);
@@ -1932,11 +2091,20 @@ pub fn compute_bending(
         }
         for e in edges.iter().filter(shared) {
             let [v1, v2] = *e;
-            let v0 = if neighbors[v1][0] == v2 { neighbors[v1][1] } else { neighbors[v1][0] };
-            let v3 = if neighbors[v2][0] == v1 { neighbors[v2][1] } else { neighbors[v2][0] };
-            let (Some((kb1, _, l1)), Some((kb2, _, _))) =
-                (binormal(pos[v0], pos[v1], pos[v2]), binormal(pos[v1], pos[v2], pos[v3]))
-            else {
+            let v0 = if neighbors[v1][0] == v2 {
+                neighbors[v1][1]
+            } else {
+                neighbors[v1][0]
+            };
+            let v3 = if neighbors[v2][0] == v1 {
+                neighbors[v2][1]
+            } else {
+                neighbors[v2][0]
+            };
+            let (Some((kb1, _, l1)), Some((kb2, _, _))) = (
+                binormal(pos[v0], pos[v1], pos[v2]),
+                binormal(pos[v1], pos[v2], pos[v3]),
+            ) else {
                 return Err(v1);
             };
             let mut t = sub(pos[v2], pos[v1]);

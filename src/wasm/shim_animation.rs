@@ -49,13 +49,22 @@ pub fn animEncodeTrackModifiers(modifiers: &JsValue) -> Array {
     let (mut kinds, mut params) = (Vec::new(), Vec::new());
     for m in Array::from(modifiers).iter() {
         let kind = get(&m, "kind").as_string().unwrap_or_default();
-        let Some((code, fields)) = modifier_fields(&kind) else { continue };
+        let Some((code, fields)) = modifier_fields(&kind) else {
+            continue;
+        };
         kinds.push(code);
         for f in fields {
-            params.push(if f.is_empty() { 0.0 } else { get(&m, f).as_f64().unwrap_or(f64::NAN) });
+            params.push(if f.is_empty() {
+                0.0
+            } else {
+                get(&m, f).as_f64().unwrap_or(f64::NAN)
+            });
         }
     }
-    Array::of2(&Uint8Array::from(&kinds[..]), &Float64Array::from(&params[..]))
+    Array::of2(
+        &Uint8Array::from(&kinds[..]),
+        &Float64Array::from(&params[..]),
+    )
 }
 
 /// The index of the first of `items` whose `key` is `=== want`, or -1.
@@ -82,7 +91,12 @@ pub fn animSortedSourceIndices(n_values: usize, stride: usize, order: &[u32]) ->
 /// have `prop`, from the first such key, as three.js does (arrays spread,
 /// objects through their `toArray`, anything else as is).
 #[wasm_bindgen]
-pub fn animFlattenJSON(keys: &JsValue, times: &Array, values: &Array, prop: &str) -> Result<(), JsValue> {
+pub fn animFlattenJSON(
+    keys: &JsValue,
+    times: &Array,
+    values: &Array,
+    prop: &str,
+) -> Result<(), JsValue> {
     let keys = Array::from(keys);
     let mut spread = None;
     for key in keys.iter() {
@@ -145,11 +159,16 @@ pub fn animObjectPath(object_name: &str, facts: &[u8]) -> Vec<String> {
 /// The error three.js reports when `animObjectPath` is empty.
 #[wasm_bindgen]
 pub fn animObjectError(object_name: &str, facts: &[u8]) -> Option<String> {
-    object_path(object_name, NodeFacts::of(facts)).err().map(str::to_string)
+    object_path(object_name, NodeFacts::of(facts))
+        .err()
+        .map(str::to_string)
 }
 
 #[wasm_bindgen]
-pub fn animVersionKey(has_needs_update: bool, has_matrix_world_needs_update: bool) -> Option<String> {
+pub fn animVersionKey(
+    has_needs_update: bool,
+    has_matrix_world_needs_update: bool,
+) -> Option<String> {
     version_key(has_needs_update, has_matrix_world_needs_update).map(str::to_string)
 }
 
@@ -167,7 +186,11 @@ pub fn animArrayWidth(len: f64) -> f64 {
 #[wasm_bindgen]
 pub fn animWriteRecords(w: &[f64]) -> Array {
     let (t, s, c) = write_records(w);
-    Array::of3(&Float64Array::from(&t[..]), &js_sys::Uint32Array::from(&s[..]), &js_sys::Uint32Array::from(&c[..]))
+    Array::of3(
+        &Float64Array::from(&t[..]),
+        &js_sys::Uint32Array::from(&s[..]),
+        &js_sys::Uint32Array::from(&c[..]),
+    )
 }
 
 /// `[a, b, a, b, …]` as `[[a…], [b…]]`.
@@ -175,7 +198,10 @@ pub fn animWriteRecords(w: &[f64]) -> Array {
 pub fn animSplitPairs(list: &Array) -> Array {
     let items: Vec<JsValue> = list.iter().collect();
     let (a, b) = split_pairs(&items);
-    Array::of2(&a.into_iter().collect::<Array>(), &b.into_iter().collect::<Array>())
+    Array::of2(
+        &a.into_iter().collect::<Array>(),
+        &b.into_iter().collect::<Array>(),
+    )
 }
 
 /// Whether arrays `a` and `b` hold the same items (`===`), one by one.
@@ -201,13 +227,26 @@ impl WebAnimTrack {
         match TrackStorage::of(type_name) {
             TrackStorage::Numeric => floats = Some(Float32Array::new(values).to_vec()),
             TrackStorage::Bool => {
-                bools = Some(Array::from(values).iter().map(|v| v.is_truthy() as u8).collect())
+                bools = Some(
+                    Array::from(values)
+                        .iter()
+                        .map(|v| v.is_truthy() as u8)
+                        .collect(),
+                )
             }
             TrackStorage::String => {
                 strings = Some(Array::from(values).iter().map(|v| js_string(&v)).collect())
             }
         }
-        WebAnimTrack::new(type_name, name, times, floats, bools, strings, interpolation)
+        WebAnimTrack::new(
+            type_name,
+            name,
+            times,
+            floats,
+            bools,
+            strings,
+            interpolation,
+        )
     }
 
     /// The values as the JS track class keeps them: a `Float32Array`, or an
@@ -215,8 +254,16 @@ impl WebAnimTrack {
     #[wasm_bindgen(getter, js_name = jsValues)]
     pub fn js_values(&self) -> JsValue {
         match &self.inner.values {
-            TrackValues::Bool(b) => b.iter().map(|&x| JsValue::from_bool(x)).collect::<Array>().into(),
-            TrackValues::String(s) => s.iter().map(|x| JsValue::from_str(x)).collect::<Array>().into(),
+            TrackValues::Bool(b) => b
+                .iter()
+                .map(|&x| JsValue::from_bool(x))
+                .collect::<Array>()
+                .into(),
+            TrackValues::String(s) => s
+                .iter()
+                .map(|x| JsValue::from_str(x))
+                .collect::<Array>()
+                .into(),
             _ => Float32Array::from(&self.values()[..]).into(),
         }
     }

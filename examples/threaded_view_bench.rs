@@ -182,7 +182,15 @@ fn run(gpu: &GpuContext, mode: Mode, knots: usize, seconds: f32) -> Stats {
         }
         ui.layout(W as f32, H as f32, &mut pass.text_measure(1.0));
         view.update(&ui, &mut pass, 1.0);
-        pass.draw(&gpu.device, &gpu.queue, &ui.scene(), 1.0, &target_view, (W, H), FORMAT);
+        pass.draw(
+            &gpu.device,
+            &gpu.queue,
+            &ui.scene(),
+            1.0,
+            &target_view,
+            (W, H),
+            FORMAT,
+        );
         let index = gpu.queue.submit([]);
         let cpu = t0.elapsed();
         gpu.device
@@ -220,7 +228,12 @@ fn summary(v: &mut [f32]) -> String {
     }
     v.sort_by(f32::total_cmp);
     let q = |p: f32| v[((v.len() - 1) as f32 * p).round() as usize];
-    format!("p50 {:6.1}  p95 {:6.1}  max {:6.1}", q(0.5), q(0.95), q(1.0))
+    format!(
+        "p50 {:6.1}  p95 {:6.1}  max {:6.1}",
+        q(0.5),
+        q(0.95),
+        q(1.0)
+    )
 }
 
 fn main() {

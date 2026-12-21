@@ -154,7 +154,11 @@ layered!(PhysicalMaterial);
 /// at most 4096. The baked maps cover UV 0–1 with no transform; a base map
 /// that repeats is baked repeated, so give it the texels. Layers whose mask
 /// has no CPU pixels (a render target) are skipped.
-pub fn bake_layers(material: &mut impl LayeredMaterial, layers: &[MaterialLayer], size: Option<u32>) {
+pub fn bake_layers(
+    material: &mut impl LayeredMaterial,
+    layers: &[MaterialLayer],
+    size: Option<u32>,
+) {
     let m = material.layer_inputs();
     let decode = |t: &Option<Arc<Texture>>| t.as_ref().and_then(|t| CpuTexture::from_texture(t));
     let base_map = decode(m.map);
@@ -165,14 +169,25 @@ pub fn bake_layers(material: &mut impl LayeredMaterial, layers: &[MaterialLayer]
         .iter()
         .filter_map(|l| {
             let mask = CpuTexture::from_texture(&l.mask)?;
-            Some((l, mask, l.color_map.as_ref().and_then(|t| CpuTexture::from_texture(t))))
+            Some((
+                l,
+                mask,
+                l.color_map
+                    .as_ref()
+                    .and_then(|t| CpuTexture::from_texture(t)),
+            ))
         })
         .collect();
     let size = size.unwrap_or_else(|| {
         decoded
             .iter()
             .flat_map(|(_, m, c)| [Some(m), c.as_ref()])
-            .chain([base_map.as_ref(), base_rough.as_ref(), base_metal.as_ref(), base_emit.as_ref()])
+            .chain([
+                base_map.as_ref(),
+                base_rough.as_ref(),
+                base_metal.as_ref(),
+                base_emit.as_ref(),
+            ])
             .flatten()
             .map(|t| t.width().max(t.height()))
             .max()
@@ -192,7 +207,10 @@ pub fn bake_layers(material: &mut impl LayeredMaterial, layers: &[MaterialLayer]
     // Rows top first, as an image is stored; `flip_y` puts v = 0 at the bottom.
     for y in 0..size {
         for x in 0..size {
-            let uv = Vector2::new((x as f32 + 0.5) / size as f32, 1.0 - (y as f32 + 0.5) / size as f32);
+            let uv = Vector2::new(
+                (x as f32 + 0.5) / size as f32,
+                1.0 - (y as f32 + 0.5) / size as f32,
+            );
             let mut color = lin(*m.color);
             if let Some(t) = &base_map {
                 color = mul(color, rgb(t, uv));
@@ -245,7 +263,12 @@ pub fn bake_layers(material: &mut impl LayeredMaterial, layers: &[MaterialLayer]
     }
 
     *m.color = Color::WHITE;
-    *m.map = Some(Arc::new(Texture::new(size, size, TextureFormat::Rgba8UnormSrgb, color_px)));
+    *m.map = Some(Arc::new(Texture::new(
+        size,
+        size,
+        TextureFormat::Rgba8UnormSrgb,
+        color_px,
+    )));
     let orm = Arc::new(Texture::new(size, size, TextureFormat::Rgba8Unorm, orm_px));
     *m.roughness = 1.0;
     *m.metalness = 1.0;
@@ -262,7 +285,12 @@ pub fn bake_layers(material: &mut impl LayeredMaterial, layers: &[MaterialLayer]
             .collect();
         *m.emissive = Color::WHITE;
         *m.emissive_intensity = peak;
-        *m.emissive_map = Some(Arc::new(Texture::new(size, size, TextureFormat::Rgba8UnormSrgb, bytes)));
+        *m.emissive_map = Some(Arc::new(Texture::new(
+            size,
+            size,
+            TextureFormat::Rgba8UnormSrgb,
+            bytes,
+        )));
     }
 }
 
@@ -277,7 +305,11 @@ fn unorm(v: f32) -> u8 {
 fn encode_srgb(c: Vector3) -> [u8; 4] {
     let e = |v: f32| {
         let v = v.clamp(0.0, 1.0);
-        let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        let s = if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
         (s * 255.0).round() as u8
     };
     [e(c.x), e(c.y), e(c.z), 255]
@@ -302,7 +334,9 @@ mod tests {
     }
 
     fn texel(t: &Texture, u: f32, v: f32) -> [f32; 4] {
-        CpuTexture::from_texture(t).unwrap().sample(Vector2::new(u, v))
+        CpuTexture::from_texture(t)
+            .unwrap()
+            .sample(Vector2::new(u, v))
     }
 
     #[test]
@@ -363,7 +397,10 @@ mod tests {
         let e = m.emissive_map.clone().unwrap();
         let lit = texel(&e, 0.75, 0.5);
         let dark = texel(&e, 0.25, 0.5);
-        assert!((lit[0] - 1.0).abs() < 0.02 && (lit[1] - 0.5).abs() < 0.02, "{lit:?}");
+        assert!(
+            (lit[0] - 1.0).abs() < 0.02 && (lit[1] - 0.5).abs() < 0.02,
+            "{lit:?}"
+        );
         assert!(dark[0] < 0.01, "{dark:?}");
     }
 }

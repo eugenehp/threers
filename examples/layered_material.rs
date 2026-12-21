@@ -41,7 +41,10 @@ fn mask(f: impl Fn(f32, f32) -> f32) -> Arc<Texture> {
     let mut data = Vec::with_capacity((MASK * MASK * 4) as usize);
     for y in 0..MASK {
         for x in 0..MASK {
-            let (u, v) = ((x as f32 + 0.5) / MASK as f32, 1.0 - (y as f32 + 0.5) / MASK as f32);
+            let (u, v) = (
+                (x as f32 + 0.5) / MASK as f32,
+                1.0 - (y as f32 + 0.5) / MASK as f32,
+            );
             let a = (f(u, v).clamp(0.0, 1.0) * 255.0) as u8;
             data.extend([a, a, a, 255]);
         }
@@ -54,9 +57,28 @@ fn mask(f: impl Fn(f32, f32) -> f32) -> Arc<Texture> {
 fn lettering(u: f32, v: f32, u0: f32, v0: f32, h: f32) -> f32 {
     // Each letter: rectangles (x0, y0, x1, y1) in cells, y up.
     let letters: [&[(f32, f32, f32, f32)]; 3] = [
-        &[(0.0, 0.0, 1.0, 7.0), (4.0, 0.0, 5.0, 7.0), (1.0, 4.0, 2.0, 6.0), (2.0, 3.0, 3.0, 5.0), (3.0, 1.0, 4.0, 4.0)],
-        &[(0.0, 0.0, 1.0, 7.0), (1.0, 6.0, 4.0, 7.0), (4.0, 4.0, 5.0, 6.0), (1.0, 3.0, 4.0, 4.0), (3.0, 0.0, 4.0, 3.0), (4.0, 0.0, 5.0, 1.0)],
-        &[(0.0, 1.0, 1.0, 6.0), (1.0, 6.0, 5.0, 7.0), (1.0, 0.0, 4.0, 1.0), (4.0, 1.0, 5.0, 4.0), (2.0, 3.0, 5.0, 4.0)],
+        &[
+            (0.0, 0.0, 1.0, 7.0),
+            (4.0, 0.0, 5.0, 7.0),
+            (1.0, 4.0, 2.0, 6.0),
+            (2.0, 3.0, 3.0, 5.0),
+            (3.0, 1.0, 4.0, 4.0),
+        ],
+        &[
+            (0.0, 0.0, 1.0, 7.0),
+            (1.0, 6.0, 4.0, 7.0),
+            (4.0, 4.0, 5.0, 6.0),
+            (1.0, 3.0, 4.0, 4.0),
+            (3.0, 0.0, 4.0, 3.0),
+            (4.0, 0.0, 5.0, 1.0),
+        ],
+        &[
+            (0.0, 1.0, 1.0, 6.0),
+            (1.0, 6.0, 5.0, 7.0),
+            (1.0, 0.0, 4.0, 1.0),
+            (4.0, 1.0, 5.0, 4.0),
+            (2.0, 3.0, 5.0, 4.0),
+        ],
     ];
     let cell = h / 7.0;
     // The can is about 3.3 times round as it is tall: cells are square on it.
@@ -82,10 +104,13 @@ fn can_material() -> StandardMaterial {
     bake_layers(
         &mut m,
         &[
-            MaterialLayer::new(mask(|_, v| soft(v - 0.14) * soft(0.86 - v)), MaskChannel::Red)
-                .with_color(Color::from_hex(0x0d2a6b))
-                .with_roughness(0.55)
-                .with_metalness(0.15),
+            MaterialLayer::new(
+                mask(|_, v| soft(v - 0.14) * soft(0.86 - v)),
+                MaskChannel::Red,
+            )
+            .with_color(Color::from_hex(0x0d2a6b))
+            .with_roughness(0.55)
+            .with_metalness(0.15),
             MaterialLayer::new(
                 mask(|u, v| {
                     let band = (v - 0.25 - 0.08 * (u * std::f32::consts::TAU * 2.0).sin()).abs();
@@ -95,9 +120,12 @@ fn can_material() -> StandardMaterial {
             )
             .with_color(Color::from_hex(0x9be22d))
             .with_roughness(0.5),
-            MaterialLayer::new(mask(|u, v| lettering(u, v, 0.35, 0.42, 0.3)), MaskChannel::Red)
-                .with_color(Color::from_hex(0xf4f4f0))
-                .with_roughness(0.2),
+            MaterialLayer::new(
+                mask(|u, v| lettering(u, v, 0.35, 0.42, 0.3)),
+                MaskChannel::Red,
+            )
+            .with_color(Color::from_hex(0xf4f4f0))
+            .with_roughness(0.2),
         ],
         None,
     );
@@ -136,7 +164,10 @@ fn build() -> (Scene, PerspectiveCamera, threers::core::ObjectId) {
 
     let mut floor = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(12.0, 12.0),
-        StandardMaterial::new(Color::from_hex(0x3a3d44)).with_roughness(0.8).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x3a3d44))
+            .with_roughness(0.8)
+            .with_metalness(0.0)
+            .into(),
     ));
     floor.quaternion = Euler::new(-std::f32::consts::FRAC_PI_2, 0.0, 0.0).to_quaternion();
     floor.receive_shadow = true;
@@ -154,7 +185,10 @@ fn main() {
     if let Some(path) = std::env::args().skip_while(|a| a != "--snapshot").nth(1) {
         let (mut scene, camera, _) = build();
         let (w, h) = (960, 640);
-        let mut hr = threers::HeadlessRenderer::builder().size(w, h).build().expect("a GPU");
+        let mut hr = threers::HeadlessRenderer::builder()
+            .size(w, h)
+            .build()
+            .expect("a GPU");
         let px = hr.render_to_rgba(&mut scene, &camera);
         std::fs::write(&path, threers::prelude::encode_png(w, h, &px)).unwrap();
         println!("wrote {path}");

@@ -8,9 +8,22 @@ use crate::{Op, Rgba, Seg};
 
 #[derive(Clone, Debug)]
 pub enum Obj {
-    Pen { color: Rgba, width: f32, null: bool },
-    Brush { color: Option<Rgba> },
-    Font { height: f32, width: f32, weight: u32, italic: bool, family: String, angle: f32 },
+    Pen {
+        color: Rgba,
+        width: f32,
+        null: bool,
+    },
+    Brush {
+        color: Option<Rgba>,
+    },
+    Font {
+        height: f32,
+        width: f32,
+        weight: u32,
+        italic: bool,
+        family: String,
+        angle: f32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -40,9 +53,22 @@ impl Default for Dc {
             vp_ext: (1.0, 1.0),
             map_mode: 1,
             xform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-            pen: Obj::Pen { color: [0, 0, 0, 255], width: 0.0, null: false },
-            brush: Obj::Brush { color: Some([255, 255, 255, 255]) },
-            font: Obj::Font { height: 12.0, width: 0.0, weight: 400, italic: false, family: "Arial".into(), angle: 0.0 },
+            pen: Obj::Pen {
+                color: [0, 0, 0, 255],
+                width: 0.0,
+                null: false,
+            },
+            brush: Obj::Brush {
+                color: Some([255, 255, 255, 255]),
+            },
+            font: Obj::Font {
+                height: 12.0,
+                width: 0.0,
+                weight: 400,
+                italic: false,
+                family: "Arial".into(),
+                angle: 0.0,
+            },
             text_color: [0, 0, 0, 255],
             text_align: 0,
             even_odd: true,
@@ -73,23 +99,59 @@ pub struct Gdi {
 /// The stock objects (`GetStockObject`), by index.
 pub fn stock(i: u32) -> Option<Obj> {
     Some(match i {
-        0 => Obj::Brush { color: Some([255, 255, 255, 255]) },
-        1 => Obj::Brush { color: Some([192, 192, 192, 255]) },
-        2 => Obj::Brush { color: Some([128, 128, 128, 255]) },
-        3 => Obj::Brush { color: Some([64, 64, 64, 255]) },
-        4 => Obj::Brush { color: Some([0, 0, 0, 255]) },
+        0 => Obj::Brush {
+            color: Some([255, 255, 255, 255]),
+        },
+        1 => Obj::Brush {
+            color: Some([192, 192, 192, 255]),
+        },
+        2 => Obj::Brush {
+            color: Some([128, 128, 128, 255]),
+        },
+        3 => Obj::Brush {
+            color: Some([64, 64, 64, 255]),
+        },
+        4 => Obj::Brush {
+            color: Some([0, 0, 0, 255]),
+        },
         5 => Obj::Brush { color: None },
-        6 => Obj::Pen { color: [255, 255, 255, 255], width: 0.0, null: false },
-        7 => Obj::Pen { color: [0, 0, 0, 255], width: 0.0, null: false },
-        8 => Obj::Pen { color: [0, 0, 0, 255], width: 0.0, null: true },
-        10..=17 => Obj::Font { height: 12.0, width: 0.0, weight: 400, italic: false, family: "Arial".into(), angle: 0.0 },
+        6 => Obj::Pen {
+            color: [255, 255, 255, 255],
+            width: 0.0,
+            null: false,
+        },
+        7 => Obj::Pen {
+            color: [0, 0, 0, 255],
+            width: 0.0,
+            null: false,
+        },
+        8 => Obj::Pen {
+            color: [0, 0, 0, 255],
+            width: 0.0,
+            null: true,
+        },
+        10..=17 => Obj::Font {
+            height: 12.0,
+            width: 0.0,
+            weight: 400,
+            italic: false,
+            family: "Arial".into(),
+            angle: 0.0,
+        },
         _ => return None,
     })
 }
 
 impl Gdi {
     pub fn new(out: Output) -> Gdi {
-        Gdi { dc: Dc::default(), saved: Vec::new(), objects: HashMap::new(), path: None, ops: Vec::new(), out }
+        Gdi {
+            dc: Dc::default(),
+            saved: Vec::new(),
+            objects: HashMap::new(),
+            path: None,
+            ops: Vec::new(),
+            out,
+        }
     }
 
     /// Logical units through the world transform and the window and
@@ -101,15 +163,26 @@ impl Gdi {
         match d.map_mode {
             // anisotropic, isotropic
             7 | 8 => {
-                let sx = if d.win_ext.0 != 0.0 { d.vp_ext.0 / d.win_ext.0 } else { 1.0 };
-                let sy = if d.win_ext.1 != 0.0 { d.vp_ext.1 / d.win_ext.1 } else { 1.0 };
+                let sx = if d.win_ext.0 != 0.0 {
+                    d.vp_ext.0 / d.win_ext.0
+                } else {
+                    1.0
+                };
+                let sy = if d.win_ext.1 != 0.0 {
+                    d.vp_ext.1 / d.win_ext.1
+                } else {
+                    1.0
+                };
                 let (sx, sy) = if d.map_mode == 8 {
                     let s = sx.abs().min(sy.abs());
                     (s * sx.signum(), s * sy.signum())
                 } else {
                     (sx, sy)
                 };
-                ((x - d.win_org.0) * sx + d.vp_org.0, (y - d.win_org.1) * sy + d.vp_org.1)
+                (
+                    (x - d.win_org.0) * sx + d.vp_org.0,
+                    (y - d.win_org.1) * sy + d.vp_org.1,
+                )
             }
             // the metric and imperial modes: y up
             2..=6 => {
@@ -132,7 +205,10 @@ impl Gdi {
     /// A logical point in points.
     pub fn pt(&self, x: f32, y: f32) -> (f32, f32) {
         let (dx, dy) = self.device(x, y);
-        ((dx - self.out.origin.0) * self.out.scale.0, (dy - self.out.origin.1) * self.out.scale.1)
+        (
+            (dx - self.out.origin.0) * self.out.scale.0,
+            (dy - self.out.origin.1) * self.out.scale.1,
+        )
     }
 
     /// A logical length (along x) in points.
@@ -146,7 +222,11 @@ impl Gdi {
 
     fn pen(&self) -> Option<(Rgba, f32)> {
         match &self.dc.pen {
-            Obj::Pen { null: false, color, width } => Some((*color, self.len(*width).max(0.35))),
+            Obj::Pen {
+                null: false,
+                color,
+                width,
+            } => Some((*color, self.len(*width).max(0.35))),
             _ => None,
         }
     }
@@ -159,7 +239,11 @@ impl Gdi {
     }
 
     pub fn select(&mut self, index: u32) {
-        let obj = if index & 0x8000_0000 != 0 { stock(index & 0x7FFF_FFFF) } else { self.objects.get(&index).cloned() };
+        let obj = if index & 0x8000_0000 != 0 {
+            stock(index & 0x7FFF_FFFF)
+        } else {
+            self.objects.get(&index).cloned()
+        };
         match obj {
             Some(o @ Obj::Pen { .. }) => self.dc.pen = o,
             Some(o @ Obj::Brush { .. }) => self.dc.brush = o,
@@ -173,7 +257,11 @@ impl Gdi {
     }
 
     pub fn restore(&mut self, rel: i32) {
-        let n = if rel < 0 { (-rel) as usize } else { self.saved.len().saturating_sub(rel as usize).max(1) };
+        let n = if rel < 0 {
+            (-rel) as usize
+        } else {
+            self.saved.len().saturating_sub(rel as usize).max(1)
+        };
         for _ in 0..n.min(self.saved.len()) {
             if let Some(d) = self.saved.pop() {
                 self.dc = d;
@@ -192,7 +280,12 @@ impl Gdi {
         let fill = if fill { self.brush() } else { None };
         let stroke = if stroke { self.pen() } else { None };
         if fill.is_some() || stroke.is_some() {
-            self.ops.push(Op::Path { segs, fill, stroke, even_odd: self.dc.even_odd });
+            self.ops.push(Op::Path {
+                segs,
+                fill,
+                stroke,
+                even_odd: self.dc.even_odd,
+            });
         }
     }
 
@@ -324,7 +417,12 @@ impl Gdi {
             let fill = if fill { self.brush() } else { None };
             let stroke = if stroke { self.pen() } else { None };
             if !segs.is_empty() && (fill.is_some() || stroke.is_some()) {
-                self.ops.push(Op::Path { segs, fill, stroke, even_odd: self.dc.even_odd });
+                self.ops.push(Op::Path {
+                    segs,
+                    fill,
+                    stroke,
+                    even_odd: self.dc.even_odd,
+                });
             }
         }
     }
@@ -335,7 +433,10 @@ impl Gdi {
 
     /// Single-byte text in the font there is now.
     pub fn bytes(&self, b: &[u8]) -> String {
-        ansi(b, matches!(&self.dc.font, Obj::Font { family, .. } if crate::symbol::is_symbol(family)))
+        ansi(
+            b,
+            matches!(&self.dc.font, Obj::Font { family, .. } if crate::symbol::is_symbol(family)),
+        )
     }
 
     /// Text at a logical point, `advance` its logical width when known.
@@ -344,15 +445,36 @@ impl Gdi {
         if text.trim().is_empty() {
             return;
         }
-        let Obj::Font { height, width: wide, weight, italic, family, angle } = self.dc.font.clone() else { return };
+        let Obj::Font {
+            height,
+            width: wide,
+            weight,
+            italic,
+            family,
+            angle,
+        } = self.dc.font.clone()
+        else {
+            return;
+        };
         // a negative height is the characters'; a positive one the cell's
-        let size = if height < 0.0 { self.len(-height) } else { self.len(height) * 0.8 }.max(1.0);
+        let size = if height < 0.0 {
+            self.len(-height)
+        } else {
+            self.len(height) * 0.8
+        }
+        .max(1.0);
         // a width asked for (a tall bracket kept as narrow as a short one):
         // how it compares with the characters' own, on average
-        let stretch = if wide.abs() > 0.0 { (self.len(wide.abs()) / (size * average_width(&family))).clamp(0.1, 10.0) } else { 1.0 };
+        let stretch = if wide.abs() > 0.0 {
+            (self.len(wide.abs()) / (size * average_width(&family))).clamp(0.1, 10.0)
+        } else {
+            1.0
+        };
         let (mut px, mut py) = self.pt(x, y);
         let align = self.dc.text_align;
-        let width = advance.map(|a| self.len(a)).unwrap_or(size * 0.5 * text.chars().count() as f32);
+        let width = advance
+            .map(|a| self.len(a))
+            .unwrap_or(size * 0.5 * text.chars().count() as f32);
         match align & 6 {
             6 => px -= width / 2.0,
             2 => px -= width,
@@ -365,7 +487,11 @@ impl Gdi {
         }
         // the Symbol font's own encoding (an equation's Greek, operators,
         // bracket pieces) as the characters it draws
-        let text = if crate::symbol::is_symbol(&family) { crate::symbol::to_unicode(text) } else { text.to_string() };
+        let text = if crate::symbol::is_symbol(&family) {
+            crate::symbol::to_unicode(text)
+        } else {
+            text.to_string()
+        };
         self.ops.push(Op::Text {
             x: px,
             y: py,
@@ -414,10 +540,20 @@ fn average_width(family: &str) -> f32 {
 /// left as they are: see `symbol`).
 pub fn ansi(bytes: &[u8], symbol: bool) -> String {
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™',
-        'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
+        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
+        'ž', 'Ÿ',
     ];
-    bytes.iter().map(|&b| if !symbol && (0x80..0xA0).contains(&b) { HIGH[b as usize - 0x80] } else { b as char }).collect()
+    bytes
+        .iter()
+        .map(|&b| {
+            if !symbol && (0x80..0xA0).contains(&b) {
+                HIGH[b as usize - 0x80]
+            } else {
+                b as char
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -427,13 +563,33 @@ mod text_tests {
     #[test]
     fn a_tall_bracket_keeps_the_width_its_font_asks_for() {
         // an equation's: 434 high, as wide as 320 high ones (189)
-        let mut g = super::Gdi::new(super::Output { scale: (1.0, 1.0), origin: (0.0, 0.0), dev_per_mm: (1.0, 1.0) });
-        g.dc.font = super::Obj::Font { height: -434.0, width: 189.0, weight: 400, italic: false, family: "Symbol".into(), angle: 0.0 };
+        let mut g = super::Gdi::new(super::Output {
+            scale: (1.0, 1.0),
+            origin: (0.0, 0.0),
+            dev_per_mm: (1.0, 1.0),
+        });
+        g.dc.font = super::Obj::Font {
+            height: -434.0,
+            width: 189.0,
+            weight: 400,
+            italic: false,
+            family: "Symbol".into(),
+            angle: 0.0,
+        };
         g.text(0.0, 0.0, "(", None);
-        let crate::Op::Text { stretch, .. } = &g.ops[0] else { panic!() };
+        let crate::Op::Text { stretch, .. } = &g.ops[0] else {
+            panic!()
+        };
         assert!((stretch - 320.0 / 434.0).abs() < 0.01, "{stretch}");
         // none asked for: as the font has it
-        g.dc.font = super::Obj::Font { height: -320.0, width: 0.0, weight: 400, italic: false, family: "Symbol".into(), angle: 0.0 };
+        g.dc.font = super::Obj::Font {
+            height: -320.0,
+            width: 0.0,
+            weight: 400,
+            italic: false,
+            family: "Symbol".into(),
+            angle: 0.0,
+        };
         g.text(0.0, 0.0, "(", None);
         assert!(matches!(&g.ops[1], crate::Op::Text { stretch, .. } if *stretch == 1.0));
     }

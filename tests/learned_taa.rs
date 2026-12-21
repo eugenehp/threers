@@ -50,19 +50,39 @@ fn sliding() -> (Scene, ObjectId) {
 }
 
 fn error(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y) as f64)
+        .sum::<f64>()
+        / a.len() as f64
 }
 
 /// Mean error over the last 12 frames, and the last frame.
 fn run(level: Antialias, moving_box: bool) -> Option<(f64, Vec<u8>)> {
-    let mut hr = HeadlessRenderer::builder().size(N, N).antialias(level).build().ok()?;
-    let mut truth = HeadlessRenderer::builder()
+    let mut hr = HeadlessRenderer::builder()
         .size(N, N)
-        .antialias(Antialias::Custom { supersample: 4, msaa: 4, samples: 16 })
+        .antialias(level)
         .build()
         .ok()?;
-    let (mut s, id) = if moving_box { sliding() } else { (wires(), ObjectId::default()) };
-    let (mut st, _) = if moving_box { sliding() } else { (wires(), ObjectId::default()) };
+    let mut truth = HeadlessRenderer::builder()
+        .size(N, N)
+        .antialias(Antialias::Custom {
+            supersample: 4,
+            msaa: 4,
+            samples: 16,
+        })
+        .build()
+        .ok()?;
+    let (mut s, id) = if moving_box {
+        sliding()
+    } else {
+        (wires(), ObjectId::default())
+    };
+    let (mut st, _) = if moving_box {
+        sliding()
+    } else {
+        (wires(), ObjectId::default())
+    };
     let (mut sum, mut last) = (0.0, Vec::new());
     for k in 0..FRAMES {
         let cam = if moving_box { camera(0) } else { camera(k) };
@@ -82,10 +102,18 @@ fn run(level: Antialias, moving_box: bool) -> Option<(f64, Vec<u8>)> {
 #[test]
 fn the_network_runs_and_beats_the_hand_written_resolve() {
     for (name, moving_box) in [("sliding box", true), ("turning wires", false)] {
-        let Some((hand, hand_frame)) = run(Antialias::Temporal, moving_box) else { return };
+        let Some((hand, hand_frame)) = run(Antialias::Temporal, moving_box) else {
+            return;
+        };
         let (learned, learned_frame) = run(Antialias::Learned, moving_box).unwrap();
         eprintln!("{name}: hand-written {hand:.3}, learned {learned:.3}");
-        assert_ne!(hand_frame, learned_frame, "{name}: the network ran (not the fallback)");
-        assert!(learned < hand, "{name}: learned ({learned:.3}) beats hand-written ({hand:.3})");
+        assert_ne!(
+            hand_frame, learned_frame,
+            "{name}: the network ran (not the fallback)"
+        );
+        assert!(
+            learned < hand,
+            "{name}: learned ({learned:.3}) beats hand-written ({hand:.3})"
+        );
     }
 }

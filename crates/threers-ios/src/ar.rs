@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol};
-use objc2::{AnyThread, DefinedClass, define_class, msg_send, sel};
+use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
 use objc2_core_foundation::CGRect;
 
 #[link(name = "ARKit", kind = "framework")]
@@ -157,7 +157,9 @@ fn rust_string(ns: &AnyObject) -> String {
         if utf8.is_null() {
             return String::new();
         }
-        std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
+        std::ffi::CStr::from_ptr(utf8)
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -265,7 +267,9 @@ impl ArSession {
         if !self.collaborating {
             return;
         }
-        let Some(class) = AnyClass::get(c"ARCollaborationData") else { return };
+        let Some(class) = AnyClass::get(c"ARCollaborationData") else {
+            return;
+        };
         if let Some(data) = unarchive(class, bytes) {
             unsafe {
                 let _: () = msg_send![&*self.session(), updateWithCollaborationData: &*data];
@@ -290,7 +294,8 @@ impl ArSession {
             // `init` consumes it: handed on, not released here.
             let raw = Allocated::as_ptr(&made) as usize;
             std::mem::forget(made);
-            let columns: [[f32; 4]; 4] = std::array::from_fn(|c| std::array::from_fn(|r| transform[c * 4 + r]));
+            let columns: [[f32; 4]; 4] =
+                std::array::from_fn(|c| std::array::from_fn(|r| transform[c * 4 + r]));
             let anchor = call_with_matrix(
                 raw,
                 sel_bits(sel!(initWithName:transform:)),
@@ -298,7 +303,9 @@ impl ArSession {
                 columns,
             );
             // SAFETY: an `init` returns its object retained, or nil.
-            let Some(anchor) = Retained::from_raw(anchor as *mut AnyObject) else { return };
+            let Some(anchor) = Retained::from_raw(anchor as *mut AnyObject) else {
+                return;
+            };
             let _: () = msg_send![&*session, addAnchor: &*anchor];
             self.pinned.push((name.to_owned(), anchor));
         }
@@ -338,7 +345,11 @@ impl ArSession {
                     (None, _) => true,
                     _ => false,
                 };
-                let m = call_int(Retained::as_ptr(&anchor) as usize, sel_bits(sel!(transform)), 0);
+                let m = call_int(
+                    Retained::as_ptr(&anchor) as usize,
+                    sel_bits(sel!(transform)),
+                    0,
+                );
                 pins.push(Pin {
                     name: rust_string(&name),
                     transform: flat(m),
@@ -402,7 +413,10 @@ impl ArSession {
             if CVPixelBufferLockBaseAddress(buffer, LOCK_READ_ONLY) != 0 {
                 return None;
             }
-            let (w, h) = (CVPixelBufferGetWidthOfPlane(buffer, 0), CVPixelBufferGetHeightOfPlane(buffer, 0));
+            let (w, h) = (
+                CVPixelBufferGetWidthOfPlane(buffer, 0),
+                CVPixelBufferGetHeightOfPlane(buffer, 0),
+            );
             let row = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
             let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0);
             let (ow, oh) = (w / step, h / step);

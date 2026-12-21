@@ -64,7 +64,10 @@ impl Prefs {
     }
 
     /// Every key starting with `prefix`, and its value, in key order.
-    pub fn with_prefix<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+    pub fn with_prefix<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
         self.values
             .range(prefix.to_owned()..)
             .take_while(move |(k, _)| k.starts_with(prefix))

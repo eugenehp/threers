@@ -26,7 +26,10 @@ fn scene() -> Scene {
     s.add_light(AmbientLight::new(Color::WHITE, 1.0));
     let mut o = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(3.0, 3.0),
-        StandardMaterial::new(Color::new(0.8, 0.4, 0.2)).with_roughness(1.0).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::new(0.8, 0.4, 0.2))
+            .with_roughness(1.0)
+            .with_metalness(0.0)
+            .into(),
     ));
     // PlaneGeometry faces +Z: turn it to face along `plane_normal`.
     o.quaternion = Quaternion::from_unit_vectors(Vector3::new(0.0, 0.0, 1.0), plane_normal());
@@ -56,7 +59,11 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
     let (n, centre) = (plane_normal(), Vector3::new(0.1, -0.1, -1.0));
     let (mut on_plane, mut sky) = (0, 0);
     for i in 0..(N * N) as usize {
-        let p = Vector3::new(u.position[i * 3], u.position[i * 3 + 1], u.position[i * 3 + 2]);
+        let p = Vector3::new(
+            u.position[i * 3],
+            u.position[i * 3 + 1],
+            u.position[i * 3 + 2],
+        );
         if !u.z[i].is_finite() {
             sky += 1;
             continue;
@@ -69,13 +76,25 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
         on_plane += 1;
         // The film keeps the mean distance over the pixel's jittered samples;
         // along its centre ray that lands a hair off a tilted plane.
-        assert!(local.dot(n).abs() < 6e-3, "{backend}: P is {:.4} off the plane", local.dot(n));
+        assert!(
+            local.dot(n).abs() < 6e-3,
+            "{backend}: P is {:.4} off the plane",
+            local.dot(n)
+        );
         // Z: distance from the camera plane, which is z = 4 looking down -z.
-        assert!((u.z[i] - (4.0 - p.z)).abs() < 1e-3, "{backend}: Z {} at depth {}", u.z[i], 4.0 - p.z);
+        assert!(
+            (u.z[i] - (4.0 - p.z)).abs() < 1e-3,
+            "{backend}: Z {} at depth {}",
+            u.z[i],
+            4.0 - p.z
+        );
         let nn = Vector3::new(u.normal[i * 3], u.normal[i * 3 + 1], u.normal[i * 3 + 2]);
         assert!(nn.dot(n) > 0.999, "{backend}: N {nn:?}, the plane's {n:?}");
         let a = &u.albedo[i * 3..i * 3 + 3];
-        assert!((a[0] - 0.8).abs() < 0.02 && (a[1] - 0.4).abs() < 0.02 && (a[2] - 0.2).abs() < 0.02, "{backend}: albedo {a:?}");
+        assert!(
+            (a[0] - 0.8).abs() < 0.02 && (a[1] - 0.4).abs() < 0.02 && (a[2] - 0.2).abs() < 0.02,
+            "{backend}: albedo {a:?}"
+        );
     }
     eprintln!("{backend}: {on_plane} pixels on the plane checked, {sky} of sky");
     assert!(on_plane > 250 && sky > 100);
@@ -84,14 +103,22 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
     let exr = r.encode_exr().unwrap();
     let layers = ExrLoader::layers(&exr).unwrap();
     for l in ["", "P", "N", "albedo"] {
-        assert!(layers.iter().any(|x| x == l), "{backend}: no {l:?} layer in {layers:?}");
+        assert!(
+            layers.iter().any(|x| x == l),
+            "{backend}: no {l:?} layer in {layers:?}"
+        );
     }
     let t = ExrLoader::parse_layer_hdr(&exr, "P").unwrap();
-    let half = |k: usize| threers::math::float::f16_to_f32(u16::from_le_bytes([t.data[k * 2], t.data[k * 2 + 1]]));
+    let half = |k: usize| {
+        threers::math::float::f16_to_f32(u16::from_le_bytes([t.data[k * 2], t.data[k * 2 + 1]]))
+    };
     let mid = (N / 2 * N + N / 2) as usize;
     for c in 0..3 {
         let want = u.position[mid * 3 + c];
-        assert!((half(mid * 4 + c) - want).abs() < 2e-3 * want.abs().max(1.0), "{backend}: P read back wrong");
+        assert!(
+            (half(mid * 4 + c) - want).abs() < 2e-3 * want.abs().max(1.0),
+            "{backend}: P read back wrong"
+        );
     }
 }
 

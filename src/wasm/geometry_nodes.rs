@@ -15,7 +15,9 @@ impl WebGeometry {
     pub fn geometry_nodes(json: &str) -> Result<WebGeometry, JsValue> {
         let tree = NodeTree::from_json(json).map_err(|e| JsValue::from_str(&e))?;
         let geometry = tree.evaluate().map_err(|e| JsValue::from_str(&e))?;
-        Ok(WebGeometry { inner: Arc::new(geometry.to_buffer_geometry()) })
+        Ok(WebGeometry {
+            inner: Arc::new(geometry.to_buffer_geometry()),
+        })
     }
 }
 
@@ -31,19 +33,25 @@ impl WebGeometryNodesSimulator {
     #[wasm_bindgen(constructor)]
     pub fn new(json: &str) -> Result<WebGeometryNodesSimulator, JsValue> {
         let tree = NodeTree::from_json(json).map_err(|e| JsValue::from_str(&e))?;
-        Ok(Self { inner: tree.simulator() })
+        Ok(Self {
+            inner: tree.simulator(),
+        })
     }
 
     /// One frame `dt` seconds on; the tree's result, realised.
     pub fn step(&mut self, dt: f32) -> Result<WebGeometry, JsValue> {
         let g = self.inner.step(dt).map_err(|e| JsValue::from_str(&e))?;
-        Ok(WebGeometry { inner: Arc::new(g.to_buffer_geometry()) })
+        Ok(WebGeometry {
+            inner: Arc::new(g.to_buffer_geometry()),
+        })
     }
 
     /// The result now, without stepping.
     pub fn current(&self) -> Result<WebGeometry, JsValue> {
         let g = self.inner.current().map_err(|e| JsValue::from_str(&e))?;
-        Ok(WebGeometry { inner: Arc::new(g.to_buffer_geometry()) })
+        Ok(WebGeometry {
+            inner: Arc::new(g.to_buffer_geometry()),
+        })
     }
 
     pub fn reset(&mut self) {

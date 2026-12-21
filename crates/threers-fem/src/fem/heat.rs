@@ -93,8 +93,14 @@ impl<'a> Heat<'a> {
 
     /// Convection on the faces in `region` to a fluid at `ambient`, with film
     /// coefficient `h` (W/m²K): a flux of `h (ambient − T)` in.
-    pub fn convection(mut self, region: impl Fn(V3) -> bool + Send + Sync + 'a, h: f64, ambient: f64) -> Self {
-        self.boundaries.push(Boundary::Convection(Box::new(region), h, ambient));
+    pub fn convection(
+        mut self,
+        region: impl Fn(V3) -> bool + Send + Sync + 'a,
+        h: f64,
+        ambient: f64,
+    ) -> Self {
+        self.boundaries
+            .push(Boundary::Convection(Box::new(region), h, ambient));
         self
     }
 
@@ -217,7 +223,8 @@ impl<'a> Heat<'a> {
                 "no fixed temperature or convection: the temperature level is undetermined",
             ));
         }
-        let (temp, residual) = solve_constrained(&k, &f, &fixed, &space.dof_coords(1), self.solver)?;
+        let (temp, residual) =
+            solve_constrained(&k, &f, &fixed, &space.dof_coords(1), self.solver)?;
         let fixed_heat_inflow = residual
             .iter()
             .zip(&fixed)
@@ -290,11 +297,17 @@ pub struct HeatSolution {
 
 impl HeatSolution {
     pub fn max_temperature(&self) -> f64 {
-        self.temperature.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        self.temperature
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
     }
 
     pub fn min_temperature(&self) -> f64 {
-        self.temperature.iter().copied().fold(f64::INFINITY, f64::min)
+        self.temperature
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// Temperature at any point inside the mesh, interpolated with the
@@ -327,7 +340,11 @@ pub(crate) fn barycentric(c: [V3; 4], p: V3) -> Option<[f64; 4]> {
     let l3 = tet_volume6(c[0], c[1], c[2], p) / v;
     let l0 = 1.0 - l1 - l2 - l3;
     let l = [l0, l1, l2, l3];
-    if l.iter().all(|&x| x >= -1e-9) { Some(l) } else { None }
+    if l.iter().all(|&x| x >= -1e-9) {
+        Some(l)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn shape_value(order: Order, a: usize, l: [f64; 4]) -> f64 {

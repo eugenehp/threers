@@ -63,7 +63,8 @@ impl WebScene {
     /// splat object.
     #[wasm_bindgen(js_name = splatCentres)]
     pub fn splat_centres(&self, handle: &WebObjectHandle) -> Vec<f32> {
-        self.sorter(handle).map_or_else(Vec::new, |s| s.centres().concat())
+        self.sorter(handle)
+            .map_or_else(Vec::new, |s| s.centres().concat())
     }
 
     /// The axis to sort the splats of `handle` along for `camera`: the unit
@@ -85,7 +86,11 @@ impl WebScene {
     /// one index a splat, back to front. Throws for an order of the wrong
     /// length or a handle that is not a splat object.
     #[wasm_bindgen(js_name = setSplatOrder)]
-    pub fn set_splat_order(&mut self, handle: &WebObjectHandle, order: Vec<f32>) -> Result<(), JsError> {
+    pub fn set_splat_order(
+        &mut self,
+        handle: &WebObjectHandle,
+        order: Vec<f32>,
+    ) -> Result<(), JsError> {
         let sorter = self
             .splat_sorters
             .iter_mut()
@@ -129,7 +134,8 @@ impl WebScene {
             return;
         }
         let scene = &mut self.inner;
-        self.splat_sorters.retain(|(id, ..)| scene.get(*id).is_some());
+        self.splat_sorters
+            .retain(|(id, ..)| scene.get(*id).is_some());
         for (id, sorter, _) in &mut self.splat_sorters {
             sorter.update(scene, *id, camera);
         }
@@ -185,7 +191,11 @@ impl WebSplatSort {
     #[wasm_bindgen(js_name = sortInto)]
     pub fn sort_into(&mut self, x: f32, y: f32, z: f32, out: &mut [f32]) -> Result<(), JsError> {
         if out.len() != self.sort.len() {
-            return Err(JsError::new(&format!("an order buffer of {} for {} splats", out.len(), self.sort.len())));
+            return Err(JsError::new(&format!(
+                "an order buffer of {} for {} splats",
+                out.len(),
+                self.sort.len()
+            )));
         }
         self.sort.sort([x, y, z]);
         for (o, &i) in out.iter_mut().zip(self.sort.order()) {

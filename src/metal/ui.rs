@@ -124,7 +124,11 @@ impl MetalUi {
         }
         let (w, h) = (width as f32 / scale, height as f32 / scale);
         let t0 = std::time::Instant::now();
-        ui.layout(w, h, &mut OverlayPainter::with_scale(&mut self.overlay, scale));
+        ui.layout(
+            w,
+            h,
+            &mut OverlayPainter::with_scale(&mut self.overlay, scale),
+        );
         let laid = t0.elapsed().as_secs_f32() * 1e3;
         let t1 = std::time::Instant::now();
         let all = self.stale;
@@ -132,7 +136,11 @@ impl MetalUi {
             self.record_images(ui, width, height, scale);
         }
         let r = self.paint_damage(ui, w, h, width, height, scale);
-        self.times = (laid, t1.elapsed().as_secs_f32() * 1e3, all || self.painted >= (width * height) as usize);
+        self.times = (
+            laid,
+            t1.elapsed().as_secs_f32() * 1e3,
+            all || self.painted >= (width * height) as usize,
+        );
         r
     }
 
@@ -142,7 +150,15 @@ impl MetalUi {
         self.times
     }
 
-    fn paint_damage(&mut self, ui: &mut Ui, w: f32, h: f32, width: u32, height: u32, scale: f32) -> bool {
+    fn paint_damage(
+        &mut self,
+        ui: &mut Ui,
+        w: f32,
+        h: f32,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> bool {
         let now = damage::collect(ui);
         // a box scrolled: its pixels moved with it, and what was last painted
         // there taken as moved too, so only the strip it uncovers is new
@@ -159,7 +175,11 @@ impl MetalUi {
             uncovered.extend(self.move_blocks(&now, scale));
         }
         // `repaint` draws what reaches a rectangle whole and keeps the rectangle: no growing
-        let mut damage = if self.stale { Damage::Full } else { damage::diff_cropped(&self.last, &now, w, h) };
+        let mut damage = if self.stale {
+            Damage::Full
+        } else {
+            damage::diff_cropped(&self.last, &now, w, h)
+        };
         if !uncovered.is_empty() {
             damage = match damage {
                 Damage::None => Damage::Regions(uncovered),
@@ -179,7 +199,10 @@ impl MetalUi {
                 self.painted = (width * height) as usize;
                 self.overlay.clear();
                 let holes = self.gpu_images.then_some(self.images.holes());
-                ui.paint(&mut Holes::new(OverlayPainter::with_scale(&mut self.overlay, scale), holes));
+                ui.paint(&mut Holes::new(
+                    OverlayPainter::with_scale(&mut self.overlay, scale),
+                    holes,
+                ));
                 true
             }
             Damage::Regions(regions) => {
@@ -205,14 +228,21 @@ impl MetalUi {
         let mut left = Vec::new();
         for m in damage::moved_blocks(&self.last, now) {
             let (old, new) = (self.last[m.prev].visible, now[m.next].visible);
-            if ![old.x, old.y, old.width, old.height, m.dx, m.dy].into_iter().all(whole) {
+            if ![old.x, old.y, old.width, old.height, m.dx, m.dy]
+                .into_iter()
+                .all(whole)
+            {
                 continue;
             }
             let (sx, sy) = ((old.x * k).round() as i32, (old.y * k).round() as i32);
-            let (w, h) = ((old.width * k).round() as u32, (old.height * k).round() as u32);
+            let (w, h) = (
+                (old.width * k).round() as u32,
+                (old.height * k).round() as u32,
+            );
             let (dx, dy) = ((m.dx * k).round() as i32, (m.dy * k).round() as i32);
             // (on the frame at both ends: else painted as before)
-            let inside = |x: i32, y: i32| x >= 0 && y >= 0 && x as u32 + w <= fw && y as u32 + h <= fh;
+            let inside =
+                |x: i32, y: i32| x >= 0 && y >= 0 && x as u32 + w <= fw && y as u32 + h <= fh;
             if !inside(sx, sy) || !inside(sx + dx, sy + dy) {
                 continue;
             }
@@ -247,7 +277,10 @@ impl MetalUi {
             // its scrollbar came or went: its track painted, where it was and
             // is; it faded, or its thumb moved (the track's pixels stay put):
             // the thumb, where it was and is (the track too, if it has a colour)
-            let clear_track = ui.style(c.node).scrollbar_color.is_none_or(|(_, track)| track[3] == 0.0);
+            let clear_track = ui
+                .style(c.node)
+                .scrollbar_color
+                .is_none_or(|(_, track)| track[3] == 0.0);
             if c.track != p.track || (c.bar != p.bar && !clear_track) {
                 paint.extend(c.track.into_iter().chain(p.track));
             } else if c.thumb != p.thumb || c.bar != p.bar {
@@ -275,11 +308,22 @@ impl MetalUi {
             // what is over the box, and did not move with it: where it is,
             // and where its pixels went
             for r in over(ui, c.node, c.view, k) {
-                let went = Rect { y: r.y - px / k, ..r };
-                paint.extend([r, went].map(|r| clip(r, c.view)).into_iter().filter(|r| r.width > 0.0 && r.height > 0.0));
+                let went = Rect {
+                    y: r.y - px / k,
+                    ..r
+                };
+                paint.extend(
+                    [r, went]
+                        .map(|r| clip(r, c.view))
+                        .into_iter()
+                        .filter(|r| r.width > 0.0 && r.height > 0.0),
+                );
             }
             if let Some(t) = p.thumb {
-                paint.push(Rect { y: t.y - px / k, ..t });
+                paint.push(Rect {
+                    y: t.y - px / k,
+                    ..t
+                });
             }
             // (a track with a colour of its own moved with it: painted whole)
             if !clear_track {
@@ -289,9 +333,19 @@ impl MetalUi {
             // the strip uncovered: below when scrolled down, above when up
             let strip = dy.abs() + 1.0;
             paint.push(if dy > 0.0 {
-                Rect { x: c.view.x, y: c.view.y + c.view.height - strip, width: c.view.width, height: strip }
+                Rect {
+                    x: c.view.x,
+                    y: c.view.y + c.view.height - strip,
+                    width: c.view.width,
+                    height: strip,
+                }
             } else {
-                Rect { x: c.view.x, y: c.view.y, width: c.view.width, height: strip }
+                Rect {
+                    x: c.view.x,
+                    y: c.view.y,
+                    width: c.view.width,
+                    height: strip,
+                }
             });
         }
         self.scrolls = now;
@@ -305,8 +359,16 @@ impl MetalUi {
         // cut as the box itself shows (by the boxes around it)
         let r = ui.rect(node);
         let b = ui.style(node).border;
-        let pad = Rect { x: r.x + b.left, y: r.y + b.top, width: (r.width - b.horizontal()).max(0.0), height: (r.height - b.vertical()).max(0.0) };
-        let shown = now.iter().find(|n| n.style.scroll && n.rect == r).map_or(pad, |n| n.visible);
+        let pad = Rect {
+            x: r.x + b.left,
+            y: r.y + b.top,
+            width: (r.width - b.horizontal()).max(0.0),
+            height: (r.height - b.vertical()).max(0.0),
+        };
+        let shown = now
+            .iter()
+            .find(|n| n.style.scroll && n.rect == r)
+            .map_or(pad, |n| n.visible);
         let holds = clip(pad, shown);
         if self.other_rows(r, dy, now) {
             return self.move_box(r, dy, holds, now);
@@ -330,7 +392,10 @@ impl MetalUi {
                 // nothing
                 n.rect.y -= dy;
                 n.visible = next.visible;
-            } else if n.style.scroll && n.rect == next.rect && n.style.scroll_top != next.style.scroll_top {
+            } else if n.style.scroll
+                && n.rect == next.rect
+                && n.style.scroll_top != next.style.scroll_top
+            {
                 // the box itself: only how far it is scrolled differs,
                 // which the pixels moved already show
                 n.style.scroll_top = next.style.scroll_top;
@@ -342,10 +407,18 @@ impl MetalUi {
     /// with its pixels, where the tree is another now (a list built only
     /// where it shows): what's in the same place then is the same.
     fn move_box(&mut self, r: Rect, dy: f32, holds: Rect, now: &[damage::Node]) {
-        let Some((at, size)) = damage::scroll_box(&self.last, r) else { return };
+        let Some((at, size)) = damage::scroll_box(&self.last, r) else {
+            return;
+        };
         for n in &mut self.last[at + 1..at + size] {
             n.rect.y -= dy;
-            n.visible = clip(Rect { y: n.visible.y - dy, ..n.visible }, holds);
+            n.visible = clip(
+                Rect {
+                    y: n.visible.y - dy,
+                    ..n.visible
+                },
+                holds,
+            );
         }
         if let Some((k, _)) = damage::scroll_box(now, r) {
             self.last[at].style.scroll_top = now[k].style.scroll_top;
@@ -355,12 +428,24 @@ impl MetalUi {
     /// Whether the scrolling box at `r` holds other rows than it did, not
     /// the same ones `dy` higher.
     fn other_rows(&self, r: Rect, dy: f32, now: &[damage::Node]) -> bool {
-        let (Some((a, n)), Some((b, m))) = (damage::scroll_box(&self.last, r), damage::scroll_box(now, r)) else { return false };
+        let (Some((a, n)), Some((b, m))) = (
+            damage::scroll_box(&self.last, r),
+            damage::scroll_box(now, r),
+        ) else {
+            return false;
+        };
         if self.last.len() != now.len() || n != m {
             return true;
         }
-        let pairs = || self.last[a + 1..a + n].iter().zip(&now[b + 1..b + m]).filter(|(x, y)| x.visible.width > 0.0 || y.visible.width > 0.0);
-        let moved = pairs().filter(|(x, y)| (y.rect.y - (x.rect.y - dy)).abs() < 1e-3).count();
+        let pairs = || {
+            self.last[a + 1..a + n]
+                .iter()
+                .zip(&now[b + 1..b + m])
+                .filter(|(x, y)| x.visible.width > 0.0 || y.visible.width > 0.0)
+        };
+        let moved = pairs()
+            .filter(|(x, y)| (y.rect.y - (x.rect.y - dy)).abs() < 1e-3)
+            .count();
         moved * 2 < pairs().count()
     }
 
@@ -396,8 +481,14 @@ impl MetalUi {
     fn repaint(&mut self, ui: &Ui, r: Rect) {
         let k = self.scale;
         let (fw, fh) = self.overlay.size();
-        let (x0, y0) = (((r.x * k).floor() as i32).max(0), ((r.y * k).floor() as i32).max(0));
-        let (x1, y1) = ((((r.x + r.width) * k).ceil() as i32).min(fw as i32), (((r.y + r.height) * k).ceil() as i32).min(fh as i32));
+        let (x0, y0) = (
+            ((r.x * k).floor() as i32).max(0),
+            ((r.y * k).floor() as i32).max(0),
+        );
+        let (x1, y1) = (
+            (((r.x + r.width) * k).ceil() as i32).min(fw as i32),
+            (((r.y + r.height) * k).ceil() as i32).min(fh as i32),
+        );
         let (w, h) = ((x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32);
         if w == 0 || h == 0 {
             return;
@@ -406,13 +497,23 @@ impl MetalUi {
         if self.scratch.size() != (fw, fh) {
             self.scratch.resize(fw, fh);
         }
-        self.scratch.put_image_data(x0, y0, w, h, &vec![0; w as usize * h as usize * 4]);
+        self.scratch
+            .put_image_data(x0, y0, w, h, &vec![0; w as usize * h as usize * 4]);
         // what reaches the whole pixels just cleared, in UI pixels
-        let reach = Rect { x: x0 as f32 / k, y: y0 as f32 / k, width: w as f32 / k, height: h as f32 / k };
+        let reach = Rect {
+            x: x0 as f32 / k,
+            y: y0 as f32 / k,
+            width: w as f32 / k,
+            height: h as f32 / k,
+        };
         // (a box that reaches them filled there only, not whole)
-        self.scratch.set_window(Some((x0 as u32, y0 as u32, x1 as u32, y1 as u32)));
+        self.scratch
+            .set_window(Some((x0 as u32, y0 as u32, x1 as u32, y1 as u32)));
         let holes = self.gpu_images.then_some(self.images.holes());
-        ui.paint(&mut Culled::new(&mut Holes::new(OverlayPainter::with_scale(&mut self.scratch, k), holes), reach));
+        ui.paint(&mut Culled::new(
+            &mut Holes::new(OverlayPainter::with_scale(&mut self.scratch, k), holes),
+            reach,
+        ));
         self.scratch.set_window(None);
         let row = fw as usize * 4;
         let src = self.scratch.pixels();
@@ -445,10 +546,18 @@ impl MetalUi {
 
     /// Blend the UI over the frame in `pass`, then present its drawable if
     /// it has one (draw the scene into `pass.without_drawable()` first).
-    pub fn draw(&mut self, renderer: &mut MetalRenderer, pass: &PassAttachments) -> Result<(), MetalError> {
+    pub fn draw(
+        &mut self,
+        renderer: &mut MetalRenderer,
+        pass: &PassAttachments,
+    ) -> Result<(), MetalError> {
         // the GPU's images first, in the overlay's holes
         if self.gpu_images {
-            self.gpu.draw(renderer.device(), self.images.quads(), &pass.without_drawable())?;
+            self.gpu.draw(
+                renderer.device(),
+                self.images.quads(),
+                &pass.without_drawable(),
+            )?;
         }
         renderer.draw_overlay(&mut self.overlay, pass)
     }
@@ -481,11 +590,28 @@ fn over(ui: &Ui, node: NodeId, view: Rect, k: f32) -> Vec<Rect> {
         if s.display == crate::ui::Display::None {
             continue;
         }
-        let drawn = s.background.is_some() || s.border != crate::ui::Edges::default() || ui.children(n).is_empty();
+        let drawn = s.background.is_some()
+            || s.border != crate::ui::Edges::default()
+            || ui.children(n).is_empty();
         if drawn && (passed || ui.deferred_priority(n).is_some()) {
             let r = ui.rect(n);
-            let m = if [r.x, r.y, r.x + r.width, r.y + r.height].into_iter().all(whole) { 0.0 } else { 1.0 };
-            let r = clip(Rect { x: r.x - m, y: r.y - m, width: r.width + 2.0 * m, height: r.height + 2.0 * m }, view);
+            let m = if [r.x, r.y, r.x + r.width, r.y + r.height]
+                .into_iter()
+                .all(whole)
+            {
+                0.0
+            } else {
+                1.0
+            };
+            let r = clip(
+                Rect {
+                    x: r.x - m,
+                    y: r.y - m,
+                    width: r.width + 2.0 * m,
+                    height: r.height + 2.0 * m,
+                },
+                view,
+            );
             if r.width > 0.0 && r.height > 0.0 {
                 out.push(r);
             }
@@ -512,12 +638,37 @@ fn scrollers(ui: &Ui, w: f32, h: f32) -> Vec<Scrolled> {
         let r = ui.rect(n);
         let b = ui.style(n).border;
         let (_, shown, top) = ui.scroll_extent(n);
-        let view = clip(Rect { x: r.x + b.left, y: r.y + b.top, width: (r.width - b.horizontal()).max(0.0), height: shown }, Rect { x: 0.0, y: 0.0, width: w, height: h });
+        let view = clip(
+            Rect {
+                x: r.x + b.left,
+                y: r.y + b.top,
+                width: (r.width - b.horizontal()).max(0.0),
+                height: shown,
+            },
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: w,
+                height: h,
+            },
+        );
         if view.width > 0.0 && view.height > 0.0 {
             let geometry = ui.scrollbar(n);
-            let bar = if geometry.is_some() { ui.scrollbar_opacity(n) } else { 0.0 };
+            let bar = if geometry.is_some() {
+                ui.scrollbar_opacity(n)
+            } else {
+                0.0
+            };
             let (track, thumb) = (geometry.map(|g| g.track), geometry.map(|g| g.thumb));
-            out.push(Scrolled { node: n, view, top, carry: 0.0, bar, track, thumb });
+            out.push(Scrolled {
+                node: n,
+                view,
+                top,
+                carry: 0.0,
+                bar,
+                track,
+                thumb,
+            });
         }
     }
     out
@@ -525,7 +676,9 @@ fn scrollers(ui: &Ui, w: f32, h: f32) -> Vec<Scrolled> {
 
 /// Whether a box inside `n` is turned.
 fn holds_turned(ui: &Ui, n: NodeId) -> bool {
-    ui.children(n).iter().any(|&c| ui.is_transformed(c) || holds_turned(ui, c))
+    ui.children(n)
+        .iter()
+        .any(|&c| ui.is_transformed(c) || holds_turned(ui, c))
 }
 
 /// A box's shadow reaches past the box the damage is made of: a thumb's that
@@ -542,12 +695,25 @@ fn merged(regions: Vec<Rect>) -> Vec<Rect> {
     let area = |r: &Rect| r.width * r.height;
     let union = |a: &Rect, b: &Rect| {
         let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
-        let (x1, y1) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
-        Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+        let (x1, y1) = (
+            (a.x + a.width).max(b.x + b.width),
+            (a.y + a.height).max(b.y + b.height),
+        );
+        Rect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        }
     };
     let mut out: Vec<Rect> = regions
         .into_iter()
-        .map(|r| Rect { x: r.x - SHADOW, y: r.y - SHADOW, width: r.width + 2.0 * SHADOW, height: r.height + 2.0 * SHADOW })
+        .map(|r| Rect {
+            x: r.x - SHADOW,
+            y: r.y - SHADOW,
+            width: r.width + 2.0 * SHADOW,
+            height: r.height + 2.0 * SHADOW,
+        })
         .collect();
     'again: loop {
         for i in 0..out.len() {
@@ -576,9 +742,19 @@ pub(super) fn clip(r: Rect, to: Rect) -> Rect {
     let x1 = (r.x + r.width).min(to.x + to.width);
     let y1 = (r.y + r.height).min(to.y + to.height);
     if x1 <= x0 || y1 <= y0 {
-        return Rect { x: to.x, y: to.y, width: 0.0, height: 0.0 };
+        return Rect {
+            x: to.x,
+            y: to.y,
+            width: 0.0,
+            height: 0.0,
+        };
     }
-    Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+    Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    }
 }
 
 #[cfg(test)]
@@ -589,11 +765,20 @@ mod tests {
     fn ui_with(blue: bool) -> Ui {
         let mut ui = Ui::new();
         let root = ui.root();
-        ui.add_box(root, style! { width: 40px; height: 20px; background: #ff0000; border-radius: 6px; });
+        ui.add_box(
+            root,
+            style! { width: 40px; height: 20px; background: #ff0000; border-radius: 6px; },
+        );
         if blue {
-            ui.add_box(root, style! { width: 40px; height: 20px; background: #0000ff; });
+            ui.add_box(
+                root,
+                style! { width: 40px; height: 20px; background: #0000ff; },
+            );
         } else {
-            ui.add_box(root, style! { width: 40px; height: 20px; background: #00ff00; });
+            ui.add_box(
+                root,
+                style! { width: 40px; height: 20px; background: #00ff00; },
+            );
         }
         ui
     }
@@ -603,7 +788,10 @@ mod tests {
         let mut hud = MetalUi::new();
         let mut ui = ui_with(false);
         assert!(hud.update(&mut ui, 100, 100, 2.0));
-        assert!(!hud.update(&mut ui, 100, 100, 2.0), "nothing changed, nothing painted");
+        assert!(
+            !hud.update(&mut ui, 100, 100, 2.0),
+            "nothing changed, nothing painted"
+        );
         let mut ui = ui_with(true);
         assert!(hud.update(&mut ui, 100, 100, 2.0));
         let whole = crate::ui::paint_to_rgba(&ui, 2.0, 100, 100);
@@ -619,18 +807,52 @@ mod tests {
             let mut ui = Ui::new();
             let root = ui.root();
             let card = ui.add_box(root, style! { position: absolute; left: 30px; top: 20px; width: 90px; height: 60px; background: #ffffff; border-radius: 10px; overflow: hidden; });
-            ui.set_transform3d(card, Transform3d { rotate_y: angle, depth: 40.0, shadow: true, glare: true, perspective: 300.0, ..Default::default() });
-            let dot = ui.add_box(card, style! { position: absolute; left: 60px; top: 10px; width: 20px; height: 20px; });
-            ui.update_style(dot, |s| s.background = Some(if blue { [0.0, 0.0, 1.0, 1.0] } else { [0.0, 1.0, 0.0, 1.0] }));
+            ui.set_transform3d(
+                card,
+                Transform3d {
+                    rotate_y: angle,
+                    depth: 40.0,
+                    shadow: true,
+                    glare: true,
+                    perspective: 300.0,
+                    ..Default::default()
+                },
+            );
+            let dot = ui.add_box(
+                card,
+                style! { position: absolute; left: 60px; top: 10px; width: 20px; height: 20px; },
+            );
+            ui.update_style(dot, |s| {
+                s.background = Some(if blue {
+                    [0.0, 0.0, 1.0, 1.0]
+                } else {
+                    [0.0, 1.0, 0.0, 1.0]
+                })
+            });
             let turned = ui.add_box(root, style! { position: absolute; left: 150px; top: 10px; width: 80px; height: 90px; overflow-y: auto; display: flex; flex-direction: column; });
-            ui.set_transform3d(turned, Transform3d { rotate_x: 0.6, rotate_z: 0.2, perspective: 300.0, ..Default::default() });
+            ui.set_transform3d(
+                turned,
+                Transform3d {
+                    rotate_x: 0.6,
+                    rotate_z: 0.2,
+                    perspective: 300.0,
+                    ..Default::default()
+                },
+            );
             let strip = ui.add_box(root, style! { position: absolute; left: 20px; top: 130px; width: 200px; height: 60px; overflow-x: auto; display: flex; flex-direction: row; gap: 8px; });
             let drum = ui.add_box(root, style! { position: absolute; left: 240px; top: 10px; width: 50px; height: 100px; overflow-y: auto; display: flex; flex-direction: column; });
             for i in 0..12 {
                 let c = [i as f32 / 12.0, 0.3, 1.0 - i as f32 / 12.0, 1.0];
-                for (p, w, h) in [(turned, 80.0, 24.0), (strip, 60.0, 50.0), (drum, 50.0, 20.0)] {
+                for (p, w, h) in [
+                    (turned, 80.0, 24.0),
+                    (strip, 60.0, 50.0),
+                    (drum, 50.0, 20.0),
+                ] {
                     let b = ui.add_box(p, style! { flex-shrink: 0; });
-                    ui.update_style(b, |s| (s.width, s.height, s.background) = (crate::ui::Length::Px(w), crate::ui::Length::Px(h), Some(c)));
+                    ui.update_style(b, |s| {
+                        (s.width, s.height, s.background) =
+                            (crate::ui::Length::Px(w), crate::ui::Length::Px(h), Some(c))
+                    });
                 }
             }
             ui.update_style(turned, |s| s.scroll_top = top);
@@ -654,7 +876,12 @@ mod tests {
             let mut ui = build(angle, blue, top, left);
             assert!(hud.update(&mut ui, 600, 440, 2.0));
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 600, 440);
-            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            let off = hud
+                .pixels()
+                .chunks(4)
+                .zip(whole.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
             assert_eq!(off, 0, "{angle} {blue} {top} {left}");
         }
     }
@@ -685,8 +912,17 @@ mod tests {
         let mut ui = Ui::new();
         let root = ui.root();
         ui.add_box(root, style! { position: absolute; left: 10px; top: 10px; width: 60px; height: 40px; background: #ffffff; border-radius: 16px; });
-        let over = ui.add_box(root, style! { position: absolute; left: 0px; top: 0px; width: 16px; height: 16px; });
-        ui.update_style(over, |s| s.background = Some(if blue { [0.0, 0.0, 1.0, 0.5] } else { [0.0, 1.0, 0.0, 0.5] }));
+        let over = ui.add_box(
+            root,
+            style! { position: absolute; left: 0px; top: 0px; width: 16px; height: 16px; },
+        );
+        ui.update_style(over, |s| {
+            s.background = Some(if blue {
+                [0.0, 0.0, 1.0, 0.5]
+            } else {
+                [0.0, 1.0, 0.0, 0.5]
+            })
+        });
         ui
     }
 
@@ -698,7 +934,13 @@ mod tests {
         ui.update_style(list, |s| s.scroll_top = top);
         for i in 0..60 {
             let row = ui.add_box(list, style! { height: 12px; flex-shrink: 0; });
-            ui.update_style(row, |s| s.background = Some(if i % 2 == 0 { [0.9, 0.2, 0.2, 1.0] } else { [0.2, 0.2, 0.9, 1.0] }));
+            ui.update_style(row, |s| {
+                s.background = Some(if i % 2 == 0 {
+                    [0.9, 0.2, 0.2, 1.0]
+                } else {
+                    [0.2, 0.2, 0.9, 1.0]
+                })
+            });
         }
         ui
     }
@@ -715,7 +957,11 @@ mod tests {
             assert!(hud.update(&mut ui, 120, 240, 2.0));
             // the strip uncovered (with a shadow's margin), not the list
             let list_px = 80 * 200 * 4;
-            assert!(hud.painted < list_px / 3, "scrolled to {top}: {} px painted, the list is {list_px}", hud.painted);
+            assert!(
+                hud.painted < list_px / 3,
+                "scrolled to {top}: {} px painted, the list is {list_px}",
+                hud.painted
+            );
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 120, 240);
             assert_eq!(hud.pixels(), &whole[..], "scrolled to {top}");
         }
@@ -735,9 +981,16 @@ mod tests {
         let page = ui.add_box(root, style! { position: absolute; left: 0px; top: 0px; width: 160px; height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px; });
         ui.update_style(page, |s| s.scroll_top = top);
         for i in 0..30 {
-            let row = ui.add_box(page, style! { flex-shrink: 0; padding: 4px; border-radius: 6px; font-size: 13px; });
+            let row = ui.add_box(
+                page,
+                style! { flex-shrink: 0; padding: 4px; border-radius: 6px; font-size: 13px; },
+            );
             ui.update_style(row, |s| {
-                s.background = Some(if i % 3 == 0 { [0.95, 0.95, 0.97, 1.0] } else { [1.0, 1.0, 1.0, 1.0] });
+                s.background = Some(if i % 3 == 0 {
+                    [0.95, 0.95, 0.97, 1.0]
+                } else {
+                    [1.0, 1.0, 1.0, 1.0]
+                });
                 s.color = [0.1, 0.1, 0.1, 1.0];
                 if hidden.contains(&i) {
                     s.display = crate::ui::Display::None;
@@ -753,21 +1006,42 @@ mod tests {
     /// painted as a whole paint would — no slices of text left behind.
     #[test]
     fn rows_taken_out_of_a_scrolled_page_leave_nothing_behind() {
-        for (top, hide) in [(120.0, vec![2usize, 3, 4]), (10_000.0, vec![2, 3, 4]), (10_000.0, vec![8]), (60.0, vec![12, 13])] {
+        for (top, hide) in [
+            (120.0, vec![2usize, 3, 4]),
+            (10_000.0, vec![2, 3, 4]),
+            (10_000.0, vec![8]),
+            (60.0, vec![12, 13]),
+        ] {
             let mut hud = MetalUi::new();
             let mut ui = page(top, &[]);
             hud.update(&mut ui, 320, 400, 2.0);
             let mut ui = page(top, &hide);
             hud.update(&mut ui, 320, 400, 2.0);
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 320, 400);
-            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
-            assert_eq!(off, 0, "scrolled to {top}, rows {hide:?} hidden: {off} pixels not as a whole paint");
+            let off = hud
+                .pixels()
+                .chunks(4)
+                .zip(whole.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(
+                off, 0,
+                "scrolled to {top}, rows {hide:?} hidden: {off} pixels not as a whole paint"
+            );
             // and shown again
             let mut ui = page(top, &[]);
             hud.update(&mut ui, 320, 400, 2.0);
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 320, 400);
-            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
-            assert_eq!(off, 0, "scrolled to {top}, rows {hide:?} shown again: {off} pixels off");
+            let off = hud
+                .pixels()
+                .chunks(4)
+                .zip(whole.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(
+                off, 0,
+                "scrolled to {top}, rows {hide:?} shown again: {off} pixels off"
+            );
         }
     }
 
@@ -792,11 +1066,21 @@ mod tests {
                     ui.add_text(row, "value");
                     if c == 1 {
                         hidden.push(row);
-                        let trace = ui.add_box(card, style! { display: flex; align-items: center; gap: 8px; height: 54px; });
+                        let trace = ui.add_box(
+                            card,
+                            style! { display: flex; align-items: center; gap: 8px; height: 54px; },
+                        );
                         ui.add_text(trace, "TP9");
                         let mut st = style! { flex-grow: 1; height: 54px; };
                         st.min_width = Length::Px(0.0);
-                        ui.add_path(trace, st, vec!["M0 0L50 30L100 -20L150 10".into()], [0.0, -100.0, 150.0, 200.0], Some(1.0), false);
+                        ui.add_path(
+                            trace,
+                            st,
+                            vec!["M0 0L50 30L100 -20L150 10".into()],
+                            [0.0, -100.0, 150.0, 200.0],
+                            Some(1.0),
+                            false,
+                        );
                         hidden.push(trace);
                     }
                 }
@@ -805,14 +1089,25 @@ mod tests {
             ui.update_style(page_id, |s| s.scroll_top = top);
             let mut hud = MetalUi::new();
             hud.update(&mut ui, 600, 800, 2.0);
-            for (step, display) in [Display::None, Display::Flex, Display::None].into_iter().enumerate() {
+            for (step, display) in [Display::None, Display::Flex, Display::None]
+                .into_iter()
+                .enumerate()
+            {
                 for &n in &hidden {
                     ui.update_style(n, |s| s.display = display);
                 }
                 hud.update(&mut ui, 600, 800, 2.0);
                 let whole = crate::ui::paint_to_rgba(&ui, 2.0, 600, 800);
-                let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
-                assert_eq!(off, 0, "scrolled to {top}, step {step}: {off} pixels not as a whole paint");
+                let off = hud
+                    .pixels()
+                    .chunks(4)
+                    .zip(whole.chunks(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(
+                    off, 0,
+                    "scrolled to {top}, step {step}: {off} pixels not as a whole paint"
+                );
             }
             // scrolling by fractions of a pixel a frame (a finger's fling),
             // the rows going and coming back mid-scroll; then still
@@ -822,7 +1117,11 @@ mod tests {
                 let a = at.max(0.0);
                 ui.update_style(page_id, |s| s.scroll_top = a);
                 if frame % 13 == 5 {
-                    let d = if frame % 2 == 0 { Display::Flex } else { Display::None };
+                    let d = if frame % 2 == 0 {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
                     for &n in &hidden {
                         ui.update_style(n, |s| s.display = d);
                     }
@@ -831,7 +1130,12 @@ mod tests {
             }
             hud.update(&mut ui, 600, 800, 2.0);
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 600, 800);
-            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            let off = hud
+                .pixels()
+                .chunks(4)
+                .zip(whole.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
             assert_eq!(off, 0, "scrolled from {top}, flung, rows changing: {off} pixels not as a whole paint once still");
         }
     }
@@ -859,7 +1163,12 @@ mod tests {
             ui.update_style(rows[1], |s| s.display = display);
             hud.update(&mut ui, 400, 600, 2.0);
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 400, 600);
-            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            let off = hud
+                .pixels()
+                .chunks(4)
+                .zip(whole.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
             assert_eq!(off, 0, "step {step}: {off} pixels not as a whole paint");
         }
     }
@@ -881,7 +1190,14 @@ mod tests {
                 ui.add_text(row, format!("Hg{i}"));
                 let st = style! { flex-grow: 1; height: 40px; color: #0050ff; };
                 // a trace from edge to edge of its box
-                ui.add_path(row, st, vec!["M0 -58L20 58L40 -58L60 58L80 -58L100 58".into()], [0.0, -60.0, 100.0, 120.0], Some(2.0), false);
+                ui.add_path(
+                    row,
+                    st,
+                    vec!["M0 -58L20 58L40 -58L60 58L80 -58L100 58".into()],
+                    [0.0, -60.0, 100.0, 120.0],
+                    Some(2.0),
+                    false,
+                );
             }
             ui
         };
@@ -893,11 +1209,23 @@ mod tests {
             hud.update(&mut ui, 400, 400, 2.0);
             hud.update(&mut ui, 400, 400, 2.0);
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 400, 400);
-            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
-            assert_eq!(off, 0, "scrolled to {top}: {off} pixels not as a whole paint");
+            let off = hud
+                .pixels()
+                .chunks(4)
+                .zip(whole.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(
+                off, 0,
+                "scrolled to {top}: {off} pixels not as a whole paint"
+            );
             // nothing of the page over the band above it
             let band = &whole[..400 * 60 * 4];
-            assert!(band.chunks(4).all(|p| p[0] == 0x22 && p[1] == 0x22 && p[2] == 0x22), "scrolled to {top}: the page drew over the band");
+            assert!(
+                band.chunks(4)
+                    .all(|p| p[0] == 0x22 && p[1] == 0x22 && p[2] == 0x22),
+                "scrolled to {top}: the page drew over the band"
+            );
         }
     }
 
@@ -910,7 +1238,15 @@ mod tests {
         let mut ui = list_at(0.0);
         let root = ui.root();
         let list = ui.children(root)[0];
-        let over = Style { position: Position::Absolute, left: Length::Px(20.0), top: Length::Px(90.0), width: Length::Px(30.0), height: Length::Px(20.0), background: Some([1.0, 0.0, 0.0, 1.0]), ..Style::default() };
+        let over = Style {
+            position: Position::Absolute,
+            left: Length::Px(20.0),
+            top: Length::Px(90.0),
+            width: Length::Px(30.0),
+            height: Length::Px(20.0),
+            background: Some([1.0, 0.0, 0.0, 1.0]),
+            ..Style::default()
+        };
         let badge = ui.add_box(root, over);
         ui.add_text(badge, "!");
         hud.update(&mut ui, 120, 240, 2.0);
@@ -938,8 +1274,13 @@ mod tests {
         room(&mut ui, from);
         for i in from..to {
             let row = ui.add_box(list, style! { height: 12px; flex-shrink: 0; });
-            ui.update_style(row, |s| s.background = Some([i as f32 / 100.0, 0.2, 1.0 - i as f32 / 100.0, 1.0]));
-            ui.add_box(row, style! { width: 30px; height: 6px; background: #ffffff; });
+            ui.update_style(row, |s| {
+                s.background = Some([i as f32 / 100.0, 0.2, 1.0 - i as f32 / 100.0, 1.0])
+            });
+            ui.add_box(
+                row,
+                style! { width: 30px; height: 6px; background: #ffffff; },
+            );
         }
         room(&mut ui, 100 - to);
         let m = ui.add_box(root, style! { position: absolute; left: 70px; width: 6px; height: 40px; background: #00ff00; });
@@ -952,13 +1293,23 @@ mod tests {
         let mut hud = MetalUi::new();
         hud.update(&mut rows_at(100.0, 0, 40, 20.0), 120, 240, 2.0);
         // other rows, as many or more or fewer, moved and not
-        for (top, from, to) in [(110.0, 4, 44), (124.0, 4, 50), (124.0, 8, 48), (96.0, 0, 40), (180.0, 10, 60)] {
+        for (top, from, to) in [
+            (110.0, 4, 44),
+            (124.0, 4, 50),
+            (124.0, 8, 48),
+            (96.0, 0, 40),
+            (180.0, 10, 60),
+        ] {
             let mut ui = rows_at(top, from, to, 10.0 + top / 8.0);
             hud.update(&mut ui, 120, 240, 2.0);
             let whole = crate::ui::paint_to_rgba(&ui, 2.0, 120, 240);
             assert_eq!(hud.pixels(), &whole[..], "{top} {from}..{to}");
             if top < 180.0 {
-                assert!(hud.painted < 80 * 200 * 4 * 2 / 3, "{top} {from}..{to}: {} px painted", hud.painted);
+                assert!(
+                    hud.painted < 80 * 200 * 4 * 2 / 3,
+                    "{top} {from}..{to}: {} px painted",
+                    hud.painted
+                );
             }
         }
     }
@@ -982,7 +1333,14 @@ mod gpu_image_tests {
     use crate::ui::{Length, Position, Style};
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Style {
-        Style { position: Position::Absolute, left: Length::Px(x), top: Length::Px(y), width: Length::Px(w), height: Length::Px(h), ..Style::default() }
+        Style {
+            position: Position::Absolute,
+            left: Length::Px(x),
+            top: Length::Px(y),
+            width: Length::Px(w),
+            height: Length::Px(h),
+            ..Style::default()
+        }
     }
 
     fn picture(alpha: u8) -> crate::ui::image::ImageRef {
@@ -1052,6 +1410,10 @@ mod gpu_image_tests {
         st.background = Some([0.0, 1.0, 0.0, 1.0]);
         ui.set_style(under, st);
         m.update(&mut ui, 40, 40, 1.0);
-        assert_eq!((m.images.quads().len(), pixel(&m, 8, 8)[3]), (0, 255), "no hole left behind");
+        assert_eq!(
+            (m.images.quads().len(), pixel(&m, 8, 8)[3]),
+            (0, 255),
+            "no hole left behind"
+        );
     }
 }

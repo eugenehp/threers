@@ -27,7 +27,10 @@ pub fn is_heif(bytes: &[u8]) -> bool {
     // the major brand, then the compatible brands after the minor version
     let brands = std::iter::once(8).chain((16..end).step_by(4));
     brands.filter_map(|i| bytes.get(i..i + 4)).any(|b| {
-        matches!(b, b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1" | b"hevc" | b"hevx")
+        matches!(
+            b,
+            b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1" | b"hevc" | b"hevx"
+        )
     })
 }
 
@@ -35,7 +38,9 @@ pub fn is_heif(bytes: &[u8]) -> bool {
 pub fn decode(bytes: &[u8]) -> Result<HeifImage, String> {
     let file = File::parse(bytes)?;
     let primary = file.primary;
-    let kind = file.item_type(primary).ok_or("the primary image isn't listed")?;
+    let kind = file
+        .item_type(primary)
+        .ok_or("the primary image isn't listed")?;
     let mut img = match &kind {
         b"hvc1" => {
             let f = file.decode_hvc1(primary)?;
@@ -43,7 +48,12 @@ pub fn decode(bytes: &[u8]) -> Result<HeifImage, String> {
             Rgba::from_frame(&f, color)
         }
         b"grid" => file.decode_grid(primary)?,
-        other => return Err(format!("the primary image is {}, not HEVC", String::from_utf8_lossy(other))),
+        other => {
+            return Err(format!(
+                "the primary image is {}, not HEVC",
+                String::from_utf8_lossy(other)
+            ))
+        }
     };
     for p in file.properties(primary) {
         match p {
@@ -52,7 +62,11 @@ pub fn decode(bytes: &[u8]) -> Result<HeifImage, String> {
             _ => {}
         }
     }
-    Ok(HeifImage { width: img.w, height: img.h, rgba: img.px })
+    Ok(HeifImage {
+        width: img.w,
+        height: img.h,
+        rgba: img.px,
+    })
 }
 
 // --- boxes -------------------------------------------------------------------
@@ -80,12 +94,27 @@ fn boxes(b: &[u8]) -> Result<Vec<([u8; 4], &[u8])>, String> {
         let size = be32(b, i).unwrap() as u64;
         let kind: [u8; 4] = b[i + 4..i + 8].try_into().unwrap();
         let (head, size) = match size {
-            1 => (16, u64::from_be_bytes(b.get(i + 8..i + 16).ok_or("a box ends early")?.try_into().unwrap())),
+            1 => (
+                16,
+                u64::from_be_bytes(
+                    b.get(i + 8..i + 16)
+                        .ok_or("a box ends early")?
+                        .try_into()
+                        .unwrap(),
+                ),
+            ),
             0 => (8, (b.len() - i) as u64),
             n => (8, n),
         };
-        let end = i.checked_add(size as usize).filter(|&e| e <= b.len() && size >= head as u64);
-        let end = end.ok_or_else(|| format!("the {} box runs past its parent", String::from_utf8_lossy(&kind)))?;
+        let end = i
+            .checked_add(size as usize)
+            .filter(|&e| e <= b.len() && size >= head as u64);
+        let end = end.ok_or_else(|| {
+            format!(
+                "the {} box runs past its parent",
+                String::from_utf8_lossy(&kind)
+            )
+        })?;
         out.push((kind, &b[i + head..end]));
         i = end;
     }
@@ -99,7 +128,10 @@ fn find<'a>(list: &[([u8; 4], &'a [u8])], kind: &[u8; 4]) -> Option<&'a [u8]> {
 #[derive(Debug, Clone)]
 enum Property {
     /// `hvcC`: the parameter sets and the NAL length size.
-    Hvcc { nals: Vec<Vec<u8>>, length_size: usize },
+    Hvcc {
+        nals: Vec<Vec<u8>>,
+        length_size: usize,
+    },
     /// `colr` of type `nclx`.
     Color(ColorInfo),
     /// `irot`: quarter turns anticlockwise.
@@ -145,7 +177,11 @@ impl<'a> File<'a> {
         let meta = boxes(meta.get(4..).ok_or("an empty meta box")?)?;
 
         let pitm = find(&meta, b"pitm").ok_or("no primary item")?;
-        let primary = if pitm[0] == 0 { be16(pitm, 4).map(u32::from) } else { be32(pitm, 4) };
+        let primary = if pitm[0] == 0 {
+            be16(pitm, 4).map(u32::from)
+        } else {
+            be32(pitm, 4)
+        };
         let primary = primary.ok_or("a short pitm box")?;
 
         let mut items = Vec::new();
@@ -155,7 +191,11 @@ impl<'a> File<'a> {
                 if &k != b"infe" || infe[0] < 2 {
                     continue;
                 }
-                let (id, at) = if infe[0] == 2 { (be16(infe, 4).map(u32::from), 8) } else { (be32(infe, 4), 10) };
+                let (id, at) = if infe[0] == 2 {
+                    (be16(infe, 4).map(u32::from), 8)
+                } else {
+                    (be32(infe, 4), 10)
+                };
                 if let (Some(id), Some(t)) = (id, infe.get(at..at + 4)) {
                     items.push((id, t.try_into().unwrap()));
                 }
@@ -168,12 +208,20 @@ impl<'a> File<'a> {
             let mut i = 4;
             let sizes = take(iloc, &mut i, 1)? as u8;
             let more = take(iloc, &mut i, 1)? as u8;
-            let (off_n, len_n, base_n) = ((sizes >> 4) as usize, (sizes & 15) as usize, (more >> 4) as usize);
+            let (off_n, len_n, base_n) = (
+                (sizes >> 4) as usize,
+                (sizes & 15) as usize,
+                (more >> 4) as usize,
+            );
             let idx_n = if v >= 1 { (more & 15) as usize } else { 0 };
             let count = take(iloc, &mut i, if v < 2 { 2 } else { 4 })?;
             for _ in 0..count {
                 let id = take(iloc, &mut i, if v < 2 { 2 } else { 4 })? as u32;
-                let method = if v >= 1 { (take(iloc, &mut i, 2)? & 15) as u8 } else { 0 };
+                let method = if v >= 1 {
+                    (take(iloc, &mut i, 2)? & 15) as u8
+                } else {
+                    0
+                };
                 let _data_ref = take(iloc, &mut i, 2)?;
                 let base = take(iloc, &mut i, base_n)?;
                 let n = take(iloc, &mut i, 2)?;
@@ -184,7 +232,14 @@ impl<'a> File<'a> {
                     let length = take(iloc, &mut i, len_n)?;
                     extents.push(Extent { offset, length });
                 }
-                locations.push((id, Location { method, base, extents }));
+                locations.push((
+                    id,
+                    Location {
+                        method,
+                        base,
+                        extents,
+                    },
+                ));
             }
         }
 
@@ -229,12 +284,23 @@ impl<'a> File<'a> {
                 let mut i = 0;
                 let from = take(b, &mut i, n)? as u32;
                 let count = take(b, &mut i, 2)?;
-                let to = (0..count).map(|_| take(b, &mut i, n).map(|x| x as u32)).collect::<Result<_, _>>()?;
+                let to = (0..count)
+                    .map(|_| take(b, &mut i, n).map(|x| x as u32))
+                    .collect::<Result<_, _>>()?;
                 dimg.push((from, to));
             }
         }
 
-        Ok(File { bytes, idat: find(&meta, b"idat").unwrap_or_default(), primary, items, locations, props, assoc, dimg })
+        Ok(File {
+            bytes,
+            idat: find(&meta, b"idat").unwrap_or_default(),
+            primary,
+            items,
+            locations,
+            props,
+            assoc,
+            dimg,
+        })
     }
 
     fn item_type(&self, id: u32) -> Option<[u8; 4]> {
@@ -242,7 +308,12 @@ impl<'a> File<'a> {
     }
 
     fn properties(&self, id: u32) -> impl Iterator<Item = &Property> {
-        let list = self.assoc.iter().find(|(i, _)| *i == id).map(|(_, l)| l.as_slice()).unwrap_or_default();
+        let list = self
+            .assoc
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, l)| l.as_slice())
+            .unwrap_or_default();
         list.iter().filter_map(|&i| self.props.get(i))
     }
 
@@ -255,17 +326,33 @@ impl<'a> File<'a> {
 
     /// An item's data, its extents joined.
     fn data(&self, id: u32) -> Result<Vec<u8>, String> {
-        let loc = self.locations.iter().find(|(i, _)| *i == id).map(|(_, l)| l).ok_or("an item has no location")?;
+        let loc = self
+            .locations
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, l)| l)
+            .ok_or("an item has no location")?;
         let src = match loc.method {
             0 => self.bytes,
             1 => self.idat,
-            m => return Err(format!("item data by construction method {m} isn't supported")),
+            m => {
+                return Err(format!(
+                    "item data by construction method {m} isn't supported"
+                ))
+            }
         };
         let mut out = Vec::new();
         for e in &loc.extents {
             let start = (loc.base + e.offset) as usize;
-            let len = if e.length == 0 { src.len().saturating_sub(start) } else { e.length as usize };
-            out.extend_from_slice(src.get(start..start + len).ok_or("item data runs past the file")?);
+            let len = if e.length == 0 {
+                src.len().saturating_sub(start)
+            } else {
+                e.length as usize
+            };
+            out.extend_from_slice(
+                src.get(start..start + len)
+                    .ok_or("item data runs past the file")?,
+            );
         }
         Ok(out)
     }
@@ -292,7 +379,11 @@ impl<'a> File<'a> {
         }
         d.flush_output();
         d.take_thread_error().map_or(Ok(()), Err)?;
-        d.take_pictures().into_iter().next().map(|p| p.frame).ok_or_else(|| "an HEVC image decoded to nothing".into())
+        d.take_pictures()
+            .into_iter()
+            .next()
+            .map(|p| p.frame)
+            .ok_or_else(|| "an HEVC image decoded to nothing".into())
     }
 
     /// A grid: its tiles decoded, laid out row by row, cropped to its size.
@@ -305,12 +396,21 @@ impl<'a> File<'a> {
         let n = if flags & 1 == 1 { 4 } else { 2 };
         let w = take(&g, &mut i, n)? as u32;
         let h = take(&g, &mut i, n)? as u32;
-        let tiles = self.dimg.iter().find(|(f, _)| *f == id).map(|(_, t)| t).ok_or("a grid without tiles")?;
+        let tiles = self
+            .dimg
+            .iter()
+            .find(|(f, _)| *f == id)
+            .map(|(_, t)| t)
+            .ok_or("a grid without tiles")?;
         if tiles.len() != (rows * cols) as usize {
             return Err(format!("a {cols}×{rows} grid with {} tiles", tiles.len()));
         }
         let color = self.color(id);
-        let mut out = Rgba { w, h, px: vec![255; (w * h * 4) as usize] };
+        let mut out = Rgba {
+            w,
+            h,
+            px: vec![255; (w * h * 4) as usize],
+        };
         let (mut tw, mut th) = (0, 0);
         for (k, &t) in tiles.iter().enumerate() {
             let f = self.decode_hvc1(t)?;
@@ -341,7 +441,9 @@ fn property(kind: &[u8; 4], b: &[u8]) -> Property {
                 i += 3;
                 for _ in 0..count {
                     let Some(n) = be16(b, i) else { break };
-                    let Some(nal) = b.get(i + 2..i + 2 + n as usize) else { break };
+                    let Some(nal) = b.get(i + 2..i + 2 + n as usize) else {
+                        break;
+                    };
                     nals.push(nal.to_vec());
                     i += 2 + n as usize;
                 }
@@ -370,7 +472,11 @@ impl Rgba {
     fn from_frame(f: &DecodedFrame, color: ColorInfo) -> Self {
         let mut f = f.clone();
         f.color = color;
-        Rgba { w: f.width, h: f.height, px: f.to_rgba() }
+        Rgba {
+            w: f.width,
+            h: f.height,
+            px: f.to_rgba(),
+        }
     }
 
     fn at(&self, x: u32, y: u32) -> usize {
@@ -382,7 +488,11 @@ impl Rgba {
         if turns == 0 {
             return self;
         }
-        let (w, h) = if turns % 2 == 1 { (self.h, self.w) } else { (self.w, self.h) };
+        let (w, h) = if turns % 2 == 1 {
+            (self.h, self.w)
+        } else {
+            (self.w, self.h)
+        };
         let mut px = vec![0; self.px.len()];
         for y in 0..self.h {
             for x in 0..self.w {
@@ -424,7 +534,11 @@ mod tests {
     use super::*;
 
     fn img(w: u32, h: u32) -> Rgba {
-        Rgba { w, h, px: (0..w * h).flat_map(|i| [i as u8, 0, 0, 255]).collect() }
+        Rgba {
+            w,
+            h,
+            px: (0..w * h).flat_map(|i| [i as u8, 0, 0, 255]).collect(),
+        }
     }
 
     #[test]
@@ -436,15 +550,27 @@ mod tests {
         let red: Vec<u8> = r.px.chunks(4).map(|p| p[0]).collect();
         assert_eq!(red, [2, 5, 1, 4, 0, 3]);
         let r = img(3, 2).rotate_ccw(2);
-        assert_eq!(r.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [5, 4, 3, 2, 1, 0]);
+        assert_eq!(
+            r.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(),
+            [5, 4, 3, 2, 1, 0]
+        );
         let r = img(3, 2).rotate_ccw(3);
-        assert_eq!(r.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [3, 0, 4, 1, 5, 2]);
+        assert_eq!(
+            r.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(),
+            [3, 0, 4, 1, 5, 2]
+        );
         let mut m = img(3, 2);
         m.mirror(1);
-        assert_eq!(m.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [3, 4, 5, 0, 1, 2]);
+        assert_eq!(
+            m.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(),
+            [3, 4, 5, 0, 1, 2]
+        );
         let mut m = img(3, 2);
         m.mirror(0);
-        assert_eq!(m.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [2, 1, 0, 5, 4, 3]);
+        assert_eq!(
+            m.px.chunks(4).map(|p| p[0]).collect::<Vec<_>>(),
+            [2, 1, 0, 5, 4, 3]
+        );
     }
 
     /// A 96×64 gradient over a checkerboard, written by macOS (`sips -s
@@ -459,7 +585,11 @@ mod tests {
         let mut se = 0f64;
         for y in 0..h {
             for x in 0..w {
-                let src = [x * 255 / (w - 1), y * 255 / (h - 1), if (x / 16 + y / 16) % 2 == 1 { 128 } else { 32 }];
+                let src = [
+                    x * 255 / (w - 1),
+                    y * 255 / (h - 1),
+                    if (x / 16 + y / 16) % 2 == 1 { 128 } else { 32 },
+                ];
                 for c in 0..3 {
                     let e = img.rgba[(y * w + x) * 4 + c] as f64 - src[c] as f64;
                     se += e * e;

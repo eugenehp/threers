@@ -1,10 +1,10 @@
 //! Painting a laid-out [`Ui`]: backgrounds, borders, text and paths, in tree
 //! order, through a [`Painter`].
 
-use crate::environment::LayoutDirection;
 use super::layout::TextMeasure;
 use super::style::{Display, FontWeight, Rgba, Style};
 use super::tree::{NodeId, NodeKind, Rect, Ui};
+use crate::environment::LayoutDirection;
 
 /// The font of a text run, resolved from its node's style.
 #[derive(Debug, Clone, PartialEq)]
@@ -301,7 +301,14 @@ pub trait Painter: TextMeasure {
     /// draws; one with a better way may override it.
     fn fill_rounded_rect_corners(&mut self, rect: Rect, radii: [f32; 4], color: Rgba) {
         let d = corners_path(rect.width, rect.height, radii);
-        self.path(rect, &[d], [0.0, 0.0, rect.width.max(1e-3), rect.height.max(1e-3)], None, true, color);
+        self.path(
+            rect,
+            &[d],
+            [0.0, 0.0, rect.width.max(1e-3), rect.height.max(1e-3)],
+            None,
+            true,
+            color,
+        );
     }
 
     /// A left-to-right linear gradient through `stops` (fractions of the
@@ -573,7 +580,13 @@ impl Ui {
     }
 
     /// `id` and what is inside it, cut to `visible` (a magnifier's view).
-    pub(crate) fn paint_node_in(&self, id: NodeId, painter: &mut dyn Painter, opacity: f32, visible: Rect) {
+    pub(crate) fn paint_node_in(
+        &self,
+        id: NodeId,
+        painter: &mut dyn Painter,
+        opacity: f32,
+        visible: Rect,
+    ) {
         self.paint_node(id, painter, opacity, false, visible);
     }
 
@@ -634,7 +647,8 @@ impl Ui {
             s.border.left != s.border.right
                 || s.padding.left != s.padding.right
                 || s.corner_radii.is_some_and(|c| c[0] != c[1] || c[2] != c[3])
-                || matches!(s.gradient_shape, crate::GradientShape::Linear(_)) && !s.background_gradient.is_empty()
+                || matches!(s.gradient_shape, crate::GradientShape::Linear(_))
+                    && !s.background_gradient.is_empty()
         };
         let s = if rtl && lopsided(s) {
             let mut st = s.clone();
@@ -709,7 +723,8 @@ impl Ui {
             // (an outer shadow is outside its box, as CSS has it: under a box
             // that is not solid — glass, a see-through shade, none — it
             // would show through)
-            let solid = s.background.is_some_and(|c| c[3] >= 0.999) || !s.background_gradient.is_empty();
+            let solid =
+                s.background.is_some_and(|c| c[3] >= 0.999) || !s.background_gradient.is_empty();
             if s.backdrop_blur <= 0.0 && solid {
                 painter.shadow(rect, radius, sh.blur, color);
             } else {
@@ -750,10 +765,15 @@ impl Ui {
             .filter(|_| s.background.is_some() && !s.background_clip_content)
             .map(|c| {
                 let most = r.width.min(r.height) / 2.0;
-                c.map(|l| l.resolve(Some(r.width.min(r.height))).unwrap_or(0.0).clamp(0.0, most))
+                c.map(|l| {
+                    l.resolve(Some(r.width.min(r.height)))
+                        .unwrap_or(0.0)
+                        .clamp(0.0, most)
+                })
             })
             .filter(|c| c.iter().any(|&v| v > 0.0));
-        let corner_border = per_corner.is_some() && uniform && s.border_color[3] > 0.0 && !s.border_dashed;
+        let corner_border =
+            per_corner.is_some() && uniform && s.border_color[3] > 0.0 && !s.border_dashed;
         let (orx, ory) = (
             s.border_radius
                 .resolve(Some(r.width))
@@ -1008,7 +1028,11 @@ impl Ui {
                 let base = crate::bidi::base(t, layout);
                 let lines = t.contains('\n');
                 let as_read = |line: &str| {
-                    let base = if lines { crate::bidi::base(line, layout) } else { base };
+                    let base = if lines {
+                        crate::bidi::base(line, layout)
+                    } else {
+                        base
+                    };
                     crate::bidi::marked(line, base).into_owned()
                 };
                 let decorate = |painter: &mut dyn Painter, line: Rect, i: usize| {
@@ -1355,7 +1379,12 @@ pub(crate) fn corners_path(w: f32, h: f32, [tl, tr, br, bl]: [f32; 4]) -> String
     }
     d += &format!(" L{w} {}", h - br);
     if br > 0.0 {
-        d += &format!(" C{w} {} {} {h} {} {h}", h - br + br * K, w - br + br * K, w - br);
+        d += &format!(
+            " C{w} {} {} {h} {} {h}",
+            h - br + br * K,
+            w - br + br * K,
+            w - br
+        );
     }
     d += &format!(" L{bl} {h}");
     if bl > 0.0 {
@@ -1368,13 +1397,29 @@ pub(crate) fn corners_path(w: f32, h: f32, [tl, tr, br, bl]: [f32; 4]) -> String
     d + " Z"
 }
 
-pub(crate) fn rounded_ring(painter: &mut dyn Painter, r: Rect, radius: f32, width: f32, color: Rgba) {
+pub(crate) fn rounded_ring(
+    painter: &mut dyn Painter,
+    r: Rect,
+    radius: f32,
+    width: f32,
+    color: Rgba,
+) {
     use std::f32::consts::{FRAC_PI_2, PI};
     let (half, mid) = (width / 2.0, radius - width / 2.0);
-    let (l, t, rt, bt) = (r.x + radius, r.y + radius, r.x + r.width - radius, r.y + r.height - radius);
+    let (l, t, rt, bt) = (
+        r.x + radius,
+        r.y + radius,
+        r.x + r.width - radius,
+        r.y + r.height - radius,
+    );
     // Clockwise from straight up: top-left from the left, top-right from the
     // top, and on round.
-    for (cx, cy, start) in [(l, t, 1.5 * PI), (rt, t, 0.0), (rt, bt, FRAC_PI_2), (l, bt, PI)] {
+    for (cx, cy, start) in [
+        (l, t, 1.5 * PI),
+        (rt, t, 0.0),
+        (rt, bt, FRAC_PI_2),
+        (l, bt, PI),
+    ] {
         painter.stroke_arc(
             ArcShape {
                 cx,
@@ -1390,10 +1435,30 @@ pub(crate) fn rounded_ring(painter: &mut dyn Painter, r: Rect, radius: f32, widt
     let across = (r.width - 2.0 * radius - width).max(0.0);
     let down = (r.height - 2.0 * radius - width).max(0.0);
     for side in [
-        Rect { x: l + half, y: r.y, width: across, height: width },
-        Rect { x: l + half, y: r.y + r.height - width, width: across, height: width },
-        Rect { x: r.x, y: t + half, width, height: down },
-        Rect { x: r.x + r.width - width, y: t + half, width, height: down },
+        Rect {
+            x: l + half,
+            y: r.y,
+            width: across,
+            height: width,
+        },
+        Rect {
+            x: l + half,
+            y: r.y + r.height - width,
+            width: across,
+            height: width,
+        },
+        Rect {
+            x: r.x,
+            y: t + half,
+            width,
+            height: down,
+        },
+        Rect {
+            x: r.x + r.width - width,
+            y: t + half,
+            width,
+            height: down,
+        },
     ] {
         if side.width > 0.0 && side.height > 0.0 {
             painter.fill_rect(side, color);

@@ -14,7 +14,15 @@ fn fading() -> (Ui, threers_ui::NodeId) {
     let mut ui = Ui::new();
     let root = ui.root();
     let b = ui.add_box(root, style! { width: 50px; height: 50px; });
-    ui.animate(b, Animation::new(Property::Opacity, Value::Number(0.0), Value::Number(1.0), 1.0));
+    ui.animate(
+        b,
+        Animation::new(
+            Property::Opacity,
+            Value::Number(0.0),
+            Value::Number(1.0),
+            1.0,
+        ),
+    );
     layout(&mut ui);
     (ui, b)
 }
@@ -46,9 +54,25 @@ fn a_host_that_steps_them_is_not_stepped_twice() {
 }
 
 /// A finger from `(x, y)` by `(dx, dy)`, in ten moves.
-fn drag(ui: &mut Ui, input: &mut Input<u32>, n: &mut u32, (x, y): (f32, f32), (dx, dy): (f32, f32)) {
+fn drag(
+    ui: &mut Ui,
+    input: &mut Input<u32>,
+    n: &mut u32,
+    (x, y): (f32, f32),
+    (dx, dy): (f32, f32),
+) {
     let mut at = |ui: &mut Ui, phase, k: f32, time: f64| {
-        input.dispatch(ui, n, Event::Touch { id: 1, phase, x: x + dx * k, y: y + dy * k, time });
+        input.dispatch(
+            ui,
+            n,
+            Event::Touch {
+                id: 1,
+                phase,
+                x: x + dx * k,
+                y: y + dy * k,
+                time,
+            },
+        );
     };
     at(ui, TouchPhase::Start, 0.0, 0.0);
     for i in 1..=10 {
@@ -61,8 +85,14 @@ fn drag(ui: &mut Ui, input: &mut Input<u32>, n: &mut u32, (x, y): (f32, f32), (d
 fn a_swipe_is_heard_once_and_not_from_what_scrolls_its_way() {
     let mut ui = Ui::new();
     let root = ui.root();
-    let drawer = ui.add_box(root, style! { width: 300px; height: 300px; overflow-y: auto; });
-    let wide = ui.add_box(drawer, style! { height: 40px; overflow-x: auto; display: flex; });
+    let drawer = ui.add_box(
+        root,
+        style! { width: 300px; height: 300px; overflow-y: auto; },
+    );
+    let wide = ui.add_box(
+        drawer,
+        style! { height: 40px; overflow-x: auto; display: flex; },
+    );
     ui.add_box(wide, style! { width: 900px; height: 40px; flex-shrink: 0; });
     for _ in 0..30 {
         ui.add_box(drawer, style! { height: 20px; });
@@ -72,10 +102,22 @@ fn a_swipe_is_heard_once_and_not_from_what_scrolls_its_way() {
     input.on_swipe(drawer, Toward::Left, 60.0, |n, _| *n += 1);
     let mut shut = 0;
     // up and down: it scrolls, and that is all
-    drag(&mut ui, &mut input, &mut shut, (150.0, 250.0), (5.0, -150.0));
+    drag(
+        &mut ui,
+        &mut input,
+        &mut shut,
+        (150.0, 250.0),
+        (5.0, -150.0),
+    );
     assert_eq!(shut, 0);
     // left: heard, once however far it goes
-    drag(&mut ui, &mut input, &mut shut, (250.0, 100.0), (-200.0, 6.0));
+    drag(
+        &mut ui,
+        &mut input,
+        &mut shut,
+        (250.0, 100.0),
+        (-200.0, 6.0),
+    );
     assert_eq!(shut, 1);
     // right: not its way
     drag(&mut ui, &mut input, &mut shut, (50.0, 100.0), (200.0, 0.0));
@@ -105,7 +147,17 @@ fn a_finger_shows_its_press_once_it_rests() {
     input.on_click(button, |n, _, _| *n += 1);
     let mut n = 0;
     let touch = |input: &mut Input<u32>, ui: &mut Ui, n: &mut u32, phase, y: f32, time: f64| {
-        input.dispatch(ui, n, Event::Touch { id: 1, phase, x: 50.0, y, time });
+        input.dispatch(
+            ui,
+            n,
+            Event::Touch {
+                id: 1,
+                phase,
+                x: 50.0,
+                y,
+                time,
+            },
+        );
         input.tick(ui, n, time);
     };
     // landed, then rested
@@ -115,18 +167,34 @@ fn a_finger_shows_its_press_once_it_rests() {
     input.tick(&mut ui, &mut n, 1.0 + PRESS_SHOWS + 0.01);
     assert_eq!(ui.style(button).opacity, 0.5, "pressed, once it rests");
     touch(&mut input, &mut ui, &mut n, TouchPhase::End, 20.0, 1.2);
-    assert_eq!((ui.style(button).opacity, n), (1.0, 1), "let go: clicked, and lit no more");
+    assert_eq!(
+        (ui.style(button).opacity, n),
+        (1.0, 1),
+        "let go: clicked, and lit no more"
+    );
     // landed to scroll: never lit
     touch(&mut input, &mut ui, &mut n, TouchPhase::Start, 20.0, 2.0);
     touch(&mut input, &mut ui, &mut n, TouchPhase::Move, 50.0, 2.03);
     input.tick(&mut ui, &mut n, 2.2);
-    assert_eq!(ui.style(button).opacity, 1.0, "a scroll does not light what it lands on");
+    assert_eq!(
+        ui.style(button).opacity,
+        1.0,
+        "a scroll does not light what it lands on"
+    );
     touch(&mut input, &mut ui, &mut n, TouchPhase::End, 50.0, 2.3);
     assert_eq!(n, 1, "and does not click it");
     // the mouse: at once
     layout(&mut ui);
     let y = ui.rect(button).y + 10.0;
     input.dispatch(&mut ui, &mut n, Event::PointerMove { x: 50.0, y });
-    input.dispatch(&mut ui, &mut n, Event::PointerDown { x: 50.0, y, button: PointerButton::Primary });
+    input.dispatch(
+        &mut ui,
+        &mut n,
+        Event::PointerDown {
+            x: 50.0,
+            y,
+            button: PointerButton::Primary,
+        },
+    );
     assert_eq!(ui.style(button).opacity, 0.5, "a mouse press shows at once");
 }

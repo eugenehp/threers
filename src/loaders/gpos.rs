@@ -141,9 +141,16 @@ pub(crate) fn parse_in_place(
         }
     }
     let in_place = (!lookups.is_empty()).then(|| {
-        std::sync::Arc::new(InPlace { bytes: bytes.clone(), lookups, store })
+        std::sync::Arc::new(InPlace {
+            bytes: bytes.clone(),
+            lookups,
+            store,
+        })
     });
-    Some(GposKerning { lookups: Vec::new(), in_place })
+    Some(GposKerning {
+        lookups: Vec::new(),
+        in_place,
+    })
 }
 
 impl GposKerning {

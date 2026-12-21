@@ -21,10 +21,12 @@ pub fn context_for(geometry: &Geometry, domain: Domain) -> Option<Box<dyn FieldC
             if let Some(p) = &geometry.points {
                 return Some(Box::new(PointContext(p)));
             }
-            geometry
-                .curves
-                .as_ref()
-                .map(|c| Box::new(CurveContext { curves: c, domain: Domain::Point }) as Box<dyn FieldContext>)
+            geometry.curves.as_ref().map(|c| {
+                Box::new(CurveContext {
+                    curves: c,
+                    domain: Domain::Point,
+                }) as Box<dyn FieldContext>
+            })
         }
         Domain::Edge | Domain::Face | Domain::Corner => geometry
             .mesh
@@ -77,8 +79,17 @@ pub enum AccumulateMode {
     Total,
 }
 
-pub(super) fn sample_index(geometry: &Geometry, domain: Domain, value: &Field, index: &Field, clamp: bool, ctx: &dyn FieldContext) -> Vec<Value> {
-    let src = context_for(geometry, domain).map(|c| value.evaluate(c.as_ref())).unwrap_or_default();
+pub(super) fn sample_index(
+    geometry: &Geometry,
+    domain: Domain,
+    value: &Field,
+    index: &Field,
+    clamp: bool,
+    ctx: &dyn FieldContext,
+) -> Vec<Value> {
+    let src = context_for(geometry, domain)
+        .map(|c| value.evaluate(c.as_ref()))
+        .unwrap_or_default();
     let idx = index.evaluate(ctx);
     let zero = src.first().map(zero_like).unwrap_or(Value::Float(0.0));
     idx.iter()
@@ -131,14 +142,23 @@ impl Grid {
         }
         let size = max - min;
         let volume = (size.x.max(1e-6) * size.y.max(1e-6) * size.z.max(1e-6)).max(1e-18);
-        let cell = (volume / points.len().max(1) as f32).cbrt().max(size.x.max(size.y).max(size.z) / 64.0).max(1e-6);
+        let cell = (volume / points.len().max(1) as f32)
+            .cbrt()
+            .max(size.x.max(size.y).max(size.z) / 64.0)
+            .max(1e-6);
         let dims = [
             ((size.x / cell) as usize + 1).min(256),
             ((size.y / cell) as usize + 1).min(256),
             ((size.z / cell) as usize + 1).min(256),
         ];
         let mut cells = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
-        let mut g = Grid { points, min, cell, dims, cells: Vec::new() };
+        let mut g = Grid {
+            points,
+            min,
+            cell,
+            dims,
+            cells: Vec::new(),
+        };
         for (i, p) in g.points.iter().enumerate() {
             let c = g.cell_of(*p);
             cells[g.index(c)].push(i as u32);
@@ -177,7 +197,11 @@ impl Grid {
                             continue;
                         }
                         let cc = [c[0] + dx, c[1] + dy, c[2] + dz];
-                        if cc.iter().zip(self.dims).any(|(&v, d)| v < 0 || v >= d as i64) {
+                        if cc
+                            .iter()
+                            .zip(self.dims)
+                            .any(|(&v, d)| v < 0 || v >= d as i64)
+                        {
                             continue;
                         }
                         for &i in &self.cells[self.index(cc)] {
@@ -203,7 +227,13 @@ impl Grid {
     }
 }
 
-pub(super) fn sample_nearest(geometry: &Geometry, domain: Domain, value: &Field, position: &Field, ctx: &dyn FieldContext) -> Vec<Value> {
+pub(super) fn sample_nearest(
+    geometry: &Geometry,
+    domain: Domain,
+    value: &Field,
+    position: &Field,
+    ctx: &dyn FieldContext,
+) -> Vec<Value> {
     let Some(src) = context_for(geometry, domain) else {
         return vec![Value::Float(0.0); ctx.size()];
     };
@@ -222,7 +252,11 @@ pub(super) fn sample_nearest(geometry: &Geometry, domain: Domain, value: &Field,
 /// The closest point on segment `ab` to `p`.
 fn closest_on_segment(p: Vector3, a: Vector3, b: Vector3) -> Vector3 {
     let ab = b - a;
-    let t = if ab.length_sq() > 0.0 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if ab.length_sq() > 0.0 {
+        ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     a + ab * t
 }
 
@@ -270,7 +304,13 @@ fn triangles(geometry: &Geometry) -> Vec<[Vector3; 3]> {
         .collect()
 }
 
-pub(super) fn proximity(geometry: &Geometry, target: ProximityTarget, position: &Field, output: ProximityOutput, ctx: &dyn FieldContext) -> Vec<Value> {
+pub(super) fn proximity(
+    geometry: &Geometry,
+    target: ProximityTarget,
+    position: &Field,
+    output: ProximityOutput,
+    ctx: &dyn FieldContext,
+) -> Vec<Value> {
     let geometry = &*super::curve_types::poly(geometry);
     let queries = position.evaluate(ctx);
     let closest: Vec<Option<Vector3>> = match target {
@@ -286,12 +326,19 @@ pub(super) fn proximity(geometry: &Geometry, target: ProximityTarget, position: 
                 pts.extend_from_slice(&c.positions);
             }
             let grid = Grid::new(pts);
-            queries.iter().map(|q| grid.nearest(q.as_vector()).map(|i| grid.points[i])).collect()
+            queries
+                .iter()
+                .map(|q| grid.nearest(q.as_vector()).map(|i| grid.points[i]))
+                .collect()
         }
         ProximityTarget::Edges => {
             let mut segs = Vec::new();
             if let Some(m) = geometry.realized_mesh() {
-                segs.extend(m.edges().iter().map(|e| (m.positions[e[0] as usize], m.positions[e[1] as usize])));
+                segs.extend(
+                    m.edges()
+                        .iter()
+                        .map(|e| (m.positions[e[0] as usize], m.positions[e[1] as usize])),
+                );
             }
             if let Some(c) = &geometry.curves {
                 for k in 0..c.curves_len() {
@@ -384,7 +431,9 @@ pub(super) fn raycast(
             match (output, hit) {
                 (RaycastOutput::IsHit, h) => Value::Bool(h.is_some()),
                 (RaycastOutput::HitPosition, Some((dist, _))) => Value::Vector(o + d * dist),
-                (RaycastOutput::HitNormal, Some((_, t))) => Value::Vector((t[1] - t[0]).cross(t[2] - t[0]).normalize()),
+                (RaycastOutput::HitNormal, Some((_, t))) => {
+                    Value::Vector((t[1] - t[0]).cross(t[2] - t[0]).normalize())
+                }
                 (RaycastOutput::HitDistance, Some((dist, _))) => Value::Float(dist),
                 (RaycastOutput::HitDistance, None) => Value::Float(0.0),
                 (_, None) => Value::Vector(Vector3::ZERO),
@@ -393,7 +442,12 @@ pub(super) fn raycast(
         .collect()
 }
 
-pub(super) fn accumulate(value: &Field, group: Option<&Field>, mode: AccumulateMode, ctx: &dyn FieldContext) -> Vec<Value> {
+pub(super) fn accumulate(
+    value: &Field,
+    group: Option<&Field>,
+    mode: AccumulateMode,
+    ctx: &dyn FieldContext,
+) -> Vec<Value> {
     let values = value.evaluate(ctx);
     let groups: Vec<i32> = match group {
         Some(g) => g.evaluate(ctx).iter().map(|v| v.as_int()).collect(),
@@ -407,7 +461,11 @@ pub(super) fn accumulate(value: &Field, group: Option<&Field>, mode: AccumulateM
             Value::Float(a.as_float() + b.as_float())
         }
     };
-    let zero = if vector { Value::Vector(Vector3::ZERO) } else { Value::Float(0.0) };
+    let zero = if vector {
+        Value::Vector(Vector3::ZERO)
+    } else {
+        Value::Float(0.0)
+    };
     let mut running: std::collections::HashMap<i32, Value> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(values.len());
     for (v, g) in values.iter().zip(&groups) {
@@ -431,7 +489,12 @@ pub(super) fn accumulate(value: &Field, group: Option<&Field>, mode: AccumulateM
 /// Attribute Statistic: of `value` over `geometry`'s `domain` where
 /// `selection` holds — mean, min, max, sum, count, range and standard
 /// deviation of the floats (vectors by component).
-pub fn attribute_statistic(geometry: &Geometry, domain: Domain, value: &Field, selection: &Field) -> Statistics {
+pub fn attribute_statistic(
+    geometry: &Geometry,
+    domain: Domain,
+    value: &Field,
+    selection: &Field,
+) -> Statistics {
     let Some(ctx) = context_for(geometry, domain) else {
         return Statistics::default();
     };
@@ -458,7 +521,11 @@ pub fn attribute_statistic(geometry: &Geometry, domain: Domain, value: &Field, s
     let median = {
         let mid = |mut v: Vec<f32>| {
             v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) * 0.5 }
+            if n % 2 == 1 {
+                v[n / 2]
+            } else {
+                (v[n / 2 - 1] + v[n / 2]) * 0.5
+            }
         };
         Vector3::new(
             mid(vals.iter().map(|v| v.x).collect()),
@@ -531,31 +598,87 @@ pub fn domain_size(geometry: &Geometry) -> [usize; 7] {
         m.map(|m| m.edges().len()).unwrap_or(0),
         m.map(|m| m.faces_len()).unwrap_or(0),
         m.map(|m| m.corner_verts.len()).unwrap_or(0),
-        geometry.points.as_ref().map(|p| p.positions.len()).unwrap_or(0),
-        geometry.curves.as_ref().map(|c| c.curves_len()).unwrap_or(0),
+        geometry
+            .points
+            .as_ref()
+            .map(|p| p.positions.len())
+            .unwrap_or(0),
+        geometry
+            .curves
+            .as_ref()
+            .map(|c| c.curves_len())
+            .unwrap_or(0),
         geometry.instances.as_ref().map(|i| i.len()).unwrap_or(0),
     ]
 }
 
 /// Building the sampling fields.
 impl Field {
-    pub fn sample_index(geometry: &Geometry, domain: Domain, value: Field, index: Field, clamp: bool) -> Field {
-        Field::SampleIndex { geometry: Arc::new(geometry.clone()), domain, value: Arc::new(value), index: Arc::new(index), clamp }
+    pub fn sample_index(
+        geometry: &Geometry,
+        domain: Domain,
+        value: Field,
+        index: Field,
+        clamp: bool,
+    ) -> Field {
+        Field::SampleIndex {
+            geometry: Arc::new(geometry.clone()),
+            domain,
+            value: Arc::new(value),
+            index: Arc::new(index),
+            clamp,
+        }
     }
 
-    pub fn sample_nearest(geometry: &Geometry, domain: Domain, value: Field, position: Field) -> Field {
-        Field::SampleNearest { geometry: Arc::new(geometry.clone()), domain, value: Arc::new(value), position: Arc::new(position) }
+    pub fn sample_nearest(
+        geometry: &Geometry,
+        domain: Domain,
+        value: Field,
+        position: Field,
+    ) -> Field {
+        Field::SampleNearest {
+            geometry: Arc::new(geometry.clone()),
+            domain,
+            value: Arc::new(value),
+            position: Arc::new(position),
+        }
     }
 
-    pub fn proximity(geometry: &Geometry, target: ProximityTarget, position: Field, output: ProximityOutput) -> Field {
-        Field::Proximity { geometry: Arc::new(geometry.clone()), target, position: Arc::new(position), output }
+    pub fn proximity(
+        geometry: &Geometry,
+        target: ProximityTarget,
+        position: Field,
+        output: ProximityOutput,
+    ) -> Field {
+        Field::Proximity {
+            geometry: Arc::new(geometry.clone()),
+            target,
+            position: Arc::new(position),
+            output,
+        }
     }
 
-    pub fn raycast(geometry: &Geometry, position: Field, direction: Field, length: f32, output: RaycastOutput) -> Field {
-        Field::Raycast { geometry: Arc::new(geometry.clone()), position: Arc::new(position), direction: Arc::new(direction), length, output }
+    pub fn raycast(
+        geometry: &Geometry,
+        position: Field,
+        direction: Field,
+        length: f32,
+        output: RaycastOutput,
+    ) -> Field {
+        Field::Raycast {
+            geometry: Arc::new(geometry.clone()),
+            position: Arc::new(position),
+            direction: Arc::new(direction),
+            length,
+            output,
+        }
     }
 
     pub fn accumulate(value: Field, group: Option<Field>, mode: AccumulateMode) -> Field {
-        Field::Accumulate { value: Arc::new(value), group: group.map(Arc::new), mode }
+        Field::Accumulate {
+            value: Arc::new(value),
+            group: group.map(Arc::new),
+            mode,
+        }
     }
 }

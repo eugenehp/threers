@@ -105,7 +105,12 @@ impl ProbeVolume {
     pub fn new(min: Vector3, max: Vector3, dims: [u32; 3]) -> Option<Self> {
         let count = dims.iter().map(|&d| d as usize).product::<usize>();
         let size = max - min;
-        if dims.iter().any(|&d| d < 2) || count > MAX_PROBES || size.x <= 0.0 || size.y <= 0.0 || size.z <= 0.0 {
+        if dims.iter().any(|&d| d < 2)
+            || count > MAX_PROBES
+            || size.x <= 0.0
+            || size.y <= 0.0
+            || size.z <= 0.0
+        {
             return None;
         }
         Some(Self {
@@ -120,7 +125,12 @@ impl ProbeVolume {
     /// probe, x fastest — per channel r, g, b `[a, bx, by, bz]` — with a
     /// negative red `a` marking a probe inside geometry. `None` for a shape
     /// [`Self::new`] refuses or the wrong number of coefficients.
-    pub fn from_coefficients(min: Vector3, max: Vector3, dims: [u32; 3], coefficients: &[f32]) -> Option<Self> {
+    pub fn from_coefficients(
+        min: Vector3,
+        max: Vector3,
+        dims: [u32; 3],
+        coefficients: &[f32],
+    ) -> Option<Self> {
         let mut v = Self::new(min, max, dims)?;
         if coefficients.len() != 12 * v.probes.len() {
             return None;
@@ -220,7 +230,14 @@ impl ProbeVolume {
         let cell = self.cell();
         out[0] = [self.min.x, self.min.y, self.min.z, self.probes.len() as f32];
         out[1] = [cell.x, cell.y, cell.z, 0.0];
-        out[2] = self.dims.map(|d| d as f32).into_iter().chain([0.0]).collect::<Vec<_>>().try_into().unwrap();
+        out[2] = self
+            .dims
+            .map(|d| d as f32)
+            .into_iter()
+            .chain([0.0])
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
         for (i, p) in self.probes.iter().enumerate().take(MAX_PROBES) {
             for c in 0..3 {
                 out[3 + 3 * i + c] = p.sh[c];
@@ -246,7 +263,11 @@ impl ProbeVolume {
 /// it unlit, but far less than one in front.
 fn facing_weight(to_probe: Vector3, n: Vector3) -> f32 {
     let len = to_probe.length();
-    let cos = if len > 1e-6 { to_probe.dot(n) / len } else { 1.0 };
+    let cos = if len > 1e-6 {
+        to_probe.dot(n) / len
+    } else {
+        1.0
+    };
     let w = (cos + 1.0) * 0.5;
     w * w + 0.05
 }
@@ -270,11 +291,18 @@ mod tests {
     /// A uniform sky of radiance L gives every surface πL.
     #[test]
     fn uniform_radiance_is_pi_times_it() {
-        let s: Vec<_> = sphere(4096).into_iter().map(|d| (d, Vector3::new(1.0, 0.5, 0.25))).collect();
+        let s: Vec<_> = sphere(4096)
+            .into_iter()
+            .map(|d| (d, Vector3::new(1.0, 0.5, 0.25)))
+            .collect();
         let p = ProbeIrradiance::from_samples(&s);
         for n in [Vector3::new(0.0, 1.0, 0.0), Vector3::new(0.6, 0.0, -0.8)] {
             let e = p.irradiance(n);
-            assert!((e.x - std::f32::consts::PI).abs() < 1e-3 && (e.z - std::f32::consts::FRAC_PI_4).abs() < 1e-3, "{e:?}");
+            assert!(
+                (e.x - std::f32::consts::PI).abs() < 1e-3
+                    && (e.z - std::f32::consts::FRAC_PI_4).abs() < 1e-3,
+                "{e:?}"
+            );
         }
     }
 
@@ -285,7 +313,16 @@ mod tests {
     fn upper_hemisphere_sky() {
         let s: Vec<_> = sphere(20000)
             .into_iter()
-            .map(|d| (d, if d.y > 0.0 { Vector3::ONE } else { Vector3::ZERO }))
+            .map(|d| {
+                (
+                    d,
+                    if d.y > 0.0 {
+                        Vector3::ONE
+                    } else {
+                        Vector3::ZERO
+                    },
+                )
+            })
             .collect();
         let p = ProbeIrradiance::from_samples(&s);
         let up = p.irradiance(Vector3::new(0.0, 1.0, 0.0)).x;
@@ -301,7 +338,8 @@ mod tests {
     /// its own position; invalid probes take no part.
     #[test]
     fn trilinear_between_probes_and_invalid_ones_skipped() {
-        let mut v = ProbeVolume::new(Vector3::ZERO, Vector3::new(2.0, 2.0, 2.0), [3, 3, 3]).unwrap();
+        let mut v =
+            ProbeVolume::new(Vector3::ZERO, Vector3::new(2.0, 2.0, 2.0), [3, 3, 3]).unwrap();
         for (i, p) in v.probes.iter_mut().enumerate() {
             p.sh[0][0] = (i % 3) as f32; // grows along x
         }
@@ -326,6 +364,9 @@ mod tests {
         let count: u32 = d.iter().product();
         assert!(count as usize <= MAX_PROBES && count > 200, "{d:?}");
         assert!(d[0] == d[2] && d[1] < d[0], "{d:?}");
-        assert_eq!(ProbeVolume::new(Vector3::ZERO, Vector3::ONE, [7, 7, 7]), None);
+        assert_eq!(
+            ProbeVolume::new(Vector3::ZERO, Vector3::ONE, [7, 7, 7]),
+            None
+        );
     }
 }

@@ -110,7 +110,12 @@ fn system_faces(app: &mut App) {
             Family::Hand,
             &[
                 ["/System/Library/Fonts/Noteworthy.ttc", "", "", ""],
-                ["C:\\Windows\\Fonts\\segoepr.ttf", "C:\\Windows\\Fonts\\segoeprb.ttf", "", ""],
+                [
+                    "C:\\Windows\\Fonts\\segoepr.ttf",
+                    "C:\\Windows\\Fonts\\segoeprb.ttf",
+                    "",
+                    "",
+                ],
             ],
         ),
     ];
@@ -118,8 +123,13 @@ fn system_faces(app: &mut App) {
         let font = sets.iter().find_map(|files| {
             let upright = read(files[0])?;
             let [bold, italic, both] = [1, 2, 3].map(|i| read(files[i]));
-            threers::captions::CaptionFont::from_family_files(&upright, bold.as_deref(), italic.as_deref(), both.as_deref())
-                .ok()
+            threers::captions::CaptionFont::from_family_files(
+                &upright,
+                bold.as_deref(),
+                italic.as_deref(),
+                both.as_deref(),
+            )
+            .ok()
         });
         if let Some(font) = font {
             app.set_face(family, font);
@@ -131,7 +141,9 @@ fn system_faces(app: &mut App) {
 /// variable `.ttf`s, in the usual font folders): set in them, and carried by
 /// the exports (they are open-licence).
 fn katagami_faces(app: &mut App) {
-    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
     let dirs = [
         format!("{home}/Library/Fonts"),
         "/Library/Fonts".into(),
@@ -183,9 +195,14 @@ fn katagami_faces(app: &mut App) {
 /// their licences allow: each face of its collection as a font of its own.
 fn standard_faces(app: &mut App) {
     use threers::font::subset::instance_subset_face;
-    let collections = [("/System/Library/Fonts/Helvetica.ttc", 1), ("/System/Library/Fonts/Times.ttc", 5)];
+    let collections = [
+        ("/System/Library/Fonts/Helvetica.ttc", 1),
+        ("/System/Library/Fonts/Times.ttc", 5),
+    ];
     for (path, first) in collections {
-        let Ok(ttc) = std::fs::read(path) else { continue };
+        let Ok(ttc) = std::fs::read(path) else {
+            continue;
+        };
         for face in 0..4 {
             if let Ok(font) = instance_subset_face(&ttc, face, &[], None) {
                 app.set_standard_face(first + face as usize, &font);
@@ -193,7 +210,12 @@ fn standard_faces(app: &mut App) {
         }
     }
     // Courier's own collection says nothing of its licence; Courier New does.
-    let courier = ["Courier New.ttf", "Courier New Bold.ttf", "Courier New Italic.ttf", "Courier New Bold Italic.ttf"];
+    let courier = [
+        "Courier New.ttf",
+        "Courier New Bold.ttf",
+        "Courier New Italic.ttf",
+        "Courier New Bold Italic.ttf",
+    ];
     for (i, name) in courier.iter().enumerate() {
         if let Ok(font) = std::fs::read(format!("/System/Library/Fonts/Supplemental/{name}")) {
             app.set_standard_face(9 + i, &font);
@@ -228,7 +250,12 @@ fn input(event: &SketchEvent) -> Option<Input> {
         meta: m.meta,
     };
     Some(match event {
-        SketchEvent::Press { x, y, clicks, modifiers } => Input::Press {
+        SketchEvent::Press {
+            x,
+            y,
+            clicks,
+            modifiers,
+        } => Input::Press {
             x: *x,
             y: *y,
             clicks: *clicks,
@@ -236,7 +263,12 @@ fn input(event: &SketchEvent) -> Option<Input> {
         },
         SketchEvent::Move { x, y } => Input::Move { x: *x, y: *y },
         SketchEvent::Release { x, y } => Input::Release { x: *x, y: *y },
-        SketchEvent::Key { key, text, modifiers, .. } => Input::Key {
+        SketchEvent::Key {
+            key,
+            text,
+            modifiers,
+            ..
+        } => Input::Key {
             key: key.clone(),
             text: text.clone(),
             mods: mods(modifiers),
@@ -258,7 +290,11 @@ fn main() {
     if let Some(out) = value("--export") {
         let mut app = App::new(&out, clock_seed());
         app.demo();
-        let bytes = match out.rsplit_once('.').map(|(_, e)| e.to_lowercase()).as_deref() {
+        let bytes = match out
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_lowercase())
+            .as_deref()
+        {
             Some("svg") => app.render_svg().map(String::into_bytes),
             Some("pdf") => app.render_pdf(),
             _ => app.render_png(),
@@ -274,13 +310,19 @@ fn main() {
         app.view.sf = 2.0;
         app.size = (2400, 1600);
         app.centre_on_content();
-        app.selected = app.elements.iter().filter(|e| e.kind == Kind::Diamond).map(|e| e.id).collect();
+        app.selected = app
+            .elements
+            .iter()
+            .filter(|e| e.kind == Kind::Diamond)
+            .map(|e| e.id)
+            .collect();
         let mut ov = Overlay::new(app.size.0, app.size.1);
         ov.no_stroke();
         ov.fill(color(PAPER));
         ov.rect(0.0, 0.0, app.size.0 as f32, app.size.1 as f32);
         app.draw(&mut ov);
-        std::fs::write(&out, encode_png(app.size.0, app.size.1, ov.pixels())).expect("write the PNG");
+        std::fs::write(&out, encode_png(app.size.0, app.size.1, ov.pixels()))
+            .expect("write the PNG");
         println!("wrote {out}");
         return;
     }
@@ -306,16 +348,26 @@ fn main() {
         if arg != "--font" {
             continue;
         }
-        let Some(file) = args.get(i + 1) else { continue };
-        let name = std::path::Path::new(file).file_stem().map_or(file.clone(), |s| s.to_string_lossy().into_owned());
-        match std::fs::read(file).map_err(|e| e.to_string()).and_then(|bytes| app.add_font(&name, &bytes, false)) {
+        let Some(file) = args.get(i + 1) else {
+            continue;
+        };
+        let name = std::path::Path::new(file)
+            .file_stem()
+            .map_or(file.clone(), |s| s.to_string_lossy().into_owned());
+        match std::fs::read(file)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| app.add_font(&name, &bytes, false))
+        {
             Ok(family) => println!("font {} from {file}", family.label()),
             Err(e) => eprintln!("{file}: {e}"),
         }
     }
     // The window's background is set once; the board's paper follows the theme.
     app.paints_paper = true;
-    match std::fs::read(&path).ok().map(|bytes| load_bytes(&path, &bytes)) {
+    match std::fs::read(&path)
+        .ok()
+        .map(|bytes| load_bytes(&path, &bytes))
+    {
         Some(Ok(elements)) => app.set_elements(elements),
         Some(Err(e)) => {
             eprintln!("{path}: {e}; starting from the demo board");
@@ -351,7 +403,9 @@ fn main() {
                 // where the pointer is.
                 for event in f.events {
                     if let SketchEvent::DropFile(path) = event {
-                        let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        let name = path
+                            .file_name()
+                            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
                         let result = std::fs::read(path)
                             .map_err(|e| e.to_string())
                             .and_then(|bytes| app.drop_file(&name, &bytes, app.pointer));

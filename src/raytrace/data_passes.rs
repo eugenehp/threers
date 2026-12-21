@@ -116,7 +116,9 @@ impl DataPass {
             Self::Emission => h.emission,
             Self::Roughness => grey(h.roughness),
             Self::Metallic => grey(h.metallic),
-            Self::Mist => grey(options.mist_falloff.apply(((h.distance - options.mist_start) / options.mist_depth.max(1e-9)).clamp(0.0, 1.0))),
+            Self::Mist => grey(options.mist_falloff.apply(
+                ((h.distance - options.mist_start) / options.mist_depth.max(1e-9)).clamp(0.0, 1.0),
+            )),
         }
     }
 
@@ -207,15 +209,30 @@ impl DataPasses {
         let grid = (options.samples.max(1) as f32).sqrt().floor().max(1.0) as u32;
         let needs_ao = passes.contains(&DataPass::AmbientOcclusion);
         let needs_shadow = passes.contains(&DataPass::Shadow);
-        let ao = if needs_ao { (options.ao_distance, options.ao_rays.max(1)) } else { (0.0, 0) };
-        let shadow = if needs_shadow { options.shadow_samples.max(1) } else { 0 };
+        let ao = if needs_ao {
+            (options.ao_distance, options.ao_rays.max(1))
+        } else {
+            (0.0, 0)
+        };
+        let shadow = if needs_shadow {
+            options.shadow_samples.max(1)
+        } else {
+            0
+        };
         // Where a world point was a frame ago, in this frame's pixels.
-        let view_proj = |c: &RtCamera| c.inv_proj_matrix().invert().multiply(&c.inv_view_matrix().invert());
+        let view_proj = |c: &RtCamera| {
+            c.inv_proj_matrix()
+                .invert()
+                .multiply(&c.inv_view_matrix().invert())
+        };
         let previous_view_proj = previous.map(view_proj);
         let current_view_proj = view_proj(camera);
         let to_pixel = |vp: &crate::math::Matrix4, p: Vector3| {
             let c = p.apply_matrix4(vp);
-            Vector2::new((c.x * 0.5 + 0.5) * width as f32, (0.5 - c.y * 0.5) * height as f32)
+            Vector2::new(
+                (c.x * 0.5 + 0.5) * width as f32,
+                (0.5 - c.y * 0.5) * height as f32,
+            )
         };
 
         let n = passes.len();
@@ -227,11 +244,16 @@ impl DataPasses {
                 let mut hits = 0u32;
                 let mut rng = Rng::for_sample(x, y, 0, settings.seed ^ 0xda7a);
                 for k in 0..grid * grid {
-                    let jitter = (((k % grid) as f32 + rng.next_f32()) / grid as f32, ((k / grid) as f32 + rng.next_f32()) / grid as f32);
+                    let jitter = (
+                        ((k % grid) as f32 + rng.next_f32()) / grid as f32,
+                        ((k / grid) as f32 + rng.next_f32()) / grid as f32,
+                    );
                     let (o, d) = camera.pixel_ray(x, y, width, height, jitter, (0.5, 0.5), 0.5);
                     let hit = integrator.first_hit(o, d, ao, shadow, &mut rng, scratch);
                     let motion = match (&hit, &previous_view_proj) {
-                        (Some(h), Some(prev)) => to_pixel(&current_view_proj, h.position) - to_pixel(prev, h.position),
+                        (Some(h), Some(prev)) => {
+                            to_pixel(&current_view_proj, h.position) - to_pixel(prev, h.position)
+                        }
                         _ => Vector2::ZERO,
                     };
                     for (s, pass) in sums.iter_mut().zip(passes) {
@@ -261,7 +283,10 @@ impl DataPasses {
         #[cfg(feature = "parallel")]
         let rows: Vec<Vec<f32>> = {
             use rayon::prelude::*;
-            (0..height).into_par_iter().map_init(Scratch::default, |scratch, y| row(y, scratch)).collect()
+            (0..height)
+                .into_par_iter()
+                .map_init(Scratch::default, |scratch, y| row(y, scratch))
+                .collect()
         };
         #[cfg(not(feature = "parallel"))]
         let rows: Vec<Vec<f32>> = {
@@ -281,17 +306,28 @@ impl DataPasses {
                 (pass, image)
             })
             .collect();
-        Self { width, height, passes }
+        Self {
+            width,
+            height,
+            passes,
+        }
     }
 
     /// One pass's image, if taken.
     pub fn get(&self, pass: DataPass) -> Option<&[f32]> {
-        self.passes.iter().find(|(p, _)| *p == pass).map(|(_, v)| v.as_slice())
+        self.passes
+            .iter()
+            .find(|(p, _)| *p == pass)
+            .map(|(_, v)| v.as_slice())
     }
 
     /// Every pass as a layer of one EXR, under its Cycles name.
     pub fn encode_exr(&self) -> Result<Vec<u8>, String> {
-        let layers: Vec<(&str, &[f32])> = self.passes.iter().map(|(p, v)| (p.label(), v.as_slice())).collect();
+        let layers: Vec<(&str, &[f32])> = self
+            .passes
+            .iter()
+            .map(|(p, v)| (p.label(), v.as_slice()))
+            .collect();
         super::encode_exr_layers(self.width, self.height, &layers)
     }
 }

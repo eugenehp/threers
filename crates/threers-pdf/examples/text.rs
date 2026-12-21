@@ -5,7 +5,12 @@ fn main() {
     let page: usize = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
     let t = std::time::Instant::now();
     let text = doc.text(page);
-    println!("{} chars in {:?}\n{}", text.chars.len(), t.elapsed(), text.string.chars().take(1500).collect::<String>());
+    println!(
+        "{} chars in {:?}\n{}",
+        text.chars.len(),
+        t.elapsed(),
+        text.string.chars().take(1500).collect::<String>()
+    );
     if let Some(q) = a.get(3) {
         for r in text.find(q) {
             println!("{q:?} at {r:?}: {:?}", text.rects(r));

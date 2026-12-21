@@ -836,25 +836,40 @@ impl Body {
     /// tessellated coarsely still shades as the true curve. The result is
     /// not watertight where it is split; keep [`Self::tessellate`] for
     /// printing and booleans.
-    pub fn tessellate_shaded(&self, tolerance: f64, crease_angle: f64) -> (BufferGeometry, BodyReport) {
+    pub fn tessellate_shaded(
+        &self,
+        tolerance: f64,
+        crease_angle: f64,
+    ) -> (BufferGeometry, BodyReport) {
         let (g, report, _) = self.tessellate_shaded_faces(tolerance, crease_angle);
         (g, report)
     }
 
     /// As [`Self::tessellate_shaded`], with the face each triangle came from
     /// (an index into [`Body::faces`]), so a caller can colour or pick by face.
-    pub fn tessellate_shaded_faces(&self, tolerance: f64, crease_angle: f64) -> (BufferGeometry, BodyReport, Vec<u32>) {
+    pub fn tessellate_shaded_faces(
+        &self,
+        tolerance: f64,
+        crease_angle: f64,
+    ) -> (BufferGeometry, BodyReport, Vec<u32>) {
         let (g, report, triangle_face) = self.tessellate_faces(tolerance);
         let (Some(pos), Some(index)) = (g.get_attribute("position"), g.index.as_ref()) else {
             return (g, report, triangle_face);
         };
-        let p = |i: u32| [pos.array[i as usize * 3] as f64, pos.array[i as usize * 3 + 1] as f64, pos.array[i as usize * 3 + 2] as f64];
+        let p = |i: u32| {
+            [
+                pos.array[i as usize * 3] as f64,
+                pos.array[i as usize * 3 + 1] as f64,
+                pos.array[i as usize * 3 + 2] as f64,
+            ]
+        };
         // Each triangle corner's normal from its own face's surface, falling
         // back to the facet's where the surface cannot place the point.
         let mut corner_normals: Vec<[f64; 3]> = Vec::with_capacity(index.len());
         for (t, tri) in index.as_chunks::<3>().0.iter().enumerate() {
             let [a, b, c] = [p(tri[0]), p(tri[1]), p(tri[2])];
-            let facet = v3::normalize(v3::cross(v3::sub(b, a), v3::sub(c, a))).unwrap_or([0.0, 0.0, 1.0]);
+            let facet =
+                v3::normalize(v3::cross(v3::sub(b, a), v3::sub(c, a))).unwrap_or([0.0, 0.0, 1.0]);
             let face = triangle_face.get(t).map(|&f| &self.faces[f as usize]);
             for corner in [a, b, c] {
                 let mut n = facet;
@@ -863,7 +878,11 @@ impl Body {
                     if let Some((u, v)) = s.invert(corner)
                         && let Some(sn) = s.normal(u, v)
                     {
-                        let sn = if face.flipped { v3::scale(sn, -1.0) } else { sn };
+                        let sn = if face.flipped {
+                            v3::scale(sn, -1.0)
+                        } else {
+                            sn
+                        };
                         // Trust the surface only where it agrees with the
                         // winding (an inverted parameterisation would not).
                         if v3::dot(sn, facet) > 0.0 {
@@ -907,7 +926,11 @@ impl Body {
         }
         let normals: Vec<f32> = out_nrm
             .iter()
-            .flat_map(|n| v3::normalize(*n).unwrap_or([0.0, 0.0, 1.0]).map(|v| v as f32))
+            .flat_map(|n| {
+                v3::normalize(*n)
+                    .unwrap_or([0.0, 0.0, 1.0])
+                    .map(|v| v as f32)
+            })
             .collect();
         let mut out = BufferGeometry::new();
         out.set_attribute("position", BufferAttribute::new(out_pos, 3));
@@ -1162,22 +1185,23 @@ impl Body {
             let mut data: Vec<f64> = Vec::with_capacity(total * 2);
             let mut starts: Vec<usize> = Vec::new();
             let mut ids: Vec<u32> = Vec::with_capacity(total);
-            let mut name = |uv: [f64; 2], v: Option<usize>, data: &mut Vec<f64>, ids: &mut Vec<u32>| {
-                data.extend_from_slice(&uv);
-                ids.push(match v.filter(|vi| *vi < emitted.len()) {
-                    Some(vi) => emitted[vi],
-                    None => {
-                        let p = surface.point(uv[0], uv[1]);
-                        let mut n = surface.normal(uv[0], uv[1]).unwrap_or([0.0, 0.0, 1.0]);
-                        if face.flipped {
-                            n = v3::scale(n, -1.0);
+            let mut name =
+                |uv: [f64; 2], v: Option<usize>, data: &mut Vec<f64>, ids: &mut Vec<u32>| {
+                    data.extend_from_slice(&uv);
+                    ids.push(match v.filter(|vi| *vi < emitted.len()) {
+                        Some(vi) => emitted[vi],
+                        None => {
+                            let p = surface.point(uv[0], uv[1]);
+                            let mut n = surface.normal(uv[0], uv[1]).unwrap_or([0.0, 0.0, 1.0]);
+                            if face.flipped {
+                                n = v3::scale(n, -1.0);
+                            }
+                            positions.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32]);
+                            normals.extend_from_slice(&[n[0] as f32, n[1] as f32, n[2] as f32]);
+                            (positions.len() / 3 - 1) as u32
                         }
-                        positions.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32]);
-                        normals.extend_from_slice(&[n[0] as f32, n[1] as f32, n[2] as f32]);
-                        (positions.len() / 3 - 1) as u32
-                    }
-                });
-            };
+                    });
+                };
             for (k, &uv) in outer.uv.iter().enumerate() {
                 name(uv, outer.vertices.get(k).copied(), &mut data, &mut ids);
             }
@@ -1667,7 +1691,10 @@ fn refine_on_surface(
     // the boundary tests below, a walk of the ring per triangle edge, are
     // quadratic in it: minutes on a circuit board's face with its holes.
     if matches!(surface, Surface::Plane { .. }) {
-        return tris.iter().map(|t| [ring[t[0]], ring[t[1]], ring[t[2]]]).collect();
+        return tris
+            .iter()
+            .map(|t| [ring[t[0]], ring[t[1]], ring[t[2]]])
+            .collect();
     }
     let mut uv: Vec<[f64; 2]> = ring_uv.to_vec();
     let mut id: Vec<u32> = ring.to_vec();
@@ -2509,10 +2536,16 @@ mod tests {
         let p = &g.get_attribute("position").unwrap().array;
         let n = &g.get_attribute("normal").unwrap().array;
         for (q, m) in p.chunks(3).zip(n.chunks(3)) {
-            let on_side = (q[0] * q[0] + q[1] * q[1] - 1.0).abs() < 1e-3 && q[2] > 1e-3 && q[2] < 2.0 - 1e-3;
+            let on_side =
+                (q[0] * q[0] + q[1] * q[1] - 1.0).abs() < 1e-3 && q[2] > 1e-3 && q[2] < 2.0 - 1e-3;
             if on_side {
                 let r = (q[0] * q[0] + q[1] * q[1]).sqrt();
-                assert!((m[0] - q[0] / r).abs() < 1e-3 && (m[1] - q[1] / r).abs() < 1e-3 && m[2].abs() < 1e-3, "{q:?} {m:?}");
+                assert!(
+                    (m[0] - q[0] / r).abs() < 1e-3
+                        && (m[1] - q[1] / r).abs() < 1e-3
+                        && m[2].abs() < 1e-3,
+                    "{q:?} {m:?}"
+                );
             }
         }
     }

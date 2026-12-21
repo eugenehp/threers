@@ -13,10 +13,16 @@ fn page(rows: usize, cache: bool) -> (Ui, NodeId) {
     for _ in 0..rows {
         ui.add_box(list, style! { height: 20px; });
     }
-    let section = ui.add_box(root, style! { display: flex; flex-direction: column; padding: 8px; gap: 4px; });
+    let section = ui.add_box(
+        root,
+        style! { display: flex; flex-direction: column; padding: 8px; gap: 4px; },
+    );
     for k in 0..30 {
         let b = ui.add_box(section, style! { width: 100%; });
-        ui.add_text(b, format!("line {k} of a section long enough to wrap in the width it has"));
+        ui.add_text(
+            b,
+            format!("line {k} of a section long enough to wrap in the width it has"),
+        );
     }
     ui.cache_layout(section, cache);
     (ui, list)
@@ -44,7 +50,11 @@ fn a_cached_section_moved_down_is_put_back_moved() {
     // a row more above it: the section moves down 20px
     ui.add_box(list, style! { height: 20px; });
     layout(&mut ui);
-    assert!(ui.laid_out_last() < all / 4, "laid out {} of {all} again", ui.laid_out_last());
+    assert!(
+        ui.laid_out_last() < all / 4,
+        "laid out {} of {all} again",
+        ui.laid_out_last()
+    );
     let (mut fresh, _) = page(4, false);
     layout(&mut fresh);
     assert_eq!(rects(&ui), rects(&fresh));
@@ -54,5 +64,9 @@ fn a_cached_section_moved_down_is_put_back_moved() {
     layout(&mut ui);
     ui.add_box(list, style! { height: 0.5px; });
     layout(&mut ui);
-    assert!(ui.laid_out_last() < all / 4, "a device pixel's move laid out {}", ui.laid_out_last());
+    assert!(
+        ui.laid_out_last() < all / 4,
+        "a device pixel's move laid out {}",
+        ui.laid_out_last()
+    );
 }

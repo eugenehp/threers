@@ -39,7 +39,10 @@ enum Tok {
 }
 
 fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
-    let ops = ["<=", ">=", "==", "!=", "&&", "||", "+", "-", "*", "/", "%", "^", "(", ")", ",", "?", ":", "<", ">", "!", "."];
+    let ops = [
+        "<=", ">=", "==", "!=", "&&", "||", "+", "-", "*", "/", "%", "^", "(", ")", ",", "?", ":",
+        "<", ">", "!", ".",
+    ];
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -47,18 +50,26 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         let c = b[i] as char;
         if c.is_whitespace() {
             i += 1;
-        } else if c.is_ascii_digit() || (c == '.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+        } else if c.is_ascii_digit()
+            || (c == '.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+        {
             let start = i;
             while i < b.len() && ((b[i] as char).is_ascii_digit() || b[i] == b'.') {
                 i += 1;
             }
-            if i < b.len() && (b[i] == b'e' || b[i] == b'E') && b.get(i + 1).is_some_and(|d| d.is_ascii_digit() || *d == b'-' || *d == b'+') {
+            if i < b.len()
+                && (b[i] == b'e' || b[i] == b'E')
+                && b.get(i + 1)
+                    .is_some_and(|d| d.is_ascii_digit() || *d == b'-' || *d == b'+')
+            {
                 i += 2;
                 while i < b.len() && (b[i] as char).is_ascii_digit() {
                     i += 1;
                 }
             }
-            let n: f32 = src[start..i].parse().map_err(|_| format!("bad number {:?} at {start}", &src[start..i]))?;
+            let n: f32 = src[start..i]
+                .parse()
+                .map_err(|_| format!("bad number {:?} at {start}", &src[start..i]))?;
             out.push((Tok::Num(n), start));
         } else if c.is_ascii_alphabetic() || c == '_' || c == '@' {
             let start = i;
@@ -67,7 +78,14 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 i += 1;
             }
             let word = &src[start..i];
-            out.push((if let Some(name) = word.strip_prefix('@') { Tok::Attr(name.to_string()) } else { Tok::Ident(word.to_string()) }, start));
+            out.push((
+                if let Some(name) = word.strip_prefix('@') {
+                    Tok::Attr(name.to_string())
+                } else {
+                    Tok::Ident(word.to_string())
+                },
+                start,
+            ));
         } else if let Some(op) = ops.iter().find(|o| src[i..].starts_with(**o)) {
             out.push((Tok::Op(op), i));
             i += op.len();
@@ -136,7 +154,14 @@ impl Parser<'_> {
     }
     fn cmp(&mut self) -> R {
         let a = self.add()?;
-        for (op, c) in [("<=", Compare::LessEqual), (">=", Compare::GreaterEqual), ("==", Compare::Equal), ("!=", Compare::NotEqual), ("<", Compare::Less), (">", Compare::Greater)] {
+        for (op, c) in [
+            ("<=", Compare::LessEqual),
+            (">=", Compare::GreaterEqual),
+            ("==", Compare::Equal),
+            ("!=", Compare::NotEqual),
+            ("<", Compare::Less),
+            (">", Compare::Greater),
+        ] {
             if self.eat(op) {
                 return Ok(Field::compare(c, a, self.add()?));
             }
@@ -269,12 +294,22 @@ impl Parser<'_> {
 
 fn call(name: &str, a: Vec<Field>) -> R {
     let n = a.len();
-    let want = |k: usize| if n == k { Ok(()) } else { Err(format!("{name} takes {k} argument{}, not {n}", if k == 1 { "" } else { "s" })) };
+    let want = |k: usize| {
+        if n == k {
+            Ok(())
+        } else {
+            Err(format!(
+                "{name} takes {k} argument{}, not {n}",
+                if k == 1 { "" } else { "s" }
+            ))
+        }
+    };
     let mut it = a.into_iter();
     let mut next = || it.next().unwrap();
     let un = |op: Unary, f: Field| Field::unary(op, f);
     Ok(match name {
-        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "abs" | "floor" | "ceil" | "fract" | "exp" | "log" | "sign" | "length" | "normalize" => {
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "abs" | "floor" | "ceil"
+        | "fract" | "exp" | "log" | "sign" | "length" | "normalize" => {
             want(1)?;
             let op = match name {
                 "sin" => Unary::Sin,
@@ -327,13 +362,19 @@ fn call(name: &str, a: Vec<Field>) -> R {
         "step" => {
             want(2)?;
             let (edge, x) = (next(), next());
-            Field::switch(Field::compare(Compare::GreaterEqual, x, edge), 1.0.into(), 0.0.into())
+            Field::switch(
+                Field::compare(Compare::GreaterEqual, x, edge),
+                1.0.into(),
+                0.0.into(),
+            )
         }
         "smoothstep" => {
             want(3)?;
             let (a, b, x) = (next(), next(), next());
             let t = x.sub(a.clone()).div(b.sub(a)).clamp(0.0f32, 1.0f32);
-            t.clone().mul(t.clone()).mul(Field::from(3.0).sub(t.mul(2.0f32)))
+            t.clone()
+                .mul(t.clone())
+                .mul(Field::from(3.0).sub(t.mul(2.0f32)))
         }
         "vec" | "vector" => {
             want(3)?;
@@ -366,14 +407,25 @@ fn call(name: &str, a: Vec<Field>) -> R {
             want(2)?;
             let (p, size) = (next(), next());
             let q = un(Unary::Abs, p).sub(size.mul(0.5f32));
-            let outside = un(Unary::Length, Field::binary(Binary::Maximum, q.clone(), Field::from(0.0)));
-            let most = Field::binary(Binary::Maximum, Field::binary(Binary::Maximum, q.clone().x(), q.clone().y()), q.z());
+            let outside = un(
+                Unary::Length,
+                Field::binary(Binary::Maximum, q.clone(), Field::from(0.0)),
+            );
+            let most = Field::binary(
+                Binary::Maximum,
+                Field::binary(Binary::Maximum, q.clone().x(), q.clone().y()),
+                q.z(),
+            );
             outside.add(Field::binary(Binary::Minimum, most, Field::from(0.0)))
         }
         "torus" => {
             want(3)?;
             let (p, big, small) = (next(), next(), next());
-            let ring = un(Unary::Length, Field::combine(p.clone().x(), 0.0.into(), p.clone().z())).sub(big);
+            let ring = un(
+                Unary::Length,
+                Field::combine(p.clone().x(), 0.0.into(), p.clone().z()),
+            )
+            .sub(big);
             un(Unary::Length, Field::combine(ring, p.y(), 0.0.into())).sub(small)
         }
         "gyroid" | "schwarz" | "diamond" => {
@@ -384,12 +436,23 @@ fn call(name: &str, a: Vec<Field>) -> R {
             let k = std::f32::consts::TAU;
             let q = p.mul(cells.clone()).mul(k);
             let (x, y, z) = (q.clone().x(), q.clone().y(), q.z());
-            let (sx, sy, sz) = (un(Unary::Sin, x.clone()), un(Unary::Sin, y.clone()), un(Unary::Sin, z.clone()));
+            let (sx, sy, sz) = (
+                un(Unary::Sin, x.clone()),
+                un(Unary::Sin, y.clone()),
+                un(Unary::Sin, z.clone()),
+            );
             let (cx, cy, cz) = (un(Unary::Cos, x), un(Unary::Cos, y), un(Unary::Cos, z));
             let v = match name {
-                "gyroid" => sx.clone().mul(cy.clone()).add(sy.clone().mul(cz.clone())).add(sz.clone().mul(cx.clone())),
+                "gyroid" => sx
+                    .clone()
+                    .mul(cy.clone())
+                    .add(sy.clone().mul(cz.clone()))
+                    .add(sz.clone().mul(cx.clone())),
                 "schwarz" => cx.add(cy).add(cz),
-                _ => sx.clone().mul(sy.clone()).mul(sz.clone())
+                _ => sx
+                    .clone()
+                    .mul(sy.clone())
+                    .mul(sz.clone())
                     .add(sx.mul(cy.clone()).mul(cz.clone()))
                     .add(cx.clone().mul(sy).mul(cz))
                     .add(cx.mul(cy).mul(sz)),
@@ -411,7 +474,12 @@ fn call(name: &str, a: Vec<Field>) -> R {
 /// A formula as a field; `vars` are extra names it may use.
 pub fn parse(src: &str, vars: &[(&str, Field)]) -> Result<Field, String> {
     let toks = lex(src)?;
-    let mut p = Parser { toks, at: 0, vars, end: src.len() };
+    let mut p = Parser {
+        toks,
+        at: 0,
+        vars,
+        end: src.len(),
+    };
     let f = p.expr()?;
     if p.at != p.toks.len() {
         return Err(format!("unexpected {:?} at {}", p.toks[p.at].0, p.pos()));
@@ -430,6 +498,10 @@ impl Field {
 /// run once per element. The formula language's names (`P`, `x`, `N`,
 /// `i`, `vec`, `noise`) work in it too, and a name assigned without a type
 /// becomes a local.
-pub fn wrangle(geometry: &super::geometry::Geometry, domain: super::geometry::Domain, code: &str) -> Result<super::geometry::Geometry, String> {
+pub fn wrangle(
+    geometry: &super::geometry::Geometry,
+    domain: super::geometry::Domain,
+    code: &str,
+) -> Result<super::geometry::Geometry, String> {
     super::vex::wrangle(geometry, super::vex::RunOver::from_domain(domain)?, code)
 }

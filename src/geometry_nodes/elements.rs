@@ -23,7 +23,12 @@ fn sorted_order(selected: &[bool], group: &[i32], key: &[f32]) -> Vec<usize> {
     let n = selected.len();
     let slots: Vec<usize> = (0..n).filter(|&i| selected[i]).collect();
     let mut chosen = slots.clone();
-    chosen.sort_by(|&a, &b| group[a].cmp(&group[b]).then(key[a].total_cmp(&key[b])).then(a.cmp(&b)));
+    chosen.sort_by(|&a, &b| {
+        group[a]
+            .cmp(&group[b])
+            .then(key[a].total_cmp(&key[b]))
+            .then(a.cmp(&b))
+    });
     let mut order: Vec<usize> = (0..n).collect();
     for (slot, old) in slots.into_iter().zip(chosen) {
         order[slot] = old;
@@ -32,10 +37,17 @@ fn sorted_order(selected: &[bool], group: &[i32], key: &[f32]) -> Vec<usize> {
 }
 
 fn gather_all(a: &super::geometry::Attributes, order: &[usize]) -> super::geometry::Attributes {
-    a.iter().map(|(k, c)| (k.clone(), c.gather(order))).collect()
+    a.iter()
+        .map(|(k, c)| (k.clone(), c.gather(order)))
+        .collect()
 }
 
-fn order_by(ctx: &dyn super::field::FieldContext, selection: &Field, group: &Field, key: &Field) -> Vec<usize> {
+fn order_by(
+    ctx: &dyn super::field::FieldContext,
+    selection: &Field,
+    group: &Field,
+    key: &Field,
+) -> Vec<usize> {
     let key: Vec<f32> = key.evaluate(ctx).iter().map(|v| v.as_float()).collect();
     sorted_order(&bools(selection, ctx), &ints(group, ctx), &key)
 }
@@ -51,7 +63,11 @@ fn permute_mesh_points(m: &Mesh, order: &[usize]) -> Mesh {
         positions: order.iter().map(|&o| m.positions[o]).collect(),
         face_offsets: m.face_offsets.clone(),
         corner_verts: m.corner_verts.iter().map(|&v| new_of[v as usize]).collect(),
-        loose_edges: m.loose_edges.iter().map(|e| [new_of[e[0] as usize], new_of[e[1] as usize]]).collect(),
+        loose_edges: m
+            .loose_edges
+            .iter()
+            .map(|e| [new_of[e[0] as usize], new_of[e[1] as usize]])
+            .collect(),
         point_attributes: gather_all(&m.point_attributes, order),
         face_attributes: m.face_attributes.clone(),
         corner_attributes: m.corner_attributes.clone(),
@@ -88,7 +104,10 @@ fn permute_curves(c: &Curves, order: &[usize]) -> Curves {
     Curves {
         positions: points.iter().map(|&p| c.positions[p]).collect(),
         curve_offsets: offsets.into(),
-        cyclic: order.iter().map(|&k| c.cyclic.get(k).copied().unwrap_or(false)).collect(),
+        cyclic: order
+            .iter()
+            .map(|&k| c.cyclic.get(k).copied().unwrap_or(false))
+            .collect(),
         point_attributes: gather_all(&c.point_attributes, &points),
         curve_attributes: gather_all(&c.curve_attributes, order),
     }
@@ -100,16 +119,32 @@ fn permute_curves(c: &Curves, order: &[usize]) -> Curves {
 /// renumbered to follow) and faces (with their corners), point-cloud
 /// points, whole curves, and instances; other domains are left as they
 /// are, as Blender leaves them.
-pub fn sort_elements(geometry: &Geometry, domain: Domain, selection: &Field, group_id: &Field, sort_key: &Field) -> Geometry {
+pub fn sort_elements(
+    geometry: &Geometry,
+    domain: Domain,
+    selection: &Field,
+    group_id: &Field,
+    sort_key: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &g.mesh {
         match domain {
             Domain::Point => {
-                let order = order_by(&MeshContext { mesh: m, domain }, selection, group_id, sort_key);
+                let order = order_by(
+                    &MeshContext { mesh: m, domain },
+                    selection,
+                    group_id,
+                    sort_key,
+                );
                 g.mesh = Some(permute_mesh_points(m, &order));
             }
             Domain::Face => {
-                let order = order_by(&MeshContext { mesh: m, domain }, selection, group_id, sort_key);
+                let order = order_by(
+                    &MeshContext { mesh: m, domain },
+                    selection,
+                    group_id,
+                    sort_key,
+                );
                 g.mesh = Some(permute_mesh_faces(m, &order));
             }
             _ => {}
@@ -117,10 +152,18 @@ pub fn sort_elements(geometry: &Geometry, domain: Domain, selection: &Field, gro
     }
     if let (Some(p), Domain::Point) = (&g.points, domain) {
         let order = order_by(&PointContext(p), selection, group_id, sort_key);
-        g.points = Some(PointCloud { positions: order.iter().map(|&o| p.positions[o]).collect(), attributes: gather_all(&p.attributes, &order) });
+        g.points = Some(PointCloud {
+            positions: order.iter().map(|&o| p.positions[o]).collect(),
+            attributes: gather_all(&p.attributes, &order),
+        });
     }
     if let (Some(c), Domain::Curve) = (&g.curves, domain) {
-        let order = order_by(&CurveContext { curves: c, domain }, selection, group_id, sort_key);
+        let order = order_by(
+            &CurveContext { curves: c, domain },
+            selection,
+            group_id,
+            sort_key,
+        );
         g.curves = Some(permute_curves(c, &order));
     }
     if let (Some(i), Domain::Instance) = (&g.instances, domain) {
@@ -155,7 +198,13 @@ pub fn set_id(geometry: &Geometry, selection: &Field, id: &Field) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &mut g.mesh {
         let ctx_mesh = m.clone();
-        apply(&mut m.point_attributes, &MeshContext { mesh: &ctx_mesh, domain: Domain::Point });
+        apply(
+            &mut m.point_attributes,
+            &MeshContext {
+                mesh: &ctx_mesh,
+                domain: Domain::Point,
+            },
+        );
     }
     if let Some(p) = &mut g.points {
         let snapshot = p.clone();
@@ -163,7 +212,13 @@ pub fn set_id(geometry: &Geometry, selection: &Field, id: &Field) -> Geometry {
     }
     if let Some(c) = &mut g.curves {
         let snapshot = c.clone();
-        apply(&mut c.point_attributes, &CurveContext { curves: &snapshot, domain: Domain::Point });
+        apply(
+            &mut c.point_attributes,
+            &CurveContext {
+                curves: &snapshot,
+                domain: Domain::Point,
+            },
+        );
     }
     if let Some(i) = &mut g.instances {
         let snapshot = i.clone();
@@ -176,10 +231,18 @@ pub fn set_id(geometry: &Geometry, selection: &Field, id: &Field) -> Geometry {
 /// following `next` (a point's next point, as Shortest Edge Paths gives),
 /// the mesh's point attributes carried onto the curve points.
 pub fn edge_paths_to_curves(geometry: &Geometry, start: &Field, next: &Field) -> Geometry {
-    let Some(m) = geometry.mesh.as_ref() else { return Geometry::default() };
-    let ctx = MeshContext { mesh: m, domain: Domain::Point };
+    let Some(m) = geometry.mesh.as_ref() else {
+        return Geometry::default();
+    };
+    let ctx = MeshContext {
+        mesh: m,
+        domain: Domain::Point,
+    };
     let paths = super::topology::edge_paths(m, &bools(start, &ctx), &ints(next, &ctx));
-    let mut c = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+    let mut c = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     let mut from = Vec::new();
     for path in paths {
         c.positions.extend(path.iter().map(|&p| m.positions[p]));
@@ -206,7 +269,13 @@ pub struct InterpolateCurves {
 
 impl Default for InterpolateCurves {
     fn default() -> Self {
-        Self { guide_up: None, guide_group: Field::from(0), point_up: None, point_group: Field::from(0), max_neighbors: 4 }
+        Self {
+            guide_up: None,
+            guide_group: Field::from(0),
+            point_up: None,
+            point_group: Field::from(0),
+            max_neighbors: 4,
+        }
     }
 }
 
@@ -221,7 +290,11 @@ fn rotate_onto(a: Vector3, b: Vector3, v: Vector3) -> Vector3 {
             return v;
         }
         // Opposite: half a turn about any axis square to `a`.
-        let k = if a.x.abs() < 0.9 { Vector3::new(1.0, 0.0, 0.0) } else { Vector3::new(0.0, 1.0, 0.0) };
+        let k = if a.x.abs() < 0.9 {
+            Vector3::new(1.0, 0.0, 0.0)
+        } else {
+            Vector3::new(0.0, 1.0, 0.0)
+        };
         let k = (k - a * k.dot(a)).normalize();
         return k * (2.0 * k.dot(v)) - v;
     }
@@ -243,10 +316,18 @@ fn shape(c: &Curves, k: usize, count: usize) -> Vec<Vector3> {
     let total = *acc.last().unwrap();
     (0..count)
         .map(|j| {
-            let t = if count > 1 { total * j as f32 / (count - 1) as f32 } else { 0.0 };
+            let t = if count > 1 {
+                total * j as f32 / (count - 1) as f32
+            } else {
+                0.0
+            };
             let s = acc.partition_point(|&a| a <= t).clamp(1, pts.len() - 1);
             let span = acc[s] - acc[s - 1];
-            let u = if span > 0.0 { (t - acc[s - 1]) / span } else { 0.0 };
+            let u = if span > 0.0 {
+                (t - acc[s - 1]) / span
+            } else {
+                0.0
+            };
             pts[s - 1].lerp(pts[s], u) - pts[0]
         })
         .collect()
@@ -263,13 +344,37 @@ fn shape(c: &Curves, k: usize, count: usize) -> Vec<Vector3> {
 /// `.closest_weight` are the nearest guide and its weight.
 pub fn interpolate_curves(guides: &Geometry, points: &Geometry, s: &InterpolateCurves) -> Geometry {
     let guides = super::curve_types::poly(guides);
-    let Some(gc) = guides.curves.as_ref() else { return Geometry::default() };
-    let pts: (Vec<Vector3>, super::geometry::Attributes, Vec<i32>, Option<Vec<Vector3>>) = if let Some(p) = &points.points {
+    let Some(gc) = guides.curves.as_ref() else {
+        return Geometry::default();
+    };
+    let pts: (
+        Vec<Vector3>,
+        super::geometry::Attributes,
+        Vec<i32>,
+        Option<Vec<Vector3>>,
+    ) = if let Some(p) = &points.points {
         let ctx = PointContext(p);
-        (p.positions.to_vec(), p.attributes.clone(), ints(&s.point_group, &ctx), s.point_up.as_ref().map(|f| f.evaluate(&ctx).iter().map(|v| v.as_vector()).collect()))
+        (
+            p.positions.to_vec(),
+            p.attributes.clone(),
+            ints(&s.point_group, &ctx),
+            s.point_up
+                .as_ref()
+                .map(|f| f.evaluate(&ctx).iter().map(|v| v.as_vector()).collect()),
+        )
     } else if let Some(m) = &points.mesh {
-        let ctx = MeshContext { mesh: m, domain: Domain::Point };
-        (m.positions.to_vec(), m.point_attributes.clone(), ints(&s.point_group, &ctx), s.point_up.as_ref().map(|f| f.evaluate(&ctx).iter().map(|v| v.as_vector()).collect()))
+        let ctx = MeshContext {
+            mesh: m,
+            domain: Domain::Point,
+        };
+        (
+            m.positions.to_vec(),
+            m.point_attributes.clone(),
+            ints(&s.point_group, &ctx),
+            s.point_up
+                .as_ref()
+                .map(|f| f.evaluate(&ctx).iter().map(|v| v.as_vector()).collect()),
+        )
     } else {
         return Geometry::default();
     };
@@ -278,31 +383,58 @@ pub fn interpolate_curves(guides: &Geometry, points: &Geometry, s: &InterpolateC
     if n_guides == 0 || positions.is_empty() {
         return Geometry::default();
     }
-    let cc = CurveContext { curves: gc, domain: Domain::Curve };
+    let cc = CurveContext {
+        curves: gc,
+        domain: Domain::Curve,
+    };
     let guide_group = ints(&s.guide_group, &cc);
-    let guide_up: Option<Vec<Vector3>> = s.guide_up.as_ref().map(|f| f.evaluate(&cc).iter().map(|v| v.as_vector()).collect());
-    let count = (0..n_guides).map(|k| gc.points(k).len()).max().unwrap_or(2).max(2);
+    let guide_up: Option<Vec<Vector3>> = s
+        .guide_up
+        .as_ref()
+        .map(|f| f.evaluate(&cc).iter().map(|v| v.as_vector()).collect());
+    let count = (0..n_guides)
+        .map(|k| gc.points(k).len())
+        .max()
+        .unwrap_or(2)
+        .max(2);
     let shapes: Vec<Vec<Vector3>> = (0..n_guides).map(|k| shape(gc, k, count)).collect();
-    let roots: Vec<Vector3> = (0..n_guides).map(|k| gc.positions[gc.points(k).start]).collect();
+    let roots: Vec<Vector3> = (0..n_guides)
+        .map(|k| gc.positions[gc.points(k).start])
+        .collect();
     let mut by_group: HashMap<i32, Vec<usize>> = HashMap::new();
     for (k, g) in guide_group.iter().enumerate() {
         by_group.entry(*g).or_default().push(k);
     }
     // For the guides' point attributes: each child point's place along its
     // guides, as a parameter 0..1.
-    let guide_floats: Vec<(&String, &Column)> = gc.point_attributes.iter().filter(|(_, c)| matches!(c, Column::Float(_) | Column::Vector(_))).collect();
-    let mut out = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+    let guide_floats: Vec<(&String, &Column)> = gc
+        .point_attributes
+        .iter()
+        .filter(|(_, c)| matches!(c, Column::Float(_) | Column::Vector(_)))
+        .collect();
+    let mut out = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     let mut closest_index = Vec::new();
     let mut closest_weight = Vec::new();
     let mut kept = Vec::new();
     let mut point_cols: Vec<Vec<Value>> = vec![Vec::new(); guide_floats.len()];
     for (i, p) in positions.iter().enumerate() {
-        let Some(cands) = by_group.get(&groups[i]) else { continue };
-        let mut near: Vec<(f32, usize)> = cands.iter().map(|&k| ((roots[k] - *p).length(), k)).collect();
+        let Some(cands) = by_group.get(&groups[i]) else {
+            continue;
+        };
+        let mut near: Vec<(f32, usize)> = cands
+            .iter()
+            .map(|&k| ((roots[k] - *p).length(), k))
+            .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         near.truncate(s.max_neighbors.max(1));
         let weights: Vec<f32> = if near[0].0 < 1e-6 {
-            near.iter().enumerate().map(|(j, _)| if j == 0 { 1.0 } else { 0.0 }).collect()
+            near.iter()
+                .enumerate()
+                .map(|(j, _)| if j == 0 { 1.0 } else { 0.0 })
+                .collect()
         } else {
             let w: Vec<f32> = near.iter().map(|(d, _)| 1.0 / d).collect();
             let sum: f32 = w.iter().sum();
@@ -330,12 +462,20 @@ pub fn interpolate_curves(guides: &Geometry, points: &Geometry, s: &InterpolateC
                     let (a, u) = ((x.floor() as usize).min(r.len() - 1), x - x.floor());
                     let b = (a + 1).min(r.len() - 1);
                     match src {
-                        Column::Float(v) => acc_f += w * (v[r.start + a] + (v[r.start + b] - v[r.start + a]) * u),
-                        Column::Vector(v) => acc_v = acc_v + v[r.start + a].lerp(v[r.start + b], u) * *w,
+                        Column::Float(v) => {
+                            acc_f += w * (v[r.start + a] + (v[r.start + b] - v[r.start + a]) * u)
+                        }
+                        Column::Vector(v) => {
+                            acc_v = acc_v + v[r.start + a].lerp(v[r.start + b], u) * *w
+                        }
                         _ => {}
                     }
                 }
-                col.push(if matches!(src, Column::Float(_)) { Value::Float(acc_f) } else { Value::Vector(acc_v) });
+                col.push(if matches!(src, Column::Float(_)) {
+                    Value::Float(acc_f)
+                } else {
+                    Value::Vector(acc_v)
+                });
             }
         }
         out.curve_offsets.push(out.positions.len() as u32);
@@ -345,13 +485,18 @@ pub fn interpolate_curves(guides: &Geometry, points: &Geometry, s: &InterpolateC
         kept.push(i);
     }
     for ((name, _), col) in guide_floats.iter().zip(point_cols) {
-        out.point_attributes.insert((*name).clone(), Column::from_values(&col));
+        out.point_attributes
+            .insert((*name).clone(), Column::from_values(&col));
     }
     out.curve_attributes = gather_all(&attrs, &kept);
     // A point's own `radius` is not a curve's.
     out.curve_attributes.remove("radius");
-    out.curve_attributes.insert(".closest_index".into(), Column::Int(closest_index.into()));
-    out.curve_attributes.insert(".closest_weight".into(), Column::Float(closest_weight.into()));
+    out.curve_attributes
+        .insert(".closest_index".into(), Column::Int(closest_index.into()));
+    out.curve_attributes.insert(
+        ".closest_weight".into(),
+        Column::Float(closest_weight.into()),
+    );
     Geometry::from_curves(out)
 }
 
@@ -372,11 +517,22 @@ pub enum NormalMode {
 /// attribute `normal_mode`, 0 to 2), and for Free their points'
 /// `custom_normal`. Curve to Mesh, Sample Curve and the Normal input on
 /// curves follow it.
-pub fn set_curve_normal(geometry: &Geometry, selection: &Field, mode: NormalMode, normal: &Field) -> Geometry {
+pub fn set_curve_normal(
+    geometry: &Geometry,
+    selection: &Field,
+    mode: NormalMode,
+    normal: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(c) = &mut g.curves else { return g };
     let snapshot = c.clone();
-    let sel = bools(selection, &CurveContext { curves: &snapshot, domain: Domain::Curve });
+    let sel = bools(
+        selection,
+        &CurveContext {
+            curves: &snapshot,
+            domain: Domain::Curve,
+        },
+    );
     let mut modes: Vec<i32> = match c.curve_attributes.get("normal_mode") {
         Some(col) => col.values().iter().map(|v| v.as_int()).collect(),
         None => vec![0; c.curves_len()],
@@ -386,9 +542,17 @@ pub fn set_curve_normal(geometry: &Geometry, selection: &Field, mode: NormalMode
             modes[k] = mode as i32;
         }
     }
-    c.curve_attributes.insert("normal_mode".into(), Column::Int(modes.into()));
+    c.curve_attributes
+        .insert("normal_mode".into(), Column::Int(modes.into()));
     if mode == NormalMode::Free {
-        let new: Vec<Vector3> = normal.evaluate(&CurveContext { curves: &snapshot, domain: Domain::Point }).iter().map(|v| v.as_vector()).collect();
+        let new: Vec<Vector3> = normal
+            .evaluate(&CurveContext {
+                curves: &snapshot,
+                domain: Domain::Point,
+            })
+            .iter()
+            .map(|v| v.as_vector())
+            .collect();
         let mut col: Vec<Vector3> = match c.point_attributes.get("custom_normal") {
             Some(Column::Vector(v)) => v.to_vec(),
             _ => vec![Vector3::UP; c.positions.len()],
@@ -400,14 +564,19 @@ pub fn set_curve_normal(geometry: &Geometry, selection: &Field, mode: NormalMode
                 }
             }
         }
-        c.point_attributes.insert("custom_normal".into(), Column::Vector(col.into()));
+        c.point_attributes
+            .insert("custom_normal".into(), Column::Vector(col.into()));
     }
     g
 }
 
 /// Curve `k`'s frames (tangent, normal, binormal) when a Set Curve Normal
 /// chose its mode, else `None` (the plain rotation-minimising frames).
-pub(super) fn curve_normal_frames(c: &Curves, k: usize, tangents: &[Vector3]) -> Option<Vec<(Vector3, Vector3, Vector3)>> {
+pub(super) fn curve_normal_frames(
+    c: &Curves,
+    k: usize,
+    tangents: &[Vector3],
+) -> Option<Vec<(Vector3, Vector3, Vector3)>> {
     let mode = c.curve_attributes.get("normal_mode")?.get(k).as_int();
     let r = c.points(k);
     let frame = |t: Vector3, n: Vector3| {
@@ -419,7 +588,14 @@ pub(super) fn curve_normal_frames(c: &Curves, k: usize, tangents: &[Vector3]) ->
             r.map(|i| {
                 let t = tangents[i];
                 let side = t.cross(Vector3::UP);
-                frame(t, if side.length() > 1e-6 { side } else { t.cross(Vector3::new(1.0, 0.0, 0.0)) })
+                frame(
+                    t,
+                    if side.length() > 1e-6 {
+                        side
+                    } else {
+                        t.cross(Vector3::new(1.0, 0.0, 0.0))
+                    },
+                )
             })
             .collect(),
         ),
@@ -435,7 +611,11 @@ pub(super) fn curve_normal_frames(c: &Curves, k: usize, tangents: &[Vector3]) ->
             // the frame is off by on coming round spread along the curve.
             let pts: Vec<usize> = r.collect();
             let t0 = tangents[pts[0]];
-            let mut n = if t0.cross(Vector3::UP).length() > 1e-3 { t0.cross(Vector3::UP).normalize() } else { t0.cross(Vector3::new(1.0, 0.0, 0.0)).normalize() };
+            let mut n = if t0.cross(Vector3::UP).length() > 1e-3 {
+                t0.cross(Vector3::UP).normalize()
+            } else {
+                t0.cross(Vector3::new(1.0, 0.0, 0.0)).normalize()
+            };
             let mut out = Vec::with_capacity(pts.len());
             for &i in &pts {
                 let t = tangents[i];

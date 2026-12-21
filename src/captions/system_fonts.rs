@@ -95,12 +95,20 @@ impl CaptionFont {
             if path.ends_with(".ttc") {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            if CaptionFont::from_collection(&bytes, INTERFACE_SAMPLE).is_none() || Self::set_ui(&bytes).is_err() {
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if CaptionFont::from_collection(&bytes, INTERFACE_SAMPLE).is_none()
+                || Self::set_ui(&bytes).is_err()
+            {
                 continue;
             }
             let [bold, italic, bold_italic] = siblings(&path);
-            for (b, i, file) in [(true, false, bold), (false, true, italic), (true, true, bold_italic)] {
+            for (b, i, file) in [
+                (true, false, bold),
+                (false, true, italic),
+                (true, true, bold_italic),
+            ] {
                 if let Some(style) = file.and_then(|p| std::fs::read(p).ok()) {
                     let _ = Self::set_ui_style(b, i, &style);
                 }
@@ -255,7 +263,10 @@ fn generic_paths(kind: Generic) -> Vec<String> {
         "macos" => "",
         os => os,
     });
-    let in_ios = |file: &'static str| dirs.iter().map(move |d| d.join(file).to_string_lossy().into_owned());
+    let in_ios = |file: &'static str| {
+        dirs.iter()
+            .map(move |d| d.join(file).to_string_lossy().into_owned())
+    };
     let mut paths: Vec<String> = Vec::new();
     match kind {
         Generic::Sans => {
@@ -604,8 +615,18 @@ pub fn system_font_paths(language: &str) -> Vec<std::path::PathBuf> {
     // iOS keeps the same files in folders of their own under the Mac's
     // (Core: SFHebrew, SFArabic, SFIndia, ThonburiUI, Hiragino…;
     // LanguageSupport: Kohinoor…): each Mac path looked for there too
-    let ios_dirs = ["Core", "CoreUI", "CoreAddition", "LanguageSupport", "AppFonts"];
-    let mac_paths: Vec<String> = paths.iter().filter(|p| p.starts_with("/System/Library/Fonts/")).cloned().collect();
+    let ios_dirs = [
+        "Core",
+        "CoreUI",
+        "CoreAddition",
+        "LanguageSupport",
+        "AppFonts",
+    ];
+    let mac_paths: Vec<String> = paths
+        .iter()
+        .filter(|p| p.starts_with("/System/Library/Fonts/"))
+        .cloned()
+        .collect();
     for p in mac_paths {
         let name = p.rsplit('/').next().unwrap_or("");
         for d in ios_dirs {

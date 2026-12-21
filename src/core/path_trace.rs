@@ -320,8 +320,9 @@ impl Decal {
     /// +z.
     pub fn label(texture: Arc<Texture>, radius: f32, y: f32, height: f32, arc: f32) -> Self {
         let reach = radius * 2.4;
-        let transform = Matrix4::translation(crate::math::Vector3::new(0.0, y, 0.0))
-            .multiply(&Matrix4::scale(crate::math::Vector3::new(reach, height, reach)));
+        let transform = Matrix4::translation(crate::math::Vector3::new(0.0, y, 0.0)).multiply(
+            &Matrix4::scale(crate::math::Vector3::new(reach, height, reach)),
+        );
         Self::new(texture, transform, DecalProjection::Cylindrical { arc })
     }
 }

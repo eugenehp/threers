@@ -96,7 +96,10 @@ pub fn control_viewport(client: [Option<f64>; 2], window: [Option<f64>; 2]) -> [
         let nz = |v: Option<f64>| v.filter(|v| *v != 0.0 && !v.is_nan());
         nz(c).or(w.filter(|v| !v.is_nan())).unwrap_or(d).max(1.0)
     };
-    [pick(client[0], window[0], 800.0), pick(client[1], window[1], 600.0)]
+    [
+        pick(client[0], window[0], 800.0),
+        pick(client[1], window[1], 600.0),
+    ]
 }
 
 /// three.js OrbitControls' public knobs, in the order the shim passes them
@@ -171,7 +174,13 @@ impl OrbitSettings {
         let at = |i: usize| s.get(i).copied().unwrap_or(f64::NAN);
         let b = |i: usize, def: bool| truthy(at(i), def);
         let n = |i: usize, def: f64| or(at(i), def);
-        let a = |i: usize, def: i32| if at(i).is_nan() && s.len() <= i { def } else { action(at(i)) };
+        let a = |i: usize, def: i32| {
+            if at(i).is_nan() && s.len() <= i {
+                def
+            } else {
+                action(at(i))
+            }
+        };
         Self {
             enabled: b(0, d.enabled),
             enable_rotate: b(1, d.enable_rotate),
@@ -201,7 +210,11 @@ impl OrbitSettings {
     /// Onto the orbit state: an infinite `maxDistance` is 1e6, distances
     /// are ordered, and `autoRotateSpeed` becomes radians per second.
     pub fn apply(&self, c: &mut OrbitControls) {
-        let max_d = if self.max_distance.is_finite() { self.max_distance } else { 1e6 };
+        let max_d = if self.max_distance.is_finite() {
+            self.max_distance
+        } else {
+            1e6
+        };
         c.min_distance = self.min_distance.max(0.0) as f32;
         c.max_distance = self.min_distance.max(max_d) as f32;
         c.min_polar_angle = self.min_polar_angle as f32;
@@ -317,7 +330,16 @@ impl OrbitInput {
 
     /// One DOM event; returns the [`flag`]s the JS acts on.
     #[allow(clippy::too_many_arguments)]
-    pub fn input(&mut self, kind: u32, x: f64, y: f64, button: i32, modifiers: u32, delta_y: f64, pointer_id: f64) -> u32 {
+    pub fn input(
+        &mut self,
+        kind: u32,
+        x: f64,
+        y: f64,
+        button: i32,
+        modifiers: u32,
+        delta_y: f64,
+        pointer_id: f64,
+    ) -> u32 {
         let touch = modifiers & modifier::TOUCH != 0;
         let swap = modifiers & (modifier::CTRL | modifier::META | modifier::SHIFT) != 0;
         match kind {
@@ -353,7 +375,15 @@ impl OrbitInput {
         }
     }
 
-    fn pointer_down(&mut self, x: f64, y: f64, button: i32, touch: bool, swap: bool, id: f64) -> u32 {
+    fn pointer_down(
+        &mut self,
+        x: f64,
+        y: f64,
+        button: i32,
+        touch: bool,
+        swap: bool,
+        id: f64,
+    ) -> u32 {
         let s = self.settings;
         if !s.enabled || self.pointers.iter().any(|p| p.0 == id) {
             return 0;
@@ -363,7 +393,11 @@ impl OrbitInput {
             flags |= flag::CAPTURE;
         }
         self.pointers.push((id, x, y));
-        self.gesture = if touch { self.touch_gesture() } else { Self::mouse_gesture(&s, button, swap) };
+        self.gesture = if touch {
+            self.touch_gesture()
+        } else {
+            Self::mouse_gesture(&s, button, swap)
+        };
         self.start = self.centre();
         self.pinch = self.spread();
         if self.gesture != Gesture::None {
@@ -438,14 +472,25 @@ impl OrbitInput {
             }
             _ => {}
         }
-        if touch && matches!(self.gesture, Gesture::TouchDollyPan | Gesture::TouchDollyRotate) {
+        if touch
+            && matches!(
+                self.gesture,
+                Gesture::TouchDollyPan | Gesture::TouchDollyRotate
+            )
+        {
             let spread = self.spread();
-            if s.enable_zoom && self.pinch > 0.0 && spread > 0.0 && spread != self.pinch && s.zoom_speed != 0.0 {
+            if s.enable_zoom
+                && self.pinch > 0.0
+                && spread > 0.0
+                && spread != self.pinch
+                && s.zoom_speed != 0.0
+            {
                 // The radius scales by (start / end)^zoomSpeed: fingers
                 // spreading zoom in. As a wheel: factor = 1 − wheel·0.001·zoomSpeed.
                 // Pinch steps compose by multiplying their factors.
                 let k = 0.001 * s.zoom_speed;
-                let factor = (1.0 - self.pending.wheel * k) * (self.pinch / spread).powf(s.zoom_speed);
+                let factor =
+                    (1.0 - self.pending.wheel * k) * (self.pinch / spread).powf(s.zoom_speed);
                 self.pending.wheel = (1.0 - factor) / k;
                 self.pending.cursor = self.ndc(c);
                 moved = true;
@@ -465,7 +510,10 @@ impl OrbitInput {
         };
         let was_touch = matches!(
             self.gesture,
-            Gesture::TouchRotate | Gesture::TouchPan | Gesture::TouchDollyPan | Gesture::TouchDollyRotate
+            Gesture::TouchRotate
+                | Gesture::TouchPan
+                | Gesture::TouchDollyPan
+                | Gesture::TouchDollyRotate
         );
         self.pointers.remove(i);
         match self.pointers.len() {
@@ -564,9 +612,18 @@ impl OrbitInput {
     /// `update()`: the pending input plus damping and auto-rotate for the
     /// time since the last call (`now` in ms, `performance.now()`; NaN is a
     /// 60 Hz frame), clamped to 0.1 s. Returns whether the camera moved.
-    pub fn step(&mut self, controls: &mut OrbitControls, camera: &mut PerspectiveCamera, now: f64) -> bool {
+    pub fn step(
+        &mut self,
+        controls: &mut OrbitControls,
+        camera: &mut PerspectiveCamera,
+        now: f64,
+    ) -> bool {
         self.settings.apply(controls);
-        let now = if now.is_finite() { now } else { self.last_time.unwrap_or(0.0) + 1000.0 / 60.0 };
+        let now = if now.is_finite() {
+            now
+        } else {
+            self.last_time.unwrap_or(0.0) + 1000.0 / 60.0
+        };
         let dt = match self.last_time {
             Some(t) => ((now - t) / 1000.0).clamp(0.0, 0.1),
             None => 0.0,
@@ -618,7 +675,15 @@ impl ArcballInput {
     /// One DOM event: a press with the primary button starts rotating, a
     /// press or a move while rotating re-reads the NDC, the wheel zooms at
     /// the last NDC. Returns the update to apply when `enabled`.
-    pub fn input(&mut self, kind: u32, x: f64, y: f64, button: i32, delta_y: f64, enabled: bool) -> Option<ArcballMotion> {
+    pub fn input(
+        &mut self,
+        kind: u32,
+        x: f64,
+        y: f64,
+        button: i32,
+        delta_y: f64,
+        enabled: bool,
+    ) -> Option<ArcballMotion> {
         match kind {
             kind::POINTER_DOWN | kind::POINTER_MOVE => {
                 if kind == kind::POINTER_DOWN && button == 0 {
@@ -635,7 +700,10 @@ impl ArcballInput {
                 self.rotating = false;
                 None
             }
-            kind::WHEEL => enabled.then(|| ArcballMotion { rotating: false, ..self.motion(delta_y) }),
+            kind::WHEEL => enabled.then(|| ArcballMotion {
+                rotating: false,
+                ..self.motion(delta_y)
+            }),
             _ => None,
         }
     }
@@ -660,7 +728,14 @@ pub struct FirstPersonInput {
 impl FirstPersonInput {
     /// One DOM event (`x`, `y` are a move's `movementX` / `movementY`, `button` a
     /// key's `keyCode`). Returns a look delta to apply now, when `enabled`.
-    pub fn input(&mut self, kind: u32, x: f64, y: f64, button: i32, enabled: bool) -> Option<[f64; 2]> {
+    pub fn input(
+        &mut self,
+        kind: u32,
+        x: f64,
+        y: f64,
+        button: i32,
+        enabled: bool,
+    ) -> Option<[f64; 2]> {
         let slot = |code: i32| match code {
             87 | 38 => Some(0),
             83 | 40 => Some(1),
@@ -718,13 +793,18 @@ mod tests {
             input.settings.damping_factor = 0.1;
             input.viewport = [400.0, 400.0];
             let mut t = 0.0;
-            assert_eq!(input.input(kind::POINTER_DOWN, 100.0, 100.0, 0, MOUSE, 0.0, 1.0),
-                flag::CAPTURE | flag::PREVENT | flag::START);
+            assert_eq!(
+                input.input(kind::POINTER_DOWN, 100.0, 100.0, 0, MOUSE, 0.0, 1.0),
+                flag::CAPTURE | flag::PREVENT | flag::START
+            );
             let f = input.input(kind::POINTER_MOVE, 140.0, 100.0, 0, MOUSE, 0.0, 1.0);
             assert_eq!(f, flag::UPDATE);
             assert!(input.step(&mut orbit, &mut cam, t));
             let first = azimuth(&cam);
-            assert_eq!(input.input(kind::POINTER_UP, 140.0, 100.0, 0, MOUSE, 0.0, 1.0), flag::RELEASE | flag::END);
+            assert_eq!(
+                input.input(kind::POINTER_UP, 140.0, 100.0, 0, MOUSE, 0.0, 1.0),
+                flag::RELEASE | flag::END
+            );
             // Released: a damped orbit keeps turning, each frame less.
             let mut steps = vec![first];
             for _ in 0..400 {
@@ -736,12 +816,25 @@ mod tests {
         };
         let (still, _) = drag(false);
         let (eased, input) = drag(true);
-        assert!(still.windows(2).all(|w| w[0] == w[1]), "an undamped orbit stops with the pointer");
+        assert!(
+            still.windows(2).all(|w| w[0] == w[1]),
+            "an undamped orbit stops with the pointer"
+        );
         let d: Vec<f64> = eased.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
-        assert!(d[0] > 0.0 && d[1] < d[0] && d[10] < d[1], "decays: {:?}", &d[..3]);
-        assert!(eased[0].abs() < still[0].abs() * 0.2, "the first frame takes a tenth");
+        assert!(
+            d[0] > 0.0 && d[1] < d[0] && d[10] < d[1],
+            "decays: {:?}",
+            &d[..3]
+        );
+        assert!(
+            eased[0].abs() < still[0].abs() * 0.2,
+            "the first frame takes a tenth"
+        );
         let (a, b) = (*eased.last().unwrap(), *still.last().unwrap());
-        assert!((a - b).abs() < 1e-3, "the eased total {a} is the drag's {b}");
+        assert!(
+            (a - b).abs() < 1e-3,
+            "the eased total {a} is the drag's {b}"
+        );
         assert_eq!(input.pending(), OrbitMotion::default());
     }
 
@@ -760,17 +853,27 @@ mod tests {
         assert_eq!(f, flag::PREVENT | flag::START);
         assert_eq!(input.pointer_count(), 2);
         // An untracked pointer's move is not this gesture's.
-        assert_eq!(input.input(kind::POINTER_MOVE, 0.0, 0.0, 0, TOUCH, 0.0, 9.0), 0);
+        assert_eq!(
+            input.input(kind::POINTER_MOVE, 0.0, 0.0, 0, TOUCH, 0.0, 9.0),
+            0
+        );
         // Spread symmetrically to twice the distance: zoom in, no pan.
         let r0 = (cam.position - cam.target).length();
         input.input(kind::POINTER_MOVE, 100.0, 200.0, 0, TOUCH, 0.0, 1.0);
-        assert_eq!(input.input(kind::POINTER_MOVE, 300.0, 200.0, 0, TOUCH, 0.0, 2.0), flag::UPDATE);
+        assert_eq!(
+            input.input(kind::POINTER_MOVE, 300.0, 200.0, 0, TOUCH, 0.0, 2.0),
+            flag::UPDATE
+        );
         let m = input.pending();
         assert!(m.panning && m.wheel > 0.0, "{m:?}");
         assert!(input.step(&mut orbit, &mut cam, 0.0));
         let r1 = (cam.position - cam.target).length();
         assert!((r1 / r0 - 0.5).abs() < 1e-4, "radius {r0} → {r1}");
-        assert!(cam.target.length() < 1e-5, "a centred spread does not pan: {:?}", cam.target);
+        assert!(
+            cam.target.length() < 1e-5,
+            "a centred spread does not pan: {:?}",
+            cam.target
+        );
         // Both fingers move up: the centre pans, the distance holds.
         input.input(kind::POINTER_MOVE, 100.0, 150.0, 0, TOUCH, 0.0, 1.0);
         input.input(kind::POINTER_MOVE, 300.0, 150.0, 0, TOUCH, 0.0, 2.0);
@@ -778,15 +881,25 @@ mod tests {
         assert_eq!((m.dx, m.dy), (0.0, -50.0));
         assert!(m.wheel.abs() < 1e-9, "the distance holds: {}", m.wheel);
         input.step(&mut orbit, &mut cam, 16.0);
-        assert!(cam.target.y < 0.0, "dragging up moves the view down: {:?}", cam.target);
+        assert!(
+            cam.target.y < 0.0,
+            "dragging up moves the view down: {:?}",
+            cam.target
+        );
         // Lifting one finger restarts a one-finger rotate (three.js
         // dispatches `start` again); lifting the last ends.
-        assert_eq!(input.input(kind::POINTER_UP, 300.0, 150.0, 0, TOUCH, 0.0, 2.0), flag::START);
+        assert_eq!(
+            input.input(kind::POINTER_UP, 300.0, 150.0, 0, TOUCH, 0.0, 2.0),
+            flag::START
+        );
         input.input(kind::POINTER_MOVE, 130.0, 150.0, 0, TOUCH, 0.0, 1.0);
         let m = input.pending();
         assert!(m.rotating && !m.panning && m.dx == 30.0, "{m:?}");
         input.step(&mut orbit, &mut cam, 32.0);
-        assert_eq!(input.input(kind::POINTER_UP, 130.0, 150.0, 0, TOUCH, 0.0, 1.0), flag::RELEASE | flag::END);
+        assert_eq!(
+            input.input(kind::POINTER_UP, 130.0, 150.0, 0, TOUCH, 0.0, 1.0),
+            flag::RELEASE | flag::END
+        );
         assert_eq!(input.pointer_count(), 0);
     }
 
@@ -803,15 +916,28 @@ mod tests {
         input.pending = OrbitMotion::default();
         let f = input.input(kind::WHEEL, 0.0, 0.0, 1, 0, 3.0, 0.0);
         assert_eq!(f, flag::PREVENT | flag::START | flag::UPDATE | flag::END);
-        assert_eq!(input.pending().wheel, -48.0, "lines are 16 px, and down dollies out");
+        assert_eq!(
+            input.pending().wheel,
+            -48.0,
+            "lines are 16 px, and down dollies out"
+        );
         input.pending = OrbitMotion::default();
         // MapControls: left pans; a disabled pan starts nothing.
         input.settings.mouse_buttons = [PAN, DOLLY, ROTATE];
         input.settings.enable_pan = false;
-        assert_eq!(input.input(kind::POINTER_DOWN, 0.0, 0.0, 0, 0, 0.0, 3.0), flag::CAPTURE);
-        assert_eq!(input.input(kind::POINTER_UP, 0.0, 0.0, 0, 0, 0.0, 3.0), flag::RELEASE | flag::END);
+        assert_eq!(
+            input.input(kind::POINTER_DOWN, 0.0, 0.0, 0, 0, 0.0, 3.0),
+            flag::CAPTURE
+        );
+        assert_eq!(
+            input.input(kind::POINTER_UP, 0.0, 0.0, 0, 0, 0.0, 3.0),
+            flag::RELEASE | flag::END
+        );
         input.settings.enable_pan = true;
-        assert_eq!(input.input(kind::KEY_DOWN, 0.0, 0.0, KEY_UP, 0, 0.0, 0.0), flag::PREVENT | flag::UPDATE);
+        assert_eq!(
+            input.input(kind::KEY_DOWN, 0.0, 0.0, KEY_UP, 0, 0.0, 0.0),
+            flag::PREVENT | flag::UPDATE
+        );
         assert_eq!((input.pending().dy, input.pending().panning), (7.0, true));
         assert_eq!(input.input(kind::KEY_DOWN, 0.0, 0.0, 65, 0, 0.0, 0.0), 0);
         input.settings.enabled = false;
@@ -829,26 +955,62 @@ mod tests {
             input.viewport = [400.0, 400.0];
             let before = (cam.position - cam.target).length();
             let modifiers = if ctrl { modifier::CTRL } else { 0 };
-            input.input(kind::WHEEL, 200.0, 200.0, delta_mode, modifiers, delta_y, 0.0);
+            input.input(
+                kind::WHEEL,
+                200.0,
+                200.0,
+                delta_mode,
+                modifiers,
+                delta_y,
+                0.0,
+            );
             assert!(input.step(&mut orbit, &mut cam, 0.0));
             (cam.position - cam.target).length() - before
         };
-        for (mode, ctrl, dy) in [(0, false, 100.0), (1, false, 3.0), (2, false, 0.5), (0, true, 4.0)] {
-            assert!(distance(mode, ctrl, dy) > 0.0, "deltaMode {mode} ctrl {ctrl}: down dollies out");
-            assert!(distance(mode, ctrl, -dy) < 0.0, "deltaMode {mode} ctrl {ctrl}: up dollies in");
+        for (mode, ctrl, dy) in [
+            (0, false, 100.0),
+            (1, false, 3.0),
+            (2, false, 0.5),
+            (0, true, 4.0),
+        ] {
+            assert!(
+                distance(mode, ctrl, dy) > 0.0,
+                "deltaMode {mode} ctrl {ctrl}: down dollies out"
+            );
+            assert!(
+                distance(mode, ctrl, -dy) < 0.0,
+                "deltaMode {mode} ctrl {ctrl}: up dollies in"
+            );
         }
     }
 
     #[test]
     fn settings_and_viewport_fall_back_as_the_shim_did() {
-        let s = OrbitSettings::from_slice(&[1.0, 1.0, 1.0, 1.0, 1.0, f64::NAN, 0.0, 2.0, -1.0, f64::INFINITY]);
+        let s = OrbitSettings::from_slice(&[
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            f64::NAN,
+            0.0,
+            2.0,
+            -1.0,
+            f64::INFINITY,
+        ]);
         assert_eq!(s.damping_factor, 0.05);
         let mut c = OrbitControls::new(&camera());
         s.apply(&mut c);
         assert_eq!((c.min_distance, c.max_distance), (0.0, 1e6));
         assert!((c.auto_rotate_speed - std::f32::consts::PI / 15.0).abs() < 1e-6);
-        assert_eq!(control_viewport([Some(0.0), None], [Some(1024.0), None]), [1024.0, 600.0]);
-        assert_eq!(control_viewport([Some(0.5), Some(300.0)], [None, None]), [1.0, 300.0]);
+        assert_eq!(
+            control_viewport([Some(0.0), None], [Some(1024.0), None]),
+            [1024.0, 600.0]
+        );
+        assert_eq!(
+            control_viewport([Some(0.5), Some(300.0)], [None, None]),
+            [1.0, 300.0]
+        );
     }
 
     #[test]
@@ -859,14 +1021,34 @@ mod tests {
         assert_eq!(fp.move_input(), Vector3::new(1.0, -1.0, 0.0));
         assert_eq!(fp.input(kind::POINTER_MOVE, 3.0, 4.0, 0, true), None);
         fp.input(kind::POINTER_DOWN, 0.0, 0.0, 0, true);
-        assert_eq!(fp.input(kind::POINTER_MOVE, 3.0, 4.0, 0, true), Some([3.0, 4.0]));
-        let mut ab = ArcballInput { rect: [10.0, 20.0, 200.0, 100.0], ..Default::default() };
-        let m = ab.input(kind::POINTER_DOWN, 60.0, 45.0, 0, 0.0, true).unwrap();
+        assert_eq!(
+            fp.input(kind::POINTER_MOVE, 3.0, 4.0, 0, true),
+            Some([3.0, 4.0])
+        );
+        let mut ab = ArcballInput {
+            rect: [10.0, 20.0, 200.0, 100.0],
+            ..Default::default()
+        };
+        let m = ab
+            .input(kind::POINTER_DOWN, 60.0, 45.0, 0, 0.0, true)
+            .unwrap();
         assert_eq!((ab.ndc, m.rotating), ([-0.5, 0.5], true));
-        assert!(ab.input(kind::POINTER_MOVE, 70.0, 45.0, 0, 0.0, false).is_none());
-        assert!((ab.ndc[0] + 0.4).abs() < 1e-12 && ab.ndc[1] == 0.5, "{:?}", ab.ndc);
+        assert!(ab
+            .input(kind::POINTER_MOVE, 70.0, 45.0, 0, 0.0, false)
+            .is_none());
+        assert!(
+            (ab.ndc[0] + 0.4).abs() < 1e-12 && ab.ndc[1] == 0.5,
+            "{:?}",
+            ab.ndc
+        );
         ab.input(kind::POINTER_UP, 0.0, 0.0, 0, 0.0, true);
-        assert!(ab.input(kind::POINTER_MOVE, 0.0, 0.0, 0, 0.0, true).is_none());
-        assert!(!ab.input(kind::WHEEL, 0.0, 0.0, 0, 120.0, true).unwrap().rotating);
+        assert!(ab
+            .input(kind::POINTER_MOVE, 0.0, 0.0, 0, 0.0, true)
+            .is_none());
+        assert!(
+            !ab.input(kind::WHEEL, 0.0, 0.0, 0, 120.0, true)
+                .unwrap()
+                .rotating
+        );
     }
 }

@@ -51,10 +51,10 @@ use std::sync::Mutex;
 pub use threers;
 
 pub mod app;
-mod gaze;
 #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
 pub mod ar;
 pub mod bake;
+mod gaze;
 mod gestures;
 #[cfg(target_os = "visionos")]
 pub mod immersive;
@@ -238,7 +238,13 @@ pub fn space_open() -> bool {
 }
 
 /// The head's place and turn, as the shell last said, and when.
-static HEAD: Mutex<Option<(threers::math::Vector3, threers::math::Quaternion, std::time::Instant)>> = Mutex::new(None);
+static HEAD: Mutex<
+    Option<(
+        threers::math::Vector3,
+        threers::math::Quaternion,
+        std::time::Instant,
+    )>,
+> = Mutex::new(None);
 
 /// The shell: where the head is in the room (its ARKit device anchor, in
 /// the space's coordinates: the floor where you stood as it opened, up `y`)
@@ -248,8 +254,17 @@ static HEAD: Mutex<Option<(threers::math::Vector3, threers::math::Quaternion, st
 pub extern "C" fn threers_ios_head(x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32) {
     let all = [x, y, z, qx, qy, qz, qw];
     let head = all.iter().all(|v| v.is_finite()).then(|| {
-        let q = threers::math::Quaternion { x: qx, y: qy, z: qz, w: qw };
-        (threers::math::Vector3::new(x, y, z), q.normalize(), std::time::Instant::now())
+        let q = threers::math::Quaternion {
+            x: qx,
+            y: qy,
+            z: qz,
+            w: qw,
+        };
+        (
+            threers::math::Vector3::new(x, y, z),
+            q.normalize(),
+            std::time::Instant::now(),
+        )
     });
     *HEAD.lock().unwrap_or_else(|e| e.into_inner()) = head;
 }
@@ -258,35 +273,72 @@ pub extern "C" fn threers_ios_head(x: f32, y: f32, z: f32, qx: f32, qy: f32, qz:
 /// moved by its bar, turned to face you), by id, and when it said.
 static POSES: Mutex<Vec<Pose>> = Mutex::new(Vec::new());
 /// A pose: id, position, rotation, scale, and when it was said.
-type Pose = (u32, threers::math::Vector3, threers::math::Quaternion, f32, std::time::Instant);
+type Pose = (
+    u32,
+    threers::math::Vector3,
+    threers::math::Quaternion,
+    f32,
+    std::time::Instant,
+);
 
 /// The shell: piece `id` stands at `x, y, z` turned by `q` and shown
 /// `scale` times its size, in the room's coordinates as it is shown now
 /// (where it was moved to, how a piece that faces you is turned, where a
 /// volume holding it is), for pieces pressed by looking.
 #[unsafe(no_mangle)]
-pub extern "C" fn threers_ios_piece_pose(id: u32, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, scale: f32) {
-    if ![x, y, z, qx, qy, qz, qw, scale].iter().all(|v| v.is_finite()) || scale <= 0.0 {
+pub extern "C" fn threers_ios_piece_pose(
+    id: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+    scale: f32,
+) {
+    if ![x, y, z, qx, qy, qz, qw, scale]
+        .iter()
+        .all(|v| v.is_finite())
+        || scale <= 0.0
+    {
         return;
     }
-    let q = threers::math::Quaternion { x: qx, y: qy, z: qz, w: qw }.normalize();
+    let q = threers::math::Quaternion {
+        x: qx,
+        y: qy,
+        z: qz,
+        w: qw,
+    }
+    .normalize();
     let mut p = POSES.lock().unwrap_or_else(|e| e.into_inner());
     p.retain(|e| e.0 != id && e.4.elapsed().as_secs_f32() < 1.0);
-    p.push((id, threers::math::Vector3::new(x, y, z), q, scale, std::time::Instant::now()));
+    p.push((
+        id,
+        threers::math::Vector3::new(x, y, z),
+        q,
+        scale,
+        std::time::Instant::now(),
+    ));
 }
 
 /// Where piece `id` stands as shown, and at what scale, if the shell said
 /// lately.
-pub(crate) fn piece_pose(id: u32) -> Option<(threers::math::Vector3, threers::math::Quaternion, f32)> {
+pub(crate) fn piece_pose(
+    id: u32,
+) -> Option<(threers::math::Vector3, threers::math::Quaternion, f32)> {
     let p = POSES.lock().unwrap_or_else(|e| e.into_inner());
-    p.iter().find(|e| e.0 == id && e.4.elapsed().as_secs_f32() < 0.5).map(|e| (e.1, e.2, e.3))
+    p.iter()
+        .find(|e| e.0 == id && e.4.elapsed().as_secs_f32() < 0.5)
+        .map(|e| (e.1, e.2, e.3))
 }
 
 /// Where the head is and how it is turned, if the shell said within the
 /// last half second.
 pub(crate) fn head() -> Option<(threers::math::Vector3, threers::math::Quaternion)> {
     let h = *HEAD.lock().unwrap_or_else(|e| e.into_inner());
-    h.filter(|h| h.2.elapsed().as_secs_f32() < 0.5).map(|h| (h.0, h.1))
+    h.filter(|h| h.2.elapsed().as_secs_f32() < 0.5)
+        .map(|h| (h.0, h.1))
 }
 
 /// The shell: the space the pieces stand in opened, or closed.
@@ -374,9 +426,25 @@ static LEGIBILITY: std::sync::Mutex<Option<Legibility>> = std::sync::Mutex::new(
 /// The shell: the system's accessibility settings, at launch and whenever
 /// they change (`text_scale` the body text's size over the default's).
 #[unsafe(no_mangle)]
-pub extern "C" fn threers_ios_legibility(bold: bool, contrast: bool, motion: bool, transparency: bool, text_scale: f32) {
-    let text_scale = if text_scale.is_finite() { text_scale.clamp(0.5, 4.0) } else { 1.0 };
-    let now = Legibility { bold_text: bold, increase_contrast: contrast, reduce_motion: motion, reduce_transparency: transparency, text_scale };
+pub extern "C" fn threers_ios_legibility(
+    bold: bool,
+    contrast: bool,
+    motion: bool,
+    transparency: bool,
+    text_scale: f32,
+) {
+    let text_scale = if text_scale.is_finite() {
+        text_scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    let now = Legibility {
+        bold_text: bold,
+        increase_contrast: contrast,
+        reduce_motion: motion,
+        reduce_transparency: transparency,
+        text_scale,
+    };
     *LEGIBILITY.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
 }
 
@@ -547,7 +615,15 @@ pub fn open_url(url: &str) {
 /// `out` must be writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn threers_ios_take_url(out: *mut u8, cap: usize) -> usize {
-    unsafe { hand_over(URLS.lock().ok().and_then(|mut u| (!u.is_empty()).then(|| u.remove(0))), out, cap) }
+    unsafe {
+        hand_over(
+            URLS.lock()
+                .ok()
+                .and_then(|mut u| (!u.is_empty()).then(|| u.remove(0))),
+            out,
+            cap,
+        )
+    }
 }
 
 /// What the app hands the shell through a poll (a URL, a path, text):
@@ -578,7 +654,10 @@ pub fn pick_file() {
 
 /// The paths picked since the last call, oldest first.
 pub fn take_picked() -> Vec<String> {
-    PICKED.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default()
+    PICKED
+        .lock()
+        .map(|mut p| std::mem::take(&mut *p))
+        .unwrap_or_default()
 }
 
 /// The shell's poll for [`pick_file`]: whether to show the picker now.
@@ -624,7 +703,12 @@ pub struct Opened {
 /// kept, it opens it at a later launch ([`open_bookmark`]), when the path
 /// alone gives no leave to.
 pub fn bookmark(path: &str) -> Option<Vec<u8>> {
-    BOOKMARKS.lock().ok()?.iter().find(|(p, _)| p == path).map(|(_, b)| b.clone())
+    BOOKMARKS
+        .lock()
+        .ok()?
+        .iter()
+        .find(|(p, _)| p == path)
+        .map(|(_, b)| b.clone())
 }
 
 /// Ask for the file a [`bookmark`] is of; it arrives by [`take_opened`].
@@ -636,7 +720,10 @@ pub fn open_bookmark(bookmark: &[u8]) {
 
 /// The bookmarks opened since the last call, oldest first.
 pub fn take_opened() -> Vec<Opened> {
-    OPENED.lock().map(|mut o| std::mem::take(&mut *o)).unwrap_or_default()
+    OPENED
+        .lock()
+        .map(|mut o| std::mem::take(&mut *o))
+        .unwrap_or_default()
 }
 
 /// The shell: `path`'s bookmark.
@@ -644,11 +731,21 @@ pub fn take_opened() -> Vec<Opened> {
 /// # Safety
 /// `path` and `data` must be readable for their lengths.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn threers_ios_bookmark(path: *const u8, len: usize, data: *const u8, data_len: usize) {
+pub unsafe extern "C" fn threers_ios_bookmark(
+    path: *const u8,
+    len: usize,
+    data: *const u8,
+    data_len: usize,
+) {
     if path.is_null() || data.is_null() {
         return;
     }
-    let (path, data) = unsafe { (std::slice::from_raw_parts(path, len), std::slice::from_raw_parts(data, data_len)) };
+    let (path, data) = unsafe {
+        (
+            std::slice::from_raw_parts(path, len),
+            std::slice::from_raw_parts(data, data_len),
+        )
+    };
     if let (Ok(p), Ok(mut b)) = (std::str::from_utf8(path), BOOKMARKS.lock()) {
         b.retain(|(q, _)| q != p);
         b.push((p.to_owned(), data.to_vec()));
@@ -678,15 +775,28 @@ pub unsafe extern "C" fn threers_ios_take_bookmark(out: *mut u8, cap: usize) -> 
 /// # Safety
 /// `data` and `path` must be readable for their lengths.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn threers_ios_bookmark_opened(data: *const u8, data_len: usize, path: *const u8, len: usize, gone: bool) {
+pub unsafe extern "C" fn threers_ios_bookmark_opened(
+    data: *const u8,
+    data_len: usize,
+    path: *const u8,
+    len: usize,
+    gone: bool,
+) {
     if data.is_null() {
         return;
     }
     let bookmark = unsafe { std::slice::from_raw_parts(data, data_len) }.to_vec();
-    let path = (!path.is_null() && len > 0).then(|| unsafe { std::slice::from_raw_parts(path, len) });
-    let path = path.and_then(|p| std::str::from_utf8(p).ok()).map(str::to_owned);
+    let path =
+        (!path.is_null() && len > 0).then(|| unsafe { std::slice::from_raw_parts(path, len) });
+    let path = path
+        .and_then(|p| std::str::from_utf8(p).ok())
+        .map(str::to_owned);
     if let Ok(mut o) = OPENED.lock() {
-        o.push(Opened { bookmark, path, gone });
+        o.push(Opened {
+            bookmark,
+            path,
+            gone,
+        });
     }
 }
 
@@ -760,7 +870,11 @@ pub unsafe extern "C" fn threers_ios_take_copy(out: *mut u8, cap: usize) -> usiz
 /// for it.
 #[unsafe(no_mangle)]
 pub extern "C" fn threers_ios_copy_len() -> usize {
-    COPIED.lock().ok().and_then(|c| c.as_ref().map(String::len)).unwrap_or(0)
+    COPIED
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().map(String::len))
+        .unwrap_or(0)
 }
 
 /// The clipboard asked for ([`ask_paste`]), and its text, not yet taken.
@@ -838,7 +952,11 @@ pub(crate) static FRAME: Mutex<Option<RecFrame>> = Mutex::new(None);
 pub fn record_turn(seconds: f32, fps: u32) {
     let fps = fps.clamp(1, 60);
     if let Ok(mut r) = RECORDING.lock() {
-        *r = Some(Recording { frames: ((seconds * fps as f32).round() as u32).max(2), made: 0, fps });
+        *r = Some(Recording {
+            frames: ((seconds * fps as f32).round() as u32).max(2),
+            made: 0,
+            fps,
+        });
     }
 }
 
@@ -853,10 +971,22 @@ pub fn recording() -> bool {
 /// # Safety
 /// The pointers must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn threers_ios_rec_peek(w: *mut u32, h: *mut u32, index: *mut u32, fps: *mut u32, last: *mut bool) -> bool {
+pub unsafe extern "C" fn threers_ios_rec_peek(
+    w: *mut u32,
+    h: *mut u32,
+    index: *mut u32,
+    fps: *mut u32,
+    last: *mut bool,
+) -> bool {
     let Ok(f) = FRAME.lock() else { return false };
-    let Some((_, fw, fh, i, l)) = f.as_ref() else { return false };
-    let rate = RECORDING.lock().ok().and_then(|r| r.as_ref().map(|r| r.fps)).unwrap_or(30);
+    let Some((_, fw, fh, i, l)) = f.as_ref() else {
+        return false;
+    };
+    let rate = RECORDING
+        .lock()
+        .ok()
+        .and_then(|r| r.as_ref().map(|r| r.fps))
+        .unwrap_or(30);
     unsafe {
         *w = *fw;
         *h = *fh;
@@ -874,8 +1004,12 @@ pub unsafe extern "C" fn threers_ios_rec_peek(w: *mut u32, h: *mut u32, index: *
 /// `out` must be writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn threers_ios_rec_take(out: *mut u8, cap: usize) -> bool {
-    let Ok(mut f) = FRAME.lock() else { return false };
-    let Some((bytes, _, _, _, last)) = f.take() else { return false };
+    let Ok(mut f) = FRAME.lock() else {
+        return false;
+    };
+    let Some((bytes, _, _, _, last)) = f.take() else {
+        return false;
+    };
     if last && let Ok(mut r) = RECORDING.lock() {
         *r = None;
     }
@@ -934,7 +1068,16 @@ pub fn share(path: &str) {
 /// `out` must be writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn threers_ios_take_share(out: *mut u8, cap: usize) -> usize {
-    unsafe { hand_over(SHARES.lock().ok().and_then(|mut s| (!s.is_empty()).then(|| s.remove(0))), out, cap) }
+    unsafe {
+        hand_over(
+            SHARES
+                .lock()
+                .ok()
+                .and_then(|mut s| (!s.is_empty()).then(|| s.remove(0))),
+            out,
+            cap,
+        )
+    }
 }
 
 /// The view request ([`Request::Window`], [`Request::Ar`]) for a shell that
@@ -969,12 +1112,18 @@ pub fn quick_look(path: &str) {
 /// share. The package is checked against what RealityKit will open in one
 /// ([`arkit_issues`](threers::loaders::usd::arkit_issues)); a
 /// problem with it is an error.
-pub fn write_usdz(scene: &mut threers::scene::Scene, path: &std::path::Path) -> std::io::Result<()> {
+pub fn write_usdz(
+    scene: &mut threers::scene::Scene,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
     scene.update_world();
     let bytes = threers::loaders::usd::UsdExport::scene(&scene.arena, &[scene.root]).usdz();
     let issues = threers::loaders::usd::arkit_issues(&bytes);
     if let Some(issue) = issues.first() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, issue.to_string()));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            issue.to_string(),
+        ));
     }
     std::fs::write(path, bytes)
 }
@@ -987,7 +1136,9 @@ pub fn write_usdz(scene: &mut threers::scene::Scene, path: &std::path::Path) -> 
 /// `out` must be writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn threers_ios_take_quick_look(out: *mut u8, cap: usize) -> usize {
-    let Ok(mut q) = QUICK_LOOKS.lock() else { return 0 };
+    let Ok(mut q) = QUICK_LOOKS.lock() else {
+        return 0;
+    };
     if q.is_empty() || out.is_null() {
         return 0;
     }

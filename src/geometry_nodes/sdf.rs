@@ -54,12 +54,20 @@ fn smax(a: f32, b: f32, k: f32) -> f32 {
 
 /// The rows of voxels along X inside a closed mesh, as `(j, k) → [x0, x1]
 /// intervals` of world x, by even–odd crossings.
-fn inside_rows(v: &Volume, tris: &[[Vector3; 3]], lo: [i64; 3], hi: [i64; 3]) -> HashMap<(i64, i64), Vec<(f32, f32)>> {
+fn inside_rows(
+    v: &Volume,
+    tris: &[[Vector3; 3]],
+    lo: [i64; 3],
+    hi: [i64; 3],
+) -> HashMap<(i64, i64), Vec<(f32, f32)>> {
     let mut rows: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     for (n, t) in tris.iter().enumerate() {
         let tlo = t[0].min(t[1]).min(t[2]);
         let thi = t[0].max(t[1]).max(t[2]);
-        let (r0, r1) = (v.index_of(tlo - Vector3::ONE * (0.5 * v.voxel_size)), v.index_of(thi + Vector3::ONE * (0.5 * v.voxel_size)));
+        let (r0, r1) = (
+            v.index_of(tlo - Vector3::ONE * (0.5 * v.voxel_size)),
+            v.index_of(thi + Vector3::ONE * (0.5 * v.voxel_size)),
+        );
         for k in r0[2].max(lo[2])..=r1[2].min(hi[2]) {
             for j in r0[1].max(lo[1])..=r1[1].min(hi[1]) {
                 rows.entry((j, k)).or_default().push(n);
@@ -84,7 +92,13 @@ fn inside_rows(v: &Volume, tris: &[[Vector3; 3]], lo: [i64; 3], hi: [i64; 3]) ->
             }
             xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-            ((j, k), xs.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect())
+            (
+                (j, k),
+                xs.chunks(2)
+                    .filter(|c| c.len() == 2)
+                    .map(|c| (c[0], c[1]))
+                    .collect(),
+            )
         })
         .collect()
 }
@@ -100,7 +114,11 @@ pub fn mesh_to_sdf(geometry: &Geometry, voxel_size: f32, band: u32) -> Result<Ge
     }
     let band_w = band.max(1) as f32 * voxel_size;
     let mut v = Volume::new_sdf(Vector3::ZERO, voxel_size, band_w)?;
-    let tris: Vec<[Vector3; 3]> = m.triangle_corners().iter().map(|t| t.map(|c| m.positions[m.corner_verts[c] as usize])).collect();
+    let tris: Vec<[Vector3; 3]> = m
+        .triangle_corners()
+        .iter()
+        .map(|t| t.map(|c| m.positions[m.corner_verts[c] as usize]))
+        .collect();
     let lo_w = m.positions.iter().fold(m.positions[0], |a, p| a.min(*p)) - Vector3::ONE * band_w;
     let hi_w = m.positions.iter().fold(m.positions[0], |a, p| a.max(*p)) + Vector3::ONE * band_w;
     let (lo, hi) = v.index_range(lo_w, hi_w)?;
@@ -110,7 +128,9 @@ pub fn mesh_to_sdf(geometry: &Geometry, voxel_size: f32, band: u32) -> Result<Ge
     for t in &tris {
         let a = v.index_of(t[0].min(t[1]).min(t[2]) - Vector3::ONE * band_w);
         let b = v.index_of(t[0].max(t[1]).max(t[2]) + Vector3::ONE * band_w);
-        visited += (0..3).map(|x| (b[x] - a[x] + 1) as usize).product::<usize>();
+        visited += (0..3)
+            .map(|x| (b[x] - a[x] + 1) as usize)
+            .product::<usize>();
         if visited > super::volume::MAX_VOXELS * 4 {
             return Err(format!("too many voxels at size {voxel_size}"));
         }
@@ -132,7 +152,10 @@ pub fn mesh_to_sdf(geometry: &Geometry, voxel_size: f32, band: u32) -> Result<Ge
     let mut inside: HashSet<[i64; 3]> = HashSet::new();
     for ((j, k), spans) in &rows {
         for &(x0, x1) in spans {
-            let (i0, i1) = (v.index_of(Vector3::new(x0, 0.0, 0.0))[0], v.index_of(Vector3::new(x1, 0.0, 0.0))[0]);
+            let (i0, i1) = (
+                v.index_of(Vector3::new(x0, 0.0, 0.0))[0],
+                v.index_of(Vector3::new(x1, 0.0, 0.0))[0],
+            );
             for i in i0..=i1 {
                 let px = v.centre(i, *j, *k).x;
                 if px >= x0 && px <= x1 {
@@ -150,30 +173,55 @@ pub fn mesh_to_sdf(geometry: &Geometry, voxel_size: f32, band: u32) -> Result<Ge
             v.set(c[0], c[1], c[2], d.min(band_w));
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }
 
 /// Points to SDF: the union of a ball of `radius` (a field on the points)
 /// round each point, as distances within `band` voxels.
-pub fn points_to_sdf(geometry: &Geometry, radius: &Field, voxel_size: f32, band: u32) -> Result<Geometry, String> {
+pub fn points_to_sdf(
+    geometry: &Geometry,
+    radius: &Field,
+    voxel_size: f32,
+    band: u32,
+) -> Result<Geometry, String> {
     let pts = super::sample::all_positions(geometry);
     let band_w = band.max(1) as f32 * voxel_size;
     let mut v = Volume::new_sdf(Vector3::ZERO, voxel_size, band_w)?;
     if pts.is_empty() {
-        return Ok(Geometry { volume: Some(v), ..Default::default() });
+        return Ok(Geometry {
+            volume: Some(v),
+            ..Default::default()
+        });
     }
-    let attrs = if geometry.points.is_some() && geometry.mesh.is_none() && geometry.curves.is_none() {
-        geometry.points.as_ref().map(|p| p.attributes.clone()).unwrap_or_default()
+    let attrs = if geometry.points.is_some() && geometry.mesh.is_none() && geometry.curves.is_none()
+    {
+        geometry
+            .points
+            .as_ref()
+            .map(|p| p.attributes.clone())
+            .unwrap_or_default()
     } else {
         Default::default()
     };
-    let cloud = PointCloud { positions: pts.clone().into(), attributes: attrs };
-    let radii: Vec<f32> = radius.evaluate(&PointContext(&cloud)).iter().map(|x| x.as_float().max(0.0)).collect();
+    let cloud = PointCloud {
+        positions: pts.clone().into(),
+        attributes: attrs,
+    };
+    let radii: Vec<f32> = radius
+        .evaluate(&PointContext(&cloud))
+        .iter()
+        .map(|x| x.as_float().max(0.0))
+        .collect();
     let mut visited = 0usize;
     for (c, r) in pts.iter().zip(&radii) {
         let reach = Vector3::ONE * (r + band_w);
         let (a, b) = v.index_range(*c - reach, *c + reach)?;
-        visited += (0..3).map(|x| (b[x] - a[x] + 1) as usize).product::<usize>();
+        visited += (0..3)
+            .map(|x| (b[x] - a[x] + 1) as usize)
+            .product::<usize>();
         if visited > super::volume::MAX_VOXELS * 4 {
             return Err(format!("too many voxels at size {voxel_size}"));
         }
@@ -188,7 +236,10 @@ pub fn points_to_sdf(geometry: &Geometry, radius: &Field, voxel_size: f32, band:
             }
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }
 
 /// The voxels of `onto`'s lattice a grid's stored voxels cover.
@@ -231,7 +282,12 @@ pub fn boolean(a: &Volume, b: &Volume, op: SdfOp, smooth: f32) -> Result<Volume,
         // A density grid as distances: inside where dense, a voxel's band.
         let mut s = Volume::new_sdf(v.origin, v.voxel_size, 2.0 * v.voxel_size)?;
         for (c, d) in v.active() {
-            s.set(c[0], c[1], c[2], ((0.5 - d) * v.voxel_size * 2.0).clamp(-s.background, s.background));
+            s.set(
+                c[0],
+                c[1],
+                c[2],
+                ((0.5 - d) * v.voxel_size * 2.0).clamp(-s.background, s.background),
+            );
         }
         Ok(s)
     };
@@ -244,7 +300,11 @@ pub fn boolean(a: &Volume, b: &Volume, op: SdfOp, smooth: f32) -> Result<Volume,
         covered(&out, &b, &mut cells);
     }
     if cells.len() > super::volume::MAX_VOXELS {
-        return Err(format!("{} voxels; at most {}", cells.len(), super::volume::MAX_VOXELS));
+        return Err(format!(
+            "{} voxels; at most {}",
+            cells.len(),
+            super::volume::MAX_VOXELS
+        ));
     }
     for c in cells {
         let (da, db) = (distance(&out, &a, c), distance(&out, &b, c));
@@ -267,7 +327,10 @@ pub fn boolean(a: &Volume, b: &Volume, op: SdfOp, smooth: f32) -> Result<Volume,
 pub fn offset(v: &Volume, distance: f32) -> Volume {
     let mut out = v.clone();
     let band = v.background;
-    let moved: Vec<([i64; 3], f32)> = v.active().map(|(c, d)| (c, (d - distance).clamp(-band, band))).collect();
+    let moved: Vec<([i64; 3], f32)> = v
+        .active()
+        .map(|(c, d)| (c, (d - distance).clamp(-band, band)))
+        .collect();
     for (c, d) in moved {
         out.set(c[0], c[1], c[2], d);
     }
@@ -284,7 +347,14 @@ pub fn smooth(v: &Volume, iterations: u32) -> Volume {
         let cells: Vec<[i64; 3]> = cur.active().map(|(c, _)| c).collect();
         for c in cells {
             let mut s = cur.at(c[0], c[1], c[2]);
-            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            for (dx, dy, dz) in [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ] {
                 s += cur.at(c[0] + dx, c[1] + dy, c[2] + dz);
             }
             next.set(c[0], c[1], c[2], s / 7.0);
@@ -297,14 +367,23 @@ pub fn smooth(v: &Volume, iterations: u32) -> Volume {
 
 /// The volume of a geometry, or an error naming the node's need.
 pub(super) fn grid(g: &Geometry) -> Result<&Volume, String> {
-    g.volume.as_ref().ok_or_else(|| "the input has no volume".to_string())
+    g.volume
+        .as_ref()
+        .ok_or_else(|| "the input has no volume".to_string())
 }
 
 /// Field to SDF (nTop's implicit bodies): a scalar field evaluated on the
 /// voxels over `min`…`max` (`resolution` along the longest side) and taken
 /// as a signed distance — negative inside — scaled by `scale`. A gyroid, a
 /// formula, a falloff: any field becomes a body to combine with others.
-pub fn field_to_sdf(field: &Field, min: Vector3, max: Vector3, resolution: u32, scale: f32, band: u32) -> Result<Geometry, String> {
+pub fn field_to_sdf(
+    field: &Field,
+    min: Vector3,
+    max: Vector3,
+    resolution: u32,
+    scale: f32,
+    band: u32,
+) -> Result<Geometry, String> {
     let size = max - min;
     let voxel = size.x.max(size.y).max(size.z).max(1e-6) / resolution.max(1) as f32;
     let band_w = band.max(1) as f32 * voxel;
@@ -318,20 +397,30 @@ pub fn field_to_sdf(field: &Field, min: Vector3, max: Vector3, resolution: u32, 
             }
         }
     }
-    let cloud = PointCloud { positions: index.iter().map(|c| v.centre(c[0], c[1], c[2])).collect(), ..Default::default() };
+    let cloud = PointCloud {
+        positions: index.iter().map(|c| v.centre(c[0], c[1], c[2])).collect(),
+        ..Default::default()
+    };
     for (c, d) in index.iter().zip(field.evaluate(&PointContext(&cloud))) {
         let d = (d.as_float() * scale).clamp(-band_w, band_w);
         if d < band_w {
             v.set(c[0], c[1], c[2], d);
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }
 
 /// The distance from `p` to the segment `ab`.
 fn segment_distance(p: Vector3, a: Vector3, b: Vector3) -> f32 {
     let ab = b - a;
-    let t = if ab.length_sq() > 0.0 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if ab.length_sq() > 0.0 {
+        ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     p.distance_to(a + ab * t)
 }
 
@@ -339,7 +428,13 @@ fn segment_distance(p: Vector3, a: Vector3, b: Vector3) -> f32 {
 /// edge of a mesh — or segment of a curve — a rod `thickness` across, the
 /// rods melted together at their joints by a fillet `smooth` wide, as a
 /// distance grid.
-pub fn struts_to_sdf(geometry: &Geometry, thickness: f32, smooth: f32, voxel_size: f32, band: u32) -> Result<Geometry, String> {
+pub fn struts_to_sdf(
+    geometry: &Geometry,
+    thickness: f32,
+    smooth: f32,
+    voxel_size: f32,
+    band: u32,
+) -> Result<Geometry, String> {
     // A strut of no thickness is no shape, and a negative one would grow
     // the band it is sampled in without end.
     if !thickness.is_finite() || thickness <= 0.0 || !smooth.is_finite() || smooth < 0.0 {
@@ -348,7 +443,11 @@ pub fn struts_to_sdf(geometry: &Geometry, thickness: f32, smooth: f32, voxel_siz
     let g = super::curve_types::poly(geometry);
     let mut segs: Vec<(Vector3, Vector3)> = Vec::new();
     if let Some(m) = g.realized_mesh() {
-        segs.extend(m.edges().iter().map(|e| (m.positions[e[0] as usize], m.positions[e[1] as usize])));
+        segs.extend(
+            m.edges()
+                .iter()
+                .map(|e| (m.positions[e[0] as usize], m.positions[e[1] as usize])),
+        );
     }
     if let Some(c) = &g.curves {
         for k in 0..c.curves_len() {
@@ -369,7 +468,9 @@ pub fn struts_to_sdf(geometry: &Geometry, thickness: f32, smooth: f32, voxel_siz
     for (a, b) in &segs {
         let reach = Vector3::ONE * (r + band_w);
         let (lo, hi) = v.index_range(a.min(*b) - reach, a.max(*b) + reach)?;
-        visited += (0..3).map(|x| (hi[x] - lo[x] + 1) as usize).product::<usize>();
+        visited += (0..3)
+            .map(|x| (hi[x] - lo[x] + 1) as usize)
+            .product::<usize>();
         if visited > super::volume::MAX_VOXELS * 4 {
             return Err(format!("too many voxels at size {voxel_size}"));
         }
@@ -386,5 +487,8 @@ pub fn struts_to_sdf(geometry: &Geometry, thickness: f32, smooth: f32, voxel_siz
             }
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }

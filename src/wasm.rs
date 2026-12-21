@@ -45,6 +45,8 @@ mod math;
 mod shim_abi;
 mod shim_animation;
 
+mod mesh_builder;
+mod mesh_state;
 mod shim_bounds;
 mod shim_color;
 mod shim_controls;
@@ -59,8 +61,6 @@ mod shim_object3d;
 mod shim_postfx;
 mod shim_renderer;
 mod shim_textures;
-mod mesh_builder;
-mod mesh_state;
 // The shim's scene-graph mirror: nodes, structure, raycasting, DragControls.
 mod scene_graph;
 // Particles, snow and sand (`threers::particles`).
@@ -115,10 +115,10 @@ mod stream_export;
 #[cfg(feature = "native-codec")]
 pub use stream_export::*;
 // WebXR: the session, its frame loop, and both eyes drawn into it.
-#[cfg(feature = "xr")]
-mod xr;
 #[cfg(feature = "splats")]
 mod splats;
+#[cfg(feature = "xr")]
+mod xr;
 #[cfg(feature = "xr")]
 pub use xr::*;
 
@@ -1862,7 +1862,10 @@ impl WebRenderer {
     /// whatever the GPU did.
     #[wasm_bindgen(js_name = gpuTimings)]
     pub fn gpu_timings(&self) -> Vec<f64> {
-        vec![self.renderer.gpu_frame_ms() as f64, self.renderer.gpu_shadow_ms() as f64]
+        vec![
+            self.renderer.gpu_frame_ms() as f64,
+            self.renderer.gpu_shadow_ms() as f64,
+        ]
     }
 
     /// Canvas frames presented that the GPU has not finished yet. A page
@@ -2941,8 +2944,16 @@ impl WebGeometry {
     pub fn kagome_basket(part: u32, around: u32, width: f32, flare: f32) -> WebGeometry {
         let basket = crate::KagomeBasket {
             around: (around as usize).clamp(3, 64),
-            width: if width.is_finite() { width.clamp(0.05, 0.9) } else { 0.44 },
-            flare: if flare.is_finite() { flare.clamp(-0.5, 1.0) } else { 0.22 },
+            width: if width.is_finite() {
+                width.clamp(0.05, 0.9)
+            } else {
+                0.44
+            },
+            flare: if flare.is_finite() {
+                flare.clamp(-0.5, 1.0)
+            } else {
+                0.22
+            },
             ..crate::KagomeBasket::default()
         };
         let geom = match part {

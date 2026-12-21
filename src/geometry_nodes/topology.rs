@@ -24,37 +24,70 @@ pub enum Topology {
     /// Corners of Face: the `sort_index`-th corner of face `face`, its
     /// corners ordered by `weights` (corner domain; ties by index), or the
     /// face's corner count.
-    CornersOfFace { face: Arc<Field>, weights: Arc<Field>, sort_index: Arc<Field>, total: bool },
+    CornersOfFace {
+        face: Arc<Field>,
+        weights: Arc<Field>,
+        sort_index: Arc<Field>,
+        total: bool,
+    },
     /// Corners of Vertex: as [`CornersOfFace`](Self::CornersOfFace), the
     /// corners using point `vertex`.
-    CornersOfVertex { vertex: Arc<Field>, weights: Arc<Field>, sort_index: Arc<Field>, total: bool },
+    CornersOfVertex {
+        vertex: Arc<Field>,
+        weights: Arc<Field>,
+        sort_index: Arc<Field>,
+        total: bool,
+    },
     /// Edges of Vertex: the `sort_index`-th edge at point `vertex` by
     /// `weights` (edge domain), or how many there are.
-    EdgesOfVertex { vertex: Arc<Field>, weights: Arc<Field>, sort_index: Arc<Field>, total: bool },
+    EdgesOfVertex {
+        vertex: Arc<Field>,
+        weights: Arc<Field>,
+        sort_index: Arc<Field>,
+        total: bool,
+    },
     /// Edges of Corner: the edge from corner `corner` to the next corner in
     /// its face, or (`previous`) from the corner before it.
     EdgesOfCorner { corner: Arc<Field>, previous: bool },
     /// Face of Corner: the face corner `corner` is in, or (`index_in_face`)
     /// its place in that face.
-    FaceOfCorner { corner: Arc<Field>, index_in_face: bool },
+    FaceOfCorner {
+        corner: Arc<Field>,
+        index_in_face: bool,
+    },
     /// Vertex of Corner: the point corner `corner` uses.
     VertexOfCorner { corner: Arc<Field> },
     /// Offset Corner in Face: the corner `offset` places on from `corner`
     /// around its face, wrapping.
-    OffsetCornerInFace { corner: Arc<Field>, offset: Arc<Field> },
+    OffsetCornerInFace {
+        corner: Arc<Field>,
+        offset: Arc<Field>,
+    },
     /// Edge Vertices: an edge's first or second point (`second`), as an
     /// index or (`position`) where it is.
     EdgeVertices { second: bool, position: bool },
     /// Points of Curve: the `sort_index`-th point of curve `curve` by
     /// `weights` (point domain), or its point count.
-    PointsOfCurve { curve: Arc<Field>, weights: Arc<Field>, sort_index: Arc<Field>, total: bool },
+    PointsOfCurve {
+        curve: Arc<Field>,
+        weights: Arc<Field>,
+        sort_index: Arc<Field>,
+        total: bool,
+    },
     /// Curve of Point: the curve point `point` is on, or (`index_in_curve`)
     /// its place on it.
-    CurveOfPoint { point: Arc<Field>, index_in_curve: bool },
+    CurveOfPoint {
+        point: Arc<Field>,
+        index_in_curve: bool,
+    },
     /// Offset Point in Curve: the point `offset` places on from `point`
     /// along its curve (wrapping on a cyclic one), or (`valid`) whether
     /// that stays on the curve.
-    OffsetPointInCurve { point: Arc<Field>, offset: Arc<Field>, valid: bool },
+    OffsetPointInCurve {
+        point: Arc<Field>,
+        offset: Arc<Field>,
+        valid: bool,
+    },
     /// Endpoint Selection: true for the first `start` and last `end` points
     /// of each curve (both curve-domain integer fields).
     EndpointSelection { start: Arc<Field>, end: Arc<Field> },
@@ -62,7 +95,11 @@ pub enum Topology {
     /// cheapest path along edges to an `end` point (`end` itself, or −1
     /// when there is none — its own index, as Blender gives), or the path's
     /// whole cost. Edge costs come from `cost` (edge domain, at least 0).
-    ShortestEdgePaths { end: Arc<Field>, cost: Arc<Field>, total_cost: bool },
+    ShortestEdgePaths {
+        end: Arc<Field>,
+        cost: Arc<Field>,
+        total_cost: bool,
+    },
     /// Edge Paths to Selection: the edges walked from every `start` point
     /// following `next` (a point's next point, as Shortest Edge Paths
     /// gives) until a point leads nowhere or back on itself.
@@ -77,11 +114,21 @@ pub enum Topology {
     /// Index of Nearest: the index of the nearest other element (by
     /// `position`) with the same `group`, or (`has_neighbor`) whether there
     /// is one.
-    IndexOfNearest { position: Arc<Field>, group: Arc<Field>, has_neighbor: bool },
+    IndexOfNearest {
+        position: Arc<Field>,
+        group: Arc<Field>,
+        has_neighbor: bool,
+    },
     /// Sample UV Surface: `value` (corner domain) of `geometry`'s mesh where
     /// its `uv_map` (corner domain) reaches `sample_uv`, interpolated in the
     /// triangle that holds it, or (`is_valid`) whether one does.
-    SampleUvSurface { geometry: Arc<Geometry>, value: Arc<Field>, uv_map: Arc<Field>, sample_uv: Arc<Field>, is_valid: bool },
+    SampleUvSurface {
+        geometry: Arc<Geometry>,
+        value: Arc<Field>,
+        uv_map: Arc<Field>,
+        sample_uv: Arc<Field>,
+        is_valid: bool,
+    },
 }
 
 impl Field {
@@ -151,45 +198,96 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
     let int_out = |v: Vec<i32>| v.into_iter().map(Value::Int).collect::<Vec<_>>();
     let zero = || vec![Value::Int(0); n];
     match t {
-        Topology::CornersOfFace { face, weights, sort_index, total } => {
+        Topology::CornersOfFace {
+            face,
+            weights,
+            sort_index,
+            total,
+        } => {
             let Some(m) = mesh else { return zero() };
-            let w = floats(weights, &MeshContext { mesh: m, domain: Domain::Corner });
+            let w = floats(
+                weights,
+                &MeshContext {
+                    mesh: m,
+                    domain: Domain::Corner,
+                },
+            );
             let (face, k) = (ints(face, ctx), ints(sort_index, ctx));
             int_out(
                 (0..n)
                     .map(|i| match in_range(face[i], m.faces_len()) {
-                        None => if *total { 0 } else { -1 },
+                        None => {
+                            if *total {
+                                0
+                            } else {
+                                -1
+                            }
+                        }
                         Some(f) if *total => m.corner_range(f).len() as i32,
                         Some(f) => pick_sorted(&m.corner_range(f).collect::<Vec<_>>(), &w, k[i]),
                     })
                     .collect(),
             )
         }
-        Topology::CornersOfVertex { vertex, weights, sort_index, total } => {
+        Topology::CornersOfVertex {
+            vertex,
+            weights,
+            sort_index,
+            total,
+        } => {
             let Some(m) = mesh else { return zero() };
-            let w = floats(weights, &MeshContext { mesh: m, domain: Domain::Corner });
+            let w = floats(
+                weights,
+                &MeshContext {
+                    mesh: m,
+                    domain: Domain::Corner,
+                },
+            );
             let around = m.point_corners();
             let (v, k) = (ints(vertex, ctx), ints(sort_index, ctx));
             int_out(
                 (0..n)
                     .map(|i| match in_range(v[i], around.len()) {
-                        None => if *total { 0 } else { -1 },
+                        None => {
+                            if *total {
+                                0
+                            } else {
+                                -1
+                            }
+                        }
                         Some(p) if *total => around[p].len() as i32,
                         Some(p) => pick_sorted(&around[p], &w, k[i]),
                     })
                     .collect(),
             )
         }
-        Topology::EdgesOfVertex { vertex, weights, sort_index, total } => {
+        Topology::EdgesOfVertex {
+            vertex,
+            weights,
+            sort_index,
+            total,
+        } => {
             let Some(m) = mesh else { return zero() };
             let edges = m.edges();
-            let w = floats(weights, &MeshContext { mesh: m, domain: Domain::Edge });
+            let w = floats(
+                weights,
+                &MeshContext {
+                    mesh: m,
+                    domain: Domain::Edge,
+                },
+            );
             let around = point_edges(m.positions.len(), &edges);
             let (v, k) = (ints(vertex, ctx), ints(sort_index, ctx));
             int_out(
                 (0..n)
                     .map(|i| match in_range(v[i], around.len()) {
-                        None => if *total { 0 } else { -1 },
+                        None => {
+                            if *total {
+                                0
+                            } else {
+                                -1
+                            }
+                        }
                         Some(p) if *total => around[p].len() as i32,
                         Some(p) => pick_sorted(&around[p], &w, k[i]),
                     })
@@ -209,22 +307,38 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
                             let r = m.corner_range(faces[c]);
                             let len = r.len();
                             let at = c - r.start;
-                            let (a, b) = if *previous { (r.start + (at + len - 1) % len, c) } else { (c, r.start + (at + 1) % len) };
+                            let (a, b) = if *previous {
+                                (r.start + (at + len - 1) % len, c)
+                            } else {
+                                (c, r.start + (at + 1) % len)
+                            };
                             let (a, b) = (m.corner_verts[a], m.corner_verts[b]);
-                            index.get(&[a.min(b), a.max(b)]).map(|&e| e as i32).unwrap_or(-1)
+                            index
+                                .get(&[a.min(b), a.max(b)])
+                                .map(|&e| e as i32)
+                                .unwrap_or(-1)
                         }
                     })
                     .collect(),
             )
         }
-        Topology::FaceOfCorner { corner, index_in_face } => {
+        Topology::FaceOfCorner {
+            corner,
+            index_in_face,
+        } => {
             let Some(m) = mesh else { return zero() };
             let faces = corner_faces(m);
             int_out(
                 ints(corner, ctx)
                     .into_iter()
                     .map(|c| match in_range(c, faces.len()) {
-                        None => if *index_in_face { 0 } else { -1 },
+                        None => {
+                            if *index_in_face {
+                                0
+                            } else {
+                                -1
+                            }
+                        }
                         Some(c) if *index_in_face => (c - m.corner_range(faces[c]).start) as i32,
                         Some(c) => faces[c] as i32,
                     })
@@ -233,7 +347,16 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
         }
         Topology::VertexOfCorner { corner } => {
             let Some(m) = mesh else { return zero() };
-            int_out(ints(corner, ctx).into_iter().map(|c| in_range(c, m.corner_verts.len()).map(|c| m.corner_verts[c] as i32).unwrap_or(-1)).collect())
+            int_out(
+                ints(corner, ctx)
+                    .into_iter()
+                    .map(|c| {
+                        in_range(c, m.corner_verts.len())
+                            .map(|c| m.corner_verts[c] as i32)
+                            .unwrap_or(-1)
+                    })
+                    .collect(),
+            )
         }
         Topology::OffsetCornerInFace { corner, offset } => {
             let Some(m) = mesh else { return zero() };
@@ -245,7 +368,9 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
                         None => -1,
                         Some(c) => {
                             let r = m.corner_range(faces[c]);
-                            (r.start + ((c - r.start) as i32 + o[i]).rem_euclid(r.len() as i32) as usize) as i32
+                            (r.start
+                                + ((c - r.start) as i32 + o[i]).rem_euclid(r.len() as i32) as usize)
+                                as i32
                         }
                     })
                     .collect(),
@@ -253,46 +378,90 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
         }
         Topology::EdgeVertices { second, position } => {
             let Some((m, Domain::Edge)) = ctx.mesh() else {
-                return if *position { vec![Value::Vector(Vector3::ZERO); n] } else { zero() };
+                return if *position {
+                    vec![Value::Vector(Vector3::ZERO); n]
+                } else {
+                    zero()
+                };
             };
             m.edges()
                 .iter()
                 .map(|e| {
                     let v = e[*second as usize];
-                    if *position { Value::Vector(m.positions[v as usize]) } else { Value::Int(v as i32) }
+                    if *position {
+                        Value::Vector(m.positions[v as usize])
+                    } else {
+                        Value::Int(v as i32)
+                    }
                 })
                 .collect()
         }
-        Topology::PointsOfCurve { curve, weights, sort_index, total } => {
+        Topology::PointsOfCurve {
+            curve,
+            weights,
+            sort_index,
+            total,
+        } => {
             let Some(cv) = curves else { return zero() };
-            let w = floats(weights, &CurveContext { curves: cv, domain: Domain::Point });
+            let w = floats(
+                weights,
+                &CurveContext {
+                    curves: cv,
+                    domain: Domain::Point,
+                },
+            );
             let (c, k) = (ints(curve, ctx), ints(sort_index, ctx));
             int_out(
                 (0..n)
                     .map(|i| match in_range(c[i], cv.curves_len()) {
-                        None => if *total { 0 } else { -1 },
+                        None => {
+                            if *total {
+                                0
+                            } else {
+                                -1
+                            }
+                        }
                         Some(c) if *total => cv.points(c).len() as i32,
                         Some(c) => pick_sorted(&cv.points(c).collect::<Vec<_>>(), &w, k[i]),
                     })
                     .collect(),
             )
         }
-        Topology::CurveOfPoint { point, index_in_curve } => {
+        Topology::CurveOfPoint {
+            point,
+            index_in_curve,
+        } => {
             let Some(cv) = curves else { return zero() };
             let of = point_curves(cv);
             int_out(
                 ints(point, ctx)
                     .into_iter()
                     .map(|p| match in_range(p, of.len()) {
-                        None => if *index_in_curve { 0 } else { -1 },
+                        None => {
+                            if *index_in_curve {
+                                0
+                            } else {
+                                -1
+                            }
+                        }
                         Some(p) if *index_in_curve => (p - cv.points(of[p]).start) as i32,
                         Some(p) => of[p] as i32,
                     })
                     .collect(),
             )
         }
-        Topology::OffsetPointInCurve { point, offset, valid } => {
-            let Some(cv) = curves else { return if *valid { vec![Value::Bool(false); n] } else { zero() } };
+        Topology::OffsetPointInCurve {
+            point,
+            offset,
+            valid,
+        } => {
+            let Some(cv) = curves else {
+                return if *valid {
+                    vec![Value::Bool(false); n]
+                } else {
+                    zero()
+                };
+            };
             let of = point_curves(cv);
             let (p, o) = (ints(point, ctx), ints(offset, ctx));
             (0..n)
@@ -307,13 +476,22 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
                             in_range(at, r.len()).map(|a| r.start + a)
                         }
                     });
-                    if *valid { Value::Bool(found.is_some()) } else { Value::Int(found.map(|x| x as i32).unwrap_or(p[i])) }
+                    if *valid {
+                        Value::Bool(found.is_some())
+                    } else {
+                        Value::Int(found.map(|x| x as i32).unwrap_or(p[i]))
+                    }
                 })
                 .collect()
         }
         Topology::EndpointSelection { start, end } => {
-            let Some((cv, d)) = ctx.curves() else { return vec![Value::Bool(false); n] };
-            let cc = CurveContext { curves: cv, domain: Domain::Curve };
+            let Some((cv, d)) = ctx.curves() else {
+                return vec![Value::Bool(false); n];
+            };
+            let cc = CurveContext {
+                curves: cv,
+                domain: Domain::Curve,
+            };
             let (s, e) = (ints(start, &cc), ints(end, &cc));
             let mut sel = vec![false; cv.positions.len()];
             for c in 0..cv.curves_len() {
@@ -323,35 +501,98 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
                 }
             }
             if d == Domain::Curve {
-                (0..cv.curves_len()).map(|c| Value::Bool(cv.points(c).any(|p| sel[p]))).collect()
+                (0..cv.curves_len())
+                    .map(|c| Value::Bool(cv.points(c).any(|p| sel[p])))
+                    .collect()
             } else {
                 sel.into_iter().map(Value::Bool).collect()
             }
         }
-        Topology::ShortestEdgePaths { end, cost, total_cost } => {
-            let Some((m, d)) = ctx.mesh() else { return zero() };
-            let (next, total) = shortest_edge_paths(m, &bools(end, &MeshContext { mesh: m, domain: Domain::Point }), &floats(cost, &MeshContext { mesh: m, domain: Domain::Edge }));
+        Topology::ShortestEdgePaths {
+            end,
+            cost,
+            total_cost,
+        } => {
+            let Some((m, d)) = ctx.mesh() else {
+                return zero();
+            };
+            let (next, total) = shortest_edge_paths(
+                m,
+                &bools(
+                    end,
+                    &MeshContext {
+                        mesh: m,
+                        domain: Domain::Point,
+                    },
+                ),
+                &floats(
+                    cost,
+                    &MeshContext {
+                        mesh: m,
+                        domain: Domain::Edge,
+                    },
+                ),
+            );
             let col = if *total_cost {
-                super::geometry::Column::Float(total.into_iter().map(|c| if c.is_finite() { c } else { 0.0 }).collect())
+                super::geometry::Column::Float(
+                    total
+                        .into_iter()
+                        .map(|c| if c.is_finite() { c } else { 0.0 })
+                        .collect(),
+                )
             } else {
                 super::geometry::Column::Int(next.into())
             };
             m.adapt(&col, Domain::Point, d).values()
         }
         Topology::EdgePathsToSelection { start, next } => {
-            let Some((m, d)) = ctx.mesh() else { return vec![Value::Bool(false); n] };
-            let pc = MeshContext { mesh: m, domain: Domain::Point };
+            let Some((m, d)) = ctx.mesh() else {
+                return vec![Value::Bool(false); n];
+            };
+            let pc = MeshContext {
+                mesh: m,
+                domain: Domain::Point,
+            };
             let sel = edge_paths_to_selection(m, &bools(start, &pc), &ints(next, &pc));
-            m.adapt(&super::geometry::Column::Bool(sel.into()), Domain::Edge, d).values()
+            m.adapt(&super::geometry::Column::Bool(sel.into()), Domain::Edge, d)
+                .values()
         }
         Topology::EdgesToFaceGroups { boundary } => {
-            let Some((m, d)) = ctx.mesh() else { return zero() };
-            let groups = edges_to_face_groups(m, &bools(boundary, &MeshContext { mesh: m, domain: Domain::Edge }));
-            if d == Domain::Face { int_out(groups) } else { m.adapt(&super::geometry::Column::Int(groups.into()), Domain::Face, d).values() }
+            let Some((m, d)) = ctx.mesh() else {
+                return zero();
+            };
+            let groups = edges_to_face_groups(
+                m,
+                &bools(
+                    boundary,
+                    &MeshContext {
+                        mesh: m,
+                        domain: Domain::Edge,
+                    },
+                ),
+            );
+            if d == Domain::Face {
+                int_out(groups)
+            } else {
+                m.adapt(
+                    &super::geometry::Column::Int(groups.into()),
+                    Domain::Face,
+                    d,
+                )
+                .values()
+            }
         }
         Topology::FaceGroupBoundaries { group } => {
-            let Some((m, d)) = ctx.mesh() else { return vec![Value::Bool(false); n] };
-            let g = ints(group, &MeshContext { mesh: m, domain: Domain::Face });
+            let Some((m, d)) = ctx.mesh() else {
+                return vec![Value::Bool(false); n];
+            };
+            let g = ints(
+                group,
+                &MeshContext {
+                    mesh: m,
+                    domain: Domain::Face,
+                },
+            );
             let edges = m.edges();
             let index = edge_index(&edges);
             let mut first: Vec<Option<i32>> = vec![None; edges.len()];
@@ -361,7 +602,9 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
                 let face = m.face(f);
                 for k in 0..face.len() {
                     let (a, b) = (face[k], face[(k + 1) % face.len()]);
-                    let Some(&e) = index.get(&[a.min(b), a.max(b)]) else { continue };
+                    let Some(&e) = index.get(&[a.min(b), a.max(b)]) else {
+                        continue;
+                    };
                     uses[e] += 1;
                     match first[e] {
                         None => first[e] = Some(group),
@@ -373,19 +616,41 @@ pub(super) fn evaluate(t: &Topology, ctx: &dyn FieldContext) -> Vec<Value> {
             for e in 0..edges.len() {
                 boundary[e] |= uses[e] == 1;
             }
-            m.adapt(&super::geometry::Column::Bool(boundary.into()), Domain::Edge, d).values()
+            m.adapt(
+                &super::geometry::Column::Bool(boundary.into()),
+                Domain::Edge,
+                d,
+            )
+            .values()
         }
-        Topology::IndexOfNearest { position, group, has_neighbor } => {
+        Topology::IndexOfNearest {
+            position,
+            group,
+            has_neighbor,
+        } => {
             let (p, g) = (position.evaluate(ctx), ints(group, ctx));
             let p: Vec<Vector3> = p.iter().map(|v| v.as_vector()).collect();
             let found = index_of_nearest(&p, &g);
             if *has_neighbor {
-                found.into_iter().map(|i| Value::Bool(i.is_some())).collect()
+                found
+                    .into_iter()
+                    .map(|i| Value::Bool(i.is_some()))
+                    .collect()
             } else {
-                found.into_iter().enumerate().map(|(k, i)| Value::Int(i.map(|i| i as i32).unwrap_or(k as i32))).collect()
+                found
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, i)| Value::Int(i.map(|i| i as i32).unwrap_or(k as i32)))
+                    .collect()
             }
         }
-        Topology::SampleUvSurface { geometry, value, uv_map, sample_uv, is_valid } => sample_uv_surface(geometry, value, uv_map, sample_uv, *is_valid, ctx),
+        Topology::SampleUvSurface {
+            geometry,
+            value,
+            uv_map,
+            sample_uv,
+            is_valid,
+        } => sample_uv_surface(geometry, value, uv_map, sample_uv, *is_valid, ctx),
     }
 }
 
@@ -464,7 +729,9 @@ pub fn edge_paths_to_selection(m: &Mesh, start: &[bool], next: &[i32]) -> Vec<bo
             }
             seen[p] = true;
             walked.push(p);
-            let Some(q) = next.get(p).and_then(|&q| in_range(q, m.positions.len())) else { break };
+            let Some(q) = next.get(p).and_then(|&q| in_range(q, m.positions.len())) else {
+                break;
+            };
             if q == p {
                 break;
             }
@@ -536,7 +803,9 @@ pub fn edges_to_face_groups(m: &Mesh, boundary: &[bool]) -> Vec<i32> {
             let face = m.face(f);
             for k in 0..face.len() {
                 let (a, b) = (face[k], face[(k + 1) % face.len()]);
-                let Some(&e) = index.get(&[a.min(b), a.max(b)]) else { continue };
+                let Some(&e) = index.get(&[a.min(b), a.max(b)]) else {
+                    continue;
+                };
                 if boundary.get(e).copied().unwrap_or(false) {
                     continue;
                 }
@@ -570,7 +839,11 @@ pub fn index_of_nearest(p: &[Vector3], group: &[i32]) -> Vec<Option<usize>> {
         let size = hi - lo;
         let extent = size.x.max(size.y).max(size.z);
         // About two members a cell.
-        let cell = if extent > 0.0 { (extent / (members.len() as f32 / 2.0).cbrt().max(1.0)).max(extent * 1e-6) } else { 1.0 };
+        let cell = if extent > 0.0 {
+            (extent / (members.len() as f32 / 2.0).cbrt().max(1.0)).max(extent * 1e-6)
+        } else {
+            1.0
+        };
         let key = |q: Vector3| {
             let r = (q - lo) * (1.0 / cell);
             [r.x.floor() as i32, r.y.floor() as i32, r.z.floor() as i32]
@@ -587,16 +860,19 @@ pub fn index_of_nearest(p: &[Vector3], group: &[i32]) -> Vec<Option<usize>> {
             for ring in 0..=max_ring {
                 // Every point in ring r is at least (r − 1)·cell away.
                 if let Some((d, _)) = best
-                    && d < ((ring - 1).max(0) as f32 * cell).powi(2) {
-                        break;
-                    }
+                    && d < ((ring - 1).max(0) as f32 * cell).powi(2)
+                {
+                    break;
+                }
                 for dz in -ring..=ring {
                     for dy in -ring..=ring {
                         for dx in -ring..=ring {
                             if dx.abs().max(dy.abs()).max(dz.abs()) != ring {
                                 continue;
                             }
-                            let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else { continue };
+                            let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                                continue;
+                            };
                             for &j in list {
                                 if j == i {
                                     continue;
@@ -616,18 +892,42 @@ pub fn index_of_nearest(p: &[Vector3], group: &[i32]) -> Vec<Option<usize>> {
     out
 }
 
-fn sample_uv_surface(geometry: &Geometry, value: &Field, uv_map: &Field, sample_uv: &Field, is_valid: bool, ctx: &dyn FieldContext) -> Vec<Value> {
+fn sample_uv_surface(
+    geometry: &Geometry,
+    value: &Field,
+    uv_map: &Field,
+    sample_uv: &Field,
+    is_valid: bool,
+    ctx: &dyn FieldContext,
+) -> Vec<Value> {
     let n = ctx.size();
-    let at: Vec<Vector3> = sample_uv.evaluate(ctx).iter().map(|v| v.as_vector()).collect();
+    let at: Vec<Vector3> = sample_uv
+        .evaluate(ctx)
+        .iter()
+        .map(|v| v.as_vector())
+        .collect();
     let Some(m) = geometry.mesh.as_ref() else {
-        return vec![if is_valid { Value::Bool(false) } else { Value::Float(0.0) }; n];
+        return vec![
+            if is_valid {
+                Value::Bool(false)
+            } else {
+                Value::Float(0.0)
+            };
+            n
+        ];
     };
-    let cc = MeshContext { mesh: m, domain: Domain::Corner };
+    let cc = MeshContext {
+        mesh: m,
+        domain: Domain::Corner,
+    };
     let uv: Vec<Vector3> = uv_map.evaluate(&cc).iter().map(|v| v.as_vector()).collect();
     let vals = value.evaluate(&cc);
     let tris = m.triangle_corners();
     // Triangles binned on a grid over their UV bounds.
-    let (mut lo, mut hi) = (Vector3::new(f32::INFINITY, f32::INFINITY, 0.0), Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0));
+    let (mut lo, mut hi) = (
+        Vector3::new(f32::INFINITY, f32::INFINITY, 0.0),
+        Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0),
+    );
     for t in &tris {
         for &c in t {
             lo = lo.min(uv[c]);
@@ -652,10 +952,16 @@ fn sample_uv_surface(geometry: &Geometry, value: &Field, uv_map: &Field, sample_
             }
         }
     }
-    let zero = vals.first().map(|v| super::geometry::Column::from_values(&[*v]).zero()).unwrap_or(Value::Float(0.0));
+    let zero = vals
+        .first()
+        .map(|v| super::geometry::Column::from_values(&[*v]).zero())
+        .unwrap_or(Value::Float(0.0));
     at.iter()
         .map(|q| {
-            let inside = q.x >= lo.x - 1e-6 && q.x <= hi.x + 1e-6 && q.y >= lo.y - 1e-6 && q.y <= hi.y + 1e-6;
+            let inside = q.x >= lo.x - 1e-6
+                && q.x <= hi.x + 1e-6
+                && q.y >= lo.y - 1e-6
+                && q.y <= hi.y + 1e-6;
             let hit = inside
                 .then(|| {
                     let (x, y) = cell(q.x, q.y);
@@ -688,11 +994,23 @@ fn barycentric(a: Vector3, b: Vector3, c: Vector3, q: Vector3) -> Option<[f32; 3
 
 fn mix3(a: Value, b: Value, c: Value, w: [f32; 3]) -> Value {
     match (a, b, c) {
-        (Value::Vector(a), Value::Vector(b), Value::Vector(c)) => Value::Vector(a * w[0] + b * w[1] + c * w[2]),
-        (Value::Color(a), Value::Color(b), Value::Color(c)) => Value::Color(std::array::from_fn(|k| a[k] * w[0] + b[k] * w[1] + c[k] * w[2])),
+        (Value::Vector(a), Value::Vector(b), Value::Vector(c)) => {
+            Value::Vector(a * w[0] + b * w[1] + c * w[2])
+        }
+        (Value::Color(a), Value::Color(b), Value::Color(c)) => {
+            Value::Color(std::array::from_fn(|k| {
+                a[k] * w[0] + b[k] * w[1] + c[k] * w[2]
+            }))
+        }
         (Value::Bool(_), ..) | (Value::Int(_), ..) => {
             // The nearest corner's, as Blender does for discrete types.
-            let k = if w[0] >= w[1] && w[0] >= w[2] { 0 } else if w[1] >= w[2] { 1 } else { 2 };
+            let k = if w[0] >= w[1] && w[0] >= w[2] {
+                0
+            } else if w[1] >= w[2] {
+                1
+            } else {
+                2
+            };
             [a, b, c][k]
         }
         _ => Value::Float(a.as_float() * w[0] + b.as_float() * w[1] + c.as_float() * w[2]),

@@ -4,7 +4,7 @@
 //! corners' colours. Coons and tensor patches are drawn as their corners'
 //! quadrilaterals.
 
-use crate::color::{Function, Space, space};
+use crate::color::{space, Function, Space};
 use crate::document::Document;
 use crate::object::{Dict, Obj};
 use crate::raster::{self, Matrix};
@@ -21,9 +21,21 @@ pub struct Shading {
 }
 
 enum Kind {
-    Func { domain: [f64; 4], matrix: Matrix, f: Function },
-    Axial { c: [f64; 4], extend: [bool; 2], lut: Vec<[u8; 3]> },
-    Radial { c: [f64; 6], extend: [bool; 2], lut: Vec<[u8; 3]> },
+    Func {
+        domain: [f64; 4],
+        matrix: Matrix,
+        f: Function,
+    },
+    Axial {
+        c: [f64; 4],
+        extend: [bool; 2],
+        lut: Vec<[u8; 3]>,
+    },
+    Radial {
+        c: [f64; 6],
+        extend: [bool; 2],
+        lut: Vec<[u8; 3]>,
+    },
     /// Triangles: their corners and the corners' colours.
     Mesh(Vec<Triangle>),
 }
@@ -42,37 +54,79 @@ impl Shading {
         let o = doc.resolve(o);
         let d = o.as_dict()?.clone();
         let sp = space(doc, &doc.get(&d, "ColorSpace"), named, 0);
-        let f = d.get("Function").and_then(|f| crate::color::function(doc, f));
+        let f = d
+            .get("Function")
+            .and_then(|f| crate::color::function(doc, f));
         let nums = |k: &str| doc.numbers(&doc.get(&d, k));
-        let background = Some(nums("Background")).filter(|b| b.len() >= sp.n() && !b.is_empty()).map(|b| sp.rgb(&b));
-        let bbox = Some(nums("BBox")).filter(|b| b.len() == 4).map(|b| [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])]);
+        let background = Some(nums("Background"))
+            .filter(|b| b.len() >= sp.n() && !b.is_empty())
+            .map(|b| sp.rgb(&b));
+        let bbox = Some(nums("BBox")).filter(|b| b.len() == 4).map(|b| {
+            [
+                b[0].min(b[2]),
+                b[1].min(b[3]),
+                b[0].max(b[2]),
+                b[1].max(b[3]),
+            ]
+        });
         let ext = match doc.get(&d, "Extend") {
-            Obj::Array(a) => [a.first().and_then(Obj::as_bool).unwrap_or(false), a.get(1).and_then(Obj::as_bool).unwrap_or(false)],
+            Obj::Array(a) => [
+                a.first().and_then(Obj::as_bool).unwrap_or(false),
+                a.get(1).and_then(Obj::as_bool).unwrap_or(false),
+            ],
             _ => [false, false],
         };
         let dom = nums("Domain");
-        let t = if dom.len() >= 2 { [dom[0], dom[1]] } else { [0.0, 1.0] };
+        let t = if dom.len() >= 2 {
+            [dom[0], dom[1]]
+        } else {
+            [0.0, 1.0]
+        };
         let lut = |f: &Option<Function>| -> Vec<[u8; 3]> {
-            (0..LUT).map(|i| color_of(&sp, f.as_ref(), &[t[0] + (t[1] - t[0]) * i as f64 / (LUT - 1) as f64])).collect()
+            (0..LUT)
+                .map(|i| {
+                    color_of(
+                        &sp,
+                        f.as_ref(),
+                        &[t[0] + (t[1] - t[0]) * i as f64 / (LUT - 1) as f64],
+                    )
+                })
+                .collect()
         };
         let kind = match doc.get(&d, "ShadingType").as_i64()? {
             1 => {
                 let m = nums("Matrix");
                 Kind::Func {
-                    domain: if dom.len() >= 4 { [dom[0], dom[1], dom[2], dom[3]] } else { [0.0, 1.0, 0.0, 1.0] },
-                    matrix: if m.len() == 6 { [m[0], m[1], m[2], m[3], m[4], m[5]] } else { raster::IDENTITY },
+                    domain: if dom.len() >= 4 {
+                        [dom[0], dom[1], dom[2], dom[3]]
+                    } else {
+                        [0.0, 1.0, 0.0, 1.0]
+                    },
+                    matrix: if m.len() == 6 {
+                        [m[0], m[1], m[2], m[3], m[4], m[5]]
+                    } else {
+                        raster::IDENTITY
+                    },
                     f: f?,
                 }
             }
             2 => {
                 let c = nums("Coords");
                 (c.len() >= 4).then_some(())?;
-                Kind::Axial { c: [c[0], c[1], c[2], c[3]], extend: ext, lut: lut(&f) }
+                Kind::Axial {
+                    c: [c[0], c[1], c[2], c[3]],
+                    extend: ext,
+                    lut: lut(&f),
+                }
             }
             3 => {
                 let c = nums("Coords");
                 (c.len() >= 6).then_some(())?;
-                Kind::Radial { c: [c[0], c[1], c[2], c[3], c[4], c[5]], extend: ext, lut: lut(&f) }
+                Kind::Radial {
+                    c: [c[0], c[1], c[2], c[3], c[4], c[5]],
+                    extend: ext,
+                    lut: lut(&f),
+                }
             }
             4..=7 => {
                 let Obj::Stream(s) = &o else { return None };
@@ -80,12 +134,19 @@ impl Shading {
             }
             _ => return None,
         };
-        Some(Shading { kind, space: sp, background, bbox })
+        Some(Shading {
+            kind,
+            space: sp,
+            background,
+            bbox,
+        })
     }
 
     /// The colour at a point of the shading's space; `None` outside it.
     pub fn at(&self, x: f64, y: f64) -> Option<[u8; 3]> {
-        let pick = |lut: &[[u8; 3]], s: f64| lut[((s.clamp(0.0, 1.0)) * (LUT - 1) as f64).round() as usize];
+        let pick = |lut: &[[u8; 3]], s: f64| {
+            lut[((s.clamp(0.0, 1.0)) * (LUT - 1) as f64).round() as usize]
+        };
         match &self.kind {
             Kind::Func { domain, matrix, f } => {
                 let inv = raster::invert(matrix)?;
@@ -98,7 +159,11 @@ impl Shading {
             Kind::Axial { c, extend, lut, .. } => {
                 let (dx, dy) = (c[2] - c[0], c[3] - c[1]);
                 let len = dx * dx + dy * dy;
-                let s = if len == 0.0 { 0.0 } else { ((x - c[0]) * dx + (y - c[1]) * dy) / len };
+                let s = if len == 0.0 {
+                    0.0
+                } else {
+                    ((x - c[0]) * dx + (y - c[1]) * dy) / len
+                };
                 if (s < 0.0 && !extend[0]) || (s > 1.0 && !extend[1]) {
                     return None;
                 }
@@ -113,7 +178,11 @@ impl Shading {
                 let b = pdx * cdx + pdy * cdy + r0 * dr;
                 let cc = pdx * pdx + pdy * pdy - r0 * r0;
                 let roots: Vec<f64> = if a.abs() < 1e-9 {
-                    if b.abs() < 1e-12 { vec![] } else { vec![cc / (2.0 * b)] }
+                    if b.abs() < 1e-12 {
+                        vec![]
+                    } else {
+                        vec![cc / (2.0 * b)]
+                    }
                 } else {
                     let disc = b * b - a * cc;
                     if disc < 0.0 {
@@ -128,7 +197,9 @@ impl Shading {
                     if r0 + s * dr < 0.0 {
                         continue;
                     }
-                    let ok = (0.0..=1.0).contains(&s) || (s < 0.0 && extend[0]) || (s > 1.0 && extend[1]);
+                    let ok = (0.0..=1.0).contains(&s)
+                        || (s < 0.0 && extend[0])
+                        || (s > 1.0 && extend[1]);
                     if ok && best.is_none_or(|b| s > b) {
                         best = Some(s);
                     }
@@ -169,10 +240,24 @@ impl Bits<'_> {
     }
 }
 
-fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>) -> Option<Vec<Triangle>> {
+fn mesh(
+    doc: &Document,
+    d: &Dict,
+    data: &[u8],
+    sp: &Space,
+    f: Option<&Function>,
+) -> Option<Vec<Triangle>> {
     let kind = doc.get(d, "ShadingType").as_i64()?;
-    let bpc = doc.get(d, "BitsPerCoordinate").as_i64().unwrap_or(16).clamp(1, 32) as u32;
-    let bpcomp = doc.get(d, "BitsPerComponent").as_i64().unwrap_or(8).clamp(1, 16) as u32;
+    let bpc = doc
+        .get(d, "BitsPerCoordinate")
+        .as_i64()
+        .unwrap_or(16)
+        .clamp(1, 32) as u32;
+    let bpcomp = doc
+        .get(d, "BitsPerComponent")
+        .as_i64()
+        .unwrap_or(8)
+        .clamp(1, 16) as u32;
     let bpf = doc.get(d, "BitsPerFlag").as_i64().unwrap_or(8).clamp(1, 8) as u32;
     let decode = doc.numbers(&doc.get(d, "Decode"));
     let ncomp = if f.is_some() { 1 } else { sp.n() };
@@ -180,17 +265,32 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
         return None;
     }
     let mut bits = Bits { b: data, at: 0 };
-    let scale = |v: u64, bits_n: u32, lo: f64, hi: f64| lo + v as f64 * (hi - lo) / (((1u64 << bits_n) - 1) as f64);
+    let scale = |v: u64, bits_n: u32, lo: f64, hi: f64| {
+        lo + v as f64 * (hi - lo) / (((1u64 << bits_n) - 1) as f64)
+    };
     let vertex = |bits: &mut Bits, with_color: bool| -> Option<(f64, f64, [u8; 3])> {
         let x = scale(bits.read(bpc)?, bpc, decode[0], decode[1]);
         let y = scale(bits.read(bpc)?, bpc, decode[2], decode[3]);
         let mut c = Vec::with_capacity(ncomp);
         if with_color {
             for k in 0..ncomp {
-                c.push(scale(bits.read(bpcomp)?, bpcomp, decode[4 + 2 * k], decode[5 + 2 * k]));
+                c.push(scale(
+                    bits.read(bpcomp)?,
+                    bpcomp,
+                    decode[4 + 2 * k],
+                    decode[5 + 2 * k],
+                ));
             }
         }
-        Some((x, y, if with_color { color_of(sp, f, &c) } else { [0; 3] }))
+        Some((
+            x,
+            y,
+            if with_color {
+                color_of(sp, f, &c)
+            } else {
+                [0; 3]
+            },
+        ))
     };
     let mut out: Vec<Triangle> = Vec::new();
     match kind {
@@ -199,15 +299,21 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
             let mut last: Option<Triangle> = None;
             while out.len() < 500_000 {
                 let Some(flag) = bits.read(bpf) else { break };
-                let Some(v) = vertex(&mut bits, true) else { break };
+                let Some(v) = vertex(&mut bits, true) else {
+                    break;
+                };
                 bits.align();
                 let t = match (flag, last) {
                     (1, Some(l)) => [l[1], l[2], v],
                     (2, Some(l)) => [l[0], l[2], v],
                     _ => {
-                        let Some(v2) = bits.read(bpf).and_then(|_| vertex(&mut bits, true)) else { break };
+                        let Some(v2) = bits.read(bpf).and_then(|_| vertex(&mut bits, true)) else {
+                            break;
+                        };
                         bits.align();
-                        let Some(v3) = bits.read(bpf).and_then(|_| vertex(&mut bits, true)) else { break };
+                        let Some(v3) = bits.read(bpf).and_then(|_| vertex(&mut bits, true)) else {
+                            break;
+                        };
                         bits.align();
                         [v, v2, v3]
                     }
@@ -249,14 +355,24 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
                 let (np, nc) = if flag == 0 { (n, 4) } else { (n - 4, 2) };
                 let mut pts = Vec::with_capacity(n);
                 for _ in 0..np {
-                    let (Some(x), Some(y)) = (bits.read(bpc), bits.read(bpc)) else { break };
-                    pts.push((scale(x, bpc, decode[0], decode[1]), scale(y, bpc, decode[2], decode[3])));
+                    let (Some(x), Some(y)) = (bits.read(bpc), bits.read(bpc)) else {
+                        break;
+                    };
+                    pts.push((
+                        scale(x, bpc, decode[0], decode[1]),
+                        scale(y, bpc, decode[2], decode[3]),
+                    ));
                 }
                 let mut cols = Vec::with_capacity(4);
                 for _ in 0..nc {
                     let mut c = Vec::with_capacity(ncomp);
                     for k in 0..ncomp {
-                        c.push(scale(bits.read(bpcomp).unwrap_or(0), bpcomp, decode[4 + 2 * k], decode[5 + 2 * k]));
+                        c.push(scale(
+                            bits.read(bpcomp).unwrap_or(0),
+                            bpcomp,
+                            decode[4 + 2 * k],
+                            decode[5 + 2 * k],
+                        ));
                     }
                     cols.push(color_of(sp, f, &c));
                 }
@@ -267,7 +383,9 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
                 let (pts, cols) = if flag == 0 {
                     (pts, cols)
                 } else {
-                    let (Some(pp), Some(pc)) = (&prev, &prev_c) else { break };
+                    let (Some(pp), Some(pc)) = (&prev, &prev_c) else {
+                        break;
+                    };
                     // the edge shared: the previous patch's, by the flag
                     let (e, ec): (Vec<(f64, f64)>, [[u8; 3]; 2]) = match flag {
                         1 => (pp[3..7].to_vec(), [pc[1], pc[2]]),
@@ -280,7 +398,12 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
                 };
                 if pts.len() >= 12 && cols.len() >= 4 {
                     let corner = |i: usize, c: [u8; 3]| (pts[i].0, pts[i].1, c);
-                    let (p0, p1, p2, p3) = (corner(0, cols[0]), corner(3, cols[1]), corner(6, cols[2]), corner(9, cols[3]));
+                    let (p0, p1, p2, p3) = (
+                        corner(0, cols[0]),
+                        corner(3, cols[1]),
+                        corner(6, cols[2]),
+                        corner(9, cols[3]),
+                    );
                     out.push([p0, p1, p2]);
                     out.push([p0, p2, p3]);
                 }
@@ -309,7 +432,8 @@ pub fn in_triangle(t: &Triangle, x: f64, y: f64) -> Option<[u8; 3]> {
     }
     let mut o = [0u8; 3];
     for k in 0..3 {
-        o[k] = (a.2[k] as f64 * l1 + b.2[k] as f64 * l2 + c.2[k] as f64 * l3).clamp(0.0, 255.0) as u8;
+        o[k] =
+            (a.2[k] as f64 * l1 + b.2[k] as f64 * l2 + c.2[k] as f64 * l3).clamp(0.0, 255.0) as u8;
     }
     Some(o)
 }

@@ -215,7 +215,9 @@ impl LearnedDenoiser {
     ///
     /// [`GpuDenoiser`]: super::denoise_gpu::GpuDenoiser
     pub fn use_gpu(&mut self) -> Result<(), String> {
-        self.gpu = Some(super::denoise_gpu::GpuDenoiser::headless(&self.denoiser).map_err(|e| e.to_string())?);
+        self.gpu = Some(
+            super::denoise_gpu::GpuDenoiser::headless(&self.denoiser).map_err(|e| e.to_string())?,
+        );
         Ok(())
     }
 
@@ -233,10 +235,18 @@ impl LearnedDenoiser {
     /// one after another on the CPU.
     fn run_network(&self, inputs: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
         if let Some(gpu) = &self.gpu {
-            let tiles: Vec<(&[f32], usize, usize)> = inputs.iter().map(|i| (&i[..], TILE, TILE)).collect();
+            let tiles: Vec<(&[f32], usize, usize)> =
+                inputs.iter().map(|i| (&i[..], TILE, TILE)).collect();
             return gpu.denoise_batch(&tiles).map_err(|e| e.to_string());
         }
-        inputs.iter().map(|i| self.denoiser.denoise(i, TILE, TILE).map_err(|e| e.to_string())).collect()
+        inputs
+            .iter()
+            .map(|i| {
+                self.denoiser
+                    .denoise(i, TILE, TILE)
+                    .map_err(|e| e.to_string())
+            })
+            .collect()
     }
 
     /// Clean the guides before denoising with them. See [`Prefilter`].
@@ -275,7 +285,10 @@ impl LearnedDenoiser {
             let mut weight = vec![0.0f32; w * h];
 
             let origins = tile_origins(w, h);
-            let inputs: Vec<Vec<f32>> = origins.iter().map(|&o| self.tile_input(&planes, Frame { w, h }, o, mirror)).collect();
+            let inputs: Vec<Vec<f32>> = origins
+                .iter()
+                .map(|&o| self.tile_input(&planes, Frame { w, h }, o, mirror))
+                .collect();
             let outs = self.run_network(&inputs)?;
             for (&o, out) in origins.iter().zip(&outs) {
                 accumulate(out, Frame { w, h }, o, mirror, &mut sum, &mut weight);
@@ -344,10 +357,20 @@ impl LearnedDenoiser {
         let mut sum = vec![0.0f32; w * h * OUT_CHANNELS];
         let mut weight = vec![0.0f32; w * h];
         let origins = tile_origins(w, h);
-        let inputs: Vec<Vec<f32>> = origins.iter().map(|&o| self.guide_tile_input(planes, guide, Frame { w, h }, o)).collect();
+        let inputs: Vec<Vec<f32>> = origins
+            .iter()
+            .map(|&o| self.guide_tile_input(planes, guide, Frame { w, h }, o))
+            .collect();
         let outs = self.run_network(&inputs)?;
         for (&o, out) in origins.iter().zip(&outs) {
-            accumulate(out, Frame { w, h }, o, (false, false), &mut sum, &mut weight);
+            accumulate(
+                out,
+                Frame { w, h },
+                o,
+                (false, false),
+                &mut sum,
+                &mut weight,
+            );
         }
 
         let mut out = vec![[0.0f32; 3]; w * h];
@@ -367,7 +390,13 @@ impl LearnedDenoiser {
 
     /// One tile of a guide plane, as the network's input: the plane being
     /// cleaned in the colour slot, the raw guides after it.
-    fn guide_tile_input(&self, planes: &Planes, guide: Guide, frame: Frame, origin: (usize, usize)) -> Vec<f32> {
+    fn guide_tile_input(
+        &self,
+        planes: &Planes,
+        guide: Guide,
+        frame: Frame,
+        origin: (usize, usize),
+    ) -> Vec<f32> {
         let Frame { w, h } = frame;
         let (x0, y0) = origin;
         let pixels = TILE * TILE;
@@ -392,7 +421,13 @@ impl LearnedDenoiser {
     }
 
     /// One tile of the frame, as the network's input.
-    fn tile_input(&self, planes: &Planes, frame: Frame, origin: (usize, usize), mirror: (bool, bool)) -> Vec<f32> {
+    fn tile_input(
+        &self,
+        planes: &Planes,
+        frame: Frame,
+        origin: (usize, usize),
+        mirror: (bool, bool),
+    ) -> Vec<f32> {
         let Frame { w, h } = frame;
         let (x0, y0) = origin;
         let pixels = TILE * TILE;
@@ -404,7 +439,8 @@ impl LearnedDenoiser {
                 let sy = (y0 + ty).min(h - 1);
                 for tx in 0..TILE {
                     let sx = (x0 + tx).min(w - 1);
-                    input[c * pixels + ty * TILE + tx] = planes.at(c, mirrored(frame, mirror, sx, sy));
+                    input[c * pixels + ty * TILE + tx] =
+                        planes.at(c, mirrored(frame, mirror, sx, sy));
                 }
             }
         }
@@ -446,7 +482,14 @@ fn mirrored(frame: Frame, mirror: (bool, bool), x: usize, y: usize) -> usize {
 }
 
 /// One tile's output, accumulated into the frame with a feathered weight.
-fn accumulate(out: &[f32], frame: Frame, origin: (usize, usize), mirror: (bool, bool), sum: &mut [f32], weight: &mut [f32]) {
+fn accumulate(
+    out: &[f32],
+    frame: Frame,
+    origin: (usize, usize),
+    mirror: (bool, bool),
+    sum: &mut [f32],
+    weight: &mut [f32],
+) {
     let Frame { w, h } = frame;
     let (x0, y0) = origin;
     let pixels = TILE * TILE;
@@ -460,7 +503,8 @@ fn accumulate(out: &[f32], frame: Frame, origin: (usize, usize), mirror: (bool, 
             if sx >= w {
                 continue;
             }
-            let f = feather(tx, TILE, x0 == 0, x0 + TILE >= w) * feather(ty, TILE, y0 == 0, y0 + TILE >= h);
+            let f = feather(tx, TILE, x0 == 0, x0 + TILE >= w)
+                * feather(ty, TILE, y0 == 0, y0 + TILE >= h);
             if f <= 0.0 {
                 continue;
             }
@@ -773,10 +817,20 @@ mod tests {
         }
         assert!(net.on_gpu());
         let gpu = net.apply(&film, 4.0).unwrap();
-        let worst = cpu.iter().zip(&gpu).map(|(a, b)| (a - b).abs() / a.abs().max(0.1)).fold(0.0f32, f32::max);
+        let worst = cpu
+            .iter()
+            .zip(&gpu)
+            .map(|(a, b)| (a - b).abs() / a.abs().max(0.1))
+            .fold(0.0f32, f32::max);
         // And the network did something: the result is not the film.
-        let moved = cpu.iter().zip(film.resolve_hdr()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        eprintln!("worst relative difference {worst:.2e}; the network moved values by up to {moved:.3}");
+        let moved = cpu
+            .iter()
+            .zip(film.resolve_hdr())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        eprintln!(
+            "worst relative difference {worst:.2e}; the network moved values by up to {moved:.3}"
+        );
         assert!(moved > 0.01, "the network did not run");
         assert!(worst < 1e-4, "{worst}");
     }

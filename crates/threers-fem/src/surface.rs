@@ -33,7 +33,9 @@ impl TriSurface {
     pub fn from_geometry(geometry: &BufferGeometry) -> Result<Self, FemError> {
         let pos = geometry
             .get_attribute("position")
-            .ok_or(FemError::InvalidSurface("geometry has no position attribute"))?;
+            .ok_or(FemError::InvalidSurface(
+                "geometry has no position attribute",
+            ))?;
         if pos.item_size != 3 {
             return Err(FemError::InvalidSurface("position is not 3-component"));
         }
@@ -142,7 +144,9 @@ impl TriSurface {
     }
 
     pub fn area(&self) -> f64 {
-        (0..self.triangles.len()).map(|t| self.normal_area(t).1).sum()
+        (0..self.triangles.len())
+            .map(|t| self.normal_area(t).1)
+            .sum()
     }
 
     /// Enclosed volume, by the divergence theorem. Negative if the surface is
@@ -285,7 +289,11 @@ impl SignedDistance {
         };
         let d = sub(p, c);
         let len = norm(d);
-        if dot(d, n) < 0.0 { -len } else { len }
+        if dot(d, n) < 0.0 {
+            -len
+        } else {
+            len
+        }
     }
 }
 
@@ -501,7 +509,12 @@ mod tests {
         let s = TriSurface::from_geometry(&SphereGeometry::new(1.0, 48, 24)).unwrap();
         assert_eq!(s.defects(), 0, "UV sphere should weld closed");
         let sd = SignedDistance::new(&s).unwrap();
-        for p in [[0.3, 0.2, 0.1], [0.0, 0.0, 0.0], [1.5, 0.0, 0.2], [0.0, -2.0, 0.0]] {
+        for p in [
+            [0.3, 0.2, 0.1],
+            [0.0, 0.0, 0.0],
+            [1.5, 0.0, 0.2],
+            [0.0, -2.0, 0.0],
+        ] {
             let want = norm(p) - 1.0;
             assert!((sd.distance(p) - want).abs() < 5e-3, "{p:?}");
         }

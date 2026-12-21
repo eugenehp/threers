@@ -163,7 +163,11 @@ impl PyFemModel {
     }
 
     fn __repr__(&self) -> String {
-        format!("FemModel({} nodes, {} tetrahedra)", self.0.node_count(), self.0.tet_count())
+        format!(
+            "FemModel({} nodes, {} tetrahedra)",
+            self.0.node_count(),
+            self.0.tet_count()
+        )
     }
 }
 
@@ -281,7 +285,9 @@ impl PyFemSurface {
     /// An icosphere with `20·(detail + 1)²` triangles.
     #[staticmethod]
     fn sphere(radius: f64, detail: usize) -> PyResult<Self> {
-        flat::SurfaceModel::sphere(radius, detail).map(Self).map_err(err)
+        flat::SurfaceModel::sphere(radius, detail)
+            .map(Self)
+            .map_err(err)
     }
 
     #[staticmethod]
@@ -376,7 +382,10 @@ impl PyFemAcoustic {
         let flat: Vec<f64> = points.iter().flatten().copied().collect();
         let s = &self.0;
         let (re, im) = py.detach(|| s.field(&flat));
-        re.into_iter().zip(im).map(|(r, i)| num_complex_shim::C(r, i)).collect()
+        re.into_iter()
+            .zip(im)
+            .map(|(r, i)| num_complex_shim::C(r, i))
+            .collect()
     }
 
     /// Far-field amplitude `|F|` per direction, with `p ≈ F e^{ikr}/r`.

@@ -32,14 +32,16 @@ mod web {
     /// The face text is drawn in: a browser has no font files to read.
     #[wasm_bindgen]
     pub fn set_font(bytes: &[u8]) -> Result<(), JsValue> {
-        threers::captions::CaptionFont::set_ui(bytes).map_err(|e| JsValue::from_str(&format!("{e:?}")))
+        threers::captions::CaptionFont::set_ui(bytes)
+            .map_err(|e| JsValue::from_str(&format!("{e:?}")))
     }
 
     /// The bold of that face: drawn for bold text instead of the regular
     /// made heavier.
     #[wasm_bindgen]
     pub fn set_font_bold(bytes: &[u8]) -> Result<(), JsValue> {
-        threers::captions::CaptionFont::set_ui_style(true, false, bytes).map_err(|e| JsValue::from_str(&format!("{e:?}")))
+        threers::captions::CaptionFont::set_ui_style(true, false, bytes)
+            .map_err(|e| JsValue::from_str(&format!("{e:?}")))
     }
 
     /// One thing the board drew: its id, a key for its state, and the
@@ -78,7 +80,9 @@ mod web {
         /// Draw the board's `rect` again, in the pass set, and send it.
         fn redraw_board_in(&mut self, rect: [f32; 4]) -> Result<(), JsValue> {
             let pass = std::mem::replace(&mut self.app.pass, Pass::All);
-            let Some((x0, y0, x1, y1)) = pixel_rect(rect, self.overlay.size()) else { return Ok(()) };
+            let Some((x0, y0, x1, y1)) = pixel_rect(rect, self.overlay.size()) else {
+                return Ok(());
+            };
             self.overlay.set_window(Some((x0, y0, x1, y1)));
             self.app.clip = Some([x0 as f32, y0 as f32, x1 as f32, y1 as f32]);
             self.app.pass = pass;
@@ -91,7 +95,12 @@ mod web {
     }
 
     fn union_rect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-        [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
     }
 
     /// `rect` rounded out to whole pixels and cut to a canvas of `size`;
@@ -108,14 +117,21 @@ mod web {
     /// as it was, and every one of `before` that is not in `now`; `None`
     /// when nothing changed.
     fn changed(before: &[Drawn], now: &[Drawn]) -> Option<[f32; 4]> {
-        let was: std::collections::HashMap<u64, (u64, [f32; 4])> =
-            before.iter().map(|&(id, key, rect)| (id, (key, rect))).collect();
+        let was: std::collections::HashMap<u64, (u64, [f32; 4])> = before
+            .iter()
+            .map(|&(id, key, rect)| (id, (key, rect)))
+            .collect();
         let is: std::collections::HashSet<u64> = now.iter().map(|e| e.0).collect();
         let mut out: Option<[f32; 4]> = None;
         let mut add = |r: [f32; 4]| {
             out = Some(match out {
                 None => r,
-                Some(o) => [o[0].min(r[0]), o[1].min(r[1]), o[2].max(r[2]), o[3].max(r[3])],
+                Some(o) => [
+                    o[0].min(r[0]),
+                    o[1].min(r[1]),
+                    o[2].max(r[2]),
+                    o[3].max(r[3]),
+                ],
             });
         };
         for &(id, key, rect) in now {
@@ -137,7 +153,14 @@ mod web {
     }
 
     /// Put the overlay's pixels `x0..x1 × y0..y1` on the canvas, copying only those.
-    fn put_rect(context: &CanvasRenderingContext2d, overlay: &Overlay, x0: u32, y0: u32, x1: u32, y1: u32) -> Result<(), JsValue> {
+    fn put_rect(
+        context: &CanvasRenderingContext2d,
+        overlay: &Overlay,
+        x0: u32,
+        y0: u32,
+        x1: u32,
+        y1: u32,
+    ) -> Result<(), JsValue> {
         let (width, _) = overlay.size();
         let (w, h) = (x1 - x0, y1 - y0);
         let pixels = overlay.pixels();
@@ -157,12 +180,18 @@ mod web {
 
     fn put(context: &CanvasRenderingContext2d, overlay: &Overlay) -> Result<(), JsValue> {
         let (width, height) = overlay.size();
-        let image = ImageData::new_with_u8_clamped_array_and_sh(Clamped(overlay.pixels()), width, height)?;
+        let image =
+            ImageData::new_with_u8_clamped_array_and_sh(Clamped(overlay.pixels()), width, height)?;
         context.put_image_data(&image, 0.0, 0.0)
     }
 
     fn mods(shift: bool, control: bool, alt: bool, meta: bool) -> Mods {
-        Mods { shift, control, alt, meta }
+        Mods {
+            shift,
+            control,
+            alt,
+            meta,
+        }
     }
 
     #[wasm_bindgen]
@@ -182,10 +211,14 @@ mod web {
             saved: Option<String>,
         ) -> Result<Board, JsValue> {
             let context_of = |c: &HtmlCanvasElement| -> Result<CanvasRenderingContext2d, JsValue> {
-                c.get_context("2d")?.ok_or("no 2d context")?.dyn_into().map_err(Into::into)
+                c.get_context("2d")?
+                    .ok_or("no 2d context")?
+                    .dyn_into()
+                    .map_err(Into::into)
             };
             let (context, ui_context) = (context_of(&canvas)?, context_of(&ui_canvas)?);
-            let (live_context, lift_context) = (context_of(&live_canvas)?, context_of(&lift_canvas)?);
+            let (live_context, lift_context) =
+                (context_of(&live_canvas)?, context_of(&lift_canvas)?);
             let (width, height) = (canvas.width().max(1), canvas.height().max(1));
             let mut app = App::new("whiteboard.board", seed.to_bits());
             app.can_open = true;
@@ -229,7 +262,16 @@ mod web {
             self.live.resize(width, height);
         }
 
-        pub fn pointer_down(&mut self, x: f32, y: f32, clicks: u32, shift: bool, control: bool, alt: bool, meta: bool) {
+        pub fn pointer_down(
+            &mut self,
+            x: f32,
+            y: f32,
+            clicks: u32,
+            shift: bool,
+            control: bool,
+            alt: bool,
+            meta: bool,
+        ) {
             self.app.pointer = Vector2::new(x, y);
             self.app.event(&Input::Press {
                 x,
@@ -272,12 +314,16 @@ mod web {
         /// The selection's moving end in the text being typed, in UTF-16
         /// units as a text field counts.
         pub fn editing_caret(&self) -> u32 {
-            self.app.editing_text().map_or(0, |(text, _, caret)| utf16_at(&text, caret))
+            self.app
+                .editing_text()
+                .map_or(0, |(text, _, caret)| utf16_at(&text, caret))
         }
 
         /// The selection's fixed end, likewise.
         pub fn editing_anchor(&self) -> u32 {
-            self.app.editing_text().map_or(0, |(text, anchor, _)| utf16_at(&text, anchor))
+            self.app
+                .editing_text()
+                .map_or(0, |(text, anchor, _)| utf16_at(&text, anchor))
         }
 
         /// Replace the text being typed with a text field's, and its
@@ -299,17 +345,29 @@ mod web {
         /// with the shape it labels and some room: the page lays its text
         /// field over it, so taps there land on the field.
         pub fn editing_box(&self) -> Vec<f32> {
-            let Some(edit) = &self.app.editing else { return Vec::new() };
-            let Some(el) = self.app.get(edit.id) else { return Vec::new() };
+            let Some(edit) = &self.app.editing else {
+                return Vec::new();
+            };
+            let Some(el) = self.app.get(edit.id) else {
+                return Vec::new();
+            };
             let view = self.app.view;
             let (mut lo, mut hi) = el.bounds();
             if let Some(c) = el.container.and_then(|c| self.app.get(c)) {
                 let (a, b) = c.bounds();
-                (lo, hi) = (Vector2::new(lo.x.min(a.x), lo.y.min(a.y)), Vector2::new(hi.x.max(b.x), hi.y.max(b.y)));
+                (lo, hi) = (
+                    Vector2::new(lo.x.min(a.x), lo.y.min(a.y)),
+                    Vector2::new(hi.x.max(b.x), hi.y.max(b.y)),
+                );
             }
             let pad = 12.0 * view.sf;
             let (a, b) = (view.to_screen(lo), view.to_screen(hi));
-            vec![a.x - pad, a.y - pad, b.x - a.x + 2.0 * pad, b.y - a.y + 2.0 * pad]
+            vec![
+                a.x - pad,
+                a.y - pad,
+                b.x - a.x + 2.0 * pad,
+                b.y - a.y + 2.0 * pad,
+            ]
         }
 
         /// The time, in the seconds [`render`](Self::render) is given, of
@@ -351,20 +409,30 @@ mod web {
         /// given: `"serif"`, `"mono"`, `"hand"`, for the page to fetch and
         /// [`set_face`](Self::set_face).
         pub fn wanted_faces(&self) -> Vec<String> {
-            self.app.wanted_faces().into_iter().map(|f| f.name()).collect()
+            self.app
+                .wanted_faces()
+                .into_iter()
+                .map(|f| f.name())
+                .collect()
         }
 
         /// Katagami's CJK fonts the board's texts need and it has not been
         /// given (`"cjk-sc"`, `"cjk-tc"`, `"cjk-jp"`, `"cjk-kr"`): for the
         /// page to fetch and [`set_cjk`](Self::set_cjk).
         pub fn wanted_cjk(&self) -> Vec<String> {
-            self.app.wanted_cjk().into_iter().map(|c| c.name().to_string()).collect()
+            self.app
+                .wanted_cjk()
+                .into_iter()
+                .map(|c| c.name().to_string())
+                .collect()
         }
 
         /// A CJK font, from its file: every family falls back to it.
         pub fn set_cjk(&mut self, name: &str, bytes: &[u8]) -> Result<(), JsValue> {
             let cjk = Cjk::parse(name).ok_or_else(|| JsValue::from_str("no such CJK font"))?;
-            self.app.set_cjk(cjk, bytes).map_err(|e| JsValue::from_str(&e))
+            self.app
+                .set_cjk(cjk, bytes)
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         /// Snapping: to the grid (shown), and to angles.
@@ -398,23 +466,42 @@ mod web {
         /// The families some italic text is set in, for the page to fetch
         /// their italic files (only then: they are as large as the upright).
         pub fn italic_families(&self) -> Vec<String> {
-            self.app.italic_families().into_iter().map(|f| f.name()).collect()
+            self.app
+                .italic_families()
+                .into_iter()
+                .map(|f| f.name())
+                .collect()
         }
 
         /// Set `family`'s texts in this font: a `.ttf`, and its italic if
         /// it has one apart (a variable font's carries every weight).
-        pub fn set_face(&mut self, family: &str, upright: &[u8], italic: Option<Vec<u8>>) -> Result<(), JsValue> {
-            let family = Family::parse(family).ok_or_else(|| JsValue::from_str("no such family"))?;
+        pub fn set_face(
+            &mut self,
+            family: &str,
+            upright: &[u8],
+            italic: Option<Vec<u8>>,
+        ) -> Result<(), JsValue> {
+            let family =
+                Family::parse(family).ok_or_else(|| JsValue::from_str("no such family"))?;
             // (kept, so the exports carry it)
-            self.app.set_face_files(family, upright, italic.as_deref()).map_err(|e| JsValue::from_str(&e))
+            self.app
+                .set_face_files(family, upright, italic.as_deref())
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         /// Add a font someone uploaded, named after its file: a TrueType font
         /// (`.ttf`, or a collection's first face). With `apply`, the text
         /// being typed or selected (and texts to come) take it. Returns the
         /// name it goes by, which a board file holds.
-        pub fn add_font(&mut self, file_name: &str, bytes: &[u8], apply: bool) -> Result<String, JsValue> {
-            let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
+        pub fn add_font(
+            &mut self,
+            file_name: &str,
+            bytes: &[u8],
+            apply: bool,
+        ) -> Result<String, JsValue> {
+            let stem = file_name
+                .rsplit_once('.')
+                .map_or(file_name, |(stem, _)| stem);
             self.app
                 .add_font(stem, bytes, apply)
                 .map(Family::label)
@@ -431,14 +518,27 @@ mod web {
         /// at `(x, y)` in device pixels, or the view's middle where either is
         /// negative.
         pub fn add_image(&mut self, bytes: &[u8], x: f32, y: f32) -> Result<(), JsValue> {
-            let screen = if x < 0.0 || y < 0.0 { self.app.centre() } else { Vector2::new(x, y) };
+            let screen = if x < 0.0 || y < 0.0 {
+                self.app.centre()
+            } else {
+                Vector2::new(x, y)
+            };
             let at = self.app.view.to_board(screen);
-            self.app.add_image(bytes, at).map(|_| ()).map_err(|e| JsValue::from_str(&e))
+            self.app
+                .add_image(bytes, at)
+                .map(|_| ())
+                .map_err(|e| JsValue::from_str(&e))
         }
 
         /// A file dropped at `(x, y)` (device pixels): a board opens (its
         /// file, or a PNG, SVG or PDF this exported); a picture goes there.
-        pub fn drop_file(&mut self, name: &str, bytes: &[u8], x: f32, y: f32) -> Result<(), JsValue> {
+        pub fn drop_file(
+            &mut self,
+            name: &str,
+            bytes: &[u8],
+            x: f32,
+            y: f32,
+        ) -> Result<(), JsValue> {
             self.app
                 .drop_file(name, bytes, Vector2::new(x, y))
                 .map_err(|e| JsValue::from_str(&format!("{name}: {e}")))
@@ -447,7 +547,11 @@ mod web {
         /// The selection as a board's text, for the clipboard (the page's
         /// copy event); with `cut`, the selection deleted too.
         pub fn copy_selection(&mut self, cut: bool) -> Option<String> {
-            if cut { self.app.cut_selection() } else { self.app.copy_selection() }
+            if cut {
+                self.app.cut_selection()
+            } else {
+                self.app.copy_selection()
+            }
         }
 
         /// Text from the clipboard at `(x, y)` (device pixels; where the
@@ -501,7 +605,15 @@ mod web {
             std::mem::take(&mut self.app.open_requested)
         }
 
-        pub fn key(&mut self, key: String, text: Option<String>, shift: bool, control: bool, alt: bool, meta: bool) {
+        pub fn key(
+            &mut self,
+            key: String,
+            text: Option<String>,
+            shift: bool,
+            control: bool,
+            alt: bool,
+            meta: bool,
+        ) {
             self.app.event(&Input::Key {
                 key,
                 text,
@@ -556,7 +668,11 @@ mod web {
             let (_, drawn) = self.app.board_frame();
             let (lifted, live) = self.app.layer.clone().unwrap_or_default();
             let union = |ids: &std::collections::HashSet<u64>| {
-                drawn.iter().filter(|d| ids.contains(&d.0)).map(|d| d.2).reduce(union_rect)
+                drawn
+                    .iter()
+                    .filter(|d| ids.contains(&d.0))
+                    .map(|d| d.2)
+                    .reduce(union_rect)
             };
             // The board without them, where they were.
             let both: std::collections::HashSet<u64> = lifted.union(&live).copied().collect();
@@ -596,16 +712,29 @@ mod web {
 
         /// Draw the arrows following a lifted drag, where they were and are.
         pub fn render_live(&mut self) -> Result<(), JsValue> {
-            let Some((_, live)) = self.app.layer.clone() else { return Ok(()) };
-            let (_, drawn) = self.app.board_frame();
-            let now = drawn.iter().filter(|d| live.contains(&d.0)).map(|d| d.2).reduce(union_rect);
-            let Some(rect) = [self.live_drawn, now].into_iter().flatten().reduce(union_rect) else {
+            let Some((_, live)) = self.app.layer.clone() else {
                 return Ok(());
             };
-            let Some((x0, y0, x1, y1)) = pixel_rect(rect, self.live.size()) else { return Ok(()) };
+            let (_, drawn) = self.app.board_frame();
+            let now = drawn
+                .iter()
+                .filter(|d| live.contains(&d.0))
+                .map(|d| d.2)
+                .reduce(union_rect);
+            let Some(rect) = [self.live_drawn, now]
+                .into_iter()
+                .flatten()
+                .reduce(union_rect)
+            else {
+                return Ok(());
+            };
+            let Some((x0, y0, x1, y1)) = pixel_rect(rect, self.live.size()) else {
+                return Ok(());
+            };
             // Back to transparent there, then the arrows as they are.
             let (w, h) = (x1 - x0, y1 - y0);
-            self.live.put_image_data(x0 as i32, y0 as i32, w, h, &vec![0; (w * h * 4) as usize]);
+            self.live
+                .put_image_data(x0 as i32, y0 as i32, w, h, &vec![0; (w * h * 4) as usize]);
             self.live.set_window(Some((x0, y0, x1, y1)));
             self.app.clip = Some([x0 as f32, y0 as f32, x1 as f32, y1 as f32]);
             self.app.pass = Pass::Live;
@@ -621,12 +750,20 @@ mod web {
         /// The drag is over: everything back on the board, drawn again only
         /// where it was and is now; the page hides the lift canvas.
         pub fn drop_layer(&mut self) -> Result<(), JsValue> {
-            let Some((lifted, live)) = self.app.layer.take() else { return Ok(()) };
+            let Some((lifted, live)) = self.app.layer.take() else {
+                return Ok(());
+            };
             if let Some(rect) = self.live_drawn.take()
                 && let Some((x0, y0, x1, y1)) = pixel_rect(rect, self.live.size())
             {
                 let (w, h) = (x1 - x0, y1 - y0);
-                self.live.put_image_data(x0 as i32, y0 as i32, w, h, &vec![0; (w * h * 4) as usize]);
+                self.live.put_image_data(
+                    x0 as i32,
+                    y0 as i32,
+                    w,
+                    h,
+                    &vec![0; (w * h * 4) as usize],
+                );
                 put_rect(&self.live_context, &self.live, x0, y0, x1, y1)?;
             }
             // Drawn again where it all was when lifted and where it is now
@@ -637,7 +774,11 @@ mod web {
                 .filter(|d| lifted.contains(&d.0) || live.contains(&d.0))
                 .map(|d| d.2)
                 .reduce(union_rect);
-            if let Some(rect) = [self.lift_area.take(), now].into_iter().flatten().reduce(union_rect) {
+            if let Some(rect) = [self.lift_area.take(), now]
+                .into_iter()
+                .flatten()
+                .reduce(union_rect)
+            {
                 self.redraw_board_in(rect)?;
             }
             // Anything else that changed meanwhile, by the frame before the
@@ -645,7 +786,13 @@ mod web {
             let before = self.board_drawn.take();
             self.board_drawn = before.filter(|(w, _)| *w == whole).map(|(w, was)| {
                 let moved: std::collections::HashSet<u64> = lifted.union(&live).copied().collect();
-                (w, was.into_iter().filter(|d| !moved.contains(&d.0)).chain(drawn.iter().copied().filter(|d| moved.contains(&d.0))).collect())
+                (
+                    w,
+                    was.into_iter()
+                        .filter(|d| !moved.contains(&d.0))
+                        .chain(drawn.iter().copied().filter(|d| moved.contains(&d.0)))
+                        .collect(),
+                )
             });
             self.render(self.app.now)
         }

@@ -88,6 +88,7 @@ pub mod bvh;
 pub mod character;
 pub mod collider;
 pub mod contact;
+pub mod contact_model;
 pub mod debug;
 pub mod decompose;
 pub mod diagnostics;
@@ -95,7 +96,6 @@ pub mod forces;
 pub mod gjk;
 #[cfg(feature = "gpu")]
 pub mod gpu;
-pub mod contact_model;
 pub mod heightfield;
 pub mod hull;
 pub mod ik;
@@ -105,16 +105,16 @@ pub mod material;
 pub mod math;
 #[cfg(all(feature = "assembly", feature = "openscad"))]
 pub mod mechanism;
+pub mod mj;
 pub mod narrowphase;
 pub mod query;
-pub mod mj;
 pub mod robot;
 #[cfg(feature = "openscad")]
 pub mod scad;
 pub mod shape;
 pub mod snapshot;
-pub mod staging;
 pub mod solver;
+pub mod staging;
 pub mod tendon;
 pub mod trimesh;
 pub mod vehicle;

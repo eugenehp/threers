@@ -110,7 +110,10 @@ impl Combo {
                 _ => return None,
             }
         }
-        Some(Combo { key: normal_key(key), mods })
+        Some(Combo {
+            key: normal_key(key),
+            mods,
+        })
     }
 }
 
@@ -138,12 +141,17 @@ pub struct Keymap {
 
 impl Keymap {
     pub fn empty(platform: Platform) -> Keymap {
-        Keymap { bindings: Vec::new(), platform }
+        Keymap {
+            bindings: Vec::new(),
+            platform,
+        }
     }
 
     /// Binds (or rebinds) a key; `false` for a key that doesn't parse.
     pub fn bind(&mut self, combo: &str, action: KeyAction) -> bool {
-        let Some(c) = Combo::parse(combo) else { return false };
+        let Some(c) = Combo::parse(combo) else {
+            return false;
+        };
         self.bindings.retain(|(b, _)| *b != c);
         self.bindings.push((c, action));
         true
@@ -157,14 +165,27 @@ impl Keymap {
 
     /// What a key does (a printable key with no command modifier types itself).
     pub fn action(&self, key: &str, mods: Mods) -> Option<KeyAction> {
-        let c = Combo { key: normal_key(key), mods };
+        let c = Combo {
+            key: normal_key(key),
+            mods,
+        };
         if let Some((_, a)) = self.bindings.iter().find(|(b, _)| *b == c) {
             return Some(a.clone());
         }
         // shifted punctuation comes as its own key (`+`): try it unshifted too
         if mods.shift && key.chars().count() == 1 {
-            let c = Combo { key: normal_key(key), mods: Mods { shift: false, ..mods } };
-            if let Some((_, a)) = self.bindings.iter().find(|(b, _)| *b == c && !key.chars().all(char::is_alphanumeric)) {
+            let c = Combo {
+                key: normal_key(key),
+                mods: Mods {
+                    shift: false,
+                    ..mods
+                },
+            };
+            if let Some((_, a)) = self
+                .bindings
+                .iter()
+                .find(|(b, _)| *b == c && !key.chars().all(char::is_alphanumeric))
+            {
                 return Some(a.clone());
             }
         }
@@ -305,7 +326,10 @@ impl Keymap {
             (format!("{c}-c"), KeyAction::Clipboard(Clip::Copy)),
             (format!("{c}-x"), KeyAction::Clipboard(Clip::Cut)),
             (format!("{c}-v"), KeyAction::Clipboard(Clip::Paste)),
-            (format!("{c}-alt-shift-v"), KeyAction::Clipboard(Clip::PastePlain)),
+            (
+                format!("{c}-alt-shift-v"),
+                KeyAction::Clipboard(Clip::PastePlain),
+            ),
             (format!("{c}-z"), cmd(Command::Undo)),
             (format!("{c}-shift-z"), cmd(Command::Redo)),
             ("Enter".into(), cmd(Command::Enter)),
@@ -369,24 +393,57 @@ mod tests {
     fn each_platform_has_its_keys() {
         let mac = Keymap::defaults(Platform::Mac);
         let pc = Keymap::defaults(Platform::Other);
-        assert_eq!(mac.action("ArrowLeft", mods("alt")), Some(KeyAction::Move(Motion::WordLeft, false)));
-        assert_eq!(pc.action("ArrowLeft", mods("ctrl")), Some(KeyAction::Move(Motion::WordLeft, false)));
-        assert_eq!(mac.action("ArrowRight", mods("cmd-shift")), Some(KeyAction::Move(Motion::LineEnd, true)));
-        assert_eq!(mac.action("z", mods("cmd-shift")), Some(KeyAction::Command(Command::Redo)));
-        assert_eq!(pc.action("y", mods("ctrl")), Some(KeyAction::Command(Command::Redo)));
-        assert_eq!(mac.action("k", mods("ctrl")), Some(KeyAction::Delete(Motion::ParaEnd)));
-        assert_eq!(mac.action("B", mods("cmd")), Some(KeyAction::Command(Command::Bold)));
-        assert_eq!(mac.action("é", Mods::default()), Some(KeyAction::Text("é".into())));
+        assert_eq!(
+            mac.action("ArrowLeft", mods("alt")),
+            Some(KeyAction::Move(Motion::WordLeft, false))
+        );
+        assert_eq!(
+            pc.action("ArrowLeft", mods("ctrl")),
+            Some(KeyAction::Move(Motion::WordLeft, false))
+        );
+        assert_eq!(
+            mac.action("ArrowRight", mods("cmd-shift")),
+            Some(KeyAction::Move(Motion::LineEnd, true))
+        );
+        assert_eq!(
+            mac.action("z", mods("cmd-shift")),
+            Some(KeyAction::Command(Command::Redo))
+        );
+        assert_eq!(
+            pc.action("y", mods("ctrl")),
+            Some(KeyAction::Command(Command::Redo))
+        );
+        assert_eq!(
+            mac.action("k", mods("ctrl")),
+            Some(KeyAction::Delete(Motion::ParaEnd))
+        );
+        assert_eq!(
+            mac.action("B", mods("cmd")),
+            Some(KeyAction::Command(Command::Bold))
+        );
+        assert_eq!(
+            mac.action("é", Mods::default()),
+            Some(KeyAction::Text("é".into()))
+        );
         assert_eq!(mac.action("q", mods("cmd")), None);
-        assert_eq!(mac.label(&KeyAction::Command(Command::Redo)).as_deref(), Some("⇧⌘Z"));
-        assert_eq!(pc.label(&KeyAction::Command(Command::Bold)).as_deref(), Some("Ctrl+B"));
+        assert_eq!(
+            mac.label(&KeyAction::Command(Command::Redo)).as_deref(),
+            Some("⇧⌘Z")
+        );
+        assert_eq!(
+            pc.label(&KeyAction::Command(Command::Bold)).as_deref(),
+            Some("Ctrl+B")
+        );
     }
 
     #[test]
     fn bindings_change() {
         let mut k = Keymap::defaults(Platform::Mac);
         assert!(k.bind("cmd-shift-l", KeyAction::Command(Command::Bullets)));
-        assert_eq!(k.action("l", mods("cmd-shift")), Some(KeyAction::Command(Command::Bullets)));
+        assert_eq!(
+            k.action("l", mods("cmd-shift")),
+            Some(KeyAction::Command(Command::Bullets))
+        );
         k.unbind("cmd-b");
         assert_eq!(k.action("b", mods("cmd")), None);
         assert!(!k.bind("hyper-x", KeyAction::SelectAll));

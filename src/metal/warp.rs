@@ -307,7 +307,13 @@ impl Context {
                 made
             };
             let (warp, fill) = (pipeline("warp_turned")?, pipeline("fill_pixels")?);
-            Some(Self { device, queue, warp, fill, buffers: [None, None] })
+            Some(Self {
+                device,
+                queue,
+                warp,
+                fill,
+                buffers: [None, None],
+            })
         }
     }
 
@@ -316,7 +322,14 @@ impl Context {
         if self.buffers[n].as_ref().is_none_or(|b| b.1 < bytes) {
             let len = bytes.next_power_of_two();
             // SAFETY: a new buffer, 0 its options (shared).
-            let b = unsafe { Owned::from_retained(msg2(self.device.id(), sel!("newBufferWithLength:options:"), len, 0usize)) }?;
+            let b = unsafe {
+                Owned::from_retained(msg2(
+                    self.device.id(),
+                    sel!("newBufferWithLength:options:"),
+                    len,
+                    0usize,
+                ))
+            }?;
             self.buffers[n] = Some((b, len));
         }
         self.buffers[n].as_ref().map(|b| b.0.id())
@@ -326,11 +339,18 @@ impl Context {
         let _pool = AutoreleasePool::new();
         // (nothing, or nothing to read: a byte or two all the same, for a
         // buffer of nothing cannot be bound)
-        let (from, to) = (self.buffer(0, job.src.len().max(16))?, self.buffer(1, piece.len())?);
+        let (from, to) = (
+            self.buffer(0, job.src.len().max(16))?,
+            self.buffer(1, piece.len())?,
+        );
         if size_of_val(job.data) > 4096 || size_of_val(job.rounds) > 4096 {
             return None;
         }
-        let pipeline = if job.warps { self.warp.id() } else { self.fill.id() };
+        let pipeline = if job.warps {
+            self.warp.id()
+        } else {
+            self.fill.id()
+        };
         // SAFETY: the buffers are as long as what is copied in and out of
         // them, and the GPU is done with them before it is read; bytes set
         // are copied at once.
@@ -343,7 +363,11 @@ impl Context {
             std::ptr::copy_nonoverlapping(job.src.as_ptr(), p, job.src.len());
             std::ptr::copy_nonoverlapping(piece.as_ptr(), q, piece.len());
             let commands: Id = msg0(self.queue.id(), sel!("commandBuffer"));
-            let enc: Id = if commands.is_null() { NIL } else { msg0(commands, sel!("computeCommandEncoder")) };
+            let enc: Id = if commands.is_null() {
+                NIL
+            } else {
+                msg0(commands, sel!("computeCommandEncoder"))
+            };
             if enc.is_null() {
                 return None;
             }
@@ -362,8 +386,17 @@ impl Context {
                 height: (job.size.1 as usize).div_ceil(16),
                 depth: 1,
             };
-            let each = Size { width: 16, height: 16, depth: 1 };
-            let () = msg2(enc, sel!("dispatchThreadgroups:threadsPerThreadgroup:"), groups, each);
+            let each = Size {
+                width: 16,
+                height: 16,
+                depth: 1,
+            };
+            let () = msg2(
+                enc,
+                sel!("dispatchThreadgroups:threadsPerThreadgroup:"),
+                groups,
+                each,
+            );
             let () = msg0(enc, sel!("endEncoding"));
             let () = msg0(commands, sel!("commit"));
             let () = msg0(commands, sel!("waitUntilCompleted"));
@@ -408,7 +441,11 @@ fn run(job: &Job, piece: &mut [u8]) -> bool {
     let Some(context) = CONTEXT.get_or_init(|| Context::new().map(Mutex::new)) else {
         return false;
     };
-    let drawn = context.lock().unwrap_or_else(|e| e.into_inner()).run(job, piece).is_some();
+    let drawn = context
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .run(job, piece)
+        .is_some();
     #[cfg(test)]
     DRAWN.set(DRAWN.get() + u32::from(drawn));
     drawn
@@ -425,7 +462,10 @@ fn bytes_of<T: Copy>(v: &T) -> &[u8] {
 }
 
 fn rounds_of(rounds: &[([f32; 4], f32)]) -> Vec<[f32; 4]> {
-    let mut v: Vec<[f32; 4]> = rounds.iter().flat_map(|(r, radius)| [*r, [*radius, 0.0, 0.0, 0.0]]).collect();
+    let mut v: Vec<[f32; 4]> = rounds
+        .iter()
+        .flat_map(|(r, radius)| [*r, [*radius, 0.0, 0.0, 0.0]])
+        .collect();
     if v.is_empty() {
         v.push([0.0; 4]);
     }
@@ -452,11 +492,26 @@ struct FillParams {
 pub(crate) enum Fill<'a> {
     /// A box (`x0, y0, x1, y1`) blurred, none of it in `hole` (a box, `x, y,
     /// width, height`, and its radius); the colour as the overlay mixes it.
-    Shadow { rect: [f32; 4], sigma: f32, radius: f32, hole: Option<([f32; 4], f32)>, color: [f32; 4] },
+    Shadow {
+        rect: [f32; 4],
+        sigma: f32,
+        radius: f32,
+        hole: Option<([f32; 4], f32)>,
+        color: [f32; 4],
+    },
     /// Over `rect` (`x, y, width, height`), its stops' colours encoded.
-    Gradient { rect: [f32; 4], shape: crate::ui::GradientShape, stops: &'a [(f32, crate::ui::Rgba)] },
+    Gradient {
+        rect: [f32; 4],
+        shape: crate::ui::GradientShape,
+        stops: &'a [(f32, crate::ui::Rgba)],
+    },
     /// RGBA8, straight alpha, scaled to `rect`.
-    Image { rect: [f32; 4], rgba: &'a [u8], size: (u32, u32), opacity: f32 },
+    Image {
+        rect: [f32; 4],
+        rgba: &'a [u8],
+        size: (u32, u32),
+        opacity: f32,
+    },
 }
 
 /// Where a [`Fill`] goes, and how it is mixed.
@@ -475,7 +530,13 @@ pub(crate) fn fill(what: &Fill, onto: &Onto, piece: &mut [u8]) -> bool {
     let mut v = [[0.0f32; 4]; 5];
     let (mut data, mut src): (Vec<[f32; 4]>, &[u8]) = (vec![[0.0; 4]], &[]);
     let (kind, n) = match *what {
-        Fill::Shadow { rect, sigma, radius, hole, color } => {
+        Fill::Shadow {
+            rect,
+            sigma,
+            radius,
+            hole,
+            color,
+        } => {
             v[0] = rect;
             v[1] = [sigma, radius, 0.0, 0.0];
             if let Some((h, r)) = hole {
@@ -513,10 +574,18 @@ pub(crate) fn fill(what: &Fill, onto: &Onto, piece: &mut [u8]) -> bool {
             if stops.is_empty() {
                 return false;
             }
-            data = stops.iter().flat_map(|(t, c)| [[*t, 0.0, 0.0, 0.0], *c]).collect();
+            data = stops
+                .iter()
+                .flat_map(|(t, c)| [[*t, 0.0, 0.0, 0.0], *c])
+                .collect();
             (1, stops.len() as u32)
         }
-        Fill::Image { rect, rgba, size, opacity } => {
+        Fill::Image {
+            rect,
+            rgba,
+            size,
+            opacity,
+        } => {
             if rgba.len() != long(size) || rgba.is_empty() {
                 return false;
             }

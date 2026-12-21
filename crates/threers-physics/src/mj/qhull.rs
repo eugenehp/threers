@@ -229,10 +229,18 @@ fn det2(a1: f64, a2: f64, b1: f64, b2: f64) -> f64 {
 
 /// `fmax_` and `fmin_`.
 fn fmax(a: f64, b: f64) -> f64 {
-    if a < b { b } else { a }
+    if a < b {
+        b
+    } else {
+        a
+    }
 }
 fn fmin(a: f64, b: f64) -> f64 {
-    if a > b { b } else { a }
+    if a > b {
+        b
+    } else {
+        a
+    }
 }
 
 /// `qh_setdel`: the last element takes the removed one's place.
@@ -351,7 +359,11 @@ impl<'a> Qh<'a> {
     /// `otherfacet_`.
     fn otherfacet(&self, r: usize, f: usize) -> usize {
         let r = &self.ridges[r];
-        if r.top == f { r.bottom } else { r.top }
+        if r.top == f {
+            r.bottom
+        } else {
+            r.top
+        }
     }
 
     fn addridge(&mut self, f: usize, r: usize) {
@@ -459,7 +471,11 @@ impl<'a> Qh<'a> {
             return None;
         }
         self.removefacet(f);
-        let list = if self.visible_list == NONE { self.facet_tail } else { self.visible_list };
+        let list = if self.visible_list == NONE {
+            self.facet_tail
+        } else {
+            self.visible_list
+        };
         self.prependfacet(f, list);
         self.visible_list = f;
         self.num_visible += 1;
@@ -614,7 +630,13 @@ impl<'a> Qh<'a> {
     }
 
     /// `qh_sethyperplane_gauss`: `qh_gausselim`, `qh_backnormal`.
-    fn sethyperplane_gauss(&self, mut rows: [V3; 2], point0: V3, toporient: bool, nearzero: &mut bool) -> (V3, f64) {
+    fn sethyperplane_gauss(
+        &self,
+        mut rows: [V3; 2],
+        point0: V3,
+        toporient: bool,
+        nearzero: &mut bool,
+    ) -> (V3, f64) {
         let mut sign = toporient;
         *nearzero = false;
         for k in 0..2 {
@@ -704,7 +726,10 @@ impl<'a> Qh<'a> {
 
     /// `qh_getangle`.
     fn getangle(&self, a: usize, b: usize) -> f64 {
-        let (a, b) = (self.facets[a].normal.unwrap_or([0.0; 3]), self.facets[b].normal.unwrap_or([0.0; 3]));
+        let (a, b) = (
+            self.facets[a].normal.unwrap_or([0.0; 3]),
+            self.facets[b].normal.unwrap_or([0.0; 3]),
+        );
         let mut angle = 0.0;
         for k in 0..3 {
             angle += a[k] * b[k];
@@ -777,7 +802,13 @@ impl<'a> Qh<'a> {
 
     /// `qh_detsimplex`: the determinant of the first `dim` simplex points
     /// about `apex`, in their first `dim` coordinates.
-    fn detsimplex(&self, apex: usize, simplex: &[usize], dim: usize, nearzero_tol: &[f64; 3]) -> (f64, bool) {
+    fn detsimplex(
+        &self,
+        apex: usize,
+        simplex: &[usize],
+        dim: usize,
+        nearzero_tol: &[f64; 3],
+    ) -> (f64, bool) {
         let a = self.p[apex];
         let r = |i: usize, k: usize| self.p[simplex[i]][k] - a[k];
         if dim == 2 {
@@ -1074,12 +1105,19 @@ impl<'a> Qh<'a> {
 
     /// `qh_detmaxoutside`.
     fn detmaxoutside(&mut self) {
-        self.maxoutside = fmax(fmax(self.max_outside, self.onemerge + self.distround), self.minoutside);
+        self.maxoutside = fmax(
+            fmax(self.max_outside, self.onemerge + self.distround),
+            self.minoutside,
+        );
     }
 
     /// `qh_USEfindbestnew`, as a factor.
     fn wide(&self) -> f64 {
-        if self.totmerge > 50 { 2.0 } else { 1.0 }
+        if self.totmerge > 50 {
+            2.0
+        } else {
+            1.0
+        }
     }
 
     /// `qh_DISToutside`, with merging on.
@@ -1115,7 +1153,8 @@ impl<'a> Qh<'a> {
         let mut nextfacet = NONE;
         self.visit_id += 1;
         let visitid = self.visit_id;
-        let searchdist = self.wide() * (self.max_outside + 2.0 * self.distround + fmax(self.minvisible, self.maxcoplanar));
+        let searchdist = self.wide()
+            * (self.max_outside + 2.0 * self.distround + fmax(self.minvisible, self.maxcoplanar));
         let mut minsearch = *bestdist - searchdist;
         let mut size = 0usize;
         self.facets[start].visitid = visitid;
@@ -1169,7 +1208,12 @@ impl<'a> Qh<'a> {
 
     /// `qh_findbestnew`: the new facet the point is furthest above, its
     /// distance, and whether that is outside.
-    fn findbestnew(&mut self, pt: usize, start: usize, bestoutside: bool) -> Option<(usize, f64, bool)> {
+    fn findbestnew(
+        &mut self,
+        pt: usize,
+        start: usize,
+        bestoutside: bool,
+    ) -> Option<(usize, f64, bool)> {
         if start == NONE || self.facets[start].next == NONE {
             return None;
         }
@@ -1207,12 +1251,20 @@ impl<'a> Qh<'a> {
     fn sharpnewfacets(&self) -> bool {
         let above = |f: usize| self.facets[f].normal.unwrap_or([0.0; 3]).map(|x| x > 0.0);
         let quadrant = above(self.newfacet_list);
-        self.facetsfrom(self.newfacet_list).into_iter().any(|f| above(f) != quadrant)
+        self.facetsfrom(self.newfacet_list)
+            .into_iter()
+            .any(|f| above(f) != quadrant)
     }
 
     /// `qh_findbest`: from `start`, uphill to the facet the point is
     /// furthest above, over the new facets only or over all.
-    fn findbest(&mut self, pt: usize, start: usize, bestoutside: bool, isnewfacets: bool) -> Option<(usize, f64, bool)> {
+    fn findbest(
+        &mut self,
+        pt: usize,
+        start: usize,
+        bestoutside: bool,
+        isnewfacets: bool,
+    ) -> Option<(usize, f64, bool)> {
         let mut bestdist = -f64::MAX / 2.0;
         let mut best = NONE;
         self.visit_id += 1;
@@ -1257,7 +1309,8 @@ impl<'a> Qh<'a> {
         let mut testhorizon = true;
         if isnewfacets {
             if best == NONE {
-                (best, bestdist, isoutside) = self.findbestnew(pt, self.newfacet_list, bestoutside)?;
+                (best, bestdist, isoutside) =
+                    self.findbestnew(pt, self.newfacet_list, bestoutside)?;
                 testhorizon = false;
             } else if !self.findbest_notsharp && bestdist < -self.distround {
                 if self.sharpnewfacets() {
@@ -1336,7 +1389,13 @@ impl<'a> Qh<'a> {
 
     /// `qh_partitioncoplanar`: `pt` to the coplanar set of a facet, or back
     /// to the outside sets when merges have left it clearly outside.
-    fn partitioncoplanar(&mut self, pt: usize, facet: usize, dist: Option<f64>, allnew: bool) -> Option<()> {
+    fn partitioncoplanar(
+        &mut self,
+        pt: usize,
+        facet: usize,
+        dist: Option<f64>,
+        allnew: bool,
+    ) -> Option<()> {
         let (best, bestdist) = match dist {
             None => {
                 let (best, bestdist, _) = if allnew {
@@ -1356,7 +1415,8 @@ impl<'a> Qh<'a> {
             return None;
         }
         if bestdist > self.max_outside {
-            let mut repartition = dist.is_none() && facet != best && self.getangle(facet, best) < 0.0;
+            let mut repartition =
+                dist.is_none() && facet != best && self.getangle(facet, best) < 0.0;
             if !repartition && bestdist > self.maxoutside * 30.0 {
                 if facet == best {
                     if facet == self.repart_facetid {
@@ -1613,7 +1673,10 @@ impl<'a> Qh<'a> {
             if self.facets[nb].seen || self.facets[nb].visible {
                 continue;
             }
-            let horizonskip = self.facets[nb].neighbors.iter().position(|&x| x == visible)?;
+            let horizonskip = self.facets[nb]
+                .neighbors
+                .iter()
+                .position(|&x| x == visible)?;
             let mut vertices = vec![apex];
             vertices.extend(without_nth(&self.facets[nb].vertices, horizonskip));
             let toporient = self.facets[nb].toporient == (horizonskip & 1 == 1);
@@ -1716,7 +1779,13 @@ impl<'a> Qh<'a> {
     }
 
     /// `qh_matchneighbor`.
-    fn matchneighbor(&mut self, newfacet: usize, newskip: usize, table: &mut [usize], hashcount: &mut i64) -> Option<()> {
+    fn matchneighbor(
+        &mut self,
+        newfacet: usize,
+        newskip: usize,
+        table: &mut [usize],
+        hashcount: &mut i64,
+    ) -> Option<()> {
         let mut newfound = false;
         let hash = self.gethash(newfacet, newskip, table.len());
         let mut scan = hash;
@@ -1727,7 +1796,11 @@ impl<'a> Qh<'a> {
                 newfound = true;
                 continue;
             }
-            let Some((skip, same)) = matchvertices(&self.facets[newfacet].vertices, newskip, &self.facets[facet].vertices) else {
+            let Some((skip, same)) = matchvertices(
+                &self.facets[newfacet].vertices,
+                newskip,
+                &self.facets[facet].vertices,
+            ) else {
                 continue;
             };
             let ismatch = same == (self.facets[newfacet].toporient ^ self.facets[facet].toporient);
@@ -1746,7 +1819,11 @@ impl<'a> Qh<'a> {
                 self.facets[facet].neighbors[skip] = DUPLICATE_RIDGE;
                 self.facets[facet].dupridge = true;
                 if matchfacet != NONE {
-                    setreplace(&mut self.facets[matchfacet].neighbors, facet, DUPLICATE_RIDGE)?;
+                    setreplace(
+                        &mut self.facets[matchfacet].neighbors,
+                        facet,
+                        DUPLICATE_RIDGE,
+                    )?;
                     self.facets[matchfacet].dupridge = true;
                     Self::addhash(table, matchfacet, hash);
                     *hashcount += 2;
@@ -1763,7 +1840,13 @@ impl<'a> Qh<'a> {
 
     /// `qh_matchdupridge`: of the facets around a ridge shared by more than
     /// two, the pair to keep as neighbours; the others are to merge.
-    fn matchdupridge(&mut self, atfacet: usize, atskip: usize, table: &[usize], hashcount: &mut i64) -> Option<()> {
+    fn matchdupridge(
+        &mut self,
+        atfacet: usize,
+        atskip: usize,
+        table: &[usize],
+        hashcount: &mut i64,
+    ) -> Option<()> {
         // (facet, skip, newfacet, newskip)
         let mut maxmatch: Option<(usize, usize, usize, usize)> = None;
         let mut good: Option<(usize, usize, usize, usize)> = None;
@@ -1785,13 +1868,19 @@ impl<'a> Qh<'a> {
                     if !self.facets[facet].dupridge || self.facets[facet].visitid == self.visit_id {
                         continue;
                     }
-                    let Some((skip, same)) = matchvertices(&self.facets[newfacet].vertices, newskip, &self.facets[facet].vertices) else {
+                    let Some((skip, same)) = matchvertices(
+                        &self.facets[newfacet].vertices,
+                        newskip,
+                        &self.facets[facet].vertices,
+                    ) else {
                         continue;
                     };
-                    if self.facets[newfacet].vertices[newskip] == self.facets[facet].vertices[skip] {
+                    if self.facets[newfacet].vertices[newskip] == self.facets[facet].vertices[skip]
+                    {
                         isduplicate = true;
                     }
-                    let ismatch = same == (self.facets[newfacet].toporient ^ self.facets[facet].toporient);
+                    let ismatch =
+                        same == (self.facets[newfacet].toporient ^ self.facets[facet].toporient);
                     if self.facets[facet].neighbors[skip] != DUPLICATE_RIDGE {
                         if !makematch {
                             return None;
@@ -1843,12 +1932,14 @@ impl<'a> Qh<'a> {
                                 gooddist = dupdist2;
                             }
                         } else if dupdist < maxgood && (!nf || ff) {
-                            if good.is_none() || (goodflipped == Some(false) && dupdist < gooddist) {
+                            if good.is_none() || (goodflipped == Some(false) && dupdist < gooddist)
+                            {
                                 good = Some(fwd);
                                 gooddist = dupdist;
                             }
                         } else if dupdist2 < maxgood && (!ff || nf) {
-                            if good.is_none() || (goodflipped == Some(false) && dupdist2 < gooddist) {
+                            if good.is_none() || (goodflipped == Some(false) && dupdist2 < gooddist)
+                            {
                                 good = Some(back);
                                 gooddist = dupdist2;
                             }
@@ -1918,7 +2009,12 @@ impl<'a> Qh<'a> {
                 if self.verts[v].newfacet || self.verts[v].deleted {
                     continue;
                 }
-                if self.vertexneighbors && self.verts[v].neighbors.iter().any(|&n| !self.facets[n].visible) {
+                if self.vertexneighbors
+                    && self.verts[v]
+                        .neighbors
+                        .iter()
+                        .any(|&n| !self.facets[n].visible)
+                {
                     setdel(&mut self.verts[v].neighbors, f);
                 } else {
                     self.verts[v].deleted = true;
@@ -1962,7 +2058,11 @@ impl<'a> Qh<'a> {
         self.update_vertexneighbors(true);
         self.findbestnew = false;
         self.premerge()?;
-        self.findbestnew = self.totmerge > 50 || self.facetsfrom(self.newfacet_list).iter().any(|&f| !self.facets[f].simplicial);
+        self.findbestnew = self.totmerge > 50
+            || self
+                .facetsfrom(self.newfacet_list)
+                .iter()
+                .any(|&f| !self.facets[f].simplicial);
         self.partitionvisible()?;
         self.findbestnew = false;
         self.findbest_notsharp = false;
@@ -1974,7 +2074,10 @@ impl<'a> Qh<'a> {
 
     /// `qh_freemergesets`, which must be empty.
     fn freemergesets(&self) -> Option<()> {
-        (self.facet_mergeset.is_empty() && self.degen_mergeset.is_empty() && self.vertex_mergeset.is_empty()).then_some(())
+        (self.facet_mergeset.is_empty()
+            && self.degen_mergeset.is_empty()
+            && self.vertex_mergeset.is_empty())
+        .then_some(())
     }
 
     /// `qh_checkzero(!qh_ALL)`: whether the cone is simplicial and clearly
@@ -1983,14 +2086,19 @@ impl<'a> Qh<'a> {
         let new = self.facetsfrom(self.newfacet_list);
         for &f in &new {
             let fc = &self.facets[f];
-            if !self.facets[fc.neighbors[0]].simplicial || fc.flipped || fc.dupridge || fc.normal.is_none() {
+            if !self.facets[fc.neighbors[0]].simplicial
+                || fc.flipped
+                || fc.dupridge
+                || fc.normal.is_none()
+            {
                 return false;
             }
         }
         for &f in &new {
             let fc = &self.facets[f];
             for i in 1..fc.neighbors.len() {
-                if self.distplane(self.pt(fc.vertices[i]), fc.neighbors[i]) >= -2.0 * self.distround {
+                if self.distplane(self.pt(fc.vertices[i]), fc.neighbors[i]) >= -2.0 * self.distround
+                {
                     return false;
                 }
             }
@@ -2024,7 +2132,11 @@ impl<'a> Qh<'a> {
             self.facets[f].visitid = self.visit_id;
             for nb in self.facets[f].neighbors.clone() {
                 if self.facets[nb].visitid != self.visit_id && self.test_appendmerge(f, nb)? {
-                    let r = self.facets[nb].ridges.iter().copied().find(|&r| self.otherfacet(r, nb) == f);
+                    let r = self.facets[nb]
+                        .ridges
+                        .iter()
+                        .copied()
+                        .find(|&r| self.otherfacet(r, nb) == f);
                     if let Some(r) = r {
                         self.ridges[r].nonconvex = true;
                     }
@@ -2042,7 +2154,8 @@ impl<'a> Qh<'a> {
     /// `qh_compare_facetmerge` under glibc's `qsort`, which keeps the order
     /// of merges that compare equal.
     fn sort_mergeset(&mut self) {
-        self.facet_mergeset.sort_by(|a, b| b.ty.cmp(&a.ty).then(b.distance.total_cmp(&a.distance)));
+        self.facet_mergeset
+            .sort_by(|a, b| b.ty.cmp(&a.ty).then(b.distance.total_cmp(&a.distance)));
     }
 
     /// `qh_getmergeset`: the merges of facets not tested yet.
@@ -2133,7 +2246,11 @@ impl<'a> Qh<'a> {
         match ty {
             MergeType::Degen => {
                 self.facets[f].degenerate = true;
-                if self.degen_mergeset.last().is_none_or(|m| m.ty == MergeType::Degen) {
+                if self
+                    .degen_mergeset
+                    .last()
+                    .is_none_or(|m| m.ty == MergeType::Degen)
+                {
                     self.degen_mergeset.push(merge);
                 } else {
                     self.degen_mergeset.insert(0, merge);
@@ -2172,7 +2289,9 @@ impl<'a> Qh<'a> {
                         continue;
                     }
                     // MERGEindependent
-                    if m.ty == MergeType::Coplanar && ((!f1.tested && f1.newfacet) || (!f2.tested && f2.newfacet)) {
+                    if m.ty == MergeType::Coplanar
+                        && ((!f1.tested && f1.newfacet) || (!f2.tested && f2.newfacet))
+                    {
                         continue;
                     }
                     self.merge_nonconvex(m.facet1, m.facet2, m.ty)?;
@@ -2206,13 +2325,21 @@ impl<'a> Qh<'a> {
         let center = (size > 2 * DIM + 20).then(|| self.centrum(f));
         let mut best = (NONE, f64::MAX, 0.0, 0.0);
         let test = |q: &Self, best: &mut (usize, f64, f64, f64), nb: usize| {
-            if q.facets[f].flipped && q.facets[nb].flipped && best.0 != NONE && !q.facets[best.0].flipped {
+            if q.facets[f].flipped
+                && q.facets[nb].flipped
+                && best.0 != NONE
+                && !q.facets[best.0].flipped
+            {
                 return;
             }
             let (dist, mindist, maxdist) = match center {
                 Some(c) => {
                     let dist = q.distplane(c, nb) * DIM as f64;
-                    if dist < 0.0 { (-dist, dist, 0.0) } else { (dist, 0.0, dist) }
+                    if dist < 0.0 {
+                        (-dist, dist, 0.0)
+                    } else {
+                        (dist, 0.0, dist)
+                    }
                 }
                 None => q.getdistance(f, nb),
             };
@@ -2245,7 +2372,11 @@ impl<'a> Qh<'a> {
 
     /// `qh_merge_nonconvex`.
     fn merge_nonconvex(&mut self, facet1: usize, facet2: usize, ty: MergeType) -> Option<()> {
-        let (facet1, facet2) = if self.facets[facet1].newfacet { (facet1, facet2) } else { (facet2, facet1) };
+        let (facet1, facet2) = if self.facets[facet1].newfacet {
+            (facet1, facet2)
+        } else {
+            (facet2, facet1)
+        };
         let a = self.findbestneighbor(facet1)?;
         let b = self.findbestneighbor(facet2)?;
         let (merging, best) = if a.1 < b.1 { (facet1, a) } else { (facet2, b) };
@@ -2338,7 +2469,9 @@ impl<'a> Qh<'a> {
         for i in 0..self.facet_mergeset.len() {
             let m = self.facet_mergeset[i];
             if m.ty == MergeType::DupRidge {
-                if self.facets[m.facet2].mergeridge2 && self.facets[m.facet2].neighbors.contains(&m.facet1) {
+                if self.facets[m.facet2].mergeridge2
+                    && self.facets[m.facet2].neighbors.contains(&m.facet1)
+                {
                     return None;
                 }
                 self.facets[m.facet2].neighbors.push(m.facet1);
@@ -2457,7 +2590,11 @@ impl<'a> Qh<'a> {
         let mut same = self.facets[samecycle].f;
         while same != NONE {
             out.push(same);
-            same = if same == samecycle { NONE } else { self.facets[same].f };
+            same = if same == samecycle {
+                NONE
+            } else {
+                self.facets[same].f
+            };
         }
         out
     }
@@ -2663,15 +2800,24 @@ impl<'a> Qh<'a> {
             if facet1 == facet2 {
                 continue;
             }
-            if facet1 == NONE || facet2 == NONE || !self.facets[facet2].neighbors.contains(&facet1) {
+            if facet1 == NONE || facet2 == NONE || !self.facets[facet2].neighbors.contains(&facet1)
+            {
                 return None;
             }
             let a = self.getdistance(facet1, facet2);
             let b = self.getdistance(facet2, facet1);
             self.check_dupridge(facet1, fmin(a.0, b.0))?;
             let (flip1, flip2) = (self.facets[facet1].flipped, self.facets[facet2].flipped);
-            let second = if a.0 < b.0 { flip2 && !flip1 && b.0 < close } else { !(flip1 && !flip2 && a.0 < close) };
-            let (merging, merged, d) = if second { (facet2, facet1, b) } else { (facet1, facet2, a) };
+            let second = if a.0 < b.0 {
+                flip2 && !flip1 && b.0 < close
+            } else {
+                !(flip1 && !flip2 && a.0 < close)
+            };
+            let (merging, merged, d) = if second {
+                (facet2, facet1, b)
+            } else {
+                (facet1, facet2, a)
+            };
             self.mergefacet(merging, merged, m.ty, Some((d.1, d.2)), false)?;
             self.merge_degenredundant()?;
             merged_any = true;
@@ -2724,7 +2870,9 @@ impl<'a> Qh<'a> {
             self.mergefacet(m.facet1, best.0, m.ty, Some((best.2, best.3)), false)?;
             merged_any = true;
         }
-        self.put_back(others, |q, m| !q.facets[m.facet1].visible && !q.facets[m.facet2].visible);
+        self.put_back(others, |q, m| {
+            !q.facets[m.facet1].visible && !q.facets[m.facet2].visible
+        });
         self.merge_degenredundant()?;
         if merged_any {
             *wasmerge = true;
@@ -2733,13 +2881,23 @@ impl<'a> Qh<'a> {
     }
 
     /// `qh_mergefacet`: `f1` into `f2`, which keeps its plane.
-    fn mergefacet(&mut self, f1: usize, f2: usize, ty: MergeType, dists: Option<(f64, f64)>, mergeapex: bool) -> Option<()> {
+    fn mergefacet(
+        &mut self,
+        f1: usize,
+        f2: usize,
+        ty: MergeType,
+        dists: Option<(f64, f64)>,
+        mergeapex: bool,
+    ) -> Option<()> {
         if self.facets[f2].tricoplanar {
             return None;
         }
         self.totmerge += 1;
         if let Some((mindist, maxdist)) = dists {
-            let wide = fmax(fmax(100.0 * self.onemerge, self.facets[f1].maxoutside), self.facets[f2].maxoutside);
+            let wide = fmax(
+                fmax(100.0 * self.onemerge, self.facets[f1].maxoutside),
+                self.facets[f2].maxoutside,
+            );
             if maxdist > wide || -mindist > wide {
                 return None;
             }
@@ -2762,7 +2920,8 @@ impl<'a> Qh<'a> {
                 fc.keepcentrum = true;
             }
         }
-        self.facets[f2].nummerge = (self.facets[f1].nummerge + self.facets[f2].nummerge + 1).min(511);
+        self.facets[f2].nummerge =
+            (self.facets[f1].nummerge + self.facets[f2].nummerge + 1).min(511);
         self.facets[f2].newmerge = true;
         self.facets[f2].dupridge = false;
         self.updatetested(f1, f2);
@@ -2967,7 +3126,11 @@ impl<'a> Qh<'a> {
                 isnew = true;
             }
         } else {
-            let shared = self.facets[f1].ridges.iter().copied().find(|&r| self.otherfacet(r, f1) == f2);
+            let shared = self.facets[f1]
+                .ridges
+                .iter()
+                .copied()
+                .find(|&r| self.otherfacet(r, f1) == f2);
             let on: Vec<usize> = shared.map_or(Vec::new(), |r| self.ridges[r].vertices.clone());
             for &v in &on {
                 self.verts[v].delridge = true;
@@ -3032,7 +3195,10 @@ impl<'a> Qh<'a> {
 
     /// Whether all of `f`'s vertices are `g`'s.
     fn within(&self, f: usize, g: usize) -> bool {
-        self.facets[f].vertices.iter().all(|v| self.facets[g].vertices.contains(v))
+        self.facets[f]
+            .vertices
+            .iter()
+            .all(|v| self.facets[g].vertices.contains(v))
     }
 
     /// `qh_degen_redundant_facet`.
@@ -3150,7 +3316,12 @@ impl<'a> Qh<'a> {
                 self.verts[v].seen = true;
             }
         }
-        let extra: Vec<usize> = self.facets[f].vertices.iter().copied().filter(|&v| !self.verts[v].seen).collect();
+        let extra: Vec<usize> = self.facets[f]
+            .vertices
+            .iter()
+            .copied()
+            .filter(|&v| !self.verts[v].seen)
+            .collect();
         for &v in &extra {
             setdelsorted(&mut self.facets[f].vertices, v);
             setdel(&mut self.verts[v].neighbors, f);
@@ -3179,12 +3350,19 @@ impl<'a> Qh<'a> {
             .ridges
             .iter()
             .copied()
-            .filter(|&r| self.facets[self.otherfacet(r, f)].visitid == self.visit_id && self.ridges[r].vertices.contains(&v))
+            .filter(|&r| {
+                self.facets[self.otherfacet(r, f)].visitid == self.visit_id
+                    && self.ridges[r].vertices.contains(&v)
+            })
             .collect();
         self.facets[f].visitid = self.visit_id - 1;
         // qh_vertexintersect_new
-        let mut vertices: Vec<usize> =
-            self.facets[f].vertices.iter().copied().filter(|x| self.facets[other].vertices.contains(x)).collect();
+        let mut vertices: Vec<usize> = self.facets[f]
+            .vertices
+            .iter()
+            .copied()
+            .filter(|x| self.facets[other].vertices.contains(x))
+            .collect();
         setdel(&mut vertices, v);
         match self.find_newvertex(v, vertices, &ridges) {
             Some(new) => {
@@ -3206,7 +3384,9 @@ impl<'a> Qh<'a> {
         for (i, &nb) in nbs.iter().enumerate() {
             if i + 1 < nbs.len() || allneighbors {
                 for &r in &self.facets[nb].ridges {
-                    if self.facets[self.otherfacet(r, nb)].visitid == self.visit_id && self.ridges[r].vertices.contains(&v) {
+                    if self.facets[self.otherfacet(r, nb)].visitid == self.visit_id
+                        && self.ridges[r].vertices.contains(&v)
+                    {
                         out.push(r);
                     }
                 }
@@ -3218,9 +3398,17 @@ impl<'a> Qh<'a> {
 
     /// `qh_find_newvertex`: of `vertices`, one to stand for `old` in
     /// `ridges` without making a ridge there is already.
-    fn find_newvertex(&mut self, old: usize, mut vertices: Vec<usize>, ridges: &[usize]) -> Option<usize> {
+    fn find_newvertex(
+        &mut self,
+        old: usize,
+        mut vertices: Vec<usize>,
+        ridges: &[usize],
+    ) -> Option<usize> {
         for &v in &vertices {
-            let n = ridges.iter().filter(|&&r| self.ridges[r].vertices.contains(&v)).count();
+            let n = ridges
+                .iter()
+                .filter(|&&r| self.ridges[r].vertices.contains(&v))
+                .count();
             self.verts[v].visitid = n as u32;
         }
         let mut i = 0;
@@ -3235,20 +3423,35 @@ impl<'a> Qh<'a> {
         vertices.sort_by_key(|&v| self.verts[v].visitid);
         vertices.into_iter().find(|&v| {
             self.vertexridges(v, false).into_iter().all(|r| {
-                !ridges
-                    .iter()
-                    .any(|&a| a != r && setequal_except(&self.ridges[r].vertices, v, &self.ridges[a].vertices, old))
+                !ridges.iter().any(|&a| {
+                    a != r
+                        && setequal_except(
+                            &self.ridges[r].vertices,
+                            v,
+                            &self.ridges[a].vertices,
+                            old,
+                        )
+                })
             })
         })
     }
 
     /// `qh_renamevertex`.
-    fn renamevertex(&mut self, old: usize, new: usize, ridges: &[usize], facets: Option<(usize, usize)>) -> Option<()> {
+    fn renamevertex(
+        &mut self,
+        old: usize,
+        new: usize,
+        ridges: &[usize],
+        facets: Option<(usize, usize)>,
+    ) -> Option<()> {
         for &r in ridges {
             if self.renameridgevertex(r, old, new)? {
                 let small = |f: usize| {
                     let fc = &self.facets[f];
-                    fc.vertices.len() < DIM || (fc.vertices.len() == DIM && !fc.simplicial && fc.vertices.contains(&new))
+                    fc.vertices.len() < DIM
+                        || (fc.vertices.len() == DIM
+                            && !fc.simplicial
+                            && fc.vertices.contains(&new))
                 };
                 if !small(self.ridges[r].top) && !small(self.ridges[r].bottom) {
                     self.maybe_duplicateridge(r);
@@ -3332,7 +3535,8 @@ impl<'a> Qh<'a> {
             }
             for &r in &self.facets[f].ridges {
                 if r != at && self.ridges[r].vertices == self.ridges[at].vertices {
-                    let (distance, vertex2, vertex1) = self.vertex_bestdist2(&self.ridges[r].vertices);
+                    let (distance, vertex2, vertex1) =
+                        self.vertex_bestdist2(&self.ridges[r].vertices);
                     self.vertex_mergeset.push(VertexMerge {
                         distance,
                         vertex1,
@@ -3489,7 +3693,11 @@ impl<'a> Qh<'a> {
     fn replacefacetvertex(&mut self, f: usize, old: usize, new: usize) -> Option<()> {
         let fc = &mut self.facets[f];
         let old_i = fc.vertices.iter().position(|&v| v == old)?;
-        let mut new_i = fc.vertices.iter().position(|&v| v < new).unwrap_or(fc.vertices.len());
+        let mut new_i = fc
+            .vertices
+            .iter()
+            .position(|&v| v < new)
+            .unwrap_or(fc.vertices.len());
         if old_i < new_i {
             new_i -= 1;
         }
@@ -3559,7 +3767,13 @@ impl<'a> Qh<'a> {
             if !self.facets[f].tricoplanar || self.facets[f].visible {
                 continue;
             }
-            let origin = |nb: usize| if self.facets[nb].tricoplanar { self.facets[nb].f } else { nb };
+            let origin = |nb: usize| {
+                if self.facets[nb].tricoplanar {
+                    self.facets[nb].f
+                } else {
+                    nb
+                }
+            };
             let nbs = &self.facets[f].neighbors;
             if nbs[1..].iter().any(|&nb| origin(nb) == origin(nbs[0])) {
                 self.facets[f].degenerate = true;
@@ -3648,7 +3862,9 @@ impl<'a> Qh<'a> {
         if mirrored != self.facets[b].neighbors.contains(&a) {
             return None;
         }
-        if mirrored && !(self.facets[a].redundant && self.facets[b].redundant && self.hasmirror(a, b)) {
+        if mirrored
+            && !(self.facets[a].redundant && self.facets[b].redundant && self.hasmirror(a, b))
+        {
             self.appendmergeset(a, b, MergeType::Mirror, 0.0)?;
         }
         setreplace(&mut self.facets[b].neighbors, oldb, a)?;
@@ -3657,9 +3873,10 @@ impl<'a> Qh<'a> {
 
     /// `qh_hasmerge(degen_mergeset, MRGmirror, ...)`.
     fn hasmirror(&self, a: usize, b: usize) -> bool {
-        self.degen_mergeset
-            .iter()
-            .any(|m| m.ty == MergeType::Mirror && ((m.facet1, m.facet2) == (a, b) || (m.facet1, m.facet2) == (b, a)))
+        self.degen_mergeset.iter().any(|m| {
+            m.ty == MergeType::Mirror
+                && ((m.facet1, m.facet2) == (a, b) || (m.facet1, m.facet2) == (b, a))
+        })
     }
 
     /// `qh_triangulate_mirror`.

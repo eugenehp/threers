@@ -298,8 +298,14 @@ impl crate::text_shortcuts::Editable for TextArea {
     fn line_bounds(&self, at: usize) -> (usize, usize) {
         let chars: Vec<char> = self.text.chars().collect();
         let at = at.min(chars.len());
-        let start = chars[..at].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
-        let end = chars[at..].iter().position(|&c| c == '\n').map_or(chars.len(), |i| at + i);
+        let start = chars[..at]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map_or(0, |i| i + 1);
+        let end = chars[at..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(chars.len(), |i| at + i);
         (start, end)
     }
 }

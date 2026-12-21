@@ -21,7 +21,12 @@ impl JsCurve<'_> {
 
 /// `v.x`, `v.y`, `NaN` where they are not numbers (as a wasm `f64` takes them).
 fn xy(v: &JsValue) -> Vec2d {
-    let n = |k: &str| js_sys::Reflect::get(v, &k.into()).ok().and_then(|x| x.as_f64()).unwrap_or(f64::NAN);
+    let n = |k: &str| {
+        js_sys::Reflect::get(v, &k.into())
+            .ok()
+            .and_then(|x| x.as_f64())
+            .unwrap_or(f64::NAN)
+    };
     Vec2d::new(n("x"), n("y"))
 }
 
@@ -43,7 +48,10 @@ impl CurveFields for JsCurve<'_> {
         js_sys::Array::is_array(&self.get("points"))
     }
     fn points(&self) -> Vec<Vec2d> {
-        self.get("points").dyn_into::<js_sys::Array>().map(|a| a.iter().map(|p| xy(&p)).collect()).unwrap_or_default()
+        self.get("points")
+            .dyn_into::<js_sys::Array>()
+            .map(|a| a.iter().map(|p| xy(&p)).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -55,9 +63,15 @@ impl WebShapeCurvePath {
     pub fn add_curve_object(&mut self, curve: &JsValue) -> Result<(), JsValue> {
         let c = shape_curve_of(&JsCurve(curve)).ok_or_else(|| {
             let ty = JsCurve(curve).get("type");
-            let name = if ty.is_null_or_undefined() { curve } else { &ty };
+            let name = if ty.is_null_or_undefined() {
+                curve
+            } else {
+                &ty
+            };
             let name = name.as_string().unwrap_or_else(|| format!("{name:?}"));
-            JsValue::from(js_sys::TypeError::new(&format!("Path.add: unsupported curve {name}")))
+            JsValue::from(js_sys::TypeError::new(&format!(
+                "Path.add: unsupported curve {name}"
+            )))
         })?;
         self.inner.add(c);
         Ok(())
@@ -75,7 +89,9 @@ impl WebShapeCurvePath {
     /// `{ type, …fields }`, vectors as `[x, y]`.
     #[wasm_bindgen(js_name = curveJson)]
     pub fn curve_json(&self, i: usize) -> JsValue {
-        let Some(c) = self.inner.curves.get(i) else { return JsValue::UNDEFINED };
+        let Some(c) = self.inner.curves.get(i) else {
+            return JsValue::UNDEFINED;
+        };
         let (ty, fields) = shape_curve_json(c);
         let xy = |v: &Vec2d| JsValue::from(js_sys::Array::of2(&v.x.into(), &v.y.into()));
         let out = js_sys::Object::new();
@@ -84,12 +100,17 @@ impl WebShapeCurvePath {
         };
         set("type", ty.into());
         for (k, v) in fields {
-            set(k, match v {
-                CurveJsonValue::Number(n) => n.into(),
-                CurveJsonValue::Bool(b) => b.into(),
-                CurveJsonValue::Vector(v) => xy(&v),
-                CurveJsonValue::Points(ps) => ps.iter().map(xy).collect::<js_sys::Array>().into(),
-            });
+            set(
+                k,
+                match v {
+                    CurveJsonValue::Number(n) => n.into(),
+                    CurveJsonValue::Bool(b) => b.into(),
+                    CurveJsonValue::Vector(v) => xy(&v),
+                    CurveJsonValue::Points(ps) => {
+                        ps.iter().map(xy).collect::<js_sys::Array>().into()
+                    }
+                },
+            );
         }
         out.into()
     }

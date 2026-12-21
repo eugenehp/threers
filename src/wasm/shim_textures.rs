@@ -74,8 +74,11 @@ pub fn shim_rect_area_light_intensity(power: f64, width: f64, height: f64) -> f6
 /// far }`.
 #[wasm_bindgen(js_name = shimShadowCameraDefaults)]
 pub fn shim_shadow_camera_defaults() -> Object {
-    let fields: Vec<(&str, JsValue)> =
-        l::SHADOW_CAMERA_KEYS.iter().zip(l::SHADOW_CAMERA_DEFAULTS).map(|(k, v)| (*k, v.into())).collect();
+    let fields: Vec<(&str, JsValue)> = l::SHADOW_CAMERA_KEYS
+        .iter()
+        .zip(l::SHADOW_CAMERA_DEFAULTS)
+        .map(|(k, v)| (*k, v.into()))
+        .collect();
     object(&fields)
 }
 
@@ -264,7 +267,10 @@ pub fn shim_video_gpu_plan(
     last_width: Option<f64>,
     last_height: Option<f64>,
 ) -> u8 {
-    let last = [last_width.unwrap_or(f64::NAN), last_height.unwrap_or(f64::NAN)];
+    let last = [
+        last_width.unwrap_or(f64::NAN),
+        last_height.unwrap_or(f64::NAN),
+    ];
     t::video_gpu_plan(streamed, width, height, ready_state, gpu_texture, last) as u8
 }
 

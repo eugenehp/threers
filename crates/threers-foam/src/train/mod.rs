@@ -33,7 +33,11 @@ mod smoke {
         let build = |param: bool| {
             let mut g = Graph::new("vr");
             let sh = Shape::new(&[n], DType::F32);
-            let sigma = if param { g.param("sigma", sh) } else { g.input("sigma", sh) };
+            let sigma = if param {
+                g.param("sigma", sh)
+            } else {
+                g.input("sigma", sh)
+            };
             let idx = g.input("idx", Shape::new(&[r * k], DType::F32));
             let delta = g.input("delta", Shape::new(&[r, k], DType::F32));
             let s = g.gather_(sigma, idx, 0);
@@ -60,14 +64,19 @@ mod smoke {
         let out = c.run(&[("idx", &idx), ("delta", &delta), ("d_output", &[1.0])]);
         let (fg, _) = build(false);
         let mut f = Session::new(Device::Cpu).compile(fg);
-        let mut eval = |sv: &[f32]| f.run(&[("sigma", sv), ("idx", &idx), ("delta", &delta)])[0][0] as f64;
+        let mut eval =
+            |sv: &[f32]| f.run(&[("sigma", sv), ("idx", &idx), ("delta", &delta)])[0][0] as f64;
         for i in 0..n {
             let mut p = sig;
             let mut m = sig;
             p[i] += 1e-2;
             m[i] -= 1e-2;
             let fd = (eval(&p) - eval(&m)) / 2e-2;
-            assert!((fd - out[1][i] as f64).abs() < 2e-3, "σ[{i}]: fd {fd} vs {}", out[1][i]);
+            assert!(
+                (fd - out[1][i] as f64).abs() < 2e-3,
+                "σ[{i}]: fd {fd} vs {}",
+                out[1][i]
+            );
         }
     }
 }

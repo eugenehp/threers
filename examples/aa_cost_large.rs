@@ -76,13 +76,33 @@ fn configs() -> Vec<Config> {
         ("msaa4+accum8", custom(1, 4, 8), PostAa::None),
         ("ssaa2+msaa4+accum8 (Best)", Antialias::Best, PostAa::None),
         // three.js's post-processing passes, through the composer.
-        ("three SSAA L2 (4)", Antialias::Ssaa { level: 2 }, PostAa::None),
-        ("three SSAA L3 (8)", Antialias::Ssaa { level: 3 }, PostAa::None),
-        ("three SSAA L4 (16)", Antialias::Ssaa { level: 4 }, PostAa::None),
-        ("three SSAA L5 (32)", Antialias::Ssaa { level: 5 }, PostAa::None),
+        (
+            "three SSAA L2 (4)",
+            Antialias::Ssaa { level: 2 },
+            PostAa::None,
+        ),
+        (
+            "three SSAA L3 (8)",
+            Antialias::Ssaa { level: 3 },
+            PostAa::None,
+        ),
+        (
+            "three SSAA L4 (16)",
+            Antialias::Ssaa { level: 4 },
+            PostAa::None,
+        ),
+        (
+            "three SSAA L5 (32)",
+            Antialias::Ssaa { level: 5 },
+            PostAa::None,
+        ),
         ("three TAA (accumulate)", Antialias::Taa, PostAa::None),
         ("Temporal (motion vec)", Antialias::Temporal, PostAa::None),
-        ("TemporalUpscale 0.5", Antialias::TemporalUpscale { scale: 0.5 }, PostAa::None),
+        (
+            "TemporalUpscale 0.5",
+            Antialias::TemporalUpscale { scale: 0.5 },
+            PostAa::None,
+        ),
     ]
 }
 
@@ -128,7 +148,12 @@ fn cost_size() -> (u32, u32) {
 }
 
 /// Milliseconds a frame, and the supersample factor the renderer chose.
-fn cost(scene: &mut Scene, camera: &PerspectiveCamera, (_, level, post): Config, reps: u32) -> (f64, u32) {
+fn cost(
+    scene: &mut Scene,
+    camera: &PerspectiveCamera,
+    (_, level, post): Config,
+    reps: u32,
+) -> (f64, u32) {
     let (w, h) = cost_size();
     let budget = std::env::var("AA_BUDGET_MB")
         .ok()
@@ -178,7 +203,11 @@ fn texture() -> Scene {
     const T: u32 = 512;
     let data: Vec<u8> = (0..T * T)
         .flat_map(|i| {
-            let v = if (i % T + i / T).is_multiple_of(2) { 255 } else { 0 };
+            let v = if (i % T + i / T).is_multiple_of(2) {
+                255
+            } else {
+                0
+            };
             [v, v, v, 255]
         })
         .collect();
@@ -187,7 +216,10 @@ fn texture() -> Scene {
     tex.min_filter = TextureFilter::Nearest;
     let mut material = BasicMaterial::new(Color::WHITE);
     material.map = Some(Arc::new(tex));
-    let mut plane = Object3D::mesh(Mesh::new(PlaneGeometry::new(4.0, 4.0), Material::Basic(material)));
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(4.0, 4.0),
+        Material::Basic(material),
+    ));
     plane.rotate_x(-1.1);
     let mut scene = Scene::new();
     scene.background = Color::BLACK;
@@ -257,7 +289,11 @@ fn moving_x(f: usize) -> f32 {
 
 fn moving_truth() -> Vec<Vec<u8>> {
     let (mut scene, id) = moving_scene();
-    let mut hr = HeadlessRenderer::builder().size(Q, Q).antialias(custom(4, 4, 16)).build().unwrap();
+    let mut hr = HeadlessRenderer::builder()
+        .size(Q, Q)
+        .antialias(custom(4, 4, 16))
+        .build()
+        .unwrap();
     (0..MOVING_FRAMES)
         .map(|f| {
             scene.arena.get_mut(id).unwrap().position.x = moving_x(f);
@@ -268,7 +304,12 @@ fn moving_truth() -> Vec<Vec<u8>> {
 
 fn moving_error(level: Antialias, post: PostAa, truth: &[Vec<u8>]) -> f64 {
     let (mut scene, id) = moving_scene();
-    let mut hr = HeadlessRenderer::builder().size(Q, Q).antialias(level).post_aa(post).build().unwrap();
+    let mut hr = HeadlessRenderer::builder()
+        .size(Q, Q)
+        .antialias(level)
+        .post_aa(post)
+        .build()
+        .unwrap();
     let mut sum = 0.0;
     for (f, truth) in truth.iter().enumerate() {
         scene.arena.get_mut(id).unwrap().position.x = moving_x(f);
@@ -281,26 +322,46 @@ fn moving_error(level: Antialias, post: PostAa, truth: &[Vec<u8>]) -> f64 {
 }
 
 fn error(a: &[u8], b: &[u8]) -> f64 {
-    let sum: u64 = a.iter().zip(b).step_by(4).map(|(x, y)| x.abs_diff(*y) as u64).sum();
+    let sum: u64 = a
+        .iter()
+        .zip(b)
+        .step_by(4)
+        .map(|(x, y)| x.abs_diff(*y) as u64)
+        .sum();
     sum as f64 / (a.len() / 4) as f64
 }
 
 fn main() {
-    let sizes: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-    let sizes = if sizes.is_empty() { vec![200, 20000] } else { sizes };
-    let reps: u32 = std::env::var("AA_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let sizes: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let sizes = if sizes.is_empty() {
+        vec![200, 20000]
+    } else {
+        sizes
+    };
+    let reps: u32 = std::env::var("AA_REPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
     let dump = std::env::var("AA_DUMP").ok();
     let only = std::env::var("AA_ONLY").ok();
 
     let cost_only = std::env::var("AA_COST_ONLY").is_ok_and(|v| v != "0");
     #[allow(clippy::type_complexity)]
-    let scenes: [(&str, fn() -> Scene); 3] = [("edges", edges), ("texture", texture), ("thin", thin)];
+    let scenes: [(&str, fn() -> Scene); 3] =
+        [("edges", edges), ("texture", texture), ("thin", thin)];
     let truth: Vec<Vec<u8>> = scenes
         .iter()
         .filter(|_| !cost_only)
         .map(|(_, make)| frame(*make, custom(4, 4, 64), PostAa::None))
         .collect();
-    let moving = if cost_only { Vec::new() } else { moving_truth() };
+    let moving = if cost_only {
+        Vec::new()
+    } else {
+        moving_truth()
+    };
     let mut grids: Vec<(Scene, PerspectiveCamera)> = sizes.iter().map(|&n| grid(n)).collect();
 
     print!("{:<26}", "");
@@ -334,7 +395,10 @@ fn main() {
         for ((scene, make), truth) in scenes.iter().zip(&truth) {
             let px = frame(*make, config.1, config.2);
             if let Some(dir) = &dump {
-                let file = format!("{dir}/{scene}-{}.png", config.0.replace(['+', ' ', '(', ')'], "_"));
+                let file = format!(
+                    "{dir}/{scene}-{}.png",
+                    config.0.replace(['+', ' ', '(', ')'], "_")
+                );
                 std::fs::write(file, threers::utils::png::encode_png(Q, Q, &px)).unwrap();
             }
             print!("{:>9.2}", error(&px, truth));

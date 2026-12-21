@@ -6,7 +6,10 @@ use threers::captions::CaptionFont;
 
 #[test]
 fn symbols_and_cjk_fall_back() {
-    assert!(CaptionFont::ui().fallback_count() > 0, "the system's symbol fonts are there");
+    assert!(
+        CaptionFont::ui().fallback_count() > 0,
+        "the system's symbol fonts are there"
+    );
     for c in ['✕', '⋯', '⟳', '⌨', '⏎', '⇧', '⌘'] {
         let mut f = CaptionFont::ui();
         assert!(!f.glyph(c, 16.0).is_blank(), "{c} draws");
@@ -20,9 +23,10 @@ fn symbols_and_cjk_fall_back() {
         assert!(!f.glyph(c, 16.0).is_blank(), "{c} draws");
     }
     // a monospace face keeps them too
-    let mut mono = CaptionFont::from_ttf_bytes(&std::fs::read("/System/Library/Fonts/Monaco.ttf").unwrap())
-        .unwrap()
-        .with_ui_fallbacks();
+    let mut mono =
+        CaptionFont::from_ttf_bytes(&std::fs::read("/System/Library/Fonts/Monaco.ttf").unwrap())
+            .unwrap()
+            .with_ui_fallbacks();
     assert!(!mono.glyph('⋯', 16.0).is_blank());
     assert!(!mono.glyph('日', 16.0).is_blank());
 }

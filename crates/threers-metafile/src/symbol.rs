@@ -50,7 +50,11 @@ const TABLE: [char; 224] = [
 pub fn char_to_unicode(c: char) -> char {
     let code = c as u32;
     // a symbol font's private-use Unicode: the byte below
-    let code = if (0xF020..=0xF0FF).contains(&code) { code - 0xF000 } else { code };
+    let code = if (0xF020..=0xF0FF).contains(&code) {
+        code - 0xF000
+    } else {
+        code
+    };
     match code {
         0x20..=0xFF => match TABLE[(code - 0x20) as usize] {
             '\0' => c,

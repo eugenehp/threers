@@ -25,7 +25,10 @@ struct Node {
 
 impl Node {
     fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -47,7 +50,10 @@ fn unescape(s: &str) -> String {
             "quot" => out.push('"'),
             "apos" => out.push('\''),
             _ if entity.starts_with("#x") => {
-                if let Some(c) = u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32) {
+                if let Some(c) = u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                {
                     out.push(c);
                 }
             }
@@ -90,7 +96,10 @@ fn parse_xml(text: &str) -> Option<Node> {
             let self_closing = tag.ends_with('/');
             let tag = tag.trim_end_matches('/');
             let name_end = tag.find(char::is_whitespace).unwrap_or(tag.len());
-            let mut node = Node { name: tag[..name_end].to_string(), ..Node::default() };
+            let mut node = Node {
+                name: tag[..name_end].to_string(),
+                ..Node::default()
+            };
             let mut attrs = &tag[name_end..];
 
             while let Some(eq) = attrs.find('=') {
@@ -260,12 +269,16 @@ pub struct Config {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 fn expand(path: &str, prefix: Option<&str>, base: &Path) -> PathBuf {
     if prefix == Some("xdg") {
-        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
+        let data = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".local/share"));
         return data.join(path);
     }
 
@@ -274,7 +287,11 @@ fn expand(path: &str, prefix: Option<&str>, base: &Path) -> PathBuf {
     }
 
     let p = PathBuf::from(path);
-    if p.is_absolute() { p } else { base.join(p) }
+    if p.is_absolute() {
+        p
+    } else {
+        base.join(p)
+    }
 }
 
 /// A value of an edit or test element.
@@ -308,25 +325,37 @@ fn binding(attr: Option<&str>) -> Binding {
 impl Config {
     /// Reads a configuration file and what it includes.
     pub fn load(path: &Path) -> Config {
-        let mut config = Config { dirs: Vec::new(), rules: Vec::new() };
+        let mut config = Config {
+            dirs: Vec::new(),
+            rules: Vec::new(),
+        };
         config.read(path);
         config
     }
 
     fn read(&mut self, path: &Path) {
-        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
         let Some(root) = parse_xml(&text) else { return };
         let base = path.parent().unwrap_or(Path::new("/")).to_path_buf();
 
         for node in &root.children {
             match node.name.as_str() {
-                "dir" => self.dirs.push(expand(node.text.trim(), node.attr("prefix"), &base)),
+                "dir" => self
+                    .dirs
+                    .push(expand(node.text.trim(), node.attr("prefix"), &base)),
                 "include" => {
                     let target = expand(node.text.trim(), node.attr("prefix"), &base);
 
                     if target.is_dir() {
                         let mut files: Vec<PathBuf> = std::fs::read_dir(&target)
-                            .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "conf")).collect())
+                            .map(|d| {
+                                d.flatten()
+                                    .map(|e| e.path())
+                                    .filter(|p| p.extension().is_some_and(|e| e == "conf"))
+                                    .collect()
+                            })
                             .unwrap_or_default();
                         files.sort();
 
@@ -349,7 +378,10 @@ impl Config {
     }
 
     fn rule(node: &Node) -> Option<Rule> {
-        let mut rule = Rule { tests: Vec::new(), edits: Vec::new() };
+        let mut rule = Rule {
+            tests: Vec::new(),
+            edits: Vec::new(),
+        };
 
         for child in &node.children {
             match child.name.as_str() {
@@ -401,25 +433,49 @@ impl Config {
             node.children
                 .iter()
                 .filter(|c| c.name == name)
-                .flat_map(|c| c.children.iter().filter(|f| f.name == "family").map(|f| Value::Str(f.text.trim().to_string())))
+                .flat_map(|c| {
+                    c.children
+                        .iter()
+                        .filter(|f| f.name == "family")
+                        .map(|f| Value::Str(f.text.trim().to_string()))
+                })
                 .collect()
         };
 
-        let tests: Vec<Value> = node.children.iter().filter(|c| c.name == "family").map(|f| Value::Str(f.text.trim().to_string())).collect();
+        let tests: Vec<Value> = node
+            .children
+            .iter()
+            .filter(|c| c.name == "family")
+            .map(|f| Value::Str(f.text.trim().to_string()))
+            .collect();
 
         for family in tests {
             let mut edits = Vec::new();
 
-            for (list, mode) in [("prefer", "prepend"), ("accept", "append"), ("default", "append_last")] {
+            for (list, mode) in [
+                ("prefer", "prepend"),
+                ("accept", "append"),
+                ("default", "append_last"),
+            ] {
                 let values = families(list);
 
                 if !values.is_empty() {
-                    edits.push(Edit { name: "family".into(), mode: mode.into(), binding: b, values });
+                    edits.push(Edit {
+                        name: "family".into(),
+                        mode: mode.into(),
+                        binding: b,
+                        values,
+                    });
                 }
             }
 
             self.rules.push(Rule {
-                tests: vec![Test { qual: "any".into(), name: "family".into(), compare: "eq".into(), value: Some(family) }],
+                tests: vec![Test {
+                    qual: "any".into(),
+                    name: "family".into(),
+                    compare: "eq".into(),
+                    value: Some(family),
+                }],
                 edits,
             });
         }
@@ -429,7 +485,10 @@ impl Config {
 /// Strings compared without case or blanks (family names) or just without
 /// case.
 fn fold(s: &str, blanks: bool) -> String {
-    s.chars().filter(|c| !(blanks && *c == ' ')).flat_map(char::to_lowercase).collect()
+    s.chars()
+        .filter(|c| !(blanks && *c == ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// `FcConfigCompareValue`
@@ -448,7 +507,9 @@ fn compare_value(name: &str, left: &Value, op: &str, right: &Value) -> bool {
             }
         }
         _ => {
-            let (Some(a), Some(b)) = (left.number(), right.number()) else { return false };
+            let (Some(a), Some(b)) = (left.number(), right.number()) else {
+                return false;
+            };
 
             match op {
                 "eq" | "contains" => a == b,
@@ -489,7 +550,10 @@ impl Config {
                     continue;
                 };
 
-                let hits: Vec<bool> = values.iter().map(|(v, _)| compare_value(&t.name, v, &t.compare, want)).collect();
+                let hits: Vec<bool> = values
+                    .iter()
+                    .map(|(v, _)| compare_value(&t.name, v, &t.compare, want))
+                    .collect();
 
                 let pass = match t.qual.as_str() {
                     "all" => hits.iter().all(|h| *h),
@@ -504,7 +568,11 @@ impl Config {
                 }
 
                 if let Some(i) = hits.iter().position(|h| *h) {
-                    let i = if t.qual == "not_first" { hits.iter().skip(1).position(|h| *h).map_or(i, |k| k + 1) } else { i };
+                    let i = if t.qual == "not_first" {
+                        hits.iter().skip(1).position(|h| *h).map_or(i, |k| k + 1)
+                    } else {
+                        i
+                    };
                     matched.entry(t.name.clone()).or_insert(i);
                 }
             }
@@ -517,7 +585,11 @@ impl Config {
                 let at = matched.get(&e.name).copied();
                 let list = pattern.elements.entry(e.name.clone()).or_default();
                 let same = at.and_then(|i| list.get(i)).map_or(Binding::Weak, |v| v.1);
-                let b = if e.binding == Binding::Same { same } else { e.binding };
+                let b = if e.binding == Binding::Same {
+                    same
+                } else {
+                    e.binding
+                };
                 let new: Vec<(Value, Binding)> = e.values.iter().map(|v| (v.clone(), b)).collect();
 
                 match (e.mode.as_str(), at) {
@@ -553,7 +625,10 @@ impl Config {
 /// `FcDefaultSubstitute`, as far as matching sees it.
 pub fn default_substitute(pattern: &mut Pattern, lang: &str) {
     let mut add = |name: &str, v: Value, b: Binding| {
-        pattern.elements.entry(name.to_string()).or_insert_with(|| vec![(v, b)]);
+        pattern
+            .elements
+            .entry(name.to_string())
+            .or_insert_with(|| vec![(v, b)]);
     };
 
     add("weight", Value::Int(80), Binding::Strong);
@@ -593,7 +668,11 @@ pub struct FontEntry {
 
 /// `FcWeightFromOpenTypeDouble`
 fn weight_from_opentype(ot: f64) -> f64 {
-    let ot = if (1.0..=9.0).contains(&ot) { ot * 100.0 } else { ot };
+    let ot = if (1.0..=9.0).contains(&ot) {
+        ot * 100.0
+    } else {
+        ot
+    };
     const MAP: [(f64, f64); 13] = [
         (0.0, 0.0),
         (100.0, 0.0),
@@ -616,7 +695,11 @@ fn weight_from_opentype(ot: f64) -> f64 {
         let ((a, fa), (b, fb)) = (w[0], w[1]);
 
         if ot <= b {
-            return if b == a { fa } else { fa + (fb - fa) * (ot - a) / (b - a) };
+            return if b == a {
+                fa
+            } else {
+                fa + (fb - fa) * (ot - a) / (b - a)
+            };
         }
     }
 
@@ -628,9 +711,13 @@ fn weight_from_opentype(ot: f64) -> f64 {
 /// the English ones first and the rest as the table has them; repeats
 /// once.
 fn names(face: &Face, ids: &[u16]) -> Vec<String> {
-    let Some(t) = face.table(b"name") else { return Vec::new() };
+    let Some(t) = face.table(b"name") else {
+        return Vec::new();
+    };
     let r = Reader::new(t);
-    let (Ok(count), Ok(storage)) = (r.u16(2), r.u16(4)) else { return Vec::new() };
+    let (Ok(count), Ok(storage)) = (r.u16(2), r.u16(4)) else {
+        return Vec::new();
+    };
     let mut out: Vec<String> = Vec::new();
 
     for platform in [3u16, 0, 1] {
@@ -639,9 +726,14 @@ fn names(face: &Face, ids: &[u16]) -> Vec<String> {
 
             for i in 0..count as usize {
                 let at = 6 + 12 * i;
-                let (Ok(pl), Ok(encoding), Ok(language), Ok(nid), Ok(len), Ok(off)) =
-                    (r.u16(at), r.u16(at + 2), r.u16(at + 4), r.u16(at + 6), r.u16(at + 8), r.u16(at + 10))
-                else {
+                let (Ok(pl), Ok(encoding), Ok(language), Ok(nid), Ok(len), Ok(off)) = (
+                    r.u16(at),
+                    r.u16(at + 2),
+                    r.u16(at + 4),
+                    r.u16(at + 6),
+                    r.u16(at + 8),
+                    r.u16(at + 10),
+                ) else {
                     continue;
                 };
 
@@ -649,12 +741,22 @@ fn names(face: &Face, ids: &[u16]) -> Vec<String> {
                     continue;
                 }
 
-                let Ok(bytes) = r.slice(storage as usize + off as usize, len as usize) else { continue };
+                let Ok(bytes) = r.slice(storage as usize + off as usize, len as usize) else {
+                    continue;
+                };
 
                 let (english, text) = match (pl, encoding) {
                     (3, 0) | (3, 1) | (3, 10) | (0, _) => {
-                        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-                        (pl == 0 || language & 0x3FF == 0x09, String::from_utf16_lossy(&units))
+                        let units: Vec<u16> = bytes
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                            .collect();
+                        (
+                            pl == 0 || language & 0x3FF == 0x09,
+                            String::from_utf16_lossy(&units),
+                        )
                     }
                     (1, 0) => (language == 0, bytes.iter().map(|&b| mac_roman(b)).collect()),
                     _ => continue,
@@ -784,7 +886,9 @@ fn fvar(face: &Face) -> Option<Fvar> {
     for i in 0..n_inst {
         let at = inst_at + i * inst_size;
         let name = r.u16(at).ok()?;
-        let coords = (0..n_axes).map(|k| fixed(at + 4 + 4 * k)).collect::<Option<Vec<f64>>>()?;
+        let coords = (0..n_axes)
+            .map(|k| fixed(at + 4 + 4 * k))
+            .collect::<Option<Vec<f64>>>()?;
         instances.push((name, coords));
     }
 
@@ -795,7 +899,9 @@ impl FontEntry {
     /// The face's entries: itself, then, when variable, its named instances
     /// (but the one at the default) and its variable entry.
     fn scan(path: &Path, data: &[u8], index: u32) -> Vec<FontEntry> {
-        let Ok(face) = Face::new(data.to_vec(), index) else { return Vec::new() };
+        let Ok(face) = Face::new(data.to_vec(), index) else {
+            return Vec::new();
+        };
         let mut families: Vec<String> = Vec::new();
 
         // duplicates that differ in blanks or case are one family
@@ -810,7 +916,10 @@ impl FontEntry {
         let os2 = face.os2;
 
         // FreeType's style flags: OS/2's, else head's macStyle
-        let mac_style = face.table(b"head").and_then(|h| Reader::new(h).u16(44).ok()).unwrap_or(0);
+        let mac_style = face
+            .table(b"head")
+            .and_then(|h| Reader::new(h).u16(44).ok())
+            .unwrap_or(0);
         let (flag_bold, flag_italic) = match os2 {
             Some(o) => (o.fs_selection & 0x20 != 0, o.fs_selection & 1 != 0),
             None => (mac_style & 1 != 0, mac_style & 2 != 0),
@@ -843,10 +952,14 @@ impl FontEntry {
         let weight = weight.unwrap_or(if flag_bold { 200.0 } else { 80.0 });
         let width = width.unwrap_or(100.0);
         let slant = slant.map_or(if flag_italic { 100 } else { 0 }, |s| s as i64);
-        let version = face.table(b"head").map_or(0, |h| i64::from(Reader::new(h).u32(4).unwrap_or(0)));
+        let version = face
+            .table(b"head")
+            .map_or(0, |h| i64::from(Reader::new(h).u32(4).unwrap_or(0)));
 
         // English: every letter of fontconfig's orthography
-        let english = ENGLISH.iter().all(|&(a, b)| (a..=b).all(|c| face.glyph_index(c) != 0));
+        let english = ENGLISH
+            .iter()
+            .all(|&(a, b)| (a..=b).all(|c| face.glyph_index(c) != 0));
         let symbol = face.has_symbol_cmap();
 
         let base = FontEntry {
@@ -866,7 +979,9 @@ impl FontEntry {
             width_range: None,
         };
 
-        let Some((axes, instances)) = fvar(&face) else { return vec![base] };
+        let Some((axes, instances)) = fvar(&face) else {
+            return vec![base];
+        };
         let mut out = vec![base.clone()];
         let defaults: Vec<f64> = axes.iter().map(|a| a.2).collect();
 
@@ -877,7 +992,10 @@ impl FontEntry {
 
             let mut e = base.clone();
             e.index = index | ((i as u32 + 1) << 16);
-            e.style = names(&face, &[*name]).into_iter().next().unwrap_or_default();
+            e.style = names(&face, &[*name])
+                .into_iter()
+                .next()
+                .unwrap_or_default();
 
             for ((tag, ..), v) in axes.iter().zip(coords) {
                 match tag {
@@ -898,7 +1016,10 @@ impl FontEntry {
 
         for (tag, min, _, max) in &axes {
             match tag {
-                b"wght" => master.weight_range = Some((weight_from_opentype(*min), weight_from_opentype(*max))),
+                b"wght" => {
+                    master.weight_range =
+                        Some((weight_from_opentype(*min), weight_from_opentype(*max)))
+                }
                 b"wdth" => master.width_range = Some((*min, *max)),
                 _ => {}
             }
@@ -913,7 +1034,10 @@ impl FontEntry {
 /// as given, then their subdirectories, the files of each sorted by name.
 /// The files are read on as many threads as there are cores.
 pub fn scan(dirs: &[PathBuf]) -> Vec<FontEntry> {
-    scan_files(&font_files(dirs)).into_iter().flatten().collect()
+    scan_files(&font_files(dirs))
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// [`scan`], with what was found kept in the file `cache`: the next time,
@@ -923,14 +1047,21 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<FontEntry> {
 pub fn scan_cached(dirs: &[PathBuf], cache: &std::path::Path) -> Vec<FontEntry> {
     let files = font_files(dirs);
     let stamps: Vec<Option<Stamp>> = files.iter().map(|f| Stamp::of(f)).collect();
-    let mut known = std::fs::read(cache).ok().and_then(|b| read_cache(&b)).unwrap_or_default();
+    let mut known = std::fs::read(cache)
+        .ok()
+        .and_then(|b| read_cache(&b))
+        .unwrap_or_default();
     let kept = known.len();
     let mut found: Vec<Option<Vec<FontEntry>>> = files
         .iter()
         .zip(&stamps)
         .map(|(f, stamp)| {
             let (was, _) = known.get(f)?;
-            if Some(*was) != *stamp { None } else { known.remove(f).map(|k| k.1) }
+            if Some(*was) != *stamp {
+                None
+            } else {
+                known.remove(f).map(|k| k.1)
+            }
         })
         .collect();
 
@@ -970,7 +1101,9 @@ fn font_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
             continue;
         }
 
-        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         let mut entries: Vec<PathBuf> = read.flatten().map(|e| e.path()).collect();
         entries.sort();
 
@@ -988,7 +1121,11 @@ fn font_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
 
 /// Each file's faces.
 fn scan_files(files: &[PathBuf]) -> Vec<Vec<FontEntry>> {
-    let threads = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) };
+    let threads = if cfg!(target_arch = "wasm32") {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    };
     let threads = threads.min(files.len());
 
     if threads < 2 {
@@ -1012,7 +1149,9 @@ fn scan_files(files: &[PathBuf]) -> Vec<Vec<FontEntry>> {
                 })
             })
             .collect();
-        each.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+        each.into_iter()
+            .flat_map(|t| t.join().unwrap_or_default())
+            .collect()
     });
     found.sort_by_key(|(i, _)| *i);
     let mut out = vec![Vec::new(); files.len()];
@@ -1032,11 +1171,17 @@ struct Stamp([u64; 3]);
 impl Stamp {
     fn of(path: &std::path::Path) -> Option<Stamp> {
         let m = std::fs::metadata(path).ok()?;
-        let written = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let written = m
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
         #[cfg(unix)]
         let changed = {
             use std::os::unix::fs::MetadataExt;
-            (m.ctime() as u64).wrapping_mul(1_000_000_000).wrapping_add(m.ctime_nsec() as u64)
+            (m.ctime() as u64)
+                .wrapping_mul(1_000_000_000)
+                .wrapping_add(m.ctime_nsec() as u64)
         };
         #[cfg(not(unix))]
         let changed = 0;
@@ -1067,7 +1212,9 @@ fn write_cache(files: &[PathBuf], stamps: &[Option<Stamp>], found: &[Vec<FontEnt
 
     for ((path, stamp), faces) in files.iter().zip(stamps).zip(found) {
         // (one whose name is not text, or that is gone already: not kept)
-        let (Some(name), Some(stamp)) = (path.to_str(), stamp) else { continue };
+        let (Some(name), Some(stamp)) = (path.to_str(), stamp) else {
+            continue;
+        };
         text(&mut out, name);
         stamp.0.iter().for_each(|v| num(&mut out, *v));
         num(&mut out, faces.len() as u64);
@@ -1077,8 +1224,12 @@ fn write_cache(files: &[PathBuf], stamps: &[Option<Stamp>], found: &[Vec<FontEnt
             num(&mut out, e.families.len() as u64);
             e.families.iter().for_each(|f| text(&mut out, f));
             text(&mut out, &e.style);
-            [e.weight, e.width].iter().for_each(|v| num(&mut out, v.to_bits()));
-            [e.slant, e.version].iter().for_each(|v| num(&mut out, *v as u64));
+            [e.weight, e.width]
+                .iter()
+                .for_each(|v| num(&mut out, v.to_bits()));
+            [e.slant, e.version]
+                .iter()
+                .for_each(|v| num(&mut out, *v as u64));
             out.extend([e.english, e.symbol, e.variable, e.decorative].map(u8::from));
             pair(&mut out, e.weight_range);
             pair(&mut out, e.width_range);
@@ -1093,7 +1244,9 @@ fn write_cache(files: &[PathBuf], stamps: &[Option<Stamp>], found: &[Vec<FontEnt
 
 /// FNV-1a.
 fn checksum(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The faces a cache says each file has, and the file's stamp then.
@@ -1175,8 +1328,10 @@ fn read_tables(path: &std::path::Path) -> Option<Vec<u8>> {
 
     /// Tables that say nothing of what a face is called or is like.
     const NOT: [&[u8; 4]; 34] = [
-        b"glyf", b"loca", b"CFF ", b"CFF2", b"gvar", b"sbix", b"CBDT", b"CBLC", b"EBDT", b"EBLC", b"SVG ", b"COLR", b"CPAL", b"GSUB", b"GPOS", b"GDEF", b"BASE",
-        b"JSTF", b"morx", b"mort", b"kerx", b"kern", b"hmtx", b"vmtx", b"VORG", b"fpgm", b"prep", b"cvt ", b"hdmx", b"VDMX", b"just", b"feat", b"Zapf", b"MATH",
+        b"glyf", b"loca", b"CFF ", b"CFF2", b"gvar", b"sbix", b"CBDT", b"CBLC", b"EBDT", b"EBLC",
+        b"SVG ", b"COLR", b"CPAL", b"GSUB", b"GPOS", b"GDEF", b"BASE", b"JSTF", b"morx", b"mort",
+        b"kerx", b"kern", b"hmtx", b"vmtx", b"VORG", b"fpgm", b"prep", b"cvt ", b"hdmx", b"VDMX",
+        b"just", b"feat", b"Zapf", b"MATH",
     ];
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len() as usize;
@@ -1194,7 +1349,9 @@ fn read_tables(path: &std::path::Path) -> Option<Vec<u8>> {
         file.seek(SeekFrom::Start(at as u64)).ok()?;
         file.read_exact(to).ok()
     };
-    let word = |data: &[u8], at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize);
+    let word = |data: &[u8], at: usize| {
+        Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize)
+    };
     let sparse = (|| {
         part(&mut data, 0, 12)?;
         let mut faces = vec![0];
@@ -1207,8 +1364,13 @@ fn read_tables(path: &std::path::Path) -> Option<Vec<u8>> {
             }
 
             part(&mut data, 12, 4 * n)?;
-            faces = (0..n).map(|i| word(&data, 12 + 4 * i)).collect::<Option<_>>()?;
-        } else if !(data.starts_with(&[0, 1, 0, 0]) || data.starts_with(b"OTTO") || data.starts_with(b"true")) {
+            faces = (0..n)
+                .map(|i| word(&data, 12 + 4 * i))
+                .collect::<Option<_>>()?;
+        } else if !(data.starts_with(&[0, 1, 0, 0])
+            || data.starts_with(b"OTTO")
+            || data.starts_with(b"true"))
+        {
             return None;
         }
 
@@ -1241,7 +1403,9 @@ fn read_tables(path: &std::path::Path) -> Option<Vec<u8>> {
 
 /// A file's faces.
 fn scan_file(path: &std::path::Path) -> Vec<FontEntry> {
-    let Some(data) = read_tables(path) else { return Vec::new() };
+    let Some(data) = read_tables(path) else {
+        return Vec::new();
+    };
 
     let count = if data.starts_with(b"ttcf") {
         Reader::new(&data).u32(8).unwrap_or(0)
@@ -1249,7 +1413,9 @@ fn scan_file(path: &std::path::Path) -> Vec<FontEntry> {
         1
     };
 
-    (0..count).flat_map(|i| FontEntry::scan(path, &data, i)).collect()
+    (0..count)
+        .flat_map(|i| FontEntry::scan(path, &data, i))
+        .collect()
 }
 
 // --- matching ----------------------------------------------------------------------
@@ -1261,12 +1427,27 @@ fn scan_file(path: &std::path::Path) -> Vec<FontEntry> {
 /// the whole of it.)
 pub fn font_match<'a>(fonts: &'a [FontEntry], pattern: &Pattern) -> Option<&'a FontEntry> {
     let families = pattern.get("family");
-    let number = |name: &str| pattern.get(name).iter().filter_map(|(v, _)| v.number()).collect::<Vec<f64>>();
-    let (weights, slants, widths, versions) = (number("weight"), number("slant"), number("width"), number("fontversion"));
+    let number = |name: &str| {
+        pattern
+            .get(name)
+            .iter()
+            .filter_map(|(v, _)| v.number())
+            .collect::<Vec<f64>>()
+    };
+    let (weights, slants, widths, versions) = (
+        number("weight"),
+        number("slant"),
+        number("width"),
+        number("fontversion"),
+    );
 
     // the least of value distance * 1000 + the value's place
     let best = |values: &[f64], font: f64| -> f64 {
-        values.iter().enumerate().map(|(j, v)| (v - font).abs() * 1000.0 + j as f64).fold(f64::INFINITY, f64::min)
+        values
+            .iter()
+            .enumerate()
+            .map(|(j, v)| (v - font).abs() * 1000.0 + j as f64)
+            .fold(f64::INFINITY, f64::min)
     };
 
     // a range: no distance inside it
@@ -1274,7 +1455,16 @@ pub fn font_match<'a>(fonts: &'a [FontEntry], pattern: &Pattern) -> Option<&'a F
         values
             .iter()
             .enumerate()
-            .map(|(j, v)| (if *v < lo { lo - v } else if *v > hi { v - hi } else { 0.0 }) * 1000.0 + j as f64)
+            .map(|(j, v)| {
+                (if *v < lo {
+                    lo - v
+                } else if *v > hi {
+                    v - hi
+                } else {
+                    0.0
+                }) * 1000.0
+                    + j as f64
+            })
             .fold(f64::INFINITY, f64::min)
     };
 
@@ -1284,7 +1474,11 @@ pub fn font_match<'a>(fonts: &'a [FontEntry], pattern: &Pattern) -> Option<&'a F
         for (j, (v, b)) in families.iter().enumerate() {
             let Value::Str(name) = v else { continue };
             let name = fold(name, true);
-            let d = if f.families.iter().any(|fam| fold(fam, true) == name) { 0.0 } else { 1.0 };
+            let d = if f.families.iter().any(|fam| fold(fam, true) == name) {
+                0.0
+            } else {
+                1.0
+            };
             let s = d * 1000.0 + j as f64;
 
             if *b == Binding::Strong {
@@ -1301,8 +1495,10 @@ pub fn font_match<'a>(fonts: &'a [FontEntry], pattern: &Pattern) -> Option<&'a F
             weak,
             if f.symbol { 1000.0 } else { 0.0 },
             best(&slants, f.slant as f64),
-            f.weight_range.map_or_else(|| best(&weights, f.weight), |r| best_range(&weights, r)),
-            f.width_range.map_or_else(|| best(&widths, f.width), |r| best_range(&widths, r)),
+            f.weight_range
+                .map_or_else(|| best(&weights, f.weight), |r| best_range(&weights, r)),
+            f.width_range
+                .map_or_else(|| best(&widths, f.width), |r| best_range(&widths, r)),
             if f.decorative { 1000.0 } else { 0.0 },
             best(&versions, f.version as f64),
         ]
@@ -1313,7 +1509,10 @@ pub fn font_match<'a>(fonts: &'a [FontEntry], pattern: &Pattern) -> Option<&'a F
     for f in fonts {
         let s = score(f);
 
-        if chosen.as_ref().is_none_or(|(_, b)| s.partial_cmp(b) == Some(std::cmp::Ordering::Less)) {
+        if chosen
+            .as_ref()
+            .is_none_or(|(_, b)| s.partial_cmp(b) == Some(std::cmp::Ordering::Less))
+        {
             chosen = Some((f, s));
         }
     }
@@ -1331,7 +1530,12 @@ pub fn font_match<'a>(fonts: &'a [FontEntry], pattern: &Pattern) -> Option<&'a F
 /// let fonts = scan(&["/System/Library/Fonts/Supplemental".into()]);
 /// let georgia_bold = find(&fonts, "Georgia", true, false);
 /// ```
-pub fn find<'a>(fonts: &'a [FontEntry], family: &str, bold: bool, italic: bool) -> Option<&'a FontEntry> {
+pub fn find<'a>(
+    fonts: &'a [FontEntry],
+    family: &str,
+    bold: bool,
+    italic: bool,
+) -> Option<&'a FontEntry> {
     let mut p = find_pattern(family, bold, italic);
     default_substitute(&mut p, "en");
     font_match(fonts, &p)
@@ -1345,14 +1549,19 @@ pub fn find_pattern(family: &str, bold: bool, italic: bool) -> Pattern {
     let mut p = Pattern::default();
 
     if bold {
-        p.elements.insert("weight".into(), vec![(Value::Int(200), Binding::Strong)]);
+        p.elements
+            .insert("weight".into(), vec![(Value::Int(200), Binding::Strong)]);
     }
 
     if italic {
-        p.elements.insert("slant".into(), vec![(Value::Int(100), Binding::Strong)]);
+        p.elements
+            .insert("slant".into(), vec![(Value::Int(100), Binding::Strong)]);
     }
 
-    p.elements.insert("family".into(), vec![(Value::Str(family.to_string()), Binding::Strong)]);
+    p.elements.insert(
+        "family".into(),
+        vec![(Value::Str(family.to_string()), Binding::Strong)],
+    );
     p
 }
 
@@ -1361,13 +1570,32 @@ mod find_tests {
     use super::*;
 
     fn entry(name: &str, weight: f64, slant: i64) -> FontEntry {
-        FontEntry { path: name.into(), families: vec!["Georgia".into()], weight, slant, width: 100.0, english: true, ..FontEntry::default() }
+        FontEntry {
+            path: name.into(),
+            families: vec!["Georgia".into()],
+            weight,
+            slant,
+            width: 100.0,
+            english: true,
+            ..FontEntry::default()
+        }
     }
 
     #[test]
     fn a_plain_request_finds_the_regular_face() {
-        let fonts = [entry("bi", 200.0, 100), entry("b", 200.0, 0), entry("i", 80.0, 100), entry("r", 80.0, 0)];
-        let got = |b, i| find(&fonts, "Georgia", b, i).unwrap().path.to_string_lossy().into_owned();
+        let fonts = [
+            entry("bi", 200.0, 100),
+            entry("b", 200.0, 0),
+            entry("i", 80.0, 100),
+            entry("r", 80.0, 0),
+        ];
+        let got = |b, i| {
+            find(&fonts, "Georgia", b, i)
+                .unwrap()
+                .path
+                .to_string_lossy()
+                .into_owned()
+        };
         assert_eq!(got(false, false), "r");
         assert_eq!(got(true, false), "b");
         assert_eq!(got(false, true), "i");
@@ -1387,7 +1615,13 @@ mod scan_tests {
         let (dir, cache) = (home.join("fonts"), home.join("cache/fonts"));
         std::fs::create_dir_all(&dir).unwrap();
         let from = PathBuf::from("/System/Library/Fonts/Supplemental");
-        let mut some: Vec<PathBuf> = std::fs::read_dir(&from).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        let mut some: Vec<PathBuf> = std::fs::read_dir(&from)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
         some.sort();
 
         if some.len() < 12 {
@@ -1409,7 +1643,10 @@ mod scan_tests {
         assert_eq!(known.len(), 10);
         let files = font_files(&dirs);
         known.get_mut(&files[0]).unwrap().1[0].style = "Kept".into();
-        let (stamps, found): (Vec<_>, Vec<_>) = files.iter().map(|f| known.remove(f).map(|(s, e)| (Some(s), e)).unwrap()).unzip();
+        let (stamps, found): (Vec<_>, Vec<_>) = files
+            .iter()
+            .map(|f| known.remove(f).map(|(s, e)| (Some(s), e)).unwrap())
+            .unzip();
         std::fs::write(&cache, write_cache(&files, &stamps, &found)).unwrap();
         assert!(say(scan_cached(&dirs, &cache)).contains("\"Kept\""));
         // that file written again: read again
@@ -1419,14 +1656,26 @@ mod scan_tests {
         // another there, one gone
         std::fs::copy(&some[10], dir.join(some[10].file_name().unwrap())).unwrap();
         std::fs::remove_file(&files[3]).unwrap();
-        assert_eq!(say(scan_cached(&dirs, &cache)), say(scan(&dirs)), "new and gone");
-        assert_eq!(read_cache(&std::fs::read(&cache).unwrap()).unwrap().len(), 10);
+        assert_eq!(
+            say(scan_cached(&dirs, &cache)),
+            say(scan(&dirs)),
+            "new and gone"
+        );
+        assert_eq!(
+            read_cache(&std::fs::read(&cache).unwrap()).unwrap().len(),
+            10
+        );
         // spoiled, cut short, not one
         let good = std::fs::read(&cache).unwrap();
         let mut bad = good.clone();
         bad[good.len() / 2] ^= 1;
 
-        for b in [bad, good[..good.len() / 3].to_vec(), b"nothing of the kind".to_vec(), Vec::new()] {
+        for b in [
+            bad,
+            good[..good.len() / 3].to_vec(),
+            b"nothing of the kind".to_vec(),
+            Vec::new(),
+        ] {
             std::fs::write(&cache, b).unwrap();
             assert_eq!(say(scan_cached(&dirs, &cache)), say(scan(&dirs)));
         }
@@ -1438,12 +1687,34 @@ mod scan_tests {
     #[test]
     fn a_font_by_its_tables_is_as_it_is_whole() {
         let mut files = 0;
-        for dir in ["/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts"] {
-            for f in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()) {
-                let Ok(data) = std::fs::read(&f) else { continue };
-                let count = if data.starts_with(b"ttcf") { Reader::new(&data).u32(8).unwrap_or(0) } else { 1 };
-                let whole: Vec<FontEntry> = (0..count).flat_map(|i| FontEntry::scan(&f, &data, i)).collect();
-                assert_eq!(format!("{:?}", scan_file(&f)), format!("{whole:?}"), "{f:?}");
+        for dir in [
+            "/System/Library/Fonts",
+            "/System/Library/Fonts/Supplemental",
+            "/Library/Fonts",
+        ] {
+            for f in std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+            {
+                let Ok(data) = std::fs::read(&f) else {
+                    continue;
+                };
+                let count = if data.starts_with(b"ttcf") {
+                    Reader::new(&data).u32(8).unwrap_or(0)
+                } else {
+                    1
+                };
+                let whole: Vec<FontEntry> = (0..count)
+                    .flat_map(|i| FontEntry::scan(&f, &data, i))
+                    .collect();
+                assert_eq!(
+                    format!("{:?}", scan_file(&f)),
+                    format!("{whole:?}"),
+                    "{f:?}"
+                );
                 files += 1;
             }
         }
@@ -1458,7 +1729,12 @@ mod scan_tests {
             return;
         }
         let found = scan(std::slice::from_ref(&dir));
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
         files.sort();
         let one_by_one: Vec<FontEntry> = files.iter().flat_map(|f| scan_file(f)).collect();
         assert!(found.len() > 20);

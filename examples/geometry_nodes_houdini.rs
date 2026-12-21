@@ -49,7 +49,10 @@ fn vex_with(g: &Geometry, over: RunOver, code: &str, parms: &[(&str, f32)]) -> G
     for (k, v) in parms {
         ch.values.insert(k.to_string(), Value::Float(*v));
     }
-    Program::parse(code).unwrap_or_else(|e| panic!("{e}")).run(g, over, &[], &ch).unwrap_or_else(|e| panic!("{e}"))
+    Program::parse(code)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .run(g, over, &[], &ch)
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn vex(g: &Geometry, over: RunOver, code: &str) -> Geometry {
@@ -77,7 +80,11 @@ fn spiral_stair() -> Geometry {
          p@orient = quaternion(atan2(@P.x, @P.z), {0, 1, 0});
          @Cd = lerp({0.95, 0.45, 0.2}, {0.25, 0.5, 0.95}, t);",
     );
-    copy_to_points(&nodes::mesh_cube(Vector3::new(0.16, 0.05, 0.07)), &pts, false)
+    copy_to_points(
+        &nodes::mesh_cube(Vector3::new(0.16, 0.05, 0.07)),
+        &pts,
+        false,
+    )
 }
 
 fn ripples() -> Geometry {
@@ -134,7 +141,12 @@ fn pebbled_hill() -> Geometry {
          p@orient = quaternion(rand(@ptnum + 0.2) * 6.28, {0, 1, 0});
          @Cd = set(0.5, 0.48, 0.46) * fit01(rand(@ptnum + 0.3), 0.7, 1.2);",
     );
-    let pebble = nodes::transform(&nodes::ico_sphere(0.035, 1), Vector3::ZERO, Vector3::ZERO, Vector3::new(1.3, 0.6, 1.0));
+    let pebble = nodes::transform(
+        &nodes::ico_sphere(0.035, 1),
+        Vector3::ZERO,
+        Vector3::ZERO,
+        Vector3::new(1.3, 0.6, 1.0),
+    );
     nodes::join(&[hill, copy_to_points(&pebble, &pts, false)])
 }
 
@@ -150,7 +162,12 @@ fn perforated_ball() -> Geometry {
          }",
     );
     let solid = modeling::solidify(&shell, 0.03, -1.0);
-    nodes::transform(&solid, Vector3::new(0.0, -0.25, 0.0), Vector3::ZERO, Vector3::ONE)
+    nodes::transform(
+        &solid,
+        Vector3::new(0.0, -0.25, 0.0),
+        Vector3::ZERO,
+        Vector3::ONE,
+    )
 }
 
 fn plexus() -> Geometry {
@@ -176,10 +193,29 @@ fn plexus() -> Geometry {
          }
          for (int i = 0; i < npoints(0); i++) setpointattrib(0, \"radius\", i, 0.006);",
     );
-    let tubes = nodes::curve_to_mesh(&Geometry { points: None, ..joined.clone() }, Some(&nodes::curve_circle(6, 1.0)), false);
-    let nodes_ = copy_to_points(&nodes::ico_sphere(0.022, 1), &Geometry { curves: None, ..joined }, false);
+    let tubes = nodes::curve_to_mesh(
+        &Geometry {
+            points: None,
+            ..joined.clone()
+        },
+        Some(&nodes::curve_circle(6, 1.0)),
+        false,
+    );
+    let nodes_ = copy_to_points(
+        &nodes::ico_sphere(0.022, 1),
+        &Geometry {
+            curves: None,
+            ..joined
+        },
+        false,
+    );
     let all = nodes::join(&[tubes, nodes_]);
-    nodes::transform(&all, Vector3::new(0.0, -0.15, 0.0), Vector3::ZERO, Vector3::ONE)
+    nodes::transform(
+        &all,
+        Vector3::new(0.0, -0.15, 0.0),
+        Vector3::ZERO,
+        Vector3::ONE,
+    )
 }
 
 fn spiky_ball() -> Geometry {
@@ -194,10 +230,20 @@ fn spiky_ball() -> Geometry {
     );
     // A cone standing on its base along +Z, the axis Copy to Points turns
     // to N.
-    let spike = nodes::transform(&nodes::cone(12, 0.0, 0.045, 0.32, true), Vector3::new(0.0, 0.0, 0.16), Vector3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0), Vector3::ONE);
+    let spike = nodes::transform(
+        &nodes::cone(12, 0.0, 0.045, 0.32, true),
+        Vector3::new(0.0, 0.0, 0.16),
+        Vector3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        Vector3::ONE,
+    );
     let core = vex(&ball, RunOver::Points, "@Cd = {0.15, 0.2, 0.25};");
     let all = nodes::join(&[core, copy_to_points(&spike, &pts, false)]);
-    nodes::transform(&all, Vector3::new(0.0, -0.2, 0.0), Vector3::ZERO, Vector3::ONE)
+    nodes::transform(
+        &all,
+        Vector3::new(0.0, -0.2, 0.0),
+        Vector3::ZERO,
+        Vector3::ONE,
+    )
 }
 
 fn trefoil() -> Geometry {
@@ -232,11 +278,24 @@ fn trefoil() -> Geometry {
 }
 
 fn main() {
-    let builders: [fn() -> Geometry; 8] = [spiral_stair, ripples, tree, pebbled_hill, perforated_ball, plexus, spiky_ball, trefoil];
+    let builders: [fn() -> Geometry; 8] = [
+        spiral_stair,
+        ripples,
+        tree,
+        pebbled_hill,
+        perforated_ball,
+        plexus,
+        spiky_ball,
+        trefoil,
+    ];
 
     let mut s = Scene::new();
     s.background = Color::from_hex(0x1b1f27);
-    s.add_light(HemisphereLight::new(Color::from_hex(0xc8d8ff), Color::from_hex(0x2a241c), 0.8));
+    s.add_light(HemisphereLight::new(
+        Color::from_hex(0xc8d8ff),
+        Color::from_hex(0x2a241c),
+        0.8,
+    ));
     let mut sun = DirectionalLight::new(Color::from_hex(0xfff2e0), 2.4);
     sun.cast_shadow = true;
     sun.shadow.camera_size = 14.0;
@@ -244,7 +303,10 @@ fn main() {
     let mut l = Object3D::light(Light::Directional(sun));
     l.position = Vector3::new(-5.0, 9.0, 6.0);
     s.add(l);
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(30.0, 30.0), standard(0x6c6a66, 0.9, 0.0).into()));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(30.0, 30.0),
+        standard(0x6c6a66, 0.9, 0.0).into(),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position.y = -0.9;
     floor.receive_shadow = true;
@@ -252,13 +314,18 @@ fn main() {
     for (i, build) in builders.iter().enumerate() {
         let g = build();
         // Anything without a colour of its own stays white.
-        let g = if g.mesh.as_ref().is_some_and(|m| m.point_attributes.contains_key("color") || m.face_attributes.contains_key("color")) {
+        let g = if g.mesh.as_ref().is_some_and(|m| {
+            m.point_attributes.contains_key("color") || m.face_attributes.contains_key("color")
+        }) {
             g
         } else {
             nodes::store_named_attribute(&g, Domain::Point, "color", &Field::vector(0.9, 0.9, 0.9))
         };
         let (col, row) = (i % 4, i / 4);
-        let mut o = Object3D::mesh(Mesh::new(g.to_buffer_geometry(), standard(0xffffff, 0.55, 0.0).into()));
+        let mut o = Object3D::mesh(Mesh::new(
+            g.to_buffer_geometry(),
+            standard(0xffffff, 0.55, 0.0).into(),
+        ));
         o.position = Vector3::new(-3.3 + col as f32 * 2.2, 0.0, -1.2 + row as f32 * 2.4);
         o.cast_shadow = true;
         o.receive_shadow = true;
@@ -268,7 +335,11 @@ fn main() {
     let mut camera = PerspectiveCamera::new(38.0, W as f32 / H as f32, 0.1, 100.0);
     camera.position = Vector3::new(0.0, 3.7, 6.6);
     camera.look_at(Vector3::new(0.0, -0.2, 0.0));
-    let mut hr = HeadlessRenderer::builder().size(W, H).color_format(FORMAT).build().expect("a GPU adapter");
+    let mut hr = HeadlessRenderer::builder()
+        .size(W, H)
+        .color_format(FORMAT)
+        .build()
+        .expect("a GPU adapter");
     let mut composer = EffectComposer::with_size(W, H);
     composer.set_screen_format(FORMAT);
     composer.add_pass(RenderPass::new());

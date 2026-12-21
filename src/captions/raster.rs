@@ -229,7 +229,13 @@ impl CaptionPainter {
     /// width, a share of the frame, where a positioned line wraps against the
     /// space from its anchor — so a line that fits one and not the other comes
     /// out wider than `measure` said.
-    pub fn measure_at(&mut self, text: &str, width: u32, x: f32, align: CaptionAlign) -> (f32, f32) {
+    pub fn measure_at(
+        &mut self,
+        text: &str,
+        width: u32,
+        x: f32,
+        align: CaptionAlign,
+    ) -> (f32, f32) {
         let saved = self.style.max_width;
         self.style.max_width = self.anchored_max_width(width as f32, x, align);
         let size = self.measure_size(text, width);
@@ -501,7 +507,17 @@ impl CaptionPainter {
 
         // 5. Colour glyphs (emoji), as they are, at the text's opacity.
         if let Some(layer) = self.color_layer.take() {
-            blend_color_layer(frame, width, height, &layer, mask_w, mask_h, mask_x, mask_y, style.color[3]);
+            blend_color_layer(
+                frame,
+                width,
+                height,
+                &layer,
+                mask_w,
+                mask_h,
+                mask_x,
+                mask_y,
+                style.color[3],
+            );
         }
 
         // The band everything above was written into: the mask, the shadow at
@@ -655,7 +671,9 @@ impl CaptionPainter {
             if let Some(px) = glyph.color.clone() {
                 let (w, h) = (glyph.width, glyph.height);
                 if grow.is_none() {
-                    let layer = self.color_layer.get_or_insert_with(|| vec![0u8; (mask_w * mask_h * 4) as usize]);
+                    let layer = self
+                        .color_layer
+                        .get_or_insert_with(|| vec![0u8; (mask_w * mask_h * 4) as usize]);
                     paint_color_glyph(layer, mask_w, mask_h, gx, gy, w, h, &px);
                 }
                 continue;
@@ -923,7 +941,10 @@ fn blend_mask(
             let i = ((y as u32 * width + x as u32) * 4) as usize;
             // Over what's opaque (a panel, nearly always), as `blend_pixel`
             // does: the same arithmetic, its constant parts left out.
-            if let Some(px) = frame.get_mut(i..i + 4).filter(|px| px[3] == 255 && alpha > 0) {
+            if let Some(px) = frame
+                .get_mut(i..i + 4)
+                .filter(|px| px[3] == 255 && alpha > 0)
+            {
                 if alpha == 255 {
                     px[..3].copy_from_slice(&color[..3]);
                 } else {
@@ -931,7 +952,8 @@ fn blend_mask(
                     let out_a = sa + 1.0 * (1.0 - sa);
                     for c in 0..3 {
                         let dst = srgb_to_linear(px[c]);
-                        px[c] = crate::overlay::srgb_encode((light[c] * sa + dst * (1.0 - sa)) / out_a);
+                        px[c] =
+                            crate::overlay::srgb_encode((light[c] * sa + dst * (1.0 - sa)) / out_a);
                     }
                     px[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
@@ -945,7 +967,16 @@ fn blend_mask(
 /// A colour glyph's premultiplied pixels laid over `layer` (premultiplied,
 /// `mask_w` × `mask_h`) at `(gx, gy)`.
 #[allow(clippy::too_many_arguments)]
-fn paint_color_glyph(layer: &mut [u8], mask_w: u32, mask_h: u32, gx: i32, gy: i32, w: u32, h: u32, px: &[u8]) {
+fn paint_color_glyph(
+    layer: &mut [u8],
+    mask_w: u32,
+    mask_h: u32,
+    gx: i32,
+    gy: i32,
+    w: u32,
+    h: u32,
+    px: &[u8],
+) {
     for row in 0..h {
         let y = gy + row as i32;
         if y < 0 || y >= mask_h as i32 {
@@ -963,7 +994,8 @@ fn paint_color_glyph(layer: &mut [u8], mask_w: u32, mask_h: u32, gx: i32, gy: i3
             }
             let d = ((y as u32 * mask_w + x as u32) * 4) as usize;
             for c in 0..4 {
-                layer[d + c] = (px[s + c] as u32 + layer[d + c] as u32 * (255 - a) / 255).min(255) as u8;
+                layer[d + c] =
+                    (px[s + c] as u32 + layer[d + c] as u32 * (255 - a) / 255).min(255) as u8;
             }
         }
     }
@@ -972,7 +1004,17 @@ fn paint_color_glyph(layer: &mut [u8], mask_w: u32, mask_h: u32, gx: i32, gy: i3
 /// A block's colour glyphs (premultiplied RGBA, the mask's size) over an
 /// RGBA8 frame at `(ox, oy)`, at `opacity`.
 #[allow(clippy::too_many_arguments)]
-fn blend_color_layer(frame: &mut [u8], width: u32, height: u32, layer: &[u8], mask_w: u32, mask_h: u32, ox: i32, oy: i32, opacity: u8) {
+fn blend_color_layer(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    layer: &[u8],
+    mask_w: u32,
+    mask_h: u32,
+    ox: i32,
+    oy: i32,
+    opacity: u8,
+) {
     for my in 0..mask_h as i32 {
         let y = oy + my;
         if y < 0 || y >= height as i32 {
@@ -989,8 +1031,20 @@ fn blend_color_layer(frame: &mut [u8], width: u32, height: u32, layer: &[u8], ma
                 continue;
             }
             let straight = |c: u8| ((c as u32 * 255 + a / 2) / a).min(255) as u8;
-            let color = [straight(layer[i]), straight(layer[i + 1]), straight(layer[i + 2]), 255];
-            blend_pixel(frame, width, x as u32, y as u32, color, (a * opacity as u32 / 255) as u8);
+            let color = [
+                straight(layer[i]),
+                straight(layer[i + 1]),
+                straight(layer[i + 2]),
+                255,
+            ];
+            blend_pixel(
+                frame,
+                width,
+                x as u32,
+                y as u32,
+                color,
+                (a * opacity as u32 / 255) as u8,
+            );
         }
     }
 }
@@ -1541,8 +1595,19 @@ mod tests {
     #[test]
     fn a_mask_over_what_is_opaque_is_blended_as_pixels_are() {
         let mask: Vec<u8> = (0..=255).collect();
-        for color in [[255, 255, 255, 255], [20, 90, 200, 255], [0, 0, 0, 180], [250, 10, 128, 7]] {
-            for under in [[0, 0, 0, 255], [255, 255, 255, 255], [13, 17, 23, 255], [200, 100, 50, 255], [9, 8, 7, 100]] {
+        for color in [
+            [255, 255, 255, 255],
+            [20, 90, 200, 255],
+            [0, 0, 0, 180],
+            [250, 10, 128, 7],
+        ] {
+            for under in [
+                [0, 0, 0, 255],
+                [255, 255, 255, 255],
+                [13, 17, 23, 255],
+                [200, 100, 50, 255],
+                [9, 8, 7, 100],
+            ] {
                 let mut a: Vec<u8> = under.iter().copied().cycle().take(256 * 4).collect();
                 let mut b = a.clone();
                 blend_mask(&mut a, 256, 1, &mask, 256, 1, 0, 0, color);

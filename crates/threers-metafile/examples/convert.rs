@@ -10,7 +10,12 @@ fn main() {
         eprintln!("{input}: {e}");
         std::process::exit(1)
     });
-    println!("{input}: {:.1} × {:.1} pt, {} things drawn", d.width, d.height, d.ops.len());
+    println!(
+        "{input}: {:.1} × {:.1} pt, {} things drawn",
+        d.width,
+        d.height,
+        d.ops.len()
+    );
     if output.ends_with(".svg") {
         std::fs::write(output, d.to_svg()).expect("write");
     } else {

@@ -116,20 +116,21 @@ impl GodRaysPass {
     /// `light_position` as a point or a direction.
     fn light(&self, ctx: &mut PassContext<'_, '_>) -> [f32; 4] {
         if !self.sources.is_empty()
-            && let Some(scene) = ctx.scene_mut(self.scene) {
-                let mut sum = [0.0f32; 3];
-                let mut n = 0.0;
-                for &id in &self.sources {
-                    if let Some(obj) = scene.arena.get(id) {
-                        let p = obj.world_position();
-                        sum = [sum[0] + p.x, sum[1] + p.y, sum[2] + p.z];
-                        n += 1.0;
-                    }
-                }
-                if n > 0.0 {
-                    return [sum[0] / n, sum[1] / n, sum[2] / n, 1.0];
+            && let Some(scene) = ctx.scene_mut(self.scene)
+        {
+            let mut sum = [0.0f32; 3];
+            let mut n = 0.0;
+            for &id in &self.sources {
+                if let Some(obj) = scene.arena.get(id) {
+                    let p = obj.world_position();
+                    sum = [sum[0] + p.x, sum[1] + p.y, sum[2] + p.z];
+                    n += 1.0;
                 }
             }
+            if n > 0.0 {
+                return [sum[0] / n, sum[1] / n, sum[2] / n, 1.0];
+            }
+        }
         let [x, y, z] = self.light_position;
         [x, y, z, if self.directional { 0.0 } else { 1.0 }]
     }
@@ -152,10 +153,7 @@ impl GodRaysPass {
         if view[2] >= 0.0 || clip[3] <= 1e-6 {
             return ([0.5, 0.5], 0.0);
         }
-        let uv = [
-            clip[0] / clip[3] * 0.5 + 0.5,
-            0.5 - clip[1] / clip[3] * 0.5,
-        ];
+        let uv = [clip[0] / clip[3] * 0.5 + 0.5, 0.5 - clip[1] / clip[3] * 0.5];
         let outside = |v: f32| (v - 0.5).abs() - 0.5;
         let off = outside(uv[0]).max(outside(uv[1])).max(0.0);
         (uv, (1.0 - off * 3.0).clamp(0.0, 1.0))
@@ -205,7 +203,11 @@ impl Pass for GodRaysPass {
                 camera: self.camera,
                 override_material: sky.then(|| self.blocked.clone()),
                 override_by_selection: (!sky).then(|| {
-                    (self.sources.clone(), self.open.clone(), self.blocked.clone())
+                    (
+                        self.sources.clone(),
+                        self.open.clone(),
+                        self.blocked.clone(),
+                    )
                 }),
                 visibility: Visibility::Except(self.ignore.clone()),
                 clear: Some((if sky { Color::WHITE } else { Color::BLACK }, 1.0)),

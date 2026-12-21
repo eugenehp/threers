@@ -179,12 +179,8 @@ impl<S: 'static> Notifications<S> {
             cx.stop_propagation();
         });
         if let Some(label) = notice.action {
-            let b = crate::components::button(
-                ui,
-                card,
-                &label,
-                crate::components::ButtonKind::Primary,
-            );
+            let b =
+                crate::components::button(ui, card, &label, crate::components::ButtonKind::Primary);
             ui.apply(b, &crate::patch::Patch::css("align-self: flex-start"));
             let mut f = on_action;
             input.on_click(b, move |s, ui, _| {

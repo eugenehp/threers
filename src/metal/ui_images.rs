@@ -63,9 +63,15 @@ impl GpuImages {
 /// (frame pixels) covers within `clip`: its hole, and the GPU's scissor.
 fn covered(dest: Rect, clip: Option<Rect>, frame: (u32, u32)) -> Option<[u32; 4]> {
     let (fw, fh) = (frame.0 as f32, frame.1 as f32);
-    let (mut x0, mut y0, mut x1, mut y1) = (dest.x, dest.y, dest.x + dest.width, dest.y + dest.height);
+    let (mut x0, mut y0, mut x1, mut y1) =
+        (dest.x, dest.y, dest.x + dest.width, dest.y + dest.height);
     if let Some(c) = clip {
-        (x0, y0, x1, y1) = (x0.max(c.x), y0.max(c.y), x1.min(c.x + c.width), y1.min(c.y + c.height));
+        (x0, y0, x1, y1) = (
+            x0.max(c.x),
+            y0.max(c.y),
+            x1.min(c.x + c.width),
+            y1.min(c.y + c.height),
+        );
     }
     let (x0, y0) = (x0.round().clamp(0.0, fw), y0.round().clamp(0.0, fh));
     let (x1, y1) = (x1.round().clamp(0.0, fw), y1.round().clamp(0.0, fh));
@@ -103,7 +109,12 @@ impl Recorder<'_> {
     /// Something the CPU paints, reaching `grow` UI pixels past `r`.
     fn cpu(&mut self, r: Rect, grow: f32) {
         let k = self.scale;
-        let r = Rect { x: (r.x - grow) * k, y: (r.y - grow) * k, width: (r.width + 2.0 * grow) * k, height: (r.height + 2.0 * grow) * k };
+        let r = Rect {
+            x: (r.x - grow) * k,
+            y: (r.y - grow) * k,
+            width: (r.width + 2.0 * grow) * k,
+            height: (r.height + 2.0 * grow) * k,
+        };
         let r = within(r, self.clips.last());
         if r.width > 0.0 && r.height > 0.0 {
             self.painted.push(r);
@@ -112,7 +123,12 @@ impl Recorder<'_> {
 
     /// Everywhere (what it paints depends on what is under it).
     fn cpu_everywhere(&mut self) {
-        self.painted.push(Rect { x: 0.0, y: 0.0, width: self.frame.0 as f32, height: self.frame.1 as f32 });
+        self.painted.push(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: self.frame.0 as f32,
+            height: self.frame.1 as f32,
+        });
     }
 }
 
@@ -137,13 +153,27 @@ impl crate::ui::Painter for Recorder<'_> {
     fn fill_linear_gradient(&mut self, rect: Rect, _stops: &[(f32, crate::ui::Rgba)], blur: f32) {
         self.cpu(rect, blur);
     }
-    fn fill_gradient(&mut self, rect: Rect, _shape: crate::ui::GradientShape, _stops: &[(f32, crate::ui::Rgba)], blur: f32) {
+    fn fill_gradient(
+        &mut self,
+        rect: Rect,
+        _shape: crate::ui::GradientShape,
+        _stops: &[(f32, crate::ui::Rgba)],
+        blur: f32,
+    ) {
         self.cpu(rect, blur);
     }
     fn text(&mut self, line: Rect, _text: &str, style: &crate::ui::TextStyle) {
         self.cpu(line, style.font_size);
     }
-    fn path(&mut self, rect: Rect, _d: &[String], _view_box: [f32; 4], stroke: Option<f32>, _fill: bool, _color: crate::ui::Rgba) {
+    fn path(
+        &mut self,
+        rect: Rect,
+        _d: &[String],
+        _view_box: [f32; 4],
+        stroke: Option<f32>,
+        _fill: bool,
+        _color: crate::ui::Rgba,
+    ) {
         self.cpu(rect, stroke.unwrap_or(0.0).max(1.0));
     }
     fn stroke_arc(&mut self, arc: crate::ui::ArcShape, width: f32, _color: crate::ui::Rgba) {
@@ -153,8 +183,24 @@ impl crate::ui::Painter for Recorder<'_> {
     fn shadow(&mut self, rect: Rect, _radius: f32, blur: f32, _color: crate::ui::Rgba) {
         self.cpu(rect, blur * 2.0);
     }
-    fn underline(&mut self, x: f32, y: f32, width: f32, thickness: f32, _color: crate::ui::Rgba, _wavy: bool) {
-        self.cpu(Rect { x, y, width, height: thickness }, thickness * 4.0);
+    fn underline(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        thickness: f32,
+        _color: crate::ui::Rgba,
+        _wavy: bool,
+    ) {
+        self.cpu(
+            Rect {
+                x,
+                y,
+                width,
+                height: thickness,
+            },
+            thickness * 4.0,
+        );
     }
     fn backdrop(&mut self, _rect: Rect, _radius: f32, _blur: f32, _saturate: f32) {
         self.cpu_everywhere();
@@ -175,7 +221,12 @@ impl crate::ui::Painter for Recorder<'_> {
 
     fn push_clip(&mut self, rect: Rect) {
         let k = self.scale;
-        let r = Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k };
+        let r = Rect {
+            x: rect.x * k,
+            y: rect.y * k,
+            width: rect.width * k,
+            height: rect.height * k,
+        };
         let c = within(r, self.clips.last());
         self.clips.push(c);
         self.rounds.push(None);
@@ -188,7 +239,15 @@ impl crate::ui::Painter for Recorder<'_> {
         if radius > 0.0
             && let Some(last) = self.rounds.last_mut()
         {
-            *last = Some((Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k }, radius));
+            *last = Some((
+                Rect {
+                    x: rect.x * k,
+                    y: rect.y * k,
+                    width: rect.width * k,
+                    height: rect.height * k,
+                },
+                radius,
+            ));
         }
     }
 
@@ -200,14 +259,28 @@ impl crate::ui::Painter for Recorder<'_> {
     fn image(&mut self, rect: Rect, image: &crate::ui::image::ImageRef, opacity: f32) {
         let id = image.id();
         self.seen.insert(id);
-        let opaque = *self.opaque.entry(id).or_insert_with(|| image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        let opaque = *self
+            .opaque
+            .entry(id)
+            .or_insert_with(|| image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let k = self.scale;
-        let dest = Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k };
-        let Some(clip) = covered(dest, self.clips.last().copied(), self.frame) else { return };
+        let dest = Rect {
+            x: rect.x * k,
+            y: rect.y * k,
+            width: rect.width * k,
+            height: rect.height * k,
+        };
+        let Some(clip) = covered(dest, self.clips.last().copied(), self.frame) else {
+            return;
+        };
         // a hole there loses nothing: it is opaque, or there is nothing but
         // the GPU's under it
         let [x, y, w, h] = clip.map(|v| v as f32);
-        let over_paint = || self.painted.iter().any(|p| p.x < x + w && p.x + p.width > x && p.y < y + h && p.y + p.height > y);
+        let over_paint = || {
+            self.painted
+                .iter()
+                .any(|p| p.x < x + w && p.x + p.width > x && p.y < y + h && p.y + p.height > y)
+        };
         // (a turned one is the overlay's, which turns it)
         // (nor one a round corner cuts: the GPU's are cut to rectangles)
         let cut = self.rounds.iter().flatten().any(|&(c, radius)| {
@@ -217,7 +290,12 @@ impl crate::ui::Painter for Recorder<'_> {
                 .any(|&(cx, cy)| x < cx + radius && cx < x + w && y < cy + radius && cy < y + h)
         });
         if self.turned == 0 && !cut && opacity >= 0.999 && (opaque || !over_paint()) {
-            self.quads.push(Quad { image: image.clone(), dest: [dest.x, dest.y, dest.width, dest.height], clip, opacity: 1.0 });
+            self.quads.push(Quad {
+                image: image.clone(),
+                dest: [dest.x, dest.y, dest.width, dest.height],
+                clip,
+                opacity: 1.0,
+            });
         } else {
             self.cpu.insert((id, clip));
             self.cpu(rect, 0.0);
@@ -236,7 +314,12 @@ pub(super) struct Holes<'o, 'h> {
 
 impl<'o, 'h> Holes<'o, 'h> {
     pub(super) fn new(inner: OverlayPainter<'o>, holes: Option<&'h HashSet<Place>>) -> Self {
-        Self { inner, holes, clips: Vec::new(), turned: 0 }
+        Self {
+            inner,
+            holes,
+            clips: Vec::new(),
+            turned: 0,
+        }
     }
 }
 
@@ -259,13 +342,27 @@ impl crate::ui::Painter for Holes<'_, '_> {
     fn fill_linear_gradient(&mut self, rect: Rect, stops: &[(f32, crate::ui::Rgba)], blur: f32) {
         self.inner.fill_linear_gradient(rect, stops, blur)
     }
-    fn fill_gradient(&mut self, rect: Rect, shape: crate::ui::GradientShape, stops: &[(f32, crate::ui::Rgba)], blur: f32) {
+    fn fill_gradient(
+        &mut self,
+        rect: Rect,
+        shape: crate::ui::GradientShape,
+        stops: &[(f32, crate::ui::Rgba)],
+        blur: f32,
+    ) {
         self.inner.fill_gradient(rect, shape, stops, blur)
     }
     fn text(&mut self, line: Rect, text: &str, style: &crate::ui::TextStyle) {
         self.inner.text(line, text, style)
     }
-    fn path(&mut self, rect: Rect, d: &[String], view_box: [f32; 4], stroke: Option<f32>, fill: bool, color: crate::ui::Rgba) {
+    fn path(
+        &mut self,
+        rect: Rect,
+        d: &[String],
+        view_box: [f32; 4],
+        stroke: Option<f32>,
+        fill: bool,
+        color: crate::ui::Rgba,
+    ) {
         self.inner.path(rect, d, view_box, stroke, fill, color)
     }
     fn stroke_arc(&mut self, arc: crate::ui::ArcShape, width: f32, color: crate::ui::Rgba) {
@@ -273,7 +370,12 @@ impl crate::ui::Painter for Holes<'_, '_> {
     }
     fn push_clip(&mut self, rect: Rect) {
         let k = self.inner.scale;
-        let r = Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k };
+        let r = Rect {
+            x: rect.x * k,
+            y: rect.y * k,
+            width: rect.width * k,
+            height: rect.height * k,
+        };
         let c = within(r, self.clips.last());
         self.clips.push(c);
         self.inner.push_clip(rect)
@@ -282,7 +384,12 @@ impl crate::ui::Painter for Holes<'_, '_> {
         // (images are cut to the rectangle; the overlay's painter rounds
         // what it fills pixel by pixel)
         let k = self.inner.scale;
-        let r = Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k };
+        let r = Rect {
+            x: rect.x * k,
+            y: rect.y * k,
+            width: rect.width * k,
+            height: rect.height * k,
+        };
         let c = within(r, self.clips.last());
         self.clips.push(c);
         self.inner.push_clip_rounded(rect, rx, ry)
@@ -327,7 +434,12 @@ impl crate::ui::Painter for Holes<'_, '_> {
             && self.turned == 0
         {
             let k = self.inner.scale;
-            let dest = Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k };
+            let dest = Rect {
+                x: rect.x * k,
+                y: rect.y * k,
+                width: rect.width * k,
+                height: rect.height * k,
+            };
             let frame = self.inner.overlay.size();
             if let Some(clip) = covered(dest, self.clips.last().copied(), frame)
                 && holes.contains(&(image.id(), clip))
@@ -339,7 +451,9 @@ impl crate::ui::Painter for Holes<'_, '_> {
                     if z.len() < n {
                         z.resize(n, 0);
                     }
-                    self.inner.overlay.put_image_data(x as i32, y as i32, w, h, &z[..n]);
+                    self.inner
+                        .overlay
+                        .put_image_data(x as i32, y as i32, w, h, &z[..n]);
                 });
                 return;
             }
@@ -361,9 +475,18 @@ impl crate::ui::Painter for Holes<'_, '_> {
         hole: Rect,
         hole_radius: f32,
     ) {
-        self.inner.shadow_around(rect, radius, blur, color, hole, hole_radius)
+        self.inner
+            .shadow_around(rect, radius, blur, color, hole, hole_radius)
     }
-    fn underline(&mut self, x: f32, y: f32, width: f32, thickness: f32, color: crate::ui::Rgba, wavy: bool) {
+    fn underline(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        thickness: f32,
+        color: crate::ui::Rgba,
+        wavy: bool,
+    ) {
         self.inner.underline(x, y, width, thickness, color, wavy)
     }
 }

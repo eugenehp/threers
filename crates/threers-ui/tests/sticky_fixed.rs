@@ -16,7 +16,10 @@ fn sections() -> (Ui, NodeId, [NodeId; 2]) {
     let mut headers = vec![];
     for _ in 0..2 {
         let section = ui.add_box(list, style! {});
-        headers.push(ui.add_box(section, style! { height: 20px; position: sticky; top: 0px; }));
+        headers.push(ui.add_box(
+            section,
+            style! { height: 20px; position: sticky; top: 0px; },
+        ));
         for _ in 0..10 {
             ui.add_box(section, style! { height: 20px; });
         }
@@ -70,7 +73,11 @@ fn a_scroll_moves_the_boxes_without_laying_the_tree_out_again() {
         // the same offset, laid out whole
         slow.style_mut(slow_list).scroll_top = top;
         layout(&mut slow);
-        assert_eq!(fast.scroll_extent(list), slow.scroll_extent(slow_list), "at {top}");
+        assert_eq!(
+            fast.scroll_extent(list),
+            slow.scroll_extent(slow_list),
+            "at {top}"
+        );
         assert_eq!(rects(&fast), rects(&slow), "at {top}");
     }
     assert_eq!(fast.layout_passes(), passes, "no layout ran");
@@ -80,7 +87,10 @@ fn a_scroll_moves_the_boxes_without_laying_the_tree_out_again() {
 fn a_fixed_box_stays_in_the_window_and_over_what_scrolls() {
     let mut ui = Ui::new();
     let root = ui.root();
-    let list = ui.add_box(root, style! { margin-top: 50px; height: 100px; overflow: auto; });
+    let list = ui.add_box(
+        root,
+        style! { margin-top: 50px; height: 100px; overflow: auto; },
+    );
     for _ in 0..20 {
         ui.add_box(list, style! { height: 20px; });
     }
@@ -92,7 +102,11 @@ fn a_fixed_box_stays_in_the_window_and_over_what_scrolls() {
     let at = ui.rect(badge);
     assert_eq!((at.x, at.y, at.width, at.height), (350.0, 10.0, 40.0, 20.0));
     assert_eq!(ui.scroll_extent(list).0, 400.0, "takes no room in the list");
-    assert_eq!(ui.deferred_priority(badge), Some(0), "painted over the rest");
+    assert_eq!(
+        ui.deferred_priority(badge),
+        Some(0),
+        "painted over the rest"
+    );
     assert_eq!(ui.hit_test(360.0, 15.0), Some(badge));
     ui.scroll_to(list, 120.0);
     layout(&mut ui);

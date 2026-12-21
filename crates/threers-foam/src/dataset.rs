@@ -30,7 +30,12 @@ pub struct View {
 impl View {
     pub fn pixel(&self, x: usize, y: usize) -> [f32; 4] {
         let i = (y * self.camera.width as usize + x) * 4;
-        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
+        [
+            self.rgba[i],
+            self.rgba[i + 1],
+            self.rgba[i + 2],
+            self.rgba[i + 3],
+        ]
     }
 }
 
@@ -49,15 +54,30 @@ impl Dataset {
             let c = &v.camera;
             index += &format!(
                 "{} {} {} cam {} {} {} {} {} {} {} light {} {} {} {} {} {}\n",
-                v.file, v.pose, v.light_index, c.position.x(), c.position.y(), c.position.z(),
-                v.target.x(), v.target.y(), v.target.z(), v.fov_y,
-                v.light.position.x(), v.light.position.y(), v.light.position.z(),
-                v.light.intensity[0], v.light.intensity[1], v.light.intensity[2],
+                v.file,
+                v.pose,
+                v.light_index,
+                c.position.x(),
+                c.position.y(),
+                c.position.z(),
+                v.target.x(),
+                v.target.y(),
+                v.target.z(),
+                v.fov_y,
+                v.light.position.x(),
+                v.light.position.y(),
+                v.light.position.z(),
+                v.light.intensity[0],
+                v.light.intensity[1],
+                v.light.intensity[2],
             );
             let bytes: Vec<u8> = v.rgba.iter().flat_map(|f| f.to_le_bytes()).collect();
             std::fs::write(dir.join(&v.file), bytes)?;
         }
-        std::fs::write(dir.join("views.txt"), format!("size {} {}\n{index}", self.width, self.height))
+        std::fs::write(
+            dir.join("views.txt"),
+            format!("size {} {}\n{index}", self.width, self.height),
+        )
     }
 
     pub fn load(dir: &Path) -> io::Result<Dataset> {
@@ -87,7 +107,12 @@ impl Dataset {
                 intensity: [num(15)?, num(16)?, num(17)?],
             };
             let bytes = std::fs::read(dir.join(f[0]))?;
-            let rgba: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            let rgba: Vec<f32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect();
             if rgba.len() != (w * h * 4) as usize {
                 return Err(bad("image size"));
             }
@@ -102,7 +127,11 @@ impl Dataset {
                 rgba,
             });
         }
-        Ok(Dataset { width: w, height: h, views })
+        Ok(Dataset {
+            width: w,
+            height: h,
+            views,
+        })
     }
 }
 

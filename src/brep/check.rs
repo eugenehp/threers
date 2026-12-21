@@ -233,45 +233,44 @@ impl Body {
                         continue;
                     }
                     if let Some((j, was)) = last
-                        && was * d < 0.0 {
-                            let (mut x, mut y) = (points[j], points[i]);
-                            for k in j..i {
-                                // The step it goes over in.
-                                let (p, q) = (points[k], points[k + 1]);
-                                let (dp, dq) =
-                                    (surface.signed_distance(p), surface.signed_distance(q));
-                                if dp * was > 0.0 && dq * was <= 0.0 {
-                                    (x, y) = (p, q);
-                                }
-                            }
-                            let (dx, dy) = (surface.signed_distance(x), surface.signed_distance(y));
-                            let t = dx / (dx - dy);
-                            let at = v3::add(x, v3::scale(v3::sub(y, x), t));
-                            let near = rim
-                                .iter()
-                                .map(|s| to_segment(at, s.0, s.1))
-                                .fold(f64::INFINITY, f64::min);
-                            let within = surface.invert(at).is_some_and(|(u, v)| {
-                                // A sign change away from the surface is the
-                                // far side of one that ends.
-                                let on = v3::dist(surface.point(u, v), at) <= clear;
-                                let (pu, pv) = surface.period();
-                                let shifts = |p: Option<f64>| match p {
-                                    Some(t) => vec![0.0, -t, t],
-                                    None => vec![0.0],
-                                };
-                                on && shifts(pu).into_iter().any(|du| {
-                                    shifts(pv).into_iter().any(|dv| {
-                                        let q = [u + du, v + dv];
-                                        loops[face].iter().filter(|l| inside(&l.uv, q)).count() % 2
-                                            == 1
-                                    })
-                                })
-                            });
-                            if near > clear && within {
-                                out.push(Tangle::EdgeThroughFace { edge, face, at });
+                        && was * d < 0.0
+                    {
+                        let (mut x, mut y) = (points[j], points[i]);
+                        for k in j..i {
+                            // The step it goes over in.
+                            let (p, q) = (points[k], points[k + 1]);
+                            let (dp, dq) = (surface.signed_distance(p), surface.signed_distance(q));
+                            if dp * was > 0.0 && dq * was <= 0.0 {
+                                (x, y) = (p, q);
                             }
                         }
+                        let (dx, dy) = (surface.signed_distance(x), surface.signed_distance(y));
+                        let t = dx / (dx - dy);
+                        let at = v3::add(x, v3::scale(v3::sub(y, x), t));
+                        let near = rim
+                            .iter()
+                            .map(|s| to_segment(at, s.0, s.1))
+                            .fold(f64::INFINITY, f64::min);
+                        let within = surface.invert(at).is_some_and(|(u, v)| {
+                            // A sign change away from the surface is the
+                            // far side of one that ends.
+                            let on = v3::dist(surface.point(u, v), at) <= clear;
+                            let (pu, pv) = surface.period();
+                            let shifts = |p: Option<f64>| match p {
+                                Some(t) => vec![0.0, -t, t],
+                                None => vec![0.0],
+                            };
+                            on && shifts(pu).into_iter().any(|du| {
+                                shifts(pv).into_iter().any(|dv| {
+                                    let q = [u + du, v + dv];
+                                    loops[face].iter().filter(|l| inside(&l.uv, q)).count() % 2 == 1
+                                })
+                            })
+                        });
+                        if near > clear && within {
+                            out.push(Tangle::EdgeThroughFace { edge, face, at });
+                        }
+                    }
                     last = Some((i, d));
                 }
             }

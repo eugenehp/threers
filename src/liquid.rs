@@ -59,7 +59,13 @@ pub struct Emitter {
 
 impl Emitter {
     pub fn new(position: Vector3, velocity: Vector3, rate: f32) -> Self {
-        Self { position, velocity, rate, spread: 0.2, carry: 0.0 }
+        Self {
+            position,
+            velocity,
+            rate,
+            spread: 0.2,
+            carry: 0.0,
+        }
     }
 }
 
@@ -96,7 +102,23 @@ const EPS: f32 = 1e-6;
 impl Liquid {
     pub fn new(radius: f32, gravity: Vector3) -> Self {
         let h = 4.0 * radius;
-        let mut l = Self { radius, h, gravity, viscosity: 0.02, iterations: 3, max_particles: 20_000, damping: 0.6, friction: 0.0, emitters: Vec::new(), x: Vec::new(), v: Vec::new(), age: Vec::new(), rest: 1.0, relax: 1e-6, seed: 0x9e37_79b9 };
+        let mut l = Self {
+            radius,
+            h,
+            gravity,
+            viscosity: 0.02,
+            iterations: 3,
+            max_particles: 20_000,
+            damping: 0.6,
+            friction: 0.0,
+            emitters: Vec::new(),
+            x: Vec::new(),
+            v: Vec::new(),
+            age: Vec::new(),
+            rest: 1.0,
+            relax: 1e-6,
+            seed: 0x9e37_79b9,
+        };
         // the density of a particle among neighbours at the rest spacing
         let d = 2.0 * radius;
         let n = (h / d).ceil() as i32;
@@ -148,7 +170,9 @@ impl Liquid {
     pub fn spawn(&mut self, p: Vector3, v: Vector3) {
         if self.x.len() >= self.max_particles {
             // the oldest makes way
-            let oldest = (0..self.age.len()).max_by(|&a, &b| self.age[a].total_cmp(&self.age[b])).unwrap();
+            let oldest = (0..self.age.len())
+                .max_by(|&a, &b| self.age[a].total_cmp(&self.age[b]))
+                .unwrap();
             self.x.swap_remove(oldest);
             self.v.swap_remove(oldest);
             self.age.swap_remove(oldest);
@@ -167,7 +191,14 @@ impl Liquid {
         for i in 0..n {
             for j in 0..n {
                 for k in 0..n {
-                    self.spawn(at + Vector3::new(i as f32 * d - half, j as f32 * d - half, k as f32 * d - half), v);
+                    self.spawn(
+                        at + Vector3::new(
+                            i as f32 * d - half,
+                            j as f32 * d - half,
+                            k as f32 * d - half,
+                        ),
+                        v,
+                    );
                 }
             }
         }
@@ -197,7 +228,11 @@ impl Liquid {
     }
 
     fn key(&self, p: Vector3) -> (i32, i32, i32) {
-        ((p.x / self.h).floor() as i32, (p.y / self.h).floor() as i32, (p.z / self.h).floor() as i32)
+        (
+            (p.x / self.h).floor() as i32,
+            (p.y / self.h).floor() as i32,
+            (p.z / self.h).floor() as i32,
+        )
     }
 
     /// Advances `dt`: emits, moves under gravity, solves the density
@@ -208,7 +243,8 @@ impl Liquid {
         if dt <= 0.0 {
             return;
         }
-        let fastest = self.v.iter().map(|v| v.length()).fold(0.0, f32::max) + self.gravity.length() * dt;
+        let fastest =
+            self.v.iter().map(|v| v.length()).fold(0.0, f32::max) + self.gravity.length() * dt;
         let n = ((fastest * dt / self.radius).ceil() as usize).clamp(1, 16);
         for _ in 0..n {
             self.substep(dt / n as f32, collide);
@@ -223,8 +259,10 @@ impl Liquid {
             while carry >= 1.0 {
                 carry -= 1.0;
                 let speed = em.velocity.length().max(1.0);
-                let jitter = Vector3::new(self.random(), self.random(), self.random()) * (em.spread * speed);
-                let p = em.position + Vector3::new(self.random(), self.random(), self.random()) * self.radius;
+                let jitter =
+                    Vector3::new(self.random(), self.random(), self.random()) * (em.spread * speed);
+                let p = em.position
+                    + Vector3::new(self.random(), self.random(), self.random()) * self.radius;
                 self.spawn(p, em.velocity + jitter);
             }
             self.emitters[e].carry = carry;
@@ -237,10 +275,12 @@ impl Liquid {
             *a += dt;
         }
         let keep = self.damping.powf(dt);
-        let mut p: Vec<Vector3> = (0..n).map(|i| {
-            self.v[i] = (self.v[i] + self.gravity * dt) * keep;
-            self.x[i] + self.v[i] * dt
-        }).collect();
+        let mut p: Vec<Vector3> = (0..n)
+            .map(|i| {
+                self.v[i] = (self.v[i] + self.gravity * dt) * keep;
+                self.x[i] + self.v[i] * dt
+            })
+            .collect();
         // what collisions moved each particle: a contact stops it, it must
         // not launch it, so this is taken off the velocity at the end
         let mut pushed = vec![Vector3::new(0.0, 0.0, 0.0); n];
@@ -255,24 +295,26 @@ impl Liquid {
         for (i, q) in p.iter().enumerate() {
             grid.entry(self.key(*q)).or_default().push(i as u32);
         }
-        let neighbours: Vec<Vec<u32>> = (0..n).map(|i| {
-            let (a, b, c) = self.key(p[i]);
-            let mut out = Vec::new();
-            for dz in -1..=1 {
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        if let Some(list) = grid.get(&(a + dx, b + dy, c + dz)) {
-                            for &j in list {
-                                if j as usize != i && p[j as usize].distance_to(p[i]) < self.h {
-                                    out.push(j);
+        let neighbours: Vec<Vec<u32>> = (0..n)
+            .map(|i| {
+                let (a, b, c) = self.key(p[i]);
+                let mut out = Vec::new();
+                for dz in -1..=1 {
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            if let Some(list) = grid.get(&(a + dx, b + dy, c + dz)) {
+                                for &j in list {
+                                    if j as usize != i && p[j as usize].distance_to(p[i]) < self.h {
+                                        out.push(j);
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            out
-        }).collect();
+                out
+            })
+            .collect();
         let relax = self.relax;
         let w_dq = self.poly6(0.2 * self.h);
         let mut lambda = vec![0.0f32; n];
@@ -293,15 +335,17 @@ impl Liquid {
                 let c = (rho / self.rest - 1.0).max(0.0);
                 lambda[i] = -c / (sum2 + relax);
             }
-            let dp: Vec<Vector3> = (0..n).map(|i| {
-                let mut s = Vector3::new(0.0, 0.0, 0.0);
-                for &j in &neighbours[i] {
-                    let d = p[i] - p[j as usize];
-                    let corr = -0.1 * (self.poly6(d.length()) / w_dq).powi(4);
-                    s = s + self.spiky_grad(d) * (lambda[i] + lambda[j as usize] + corr);
-                }
-                s * (1.0 / self.rest)
-            }).collect();
+            let dp: Vec<Vector3> = (0..n)
+                .map(|i| {
+                    let mut s = Vector3::new(0.0, 0.0, 0.0);
+                    for &j in &neighbours[i] {
+                        let d = p[i] - p[j as usize];
+                        let corr = -0.1 * (self.poly6(d.length()) / w_dq).powi(4);
+                        s = s + self.spiky_grad(d) * (lambda[i] + lambda[j as usize] + corr);
+                    }
+                    s * (1.0 / self.rest)
+                })
+                .collect();
             for i in 0..n {
                 p[i] = p[i] + dp[i];
                 if let Some(out) = collide(p[i]) {
@@ -310,35 +354,41 @@ impl Liquid {
                 }
             }
         }
-        let mut v: Vec<Vector3> = (0..n).map(|i| {
-            let moved = p[i] - self.x[i];
-            // inelastic: whatever of the move a collision made, and any
-            // motion still into the surface, is not kept as speed
-            let push = pushed[i];
-            let l = push.length();
-            if l < 1e-9 {
-                return moved * (1.0 / dt);
-            }
-            let n = push * (1.0 / l);
-            let mut u = (moved - push) * (1.0 / dt);
-            let into = u.dot(n);
-            if into < 0.0 {
-                u = u - n * into;
-            }
-            // and along the surface it clings
-            let normal = n * u.dot(n);
-            normal + (u - normal) * (1.0 - self.friction)
-        }).collect();
+        let mut v: Vec<Vector3> = (0..n)
+            .map(|i| {
+                let moved = p[i] - self.x[i];
+                // inelastic: whatever of the move a collision made, and any
+                // motion still into the surface, is not kept as speed
+                let push = pushed[i];
+                let l = push.length();
+                if l < 1e-9 {
+                    return moved * (1.0 / dt);
+                }
+                let n = push * (1.0 / l);
+                let mut u = (moved - push) * (1.0 / dt);
+                let into = u.dot(n);
+                if into < 0.0 {
+                    u = u - n * into;
+                }
+                // and along the surface it clings
+                let normal = n * u.dot(n);
+                normal + (u - normal) * (1.0 - self.friction)
+            })
+            .collect();
         // XSPH: each particle's velocity drawn toward its neighbours'
         if self.viscosity > 0.0 {
             let w0 = self.poly6(0.0);
-            v = (0..n).map(|i| {
-                let mut s = Vector3::new(0.0, 0.0, 0.0);
-                for &j in &neighbours[i] {
-                    s = s + (v[j as usize] - v[i]) * (self.poly6(p[i].distance_to(p[j as usize])) / w0);
-                }
-                v[i] + s * self.viscosity
-            }).collect();
+            v = (0..n)
+                .map(|i| {
+                    let mut s = Vector3::new(0.0, 0.0, 0.0);
+                    for &j in &neighbours[i] {
+                        s = s
+                            + (v[j as usize] - v[i])
+                                * (self.poly6(p[i].distance_to(p[j as usize])) / w0);
+                    }
+                    v[i] + s * self.viscosity
+                })
+                .collect();
         }
         self.x = p;
         self.v = v;
@@ -359,7 +409,8 @@ impl Liquid {
                         let pt = origin + Vector3::new(i as f32, j as f32, k as f32) * cell;
                         let w = self.poly6(pt.distance_to(*q));
                         if w > 0.0 {
-                            f[(k as usize * dims[1] + j as usize) * dims[0] + i as usize] += w / self.rest;
+                            f[(k as usize * dims[1] + j as usize) * dims[0] + i as usize] +=
+                                w / self.rest;
                         }
                     }
                 }
@@ -376,7 +427,13 @@ impl Liquid {
     /// The surface where the liquid is `level` full (lower shows thin films
     /// and trickles, one particle deep, that the half-full surface misses).
     pub fn mesh_at(&self, origin: Vector3, cell: f32, dims: [usize; 3], level: f32) -> NetMesh {
-        surface_nets(&self.density_field(origin, cell, dims), dims, origin, cell, level)
+        surface_nets(
+            &self.density_field(origin, cell, dims),
+            dims,
+            origin,
+            cell,
+            level,
+        )
     }
 }
 
@@ -404,7 +461,10 @@ mod tests {
         }
         assert_eq!(w.count(), n);
         // all inside, low, and spread over the floor
-        assert!(w.positions().iter().all(|p| p.z >= 0.0 && p.x.abs() <= 10.0 && p.y.abs() <= 10.0));
+        assert!(w
+            .positions()
+            .iter()
+            .all(|p| p.z >= 0.0 && p.x.abs() <= 10.0 && p.y.abs() <= 10.0));
         let top = w.positions().iter().map(|p| p.z).fold(0.0, f32::max);
         assert!(top < 10.0, "still {top} high");
         let mean_x = w.positions().iter().map(|p| p.x).sum::<f32>() / n as f32;
@@ -415,10 +475,16 @@ mod tests {
         // and not squeezed: as dense as at rest, no more
         let mut packed = 0;
         for i in 0..n {
-            let near = (0..n).filter(|&j| j != i && w.positions()[i].distance_to(w.positions()[j]) < 0.6).count();
+            let near = (0..n)
+                .filter(|&j| j != i && w.positions()[i].distance_to(w.positions()[j]) < 0.6)
+                .count();
             packed += near;
         }
-        assert!((packed as f32 / n as f32) < 3.0, "particles crowd: {}", packed as f32 / n as f32);
+        assert!(
+            (packed as f32 / n as f32) < 3.0,
+            "particles crowd: {}",
+            packed as f32 / n as f32
+        );
     }
 
     #[test]
@@ -453,13 +519,17 @@ mod tests {
             w.positions().iter().map(|p| p.x).sum::<f32>() / w.count() as f32
         };
         let (slick, sticky) = (run(0.0), run(0.6));
-        assert!(slick > 3.0 * sticky.max(1.0), "slick {slick}, sticky {sticky}");
+        assert!(
+            slick > 3.0 * sticky.max(1.0),
+            "slick {slick}, sticky {sticky}"
+        );
     }
 
     #[test]
     fn an_emitter_pours_at_its_rate_and_a_sink_drains() {
         let mut w = Liquid::new(0.5, v(0.0, 0.0, -9810.0));
-        w.emitters.push(Emitter::new(v(0.0, 0.0, 5.0), v(0.0, 0.0, -50.0), 600.0));
+        w.emitters
+            .push(Emitter::new(v(0.0, 0.0, 5.0), v(0.0, 0.0, -50.0), 600.0));
         for _ in 0..60 {
             w.step(1.0 / 60.0, &tank);
         }

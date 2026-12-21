@@ -42,9 +42,9 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
-use threers::PixelFilter;
 use threers::postprocessing::PostAa;
 use threers::prelude::*;
+use threers::PixelFilter;
 
 // ---- the methods ----
 
@@ -68,7 +68,13 @@ struct Method {
     engine: Engine,
 }
 
-const fn m(name: &'static str, family: &'static str, about: &'static str, level: Antialias, post: PostAa) -> Method {
+const fn m(
+    name: &'static str,
+    family: &'static str,
+    about: &'static str,
+    level: Antialias,
+    post: PostAa,
+) -> Method {
     Method {
         name,
         family,
@@ -83,7 +89,11 @@ const fn m(name: &'static str, family: &'static str, about: &'static str, level:
 }
 
 const fn custom(supersample: u32, msaa: u32, samples: u32) -> Antialias {
-    Antialias::Custom { supersample, msaa, samples }
+    Antialias::Custom {
+        supersample,
+        msaa,
+        samples,
+    }
 }
 
 fn methods() -> Vec<Method> {
@@ -127,11 +137,23 @@ fn methods() -> Vec<Method> {
         use threers::metal::MetalUpscale;
         v.push(Method {
             engine: Engine::MetalFx(MetalUpscale::MetalFx),
-            ..m("MetalFX spatial ½", "upscaling", "Metal renderer at half size, MetalFX's spatial scaler.", A::Off, P::None)
+            ..m(
+                "MetalFX spatial ½",
+                "upscaling",
+                "Metal renderer at half size, MetalFX's spatial scaler.",
+                A::Off,
+                P::None,
+            )
         });
         v.push(Method {
             engine: Engine::MetalFx(MetalUpscale::MetalFxTemporal),
-            ..m("MetalFX temporal ½", "upscaling", "Metal renderer at half size, jittered, MetalFX's temporal scaler.", A::Off, P::None)
+            ..m(
+                "MetalFX temporal ½",
+                "upscaling",
+                "Metal renderer at half size, jittered, MetalFX's temporal scaler.",
+                A::Off,
+                P::None,
+            )
         });
     }
     v
@@ -183,7 +205,13 @@ fn renderer(method: &Method, w: u32, h: u32) -> (Draw, String) {
 fn warmup(method: &Method) -> usize {
     match (method.level, method.engine) {
         (Antialias::Taa, _) => 32,
-        (Antialias::Temporal | Antialias::Learned | Antialias::TemporalUpscale { .. } | Antialias::SmaaT2x, _) => 16,
+        (
+            Antialias::Temporal
+            | Antialias::Learned
+            | Antialias::TemporalUpscale { .. }
+            | Antialias::SmaaT2x,
+            _,
+        ) => 16,
         #[cfg(all(feature = "metalfx", target_os = "macos"))]
         (_, Engine::MetalFx(_)) => 16,
         _ => 1,
@@ -198,7 +226,11 @@ const SHOW: (u32, u32) = (480, 300);
 fn checker(t: u32) -> Arc<Texture> {
     let data: Vec<u8> = (0..t * t)
         .flat_map(|i| {
-            let v = if (i % t + i / t).is_multiple_of(2) { 255 } else { 0 };
+            let v = if (i % t + i / t).is_multiple_of(2) {
+                255
+            } else {
+                0
+            };
             [v, v, v, 255]
         })
         .collect();
@@ -231,7 +263,10 @@ fn edges() -> Scene {
 fn texture() -> Scene {
     let mut material = BasicMaterial::new(Color::WHITE);
     material.map = Some(checker(512));
-    let mut plane = Object3D::mesh(Mesh::new(PlaneGeometry::new(4.0, 4.0), Material::Basic(material)));
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(4.0, 4.0),
+        Material::Basic(material),
+    ));
     plane.rotate_x(-1.1);
     let mut s = Scene::new();
     s.background = Color::BLACK;
@@ -248,7 +283,10 @@ fn texture_mipmapped() -> Scene {
     tex.mipmap_filter = Some(TextureFilter::Linear);
     let mut material = BasicMaterial::new(Color::WHITE);
     material.map = Some(Arc::new(tex));
-    let mut plane = Object3D::mesh(Mesh::new(PlaneGeometry::new(4.0, 4.0), Material::Basic(material)));
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(4.0, 4.0),
+        Material::Basic(material),
+    ));
     plane.rotate_x(-1.1);
     let mut s = Scene::new();
     s.background = Color::BLACK;
@@ -274,7 +312,10 @@ fn showcase() -> (Scene, PerspectiveCamera) {
     s.background = Color::from_hex(0x0b0d12);
     let mut floor_m = BasicMaterial::new(Color::from_hex(0xe8e4da));
     floor_m.map = Some(checker(256));
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(12.0, 12.0), Material::Basic(floor_m)));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(12.0, 12.0),
+        Material::Basic(floor_m),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position = Vector3::new(0.0, -0.8, -3.0);
     s.add(floor);
@@ -314,7 +355,11 @@ fn grid(n: usize) -> (Scene, PerspectiveCamera) {
         mat.roughness = 0.3 + (i % 7) as f32 * 0.1;
         let mut o = Object3D::mesh(Mesh::new(BoxGeometry::new(0.4, 0.4, 0.4), mat.into()));
         let (x, z) = ((i % side) as f32, (i / side) as f32);
-        o.position = Vector3::new(x - side as f32 / 2.0, (x * 0.7 + z).sin() * 0.3, z - side as f32 / 2.0);
+        o.position = Vector3::new(
+            x - side as f32 / 2.0,
+            (x * 0.7 + z).sin() * 0.3,
+            z - side as f32 / 2.0,
+        );
         o.cast_shadow = true;
         s.add(o);
     }
@@ -344,14 +389,22 @@ fn moving_x(f: usize) -> f32 {
 const REFERENCE: Antialias = custom(4, 4, 64);
 
 fn reference(make: fn() -> Scene) -> Vec<u8> {
-    let mut hr = HeadlessRenderer::builder().size(Q, Q).antialias(REFERENCE).build().expect("a GPU adapter");
+    let mut hr = HeadlessRenderer::builder()
+        .size(Q, Q)
+        .antialias(REFERENCE)
+        .build()
+        .expect("a GPU adapter");
     hr.set_accumulation_replay(true);
     hr.render_antialiased(&mut make(), &square_camera())
 }
 
 fn moving_reference() -> Vec<Vec<u8>> {
     let (mut s, id) = moving_scene();
-    let mut hr = HeadlessRenderer::builder().size(Q, Q).antialias(custom(4, 4, 16)).build().unwrap();
+    let mut hr = HeadlessRenderer::builder()
+        .size(Q, Q)
+        .antialias(custom(4, 4, 16))
+        .build()
+        .unwrap();
     (0..MOVING_FRAMES)
         .map(|f| {
             s.arena.get_mut(id).unwrap().position.x = moving_x(f);
@@ -372,7 +425,12 @@ fn error(a: &[u8], b: &[u8]) -> f64 {
     sum as f64 / n.max(1) as f64
 }
 
-fn still(method: &Method, make: fn() -> Scene, camera: &PerspectiveCamera, (w, h): (u32, u32)) -> (Vec<u8>, String) {
+fn still(
+    method: &Method,
+    make: fn() -> Scene,
+    camera: &PerspectiveCamera,
+    (w, h): (u32, u32),
+) -> (Vec<u8>, String) {
     let (mut draw, ran) = renderer(method, w, h);
     let mut s = make();
     let mut px = Vec::new();
@@ -440,10 +498,16 @@ fn crop(px: &[u8]) -> Vec<u8> {
 }
 
 fn creep_reference(base: &PerspectiveCamera) -> Vec<Vec<u8>> {
-    let mut hr = HeadlessRenderer::builder().size(SHOW.0, SHOW.1).antialias(custom(4, 4, 16)).build().unwrap();
+    let mut hr = HeadlessRenderer::builder()
+        .size(SHOW.0, SHOW.1)
+        .antialias(custom(4, 4, 16))
+        .build()
+        .unwrap();
     hr.set_accumulation_replay(true);
     let mut s = showcase().0;
-    (0..CREEP_FRAMES).map(|k| hr.render_antialiased(&mut s, &creep_camera(base, k))).collect()
+    (0..CREEP_FRAMES)
+        .map(|k| hr.render_antialiased(&mut s, &creep_camera(base, k)))
+        .collect()
 }
 
 /// How far each frame-to-frame change departs from the reference's, in
@@ -456,7 +520,9 @@ fn flicker(method: &Method, base: &PerspectiveCamera, truth: &[Vec<u8>]) -> (f64
     for _ in 0..warmup(method) {
         draw(&mut s, &creep_camera(base, 0));
     }
-    let frames: Vec<Vec<u8>> = (0..CREEP_FRAMES).map(|k| draw(&mut s, &creep_camera(base, k))).collect();
+    let frames: Vec<Vec<u8>> = (0..CREEP_FRAMES)
+        .map(|k| draw(&mut s, &creep_camera(base, k)))
+        .collect();
     let mut sum = 0.0;
     for k in 1..CREEP_FRAMES {
         let (mut e, mut n) = (0.0f64, 0usize);
@@ -468,7 +534,10 @@ fn flicker(method: &Method, base: &PerspectiveCamera, truth: &[Vec<u8>]) -> (f64
         }
         sum += e / n as f64;
     }
-    (sum / (CREEP_FRAMES - 1) as f64, frames.iter().map(|f| crop(f)).collect())
+    (
+        sum / (CREEP_FRAMES - 1) as f64,
+        frames.iter().map(|f| crop(f)).collect(),
+    )
 }
 
 // ---- cost ----
@@ -485,10 +554,17 @@ fn gpu_busy() -> Option<u32> {
         return None;
     }
     std::thread::sleep(std::time::Duration::from_millis(400));
-    let out = std::process::Command::new("ioreg").args(["-r", "-d", "1", "-c", "IOAccelerator"]).output().ok()?;
+    let out = std::process::Command::new("ioreg")
+        .args(["-r", "-d", "1", "-c", "IOAccelerator"])
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let at = text.find("\"Device Utilization %\"=")?;
-    text[at + 23..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    text[at + 23..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Median ms to read a frame of this size back: subtracted from every
@@ -508,7 +584,14 @@ fn readback_ms(w: u32, h: u32) -> f64 {
     )
 }
 
-fn cost(method: &Method, scene: &mut Scene, camera: &PerspectiveCamera, (w, h): (u32, u32), reps: u32, readback: f64) -> f64 {
+fn cost(
+    method: &Method,
+    scene: &mut Scene,
+    camera: &PerspectiveCamera,
+    (w, h): (u32, u32),
+    reps: u32,
+    readback: f64,
+) -> f64 {
     let (mut draw, _) = renderer(method, w, h);
     for _ in 0..2 {
         draw(scene, camera);
@@ -550,7 +633,9 @@ fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
-        let n = ((c[0] as u32) << 16) | ((*c.get(1).unwrap_or(&0) as u32) << 8) | *c.get(2).unwrap_or(&0) as u32;
+        let n = ((c[0] as u32) << 16)
+            | ((*c.get(1).unwrap_or(&0) as u32) << 8)
+            | *c.get(2).unwrap_or(&0) as u32;
         for i in 0..4 {
             if i <= c.len() {
                 out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
@@ -563,7 +648,10 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 fn png_uri((w, h): (u32, u32), rgba: &[u8]) -> String {
-    format!("data:image/png;base64,{}", base64(&threers::utils::png::encode_png(w, h, rgba)))
+    format!(
+        "data:image/png;base64,{}",
+        base64(&threers::utils::png::encode_png(w, h, rgba))
+    )
 }
 
 fn json_str(s: &str) -> String {
@@ -626,9 +714,15 @@ fn results_json(gpu: &str, machine: &str, meshes: usize, rows: &[Row]) -> String
 /// The machine, as `sysctl`/`/proc` put it.
 fn machine() -> String {
     let cmd = if cfg!(target_os = "macos") {
-        std::process::Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]).output().ok()
+        std::process::Command::new("sysctl")
+            .args(["-n", "machdep.cpu.brand_string"])
+            .output()
+            .ok()
     } else {
-        std::process::Command::new("sh").args(["-c", "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2"]).output().ok()
+        std::process::Command::new("sh")
+            .args(["-c", "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2"])
+            .output()
+            .ok()
     };
     cmd.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
@@ -643,7 +737,12 @@ fn page(
     (reference_clip, reference_slide): (&[String], &[String]),
     reps: u32,
 ) -> String {
-    let tile = |name: &str, note: &str, image: &str, id: &str, clip: &[String], slide: &[String]| {
+    let tile = |name: &str,
+                note: &str,
+                image: &str,
+                id: &str,
+                clip: &[String],
+                slide: &[String]| {
         let json = |v: &[String]| v.iter().map(|c| json_str(c)).collect::<Vec<_>>().join(",");
         let (frames, slides) = (json(clip), json(slide));
         format!(
@@ -652,10 +751,29 @@ fn page(
              <div class=\"zoom\" style=\"background-image:url({image})\"></div><figcaption><b>{name}</b><span>{note}</span></figcaption></figure>"
         )
     };
-    let mut tiles = tile("Reference", "SSAA 4× + MSAA 4× + 64 samples", reference_image, "tile-ref", reference_clip, reference_slide);
+    let mut tiles = tile(
+        "Reference",
+        "SSAA 4× + MSAA 4× + 64 samples",
+        reference_image,
+        "tile-ref",
+        reference_clip,
+        reference_slide,
+    );
     for (i, r) in rows.iter().enumerate() {
-        let note = format!("{:.1} ms · error {:.2} · flicker {:.2}", r.ms, r.mean_error(), r.errors[5]);
-        tiles.push_str(&tile(r.method.name, &note, &r.image, &format!("tile-{i}"), &r.clip, &r.slide));
+        let note = format!(
+            "{:.1} ms · error {:.2} · flicker {:.2}",
+            r.ms,
+            r.mean_error(),
+            r.errors[5]
+        );
+        tiles.push_str(&tile(
+            r.method.name,
+            &note,
+            &r.image,
+            &format!("tile-{i}"),
+            &r.clip,
+            &r.slide,
+        ));
     }
     TEMPLATE
         .replace("__RESULTS__", results)
@@ -671,9 +789,19 @@ fn page(
 }
 
 fn main() {
-    let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "out/aa_gallery".into()));
-    let meshes: usize = std::env::var("AA_MESHES").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
-    let reps: u32 = std::env::var("AA_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
+    let out = std::path::PathBuf::from(
+        std::env::args()
+            .nth(1)
+            .unwrap_or_else(|| "out/aa_gallery".into()),
+    );
+    let meshes: usize = std::env::var("AA_MESHES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2000);
+    let reps: u32 = std::env::var("AA_REPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7);
     let four_k = std::env::var("AA_4K").map_or(true, |v| v != "0");
     let Ok(probe) = HeadlessRenderer::builder().size(8, 8).build() else {
         eprintln!("no GPU adapter; nothing to measure");
@@ -686,7 +814,11 @@ fn main() {
         .ok()
         .into_iter()
         .flat_map(|p| p.split(',').map(str::to_string).collect::<Vec<_>>())
-        .filter_map(|p| std::fs::read_to_string(&p).map_err(|e| eprintln!("AA_COMPARE {p}: {e}")).ok())
+        .filter_map(|p| {
+            std::fs::read_to_string(&p)
+                .map_err(|e| eprintln!("AA_COMPARE {p}: {e}"))
+                .ok()
+        })
         .collect();
 
     let scenes: [fn() -> Scene; 5] = [edges, texture_mipmapped, thin, texture, texture];
@@ -695,38 +827,67 @@ fn main() {
     let moving_truth = moving_reference();
     let (mut show, show_cam) = showcase();
     let reference_image = {
-        let mut hr = HeadlessRenderer::builder().size(SHOW.0, SHOW.1).antialias(REFERENCE).build().unwrap();
+        let mut hr = HeadlessRenderer::builder()
+            .size(SHOW.0, SHOW.1)
+            .antialias(REFERENCE)
+            .build()
+            .unwrap();
         hr.set_accumulation_replay(true);
         png_uri(SHOW, &hr.render_antialiased(&mut show, &show_cam))
     };
     let creep_truth = creep_reference(&show_cam);
     let clip_size = (CLIP.2, CLIP.3);
-    let reference_clip: Vec<String> = creep_truth.iter().map(|f| png_uri(clip_size, &crop(f))).collect();
-    let reference_slide: Vec<String> = moving_truth[MOVING_FRAMES - 16..].iter().map(|f| png_uri(clip_size, &slide_crop(f))).collect();
+    let reference_clip: Vec<String> = creep_truth
+        .iter()
+        .map(|f| png_uri(clip_size, &crop(f)))
+        .collect();
+    let reference_slide: Vec<String> = moving_truth[MOVING_FRAMES - 16..]
+        .iter()
+        .map(|f| png_uri(clip_size, &slide_crop(f)))
+        .collect();
     let (mut big, big_cam) = grid(meshes);
-    let readback = (readback_ms(1920, 1080), four_k.then(|| readback_ms(3840, 2160)));
-    eprintln!("readback: {:.2} ms at 1080p{}", readback.0, readback.1.map_or(String::new(), |r| format!(", {r:.2} ms at 4K")));
+    let readback = (
+        readback_ms(1920, 1080),
+        four_k.then(|| readback_ms(3840, 2160)),
+    );
+    eprintln!(
+        "readback: {:.2} ms at 1080p{}",
+        readback.0,
+        readback
+            .1
+            .map_or(String::new(), |r| format!(", {r:.2} ms at 4K"))
+    );
 
     // `AA_ONLY=Temporal,Learned`: just the methods whose names contain one
     // of these, for a quick comparison.
-    let only: Option<Vec<String>> = std::env::var("AA_ONLY").ok().map(|v| v.split(',').map(str::to_string).collect());
+    let only: Option<Vec<String>> = std::env::var("AA_ONLY")
+        .ok()
+        .map(|v| v.split(',').map(str::to_string).collect());
     let mut rows = Vec::new();
-    for method in methods()
-        .into_iter()
-        .filter(|m| only.as_ref().is_none_or(|o| o.iter().any(|w| m.name.contains(w.as_str()))))
-    {
+    for method in methods().into_iter().filter(|m| {
+        only.as_ref()
+            .is_none_or(|o| o.iter().any(|w| m.name.contains(w.as_str())))
+    }) {
         let busy = gpu_busy();
         let ms = cost(&method, &mut big, &big_cam, (1920, 1080), reps, readback.0);
-        let ms4k = readback.1.map(|r| cost(&method, &mut big, &big_cam, (3840, 2160), reps.min(5), r));
+        let ms4k = readback
+            .1
+            .map(|r| cost(&method, &mut big, &big_cam, (3840, 2160), reps.min(5), r));
         let mut errors = [0.0; 6];
         // edges, mipmapped texture, thin; then the moving box; then the
         // unmipmapped checker; then flicker.
         for (i, &make) in scenes[..3].iter().enumerate() {
-            errors[i] = error(&still(&method, make, &square_camera(), (Q, Q)).0, &truths[i]);
+            errors[i] = error(
+                &still(&method, make, &square_camera(), (Q, Q)).0,
+                &truths[i],
+            );
         }
         let (moving, slide) = moving_error(&method, &moving_truth);
         errors[3] = moving;
-        errors[4] = error(&still(&method, texture, &square_camera(), (Q, Q)).0, &truths[3]);
+        errors[4] = error(
+            &still(&method, texture, &square_camera(), (Q, Q)).0,
+            &truths[3],
+        );
         let (flick, clip) = flicker(&method, &show_cam, &creep_truth);
         errors[5] = flick;
         let (shown, ran) = still(&method, || showcase().0, &show_cam, SHOW);
@@ -762,7 +923,14 @@ fn main() {
     std::fs::create_dir_all(&out).expect("output directory");
     let results = results_json(&gpu, &machine(), meshes, &rows);
     std::fs::write(out.join("results.json"), &results).expect("write the results");
-    let html = page(&results, &others, &rows, &reference_image, (&reference_clip, &reference_slide), reps);
+    let html = page(
+        &results,
+        &others,
+        &rows,
+        &reference_image,
+        (&reference_clip, &reference_slide),
+        reps,
+    );
     let index = out.join("index.html");
     std::fs::write(&index, html).expect("write the page");
     let path = std::fs::canonicalize(&index).unwrap();
@@ -770,7 +938,11 @@ fn main() {
     if std::env::var("AA_NO_OPEN").is_ok_and(|v| v != "0") {
         return;
     }
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     let _ = std::process::Command::new(opener).arg(&path).status();
 }
 

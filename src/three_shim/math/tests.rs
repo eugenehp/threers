@@ -140,7 +140,9 @@ fn run(name: &str, s: &[f64], p: &[f64]) -> Vec<f64> {
         "mathutils_rand_int" => vec![mathutils_rand_int(p[0], p[1], p[2])],
         "mathutils_rand_float" => vec![mathutils_rand_float(p[0], p[1], p[2])],
         "mathutils_rand_float_spread" => vec![mathutils_rand_float_spread(p[0], p[1])],
-        "mathutils_quat_from_proper_euler" => v(&mathutils_quat_from_proper_euler(p[0], p[1], p[2], p[3] as u32).unwrap()),
+        "mathutils_quat_from_proper_euler" => {
+            v(&mathutils_quat_from_proper_euler(p[0], p[1], p[2], p[3] as u32).unwrap())
+        }
         _ => panic!("no kernel {name}"),
     }
 }
@@ -162,7 +164,13 @@ fn kernels_match_threejs() {
             bad.push(format!("#{i} {name}: got {got:?}, three.js {want:?}"));
         }
     }
-    assert!(bad.is_empty(), "{} of {} cases differ:\n{}", bad.len(), CASES.len(), bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "{} of {} cases differ:\n{}",
+        bad.len(),
+        CASES.len(),
+        bad.join("\n")
+    );
 }
 
 #[test]
@@ -199,14 +207,21 @@ fn kernels_cover_every_lane() {
         let hi: [f64; N] = std::array::from_fn(|i| i as f64 + 1.0);
         assert_eq!(vec_add(a, b), std::array::from_fn(|i| a[i] + b[i]));
         assert_eq!(vec_mul_scalar(a, 3.0), a.map(|x| x * 3.0));
-        assert_eq!(vec_clamp(a, lo, hi), std::array::from_fn(|i| a[i].clamp(lo[i], hi[i])));
+        assert_eq!(
+            vec_clamp(a, lo, hi),
+            std::array::from_fn(|i| a[i].clamp(lo[i], hi[i]))
+        );
         let (mut dot, mut manhattan) = (a[0] * b[0], a[0].abs());
         for i in 1..N {
             dot += a[i] * b[i];
             manhattan += a[i].abs();
         }
         assert_eq!(vec_dot(a, b).to_bits(), dot.to_bits(), "N = {N}");
-        assert_eq!(vec_manhattan_length(a).to_bits(), manhattan.to_bits(), "N = {N}");
+        assert_eq!(
+            vec_manhattan_length(a).to_bits(),
+            manhattan.to_bits(),
+            "N = {N}"
+        );
     }
     check::<1>();
     check::<2>();
@@ -264,7 +279,9 @@ fn matrix_kernels_match_their_loops() {
         assert_eq!(bits(&m4_extract_rotation(&a)), bits(&rot));
         // `m4_rows` transposes `Matrix4.set`'s rows into columns.
         let (c, sn) = (s.cos(), s.sin());
-        let x = [1.0, 0.0, 0.0, 0.0, 0.0, c, sn, 0.0, 0.0, -sn, c, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let x = [
+            1.0, 0.0, 0.0, 0.0, 0.0, c, sn, 0.0, 0.0, -sn, c, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
         assert_eq!(bits(&m4_make_rotation_x(s)), bits(&x));
     }
 }
@@ -286,7 +303,12 @@ fn uuid_is_version_4() {
     assert_ne!(a, b);
     assert_eq!(a.len(), 36);
     let c: Vec<char> = a.chars().collect();
-    assert_eq!((c[8], c[13], c[14], c[18], c[23]), ('-', '-', '4', '-', '-'));
+    assert_eq!(
+        (c[8], c[13], c[14], c[18], c[23]),
+        ('-', '-', '4', '-', '-')
+    );
     assert!(matches!(c[19], '8' | '9' | 'a' | 'b'));
-    assert!(a.chars().all(|ch| ch == '-' || ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
+    assert!(a
+        .chars()
+        .all(|ch| ch == '-' || ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
 }

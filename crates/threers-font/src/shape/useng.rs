@@ -14,17 +14,33 @@ use super::*;
 /// The engine's category of a character of its scripts (`None`: not one of them).
 fn category(c: u32) -> Option<u8> {
     let t = USE;
-    t.binary_search_by(|&(a, b, _)| if c < a { std::cmp::Ordering::Greater } else if c > b { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal })
-        .ok()
-        .map(|i| t[i].2)
+    t.binary_search_by(|&(a, b, _)| {
+        if c < a {
+            std::cmp::Ordering::Greater
+        } else if c > b {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    })
+    .ok()
+    .map(|i| t[i].2)
 }
 
 /// The OpenType tag of the engine's script a character is in.
 pub(super) fn script(c: u32) -> Option<[u8; 4]> {
     let t = TAGS;
-    t.binary_search_by(|&(a, b, _)| if c < a { std::cmp::Ordering::Greater } else if c > b { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal })
-        .ok()
-        .map(|i| t[i].2)
+    t.binary_search_by(|&(a, b, _)| {
+        if c < a {
+            std::cmp::Ordering::Greater
+        } else if c > b {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    })
+    .ok()
+    .map(|i| t[i].2)
 }
 
 /// A mark of the engine's scripts (what goes on in the cluster before it).
@@ -66,7 +82,11 @@ impl Grammar<'_> {
     }
 
     fn opt(&self, i: usize, set: &[u8]) -> usize {
-        if set.contains(&self.at(i)) { i + 1 } else { i }
+        if set.contains(&self.at(i)) {
+            i + 1
+        } else {
+            i
+        }
     }
 
     fn start(&self, i: usize) -> Option<usize> {
@@ -116,7 +136,11 @@ impl Grammar<'_> {
             i = self.many(i, &[set]);
         }
         let j = self.many(self.many(i, &[FMABV]), &[FMBLW]);
-        if j > i { j } else { i }
+        if j > i {
+            j
+        } else {
+            i
+        }
     }
 
     /// The longest cluster from `i`, and its kind.
@@ -125,11 +149,19 @@ impl Grammar<'_> {
             let standard = self.tail(s);
             let virama = {
                 let j = self.consonant_modifiers(s);
-                if matches!(self.at(j), IS | RK) { j + 1 } else { 0 }
+                if matches!(self.at(j), IS | RK) {
+                    j + 1
+                } else {
+                    0
+                }
             };
             let sakot = {
                 let j = self.middle(s);
-                if self.at(j) == SK { j + 1 } else { 0 }
+                if self.at(j) == SK {
+                    j + 1
+                } else {
+                    0
+                }
             };
             let end = standard.max(virama).max(sakot);
             return (self.opt(end, &[ZWNJ_]), Kind::Cluster);
@@ -142,7 +174,9 @@ impl Grammar<'_> {
             return (self.opt(self.opt(j, &[HN]), &[ZWNJ_]), Kind::Cluster);
         }
         if matches!(self.at(i), O | GB) {
-            let j = self.tail(i + 1).max(self.many(self.many(i + 1, &[SMABV]), &[0xFE]));
+            let j = self
+                .tail(i + 1)
+                .max(self.many(self.many(i + 1, &[SMABV]), &[0xFE]));
             return (self.opt(j.max(i + 1), &[ZWNJ_]), Kind::Cluster);
         }
         // marks with nothing to sit on
@@ -165,7 +199,11 @@ fn clusters(cats: &[u8]) -> Vec<(usize, usize, Kind)> {
     let mut from = 0;
     while i < filtered.len() {
         let (end, kind) = g.cluster(i);
-        let to = if end < index.len() { index[end] } else { cats.len() };
+        let to = if end < index.len() {
+            index[end]
+        } else {
+            cats.len()
+        };
         out.push((from, to, kind));
         from = to;
         i = end;
@@ -183,7 +221,12 @@ fn clusters(cats: &[u8]) -> Vec<(usize, usize, Kind)> {
 const F_RPHF: u32 = 2;
 
 /// The text's glyphs, substituted, with the engine.
-pub(super) fn substitute(shaper: &Shaper, face: &Face, tag: [u8; 4], text: &str) -> Result<Vec<Info>, Unsupported> {
+pub(super) fn substitute(
+    shaper: &Shaper,
+    face: &Face,
+    tag: [u8; 4],
+    text: &str,
+) -> Result<Vec<Info>, Unsupported> {
     let gsub = Layout::of(face, b"GSUB").map(|l| l.with_script(tag));
     let mut buf: Vec<Info> = Vec::with_capacity(text.len());
     let mut cats: Vec<u8> = Vec::with_capacity(text.len());
@@ -195,8 +238,13 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, tag: [u8; 4], text: &str)
             0x25CC => GB,
             _ => category(c).unwrap_or(OTHER),
         };
-        if category(c).is_none() && !matches!(cat, CGJ_ | ZWNJ_ | GB) && (is_mark_or_ignorable(c) || !is_simple_script(c)) {
-            return Err(Unsupported("characters of another script among the engine's"));
+        if category(c).is_none()
+            && !matches!(cat, CGJ_ | ZWNJ_ | GB)
+            && (is_mark_or_ignorable(c) || !is_simple_script(c))
+        {
+            return Err(Unsupported(
+                "characters of another script among the engine's",
+            ));
         }
         let glyph = face.glyph_index(c);
         // a grapheme a cluster to start with: marks with their letter
@@ -205,7 +253,14 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, tag: [u8; 4], text: &str)
             Some(last) if mark => last.cluster,
             _ => offset as u32,
         };
-        buf.push(Info { glyph, cluster, class: shaper.glyph_class(glyph), cat, fmask: F_GLOBAL_, ..Default::default() });
+        buf.push(Info {
+            glyph,
+            cluster,
+            class: shaper.glyph_class(glyph),
+            cat,
+            fmask: F_GLOBAL_,
+            ..Default::default()
+        });
         cats.push(cat);
     }
     let Some(gsub) = gsub else { return Ok(buf) };
@@ -222,7 +277,17 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, tag: [u8; 4], text: &str)
         if kind == Kind::Broken && dotted != 0 {
             let at = usize::from(syl[0].cat == R);
             let cluster = syl[0].cluster;
-            syl.insert(at, Info { glyph: dotted, cluster, class: shaper.glyph_class(dotted), cat: GB, fmask: F_GLOBAL_, ..Default::default() });
+            syl.insert(
+                at,
+                Info {
+                    glyph: dotted,
+                    cluster,
+                    class: shaper.glyph_class(dotted),
+                    cat: GB,
+                    fmask: F_GLOBAL_,
+                    ..Default::default()
+                },
+            );
         }
         if kind != Kind::Other {
             stage(&mut syl, &[b"locl", b"ccmp", b"nukt", b"akhn"], F_GLOBAL_)?;
@@ -235,7 +300,11 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, tag: [u8; 4], text: &str)
                 g.substituted = false;
             }
             stage(&mut syl, &[b"rphf"], F_RPHF)?;
-            if let Some(g) = syl.iter_mut().take_while(|g| g.fmask & F_RPHF != 0).find(|g| g.substituted) {
+            if let Some(g) = syl
+                .iter_mut()
+                .take_while(|g| g.fmask & F_RPHF != 0)
+                .find(|g| g.substituted)
+            {
                 g.cat = R;
             }
             for g in &mut syl {
@@ -245,14 +314,22 @@ pub(super) fn substitute(shaper: &Shaper, face: &Face, tag: [u8; 4], text: &str)
             if let Some(g) = syl.iter_mut().find(|g| g.substituted) {
                 g.cat = VPRE;
             }
-            stage(&mut syl, &[b"rkrf", b"abvf", b"blwf", b"half", b"pstf", b"vatu", b"cjct"], F_GLOBAL_)?;
+            stage(
+                &mut syl,
+                &[
+                    b"rkrf", b"abvf", b"blwf", b"half", b"pstf", b"vatu", b"cjct",
+                ],
+                F_GLOBAL_,
+            )?;
             reorder(&mut syl);
         } else {
             stage(&mut syl, &[b"locl", b"ccmp"], F_GLOBAL_)?;
         }
         out.extend(syl);
     }
-    for l in gsub.lookups_for(&[b"abvs", b"blws", b"haln", b"pres", b"psts", b"rlig", b"calt", b"clig", b"liga", b"rclt"]) {
+    for l in gsub.lookups_for(&[
+        b"abvs", b"blws", b"haln", b"pres", b"psts", b"rlig", b"calt", b"clig", b"liga", b"rclt",
+    ]) {
         shaper.gsub_lookup_bits(&gsub, l, &mut out, F_GLOBAL_)?;
     }
     Ok(out)
@@ -267,7 +344,27 @@ fn is_halant(g: &Info) -> bool {
 /// HarfBuzz's `reorder_syllable_use`.
 fn reorder(info: &mut [Info]) {
     let (start, end) = (0, info.len());
-    let post_base = |c: u8| matches!(c, FABV | FBLW | FPST | FMABV | FMBLW | MABV | MBLW | MPST | MPRE | VABV | VBLW | VPST | VPRE | VMABV | VMBLW | VMPST | VMPRE);
+    let post_base = |c: u8| {
+        matches!(
+            c,
+            FABV | FBLW
+                | FPST
+                | FMABV
+                | FMBLW
+                | MABV
+                | MBLW
+                | MPST
+                | MPRE
+                | VABV
+                | VBLW
+                | VPST
+                | VPRE
+                | VMABV
+                | VMBLW
+                | VMPST
+                | VMPRE
+        )
+    };
     if end > 1 && info[start].cat == R {
         for i in start + 1..end {
             let post = post_base(info[i].cat) || is_halant(&info[i]);

@@ -141,7 +141,10 @@ impl Series3d {
     /// Each category's values, for a [`Chart3dKind::Ridgeline`]; its
     /// [`values`](Self::values) are their medians.
     pub fn samples(name: impl Into<String>, samples: Vec<Vec<f32>>) -> Self {
-        let medians: Vec<f32> = samples.iter().map(|s| spread(s).map_or(f32::NAN, |q| q.1)).collect();
+        let medians: Vec<f32> = samples
+            .iter()
+            .map(|s| spread(s).map_or(f32::NAN, |q| q.1))
+            .collect();
         Self {
             samples: Some(samples),
             ..Self::new(name, medians)
@@ -162,7 +165,13 @@ impl Series3d {
     pub fn bubbles(name: impl Into<String>, bubbles: &[[f32; 4]]) -> Self {
         Self {
             sizes: Some(bubbles.iter().map(|b| b[3]).collect()),
-            ..Self::points(name, &bubbles.iter().map(|b| [b[0], b[1], b[2]]).collect::<Vec<_>>())
+            ..Self::points(
+                name,
+                &bubbles
+                    .iter()
+                    .map(|b| [b[0], b[1], b[2]])
+                    .collect::<Vec<_>>(),
+            )
         }
     }
 
@@ -230,7 +239,9 @@ impl Default for Chart3dStyle {
             total: "Total".into(),
             hole: 0.56,
             first_weekday: 0,
-            weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(String::from).to_vec(),
+            weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                .map(String::from)
+                .to_vec(),
             median: "Median".into(),
             prices: ["Open", "High", "Low", "Close"].map(String::from),
         }
@@ -377,7 +388,12 @@ fn bins(series: Option<&Series3d>) -> (Vec<String>, Vec<Series3d>) {
     let (a, b) = match (v.first(), v.last()) {
         (Some(&a), Some(&b)) if b > a => (a, b),
         (Some(&a), _) => (a - 0.5, a + 0.5),
-        _ => return (vec![], vec![Series3d::new(s.name.clone(), Vec::<f32>::new())]),
+        _ => {
+            return (
+                vec![],
+                vec![Series3d::new(s.name.clone(), Vec::<f32>::new())],
+            )
+        }
     };
     let count = (v.len() as f32).log2().ceil() as usize + 1;
     let step = crate::math::tick_step(a, b, count);
@@ -394,7 +410,11 @@ fn bins(series: Option<&Series3d>) -> (Vec<String>, Vec<Series3d>) {
     for i in first..last {
         let (lo, hi) = (edge(i), edge(i + 1));
         let end = i + 1 == last;
-        counts.push(v.iter().filter(|&&x| x >= lo && (x < hi || (end && x <= hi))).count() as f32);
+        counts.push(
+            v.iter()
+                .filter(|&&x| x >= lo && (x < hi || (end && x <= hi)))
+                .count() as f32,
+        );
         names.push(format!("{}–{}", value_label(lo, ""), value_label(hi, "")));
     }
     (names, vec![Series3d::new(s.name.clone(), counts)])
@@ -448,23 +468,37 @@ impl Chart3d {
             Chart3dKind::Histogram => {
                 let (n, d) = bins(series.first());
                 (names, data) = (n, d);
-                (names.iter().map(|s| s.as_str()).collect::<Vec<_>>(), &data[..])
+                (
+                    names.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+                    &data[..],
+                )
             }
             Chart3dKind::Waterfall if !categories.is_empty() || !series.is_empty() => {
-                let first = series.first().cloned().unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
+                let first = series
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
                 let mut n: Vec<String> = categories.iter().map(|c| c.to_string()).collect();
                 n.resize(n.len().max(first.values.len()), String::new());
-                let mut v: Vec<f32> = (0..n.len()).map(|i| finite(first.values.get(i)).unwrap_or(0.0)).collect();
+                let mut v: Vec<f32> = (0..n.len())
+                    .map(|i| finite(first.values.get(i)).unwrap_or(0.0))
+                    .collect();
                 let total: f32 = v.iter().sum();
                 n.push(style.total.clone());
                 v.push(total);
                 names = n;
                 data = vec![Series3d { values: v, ..first }];
-                (names.iter().map(|s| s.as_str()).collect::<Vec<_>>(), &data[..])
+                (
+                    names.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+                    &data[..],
+                )
             }
             Chart3dKind::Calendar => {
                 // Days into weeks: a series per weekday, a category per week.
-                let first = series.first().cloned().unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
+                let first = series
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
                 let offset = style.first_weekday % 7;
                 let weeks = (first.values.len() + offset).div_ceil(7).max(1);
                 let mut rows = vec![vec![f32::NAN; weeks]; 7];
@@ -475,9 +509,14 @@ impl Chart3d {
                 data = rows
                     .into_iter()
                     .enumerate()
-                    .map(|(k, v)| Series3d::new(style.weekdays.get(k).cloned().unwrap_or_default(), v))
+                    .map(|(k, v)| {
+                        Series3d::new(style.weekdays.get(k).cloned().unwrap_or_default(), v)
+                    })
                     .collect();
-                (names.iter().map(|s| s.as_str()).collect::<Vec<_>>(), &data[..])
+                (
+                    names.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+                    &data[..],
+                )
             }
             _ => (categories.to_vec(), series),
         };
@@ -518,7 +557,10 @@ impl Chart3d {
             colors: vec![],
             ink: Ink::of(style.dark),
             surface: None,
-            floor: !matches!(style.kind, Chart3dKind::Donut | Chart3dKind::Funnel | Chart3dKind::Rose),
+            floor: !matches!(
+                style.kind,
+                Chart3dKind::Donut | Chart3dKind::Funnel | Chart3dKind::Rose
+            ),
             total: 0.0,
             median: style.median.clone(),
             prices: style.prices.clone(),
@@ -622,17 +664,29 @@ impl Chart3d {
     /// as a readout says it: its category and series, and its value (and
     /// share, of a donut; where it is, on a scatter plot).
     pub fn describe(&self, index: usize) -> Option<String> {
-        let Row { series: k, index: i } = *self.rows.get(index)?;
+        let Row {
+            series: k,
+            index: i,
+        } = *self.rows.get(index)?;
         let s = &self.series[k];
         let v = finite(s.values.get(i))?;
         let cat = self.categories.get(i).filter(|c| !c.is_empty());
         Some(match self.kind {
             Chart3dKind::Donut | Chart3dKind::Treemap | Chart3dKind::Funnel => {
-                let share = if self.total > 0.0 { v / self.total * 100.0 } else { 0.0 };
-                format!("{}: {} · {share:.0}%", cat.map_or("", |c| c), value_label(v, &self.unit))
+                let share = if self.total > 0.0 {
+                    v / self.total * 100.0
+                } else {
+                    0.0
+                };
+                format!(
+                    "{}: {} · {share:.0}%",
+                    cat.map_or("", |c| c),
+                    value_label(v, &self.unit)
+                )
             }
             Chart3dKind::Scatter => {
-                let at = |c: &Option<Vec<f32>>| c.as_ref().and_then(|c| finite(c.get(i))).unwrap_or(0.0);
+                let at =
+                    |c: &Option<Vec<f32>>| c.as_ref().and_then(|c| finite(c.get(i))).unwrap_or(0.0);
                 let head = cat.map_or_else(|| s.name.clone(), |c| format!("{c} · {}", s.name));
                 format!(
                     "{head}: {}, {}, {}",
@@ -642,7 +696,11 @@ impl Chart3d {
                 )
             }
             Chart3dKind::Ridgeline => {
-                let set = s.samples.as_ref().and_then(|v| v.get(i)).map_or(&[][..], |v| &v[..]);
+                let set = s
+                    .samples
+                    .as_ref()
+                    .and_then(|v| v.get(i))
+                    .map_or(&[][..], |v| &v[..]);
                 let (q1, med, q3, count) = spread(set)?;
                 format!(
                     "{}: {} {} · {} – {} · n {count}",
@@ -660,7 +718,12 @@ impl Chart3d {
                     (Some(c), _) => format!("{c} · {}", s.name),
                     (None, _) => s.name.clone(),
                 };
-                let said: Vec<String> = self.prices.iter().zip(p).map(|(w, v)| format!("{w} {}", value_label(*v, &self.unit))).collect();
+                let said: Vec<String> = self
+                    .prices
+                    .iter()
+                    .zip(p)
+                    .map(|(w, v)| format!("{w} {}", value_label(*v, &self.unit)))
+                    .collect();
                 format!("{what}: {}", said.join(", "))
             }
             Chart3dKind::Waterfall if i + 1 < s.values.len() => {
@@ -695,7 +758,9 @@ impl Chart3d {
             .iter()
             .enumerate()
             .map(|(j, c)| {
-                if index.is_none_or(|i| i == j || (same.is_some() && self.rows.get(j).copied() == same)) {
+                if index
+                    .is_none_or(|i| i == j || (same.is_some() && self.rows.get(j).copied() == same))
+                {
                     *c
                 } else {
                     let mix = |a: u8, b: u8| (a as f32 * 0.35 + b as f32 * 0.65) as u8;
@@ -711,7 +776,9 @@ impl Chart3d {
             | Chart3dKind::Funnel
             | Chart3dKind::Ridgeline
             | Chart3dKind::Candlestick => self.bars.set_colors(&colors),
-            Chart3dKind::Donut | Chart3dKind::Treemap | Chart3dKind::Rose => self.slices.set_colors(&colors),
+            Chart3dKind::Donut | Chart3dKind::Treemap | Chart3dKind::Rose => {
+                self.slices.set_colors(&colors)
+            }
             _ => self.points.set_colors(&colors),
         }
     }
@@ -881,7 +948,9 @@ impl Build {
         let by_value = |v: f32| -> Option<[u8; 4]> {
             let ramp = style.ramp.as_ref()?;
             let [a, b] = y.domain();
-            Some(bytes(ramp.at(((v - a) / (b - a).max(1e-6)).clamp(0.0, 1.0))))
+            Some(bytes(
+                ramp.at(((v - a) / (b - a).max(1e-6)).clamp(0.0, 1.0)),
+            ))
         };
 
         // Across: bands for bars, evenly spaced points for lines and
@@ -893,7 +962,11 @@ impl Build {
                 x0 + 0.4 + (w - 0.8) * i as f32 / (n - 1) as f32
             }
         };
-        let bands = ScaleBand::new(n, [x0, x0 + w]).padding(if kind == Chart3dKind::Histogram { 0.03 } else { 0.22 });
+        let bands = ScaleBand::new(n, [x0, x0 + w]).padding(if kind == Chart3dKind::Histogram {
+            0.03
+        } else {
+            0.22
+        });
         let across = |i: usize| match kind {
             Chart3dKind::Lines | Chart3dKind::Surface => point(i),
             _ => bands.get(i) + bands.bandwidth() / 2.0,
@@ -922,7 +995,11 @@ impl Build {
         let mut key = (vec![], vec![]);
         if kind != Chart3dKind::Surface && !one_row {
             for (k, s) in series.iter().enumerate() {
-                self.label([w / 2.0 + 0.3, 0.0, back(k)], s.name.clone(), LabelAnchor::Right);
+                self.label(
+                    [w / 2.0 + 0.3, 0.0, back(k)],
+                    s.name.clone(),
+                    LabelAnchor::Right,
+                );
             }
         } else if stacked && m > 1 {
             key = self.key(chart, &series);
@@ -945,7 +1022,10 @@ impl Build {
                         stems.push(c);
                         pos.push([x, top, z]);
                         colors.push(c);
-                        chart.rows.push(Row { series: k, index: i });
+                        chart.rows.push(Row {
+                            series: k,
+                            index: i,
+                        });
                     }
                 }
                 chart.lines.set_segments(&from, &to);
@@ -958,13 +1038,20 @@ impl Build {
                 chart.points.stroke_color = chart.ink.ground;
                 chart.colors = colors;
             }
-            Chart3dKind::Bars | Chart3dKind::StackedBars | Chart3dKind::Waterfall | Chart3dKind::Histogram => {
+            Chart3dKind::Bars
+            | Chart3dKind::StackedBars
+            | Chart3dKind::Waterfall
+            | Chart3dKind::Histogram => {
                 let thick = if kind == Chart3dKind::Histogram {
                     bands.bandwidth()
                 } else {
                     bands.bandwidth().min(if one_row { 1.4 } else { 1.0 })
                 };
-                let deep = if one_row { thick.min(1.4) } else { rows.bandwidth().min(1.0).min(thick * 1.4) };
+                let deep = if one_row {
+                    thick.min(1.4)
+                } else {
+                    rows.bandwidth().min(1.0).min(thick * 1.4)
+                };
                 let (gain, loss) = (self.paints[0], {
                     let (l, d) = PALETTE[7];
                     rgba(if style.dark { d } else { l })
@@ -988,9 +1075,14 @@ impl Build {
                                 loss
                             }
                         } else {
-                            by_value(b - a).filter(|_| !stacked).unwrap_or(self.paints[k])
+                            by_value(b - a)
+                                .filter(|_| !stacked)
+                                .unwrap_or(self.paints[k])
                         });
-                        chart.rows.push(Row { series: k, index: i });
+                        chart.rows.push(Row {
+                            series: k,
+                            index: i,
+                        });
                     }
                 }
                 chart.bars.set_positions(&pos);
@@ -1016,7 +1108,10 @@ impl Build {
                                 run.push([p[0] as f64, p[1] as f64, p[2] as f64]);
                                 pos.push(run[run.len() - 1]);
                                 colors.push(by_value(v).unwrap_or(self.paints[k]));
-                                chart.rows.push(Row { series: k, index: i });
+                                chart.rows.push(Row {
+                                    series: k,
+                                    index: i,
+                                });
                                 // A drop to the floor: where on it the point is.
                                 let mut drop = chart.ink.grid;
                                 drop[3] = 160;
@@ -1151,7 +1246,10 @@ impl Build {
                 };
                 pos.push([sx.get(x) as f64, sy.get(y) as f64, sz.get(z) as f64]);
                 colors.push(self.paints[k]);
-                chart.rows.push(Row { series: k, index: i });
+                chart.rows.push(Row {
+                    series: k,
+                    index: i,
+                });
             }
         }
         // A key for two or more series, high on the right: after the data,
@@ -1166,17 +1264,26 @@ impl Build {
         let biggest = chart
             .rows
             .iter()
-            .filter_map(|r| series[r.series].sizes.as_ref().and_then(|s| finite(s.get(r.index))))
+            .filter_map(|r| {
+                series[r.series]
+                    .sizes
+                    .as_ref()
+                    .and_then(|s| finite(s.get(r.index)))
+            })
             .fold(0.0f32, f32::max);
         let radii: Vec<f32> = (0..pos.len())
             .map(|j| {
-                let size = chart
-                    .rows
-                    .get(j)
-                    .and_then(|r| series[r.series].sizes.as_ref().and_then(|s| finite(s.get(r.index))));
+                let size = chart.rows.get(j).and_then(|r| {
+                    series[r.series]
+                        .sizes
+                        .as_ref()
+                        .and_then(|s| finite(s.get(r.index)))
+                });
                 match size {
                     Some(v) if biggest > 0.0 => {
-                        crate::math::ScalePow::new([0.0, biggest], [0.0, 16.0], 0.5).get(v.max(0.0)).max(2.5)
+                        crate::math::ScalePow::new([0.0, biggest], [0.0, 16.0], 0.5)
+                            .get(v.max(0.0))
+                            .max(2.5)
                     }
                     _ => 5.0,
                 }
@@ -1203,7 +1310,10 @@ impl Build {
         let n = chart.categories.len();
         let series = chart.series.clone();
         let part = |k: usize, i: usize| finite(series[k].values.get(i)).unwrap_or(0.0).max(0.0);
-        let most = (0..n).map(|i| (0..series.len()).map(|k| part(k, i)).sum::<f32>()).fold(0.0, f32::max).max(1e-6);
+        let most = (0..n)
+            .map(|i| (0..series.len()).map(|k| part(k, i)).sum::<f32>())
+            .fold(0.0, f32::max)
+            .max(1e-6);
         let big = w.min(d) / 2.0 * 0.85;
         let rad = |v: f32| big * (v / most).max(0.0).sqrt();
         let tall = (h * 0.1).max(0.2);
@@ -1213,7 +1323,10 @@ impl Build {
         let (mut features, mut colors) = (vec![], vec![]);
         let pad = 0.003;
         for i in 0..n {
-            let (a0, a1) = ((i as f32 - 0.5) / n as f32 + pad, (i as f32 + 0.5) / n as f32 - pad);
+            let (a0, a1) = (
+                (i as f32 - 0.5) / n as f32 + pad,
+                (i as f32 + 0.5) / n as f32 - pad,
+            );
             let steps = (((a1 - a0) * 96.0).ceil() as usize).max(2);
             let mut sum = 0.0;
             for (k, &paint) in self.paints.iter().enumerate().take(series.len()) {
@@ -1223,15 +1336,24 @@ impl Build {
                 }
                 let (r0, r1) = (rad(sum), rad(sum + v));
                 sum += v;
-                let mut ring: Vec<[f64; 2]> = (0..=steps).map(|s| at(r1, a0 + (a1 - a0) * s as f32 / steps as f32)).collect();
+                let mut ring: Vec<[f64; 2]> = (0..=steps)
+                    .map(|s| at(r1, a0 + (a1 - a0) * s as f32 / steps as f32))
+                    .collect();
                 if r0 > 1e-3 {
-                    ring.extend((0..=steps).rev().map(|s| at(r0, a0 + (a1 - a0) * s as f32 / steps as f32)));
+                    ring.extend(
+                        (0..=steps)
+                            .rev()
+                            .map(|s| at(r0, a0 + (a1 - a0) * s as f32 / steps as f32)),
+                    );
                 } else {
                     ring.push([0.0, 0.0]);
                 }
                 features.push(PolygonFeature::new(ring));
                 colors.push(paint);
-                chart.rows.push(Row { series: k, index: i });
+                chart.rows.push(Row {
+                    series: k,
+                    index: i,
+                });
             }
             let p = at(rad(sum).max(big * 0.3) + 0.35, i as f32 / n as f32);
             let anchor = if p[0] > 0.05 {
@@ -1241,7 +1363,11 @@ impl Build {
             } else {
                 LabelAnchor::Center
             };
-            self.label([p[0] as f32, tall, -p[1] as f32], chart.categories[i].clone(), anchor);
+            self.label(
+                [p[0] as f32, tall, -p[1] as f32],
+                chart.categories[i].clone(),
+                anchor,
+            );
         }
         chart.slices.set_polygons(&features, 0.0);
         chart.slices.set_elevations(&vec![tall; features.len()]);
@@ -1260,7 +1386,9 @@ impl Build {
             .unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
         let n = chart.categories.len().max(first.values.len());
         chart.categories.resize(n, String::new());
-        let values: Vec<f32> = (0..n).map(|i| finite(first.values.get(i)).unwrap_or(0.0).max(0.0)).collect();
+        let values: Vec<f32> = (0..n)
+            .map(|i| finite(first.values.get(i)).unwrap_or(0.0).max(0.0))
+            .collect();
         let most = values.iter().copied().fold(0.0, f32::max).max(1e-6);
         // Shares are of the first stage: what reaches each.
         chart.total = values.first().copied().unwrap_or(0.0);
@@ -1284,9 +1412,20 @@ impl Build {
             scale.push([2.0 * r, step * 0.86, 2.0 * r]);
             let (l, dk) = PALETTE[i % PALETTE.len()];
             colors.push(rgba(if style.dark { dk } else { l }));
-            chart.rows.push(Row { series: 0, index: i });
-            let share = if chart.total > 0.0 { v / chart.total * 100.0 } else { 0.0 };
-            let text = format!("{}  {} · {share:.0}%", chart.categories[i], value_label(*v, &style.unit));
+            chart.rows.push(Row {
+                series: 0,
+                index: i,
+            });
+            let share = if chart.total > 0.0 {
+                v / chart.total * 100.0
+            } else {
+                0.0
+            };
+            let text = format!(
+                "{}  {} · {share:.0}%",
+                chart.categories[i],
+                value_label(*v, &style.unit)
+            );
             self.label([big + 0.4, y, 0.0], text, LabelAnchor::Right);
         }
         chart.bars.set_positions(&pos);
@@ -1304,7 +1443,11 @@ impl Build {
             .cloned()
             .unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
         let values: Vec<f32> = (0..chart.categories.len().max(first.values.len()))
-            .map(|i| finite(first.values.get(i)).filter(|v| *v > 0.0).unwrap_or(0.0))
+            .map(|i| {
+                finite(first.values.get(i))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(0.0)
+            })
             .collect();
         chart.categories.resize(values.len(), String::new());
         let most = values.iter().copied().fold(0.0, f32::max).max(1e-6);
@@ -1326,11 +1469,19 @@ impl Build {
             // (the first rows, the largest, at the back: ground `y` is
             // world `-z`, so the layout's top is the far side)
             let f = |x: f32, y: f32| [x as f64, -y as f64];
-            features.push(PolygonFeature::new(vec![f(x0, y0), f(x1, y0), f(x1, y1), f(x0, y1)]));
+            features.push(PolygonFeature::new(vec![
+                f(x0, y0),
+                f(x1, y0),
+                f(x1, y1),
+                f(x0, y1),
+            ]));
             let tall = (h * 0.6 * values[i] / most).max(0.05);
             heights.push(tall);
             colors.push(bytes(ramp.at(0.25 + 0.75 * values[i] / most)));
-            chart.rows.push(Row { series: 0, index: i });
+            chart.rows.push(Row {
+                series: 0,
+                index: i,
+            });
             // Its name on top, where there is room.
             if t[2] > 1.4 && t[3] > 0.8 {
                 let c = [t[0] + t[2] / 2.0, tall + 0.05, t[1] + t[3] / 2.0];
@@ -1364,8 +1515,18 @@ impl Build {
     fn ridges(&mut self, chart: &mut Chart3d) {
         let [w, h, d] = chart.size;
         let (x0, x1, z0, z1) = (-w / 2.0, w / 2.0, -d / 2.0, d / 2.0);
-        let first = chart.series.first().cloned().unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
-        let sets: Vec<Vec<f32>> = first.samples.clone().unwrap_or_default().iter().map(|s| sorted(s)).collect();
+        let first = chart
+            .series
+            .first()
+            .cloned()
+            .unwrap_or_else(|| Series3d::new("", Vec::<f32>::new()));
+        let sets: Vec<Vec<f32>> = first
+            .samples
+            .clone()
+            .unwrap_or_default()
+            .iter()
+            .map(|s| sorted(s))
+            .collect();
         let n = chart.categories.len().max(sets.len());
         chart.categories.resize(n, String::new());
         let set = |i: usize| sets.get(i).map_or(&[][..], |s| &s[..]);
@@ -1395,12 +1556,19 @@ impl Build {
                 let s = set(i);
                 let (a, b) = (*s.first()?, *s.last()?);
                 let (a, b) = ((a - 2.0 * bws[i]).max(d0), (b + 2.0 * bws[i]).min(d1));
-                let at: Vec<f32> = (0..=STEPS).map(|j| a + (b - a) * j as f32 / STEPS as f32).collect();
+                let at: Vec<f32> = (0..=STEPS)
+                    .map(|j| a + (b - a) * j as f32 / STEPS as f32)
+                    .collect();
                 let dd = crate::math::kde(s, bws[i], &at);
                 Some((at, dd))
             })
             .collect();
-        let most = curves.iter().flatten().flat_map(|c| c.1.iter().copied()).fold(0.0f32, f32::max).max(1e-12);
+        let most = curves
+            .iter()
+            .flatten()
+            .flat_map(|c| c.1.iter().copied())
+            .fold(0.0f32, f32::max)
+            .max(1e-12);
         let rise = |v: f32| v / most * h * 0.7;
         let rows = ScaleBand::new(n, [z0, z1]).padding(0.15);
         let deep = rows.bandwidth().min(0.45);
@@ -1412,7 +1580,11 @@ impl Build {
         for i in 0..n {
             let z = rows.get(i) + rows.bandwidth() / 2.0;
             if !chart.categories[i].is_empty() {
-                self.label([x1 + 0.3, 0.0, z], chart.categories[i].clone(), LabelAnchor::Right);
+                self.label(
+                    [x1 + 0.3, 0.0, z],
+                    chart.categories[i].clone(),
+                    LabelAnchor::Right,
+                );
             }
             let Some((xs, dd)) = &curves[i] else { continue };
             // A bar per step, its height the density at its middle.
@@ -1425,11 +1597,19 @@ impl Build {
                 pos.push([((a + b) / 2.0) as f64, (tall / 2.0) as f64, z as f64]);
                 scale.push([(b - a).abs() + 0.002, tall, deep]);
                 colors.push(paint);
-                chart.rows.push(Row { series: 0, index: i });
+                chart.rows.push(Row {
+                    series: 0,
+                    index: i,
+                });
             }
             // Its top along the front, and the median up from the floor.
             let front = (z + deep / 2.0 + 0.004) as f64;
-            paths.push(xs.iter().zip(dd).map(|(x, v)| [sx.get(*x) as f64, rise(*v) as f64, front]).collect::<Vec<_>>());
+            paths.push(
+                xs.iter()
+                    .zip(dd)
+                    .map(|(x, v)| [sx.get(*x) as f64, rise(*v) as f64, front])
+                    .collect::<Vec<_>>(),
+            );
             path_colors.push(edge);
             if let Some((_, med, _, _)) = spread(set(i)) {
                 let dm = crate::math::kde(set(i), bws[i], &[med])[0];
@@ -1455,9 +1635,20 @@ impl Build {
         let series = chart.series.clone();
         let m = series.len().max(1);
         let candle = |k: usize, i: usize| {
-            series[k].ohlc.as_ref().and_then(|o| o.get(i)).copied().filter(|p| p.iter().all(|v| v.is_finite()))
+            series[k]
+                .ohlc
+                .as_ref()
+                .and_then(|o| o.get(i))
+                .copied()
+                .filter(|p| p.iter().all(|v| v.is_finite()))
         };
-        let n = chart.categories.len().max(series.iter().map(|s| s.ohlc.as_ref().map_or(0, |o| o.len())).max().unwrap_or(0));
+        let n = chart.categories.len().max(
+            series
+                .iter()
+                .map(|s| s.ohlc.as_ref().map_or(0, |o| o.len()))
+                .max()
+                .unwrap_or(0),
+        );
         chart.categories.resize(n, String::new());
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
         for k in 0..series.len() {
@@ -1479,16 +1670,23 @@ impl Build {
         for i in (0..n).step_by(every) {
             let c = chart.categories[i].clone();
             if !c.is_empty() {
-                self.label([bands.get(i) + bands.bandwidth() / 2.0, 0.0, d / 2.0 + 0.35], c, LabelAnchor::Below);
+                self.label(
+                    [bands.get(i) + bands.bandwidth() / 2.0, 0.0, d / 2.0 + 0.35],
+                    c,
+                    LabelAnchor::Below,
+                );
             }
         }
-        let (rise, fall) = ({
-            let (l, dk) = PALETTE[0];
-            rgba(if style.dark { dk } else { l })
-        }, {
-            let (l, dk) = PALETTE[7];
-            rgba(if style.dark { dk } else { l })
-        });
+        let (rise, fall) = (
+            {
+                let (l, dk) = PALETTE[0];
+                rgba(if style.dark { dk } else { l })
+            },
+            {
+                let (l, dk) = PALETTE[7];
+                rgba(if style.dark { dk } else { l })
+            },
+        );
         let thick = bands.bandwidth().min(0.8);
         let deep = rows.bandwidth().min(thick * 1.4);
         let (mut pos, mut scale, mut colors) = (vec![], vec![], vec![]);
@@ -1499,7 +1697,9 @@ impl Build {
                 self.label([w / 2.0 + 0.3, 0.0, z], s.name.clone(), LabelAnchor::Right);
             }
             for i in 0..n {
-                let Some([o, hh, l, c]) = candle(k, i) else { continue };
+                let Some([o, hh, l, c]) = candle(k, i) else {
+                    continue;
+                };
                 let x = bands.get(i) + bands.bandwidth() / 2.0;
                 let paint = if c >= o { rise } else { fall };
                 let (yo, yc) = (y.get(o), y.get(c));
@@ -1507,7 +1707,10 @@ impl Build {
                 pos.push([x as f64, ((bottom + top) / 2.0) as f64, z as f64]);
                 scale.push([thick, (top - bottom).max(0.02), deep]);
                 colors.push(paint);
-                chart.rows.push(Row { series: k, index: i });
+                chart.rows.push(Row {
+                    series: k,
+                    index: i,
+                });
                 // (the wick in two, so none of it shows through the body)
                 let (yl, yh) = (y.get(l.min(hh)), y.get(l.max(hh)));
                 for (a, b) in [(yl, bottom), (top, yh)] {
@@ -1540,7 +1743,14 @@ impl Build {
             .categories
             .iter()
             .enumerate()
-            .map(|(i, c)| (c.clone(), finite(first.values.get(i)).filter(|v| *v > 0.0).unwrap_or(0.0)))
+            .map(|(i, c)| {
+                (
+                    c.clone(),
+                    finite(first.values.get(i))
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(0.0),
+                )
+            })
             .collect();
         let mut other = false;
         if parts.len() > 8 {
@@ -1555,7 +1765,10 @@ impl Build {
         }
         // What the chart now says: the slices, as one series.
         chart.categories = parts.iter().map(|p| p.0.clone()).collect();
-        chart.series = vec![Series3d::new(first.name.clone(), parts.iter().map(|p| p.1).collect::<Vec<_>>())];
+        chart.series = vec![Series3d::new(
+            first.name.clone(),
+            parts.iter().map(|p| p.1).collect::<Vec<_>>(),
+        )];
         let total: f32 = parts.iter().map(|p| p.1).sum();
         chart.total = total;
         let big = w.min(d) / 2.0 * 0.85;
@@ -1563,7 +1776,12 @@ impl Build {
         let tall = (h * 0.14).max(0.2);
         let tau = std::f32::consts::TAU;
         // (ground `[x, y]` is world `(x, -y)`: `y` runs back)
-        let at = |rad: f32, a: f32| [(rad * (a * tau).sin()) as f64, (rad * (a * tau).cos()) as f64];
+        let at = |rad: f32, a: f32| {
+            [
+                (rad * (a * tau).sin()) as f64,
+                (rad * (a * tau).cos()) as f64,
+            ]
+        };
         let pad = 0.06 / big / tau;
         let (mut features, mut colors) = (vec![], vec![]);
         let mut from = 0.0;
@@ -1572,10 +1790,15 @@ impl Build {
             if to - from > pad * 2.0 {
                 let (a0, a1) = (from + pad, to - pad);
                 let steps = (((a1 - a0) * 96.0).ceil() as usize).max(2);
-                let mut ring: Vec<[f64; 2]> =
-                    (0..=steps).map(|s| at(big, a0 + (a1 - a0) * s as f32 / steps as f32)).collect();
+                let mut ring: Vec<[f64; 2]> = (0..=steps)
+                    .map(|s| at(big, a0 + (a1 - a0) * s as f32 / steps as f32))
+                    .collect();
                 if r > 1e-3 {
-                    ring.extend((0..=steps).rev().map(|s| at(r, a0 + (a1 - a0) * s as f32 / steps as f32)));
+                    ring.extend(
+                        (0..=steps)
+                            .rev()
+                            .map(|s| at(r, a0 + (a1 - a0) * s as f32 / steps as f32)),
+                    );
                 } else {
                     // A pie's slice closes at the middle.
                     ring.push([0.0, 0.0]);
@@ -1588,13 +1811,24 @@ impl Build {
                     rgba(if style.dark { dk } else { l })
                 };
                 colors.push(c);
-                chart.rows.push(Row { series: 0, index: i });
+                chart.rows.push(Row {
+                    series: 0,
+                    index: i,
+                });
                 // Its name and share outside it, at its middle.
                 let mid = (from + to) / 2.0;
                 let p = at(big * 1.16, mid);
                 let share = v / total.max(1e-6) * 100.0;
-                let anchor = if p[0] >= 0.0 { LabelAnchor::Right } else { LabelAnchor::Left };
-                self.label([p[0] as f32, tall * 0.5, -p[1] as f32], format!("{name} {share:.0}%"), anchor);
+                let anchor = if p[0] >= 0.0 {
+                    LabelAnchor::Right
+                } else {
+                    LabelAnchor::Left
+                };
+                self.label(
+                    [p[0] as f32, tall * 0.5, -p[1] as f32],
+                    format!("{name} {share:.0}%"),
+                    anchor,
+                );
             }
             from = to;
         }
@@ -1604,7 +1838,11 @@ impl Build {
         chart.colors = colors;
         // The total in the hole; a pie has none.
         if r > 1e-3 {
-            self.label([0.0, tall + 0.05, 0.0], value_label(total, &style.unit), LabelAnchor::Center);
+            self.label(
+                [0.0, tall + 0.05, 0.0],
+                value_label(total, &style.unit),
+                LabelAnchor::Center,
+            );
         }
     }
 }
@@ -1622,7 +1860,10 @@ mod tests {
         let style = Chart3dStyle::default();
         let c = Chart3d::new(
             &["Q1", "Q2"],
-            &[Series3d::new("North", [3.0, 4.0]), Series3d::new("South", [2.0, f32::NAN])],
+            &[
+                Series3d::new("North", [3.0, 4.0]),
+                Series3d::new("South", [2.0, f32::NAN]),
+            ],
             &style,
             font(),
         );
@@ -1640,7 +1881,10 @@ mod tests {
         };
         let mut c = Chart3d::new(
             &["Jan"],
-            &[Series3d::new("Sales", [4.0]), Series3d::new("Costs", [-3.0])],
+            &[
+                Series3d::new("Sales", [4.0]),
+                Series3d::new("Costs", [-3.0]),
+            ],
             &style,
             font(),
         );
@@ -1654,7 +1898,10 @@ mod tests {
         let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
         let c = Chart3d::new(
             &names,
-            &[Series3d::new("Parts", [50.0, 1.0, 40.0, 30.0, 20.0, 2.0, 10.0, 15.0, 3.0, 29.0])],
+            &[Series3d::new(
+                "Parts",
+                [50.0, 1.0, 40.0, 30.0, 20.0, 2.0, 10.0, 15.0, 3.0, 29.0],
+            )],
             &style,
             font(),
         );
@@ -1669,7 +1916,12 @@ mod tests {
             kind: Chart3dKind::Waterfall,
             ..Default::default()
         };
-        let c = Chart3d::new(&["In", "Out"], &[Series3d::new("Δ", [10.0, -4.0])], &style, font());
+        let c = Chart3d::new(
+            &["In", "Out"],
+            &[Series3d::new("Δ", [10.0, -4.0])],
+            &style,
+            font(),
+        );
         assert_eq!(c.bars.instance_count(), 3, "two changes and the total");
         assert_eq!(c.describe(1).as_deref(), Some("Out: −4 → 6"));
         assert_eq!(c.describe(2).as_deref(), Some("Total: 6"));
@@ -1689,14 +1941,27 @@ mod tests {
             kind: Chart3dKind::Lollipop,
             ..Default::default()
         };
-        let c = Chart3d::new(&["a", "b"], &[Series3d::new("v", [2.0, 3.0])], &style, font());
-        assert_eq!((c.points.instance_count(), c.lines.instance_count()), (2, 2));
+        let c = Chart3d::new(
+            &["a", "b"],
+            &[Series3d::new("v", [2.0, 3.0])],
+            &style,
+            font(),
+        );
+        assert_eq!(
+            (c.points.instance_count(), c.lines.instance_count()),
+            (2, 2)
+        );
         assert_eq!(c.describe(1).as_deref(), Some("b: 3"));
         let style = Chart3dStyle {
             kind: Chart3dKind::Funnel,
             ..Default::default()
         };
-        let c = Chart3d::new(&["Visit", "Cart", "Paid"], &[Series3d::new("n", [1000.0, 400.0, 100.0])], &style, font());
+        let c = Chart3d::new(
+            &["Visit", "Cart", "Paid"],
+            &[Series3d::new("n", [1000.0, 400.0, 100.0])],
+            &style,
+            font(),
+        );
         assert_eq!(c.bars.instance_count(), 3);
         assert_eq!(c.describe(2).as_deref(), Some("Paid: 100 · 10%"));
     }
@@ -1709,7 +1974,10 @@ mod tests {
         };
         let c = Chart3d::new(
             &["Jan", "Feb"],
-            &[Series3d::new("Wounds", [2.0, 1.0]), Series3d::new("Disease", [5.0, 0.0])],
+            &[
+                Series3d::new("Wounds", [2.0, 1.0]),
+                Series3d::new("Disease", [5.0, 0.0]),
+            ],
             &style,
             font(),
         );
@@ -1733,7 +2001,12 @@ mod tests {
             kind: Chart3dKind::Treemap,
             ..Default::default()
         };
-        let c = Chart3d::new(&["a", "b", "c"], &[Series3d::new("v", [6.0, 0.0, 2.0])], &style, font());
+        let c = Chart3d::new(
+            &["a", "b", "c"],
+            &[Series3d::new("v", [6.0, 0.0, 2.0])],
+            &style,
+            font(),
+        );
         assert_eq!(c.slices.feature_count(), 2, "nothing has no tile");
         assert_eq!(c.describe(1).as_deref(), Some("c: 2 · 25%"));
         let style = Chart3dStyle {
@@ -1741,7 +2014,12 @@ mod tests {
             hole: 0.0,
             ..Default::default()
         };
-        let c = Chart3d::new(&["a", "b"], &[Series3d::new("v", [1.0, 3.0])], &style, font());
+        let c = Chart3d::new(
+            &["a", "b"],
+            &[Series3d::new("v", [1.0, 3.0])],
+            &style,
+            font(),
+        );
         assert_eq!(c.slices.feature_count(), 2);
     }
 
@@ -1753,14 +2031,23 @@ mod tests {
         };
         let mut c = Chart3d::new(
             &["a", "b"],
-            &[Series3d::samples("t", vec![vec![1.0, 2.0, 2.5, 3.0, 9.0], vec![]])],
+            &[Series3d::samples(
+                "t",
+                vec![vec![1.0, 2.0, 2.5, 3.0, 9.0], vec![]],
+            )],
             &style,
             font(),
         );
         let slices = c.bars.instance_count();
         assert!(slices > 20, "{slices}");
-        assert_eq!(c.describe(0).as_deref(), Some("a: Median 2.5 · 2 – 3 · n 5"));
-        assert_eq!(c.describe(slices - 1).as_deref(), Some("a: Median 2.5 · 2 – 3 · n 5"));
+        assert_eq!(
+            c.describe(0).as_deref(),
+            Some("a: Median 2.5 · 2 – 3 · n 5")
+        );
+        assert_eq!(
+            c.describe(slices - 1).as_deref(),
+            Some("a: Median 2.5 · 2 – 3 · n 5")
+        );
         c.highlight(Some(3));
         let style = Chart3dStyle {
             kind: Chart3dKind::Candlestick,
@@ -1768,14 +2055,20 @@ mod tests {
         };
         let c = Chart3d::new(
             &["Mon", "Tue"],
-            &[Series3d::ohlc("X", &[(10.0, 12.0, 9.0, 11.0), (11.0, 11.0, 8.0, 8.5)])],
+            &[Series3d::ohlc(
+                "X",
+                &[(10.0, 12.0, 9.0, 11.0), (11.0, 11.0, 8.0, 8.5)],
+            )],
             &style,
             font(),
         );
         assert_eq!(c.bars.instance_count(), 2);
         // Above and below the first body; only below the second's.
         assert_eq!(c.lines.instance_count(), 3);
-        assert_eq!(c.describe(1).as_deref(), Some("Tue: Open 11, High 11, Low 8, Close 8.5"));
+        assert_eq!(
+            c.describe(1).as_deref(),
+            Some("Tue: Open 11, High 11, Low 8, Close 8.5")
+        );
     }
 
     #[test]
@@ -1798,7 +2091,10 @@ mod tests {
         };
         let mut c = Chart3d::new(
             &["a", "b", "c"],
-            &[Series3d::new("r1", [1.0, 2.0, 3.0]), Series3d::new("r2", [2.0, 3.0, 4.0])],
+            &[
+                Series3d::new("r1", [1.0, 2.0, 3.0]),
+                Series3d::new("r2", [2.0, 3.0, 4.0]),
+            ],
             &style,
             font(),
         );

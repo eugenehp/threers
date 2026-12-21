@@ -101,7 +101,11 @@ pub struct SimDrop {
 /// Grow condensation on `surface` (placed by `transform`): nucleation,
 /// diffusion-limited growth, coalescence and sliding, as the module docs
 /// describe. Deterministic for a given seed.
-pub fn simulate_condensation(surface: &BufferGeometry, transform: Matrix4, physics: &DropPhysics) -> Vec<SimDrop> {
+pub fn simulate_condensation(
+    surface: &BufferGeometry,
+    transform: Matrix4,
+    physics: &DropPhysics,
+) -> Vec<SimDrop> {
     simulate_condensation_runs(surface, transform, physics).0
 }
 
@@ -112,7 +116,11 @@ pub type Run = Vec<(Vector3, f32)>;
 /// [`simulate_condensation`], and the runs: where each heavy drop slid, so
 /// the fine mist (rendered as frosting, not as drops — see
 /// [`condensation_haze`]) can be wiped clear along them as the drops wiped it.
-pub fn simulate_condensation_runs(surface: &BufferGeometry, transform: Matrix4, physics: &DropPhysics) -> (Vec<SimDrop>, Vec<Run>) {
+pub fn simulate_condensation_runs(
+    surface: &BufferGeometry,
+    transform: Matrix4,
+    physics: &DropPhysics,
+) -> (Vec<SimDrop>, Vec<Run>) {
     let mut runs: Vec<Run> = Vec::new();
     let up = physics.up.normalize();
     // The surface, sampled: where drops may sit.
@@ -132,11 +140,17 @@ pub fn simulate_condensation_runs(surface: &BufferGeometry, transform: Matrix4, 
     let inside = |p: Vector3, (lo, hi): &(Vector3, Vector3)| {
         p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z
     };
-    let sites: Vec<_> = sites.into_iter().filter(|s| !physics.exclude.iter().any(|b| inside(s.position, b))).collect();
+    let sites: Vec<_> = sites
+        .into_iter()
+        .filter(|s| !physics.exclude.iter().any(|b| inside(s.position, b)))
+        .collect();
     if sites.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let site_grid = Grid::build(&sites.iter().map(|s| s.position).collect::<Vec<_>>(), site_spacing(&sites));
+    let site_grid = Grid::build(
+        &sites.iter().map(|s| s.position).collect::<Vec<_>>(),
+        site_spacing(&sites),
+    );
     let snap = |p: Vector3| -> Option<usize> { site_grid.nearest(p, &|i| sites[i].position) };
 
     let mut rng = Rng(physics.seed ^ 0xd1b5_4a32_d192_ed03);
@@ -158,7 +172,13 @@ pub fn simulate_condensation_runs(surface: &BufferGeometry, transform: Matrix4, 
             if grid.covered(&drops, p, physics.nucleus_radius) {
                 continue;
             }
-            drops.push(Drop { site: s, position: p, radius: physics.nucleus_radius, stretch: 1.0, alive: true });
+            drops.push(Drop {
+                site: s,
+                position: p,
+                radius: physics.nucleus_radius,
+                stretch: 1.0,
+                alive: true,
+            });
         }
         // Grow: dV ∝ r, so r³ grows by a constant times r.
         let k = physics.growth * 3.0 / (4.0 * std::f32::consts::PI);
@@ -198,7 +218,11 @@ pub fn simulate_condensation_runs(surface: &BufferGeometry, transform: Matrix4, 
                 normal: n,
                 radius: d.radius,
                 stretch: d.stretch,
-                downhill: if down.length_sq() > 1e-8 { down.normalize() } else { Vector3::ZERO },
+                downhill: if down.length_sq() > 1e-8 {
+                    down.normalize()
+                } else {
+                    Vector3::ZERO
+                },
             }
         })
         .collect();
@@ -250,20 +274,39 @@ pub fn condensation_haze(p: Vector3, physics: &DropPhysics, runs: &[Run]) -> f32
 /// drawn out downhill by its stretch, turned and shaped a little
 /// differently. `contact_angle` as for [`super::droplet_geometry`];
 /// `irregularity` as for [`super::irregular_droplet_geometry`].
-pub fn drops_to_mesh(drops: &[SimDrop], material: Material, contact_angle: f32, irregularity: f32, segments: usize) -> InstancedMesh {
-    let geometry = irregular_droplet_geometry(contact_angle, segments, segments.div_ceil(3), irregularity, 17);
+pub fn drops_to_mesh(
+    drops: &[SimDrop],
+    material: Material,
+    contact_angle: f32,
+    irregularity: f32,
+    segments: usize,
+) -> InstancedMesh {
+    let geometry = irregular_droplet_geometry(
+        contact_angle,
+        segments,
+        segments.div_ceil(3),
+        irregularity,
+        17,
+    );
     let mut mesh = InstancedMesh::from_arc(Arc::new(geometry), Arc::new(material), drops.len());
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     for (i, d) in drops.iter().enumerate() {
         let n = d.normal;
-        let mut x = if d.downhill.length_sq() > 0.0 { d.downhill } else { any_tangent(n) };
+        let mut x = if d.downhill.length_sq() > 0.0 {
+            d.downhill
+        } else {
+            any_tangent(n)
+        };
         let mut z = x.cross(n);
         // A turn and a squash of its own, less for a drop that is running.
         let turn = (rng.unit() - 0.5) * 0.8 * irregularity / d.stretch;
         let (s, c) = turn.sin_cos();
         (x, z) = (x * c + z * s, z * c - x * s);
         let aspect = 1.0 + (rng.unit() - 0.5) * irregularity;
-        let (sx, sz) = (d.radius * d.stretch * aspect, d.radius / (d.stretch * aspect).sqrt());
+        let (sx, sz) = (
+            d.radius * d.stretch * aspect,
+            d.radius / (d.stretch * aspect).sqrt(),
+        );
         let r = d.radius;
         // Its base a little *into* the surface, not on it: a drop wets the
         // glass, and a hair of air under it would make its base a mirror
@@ -275,10 +318,22 @@ pub fn drops_to_mesh(drops: &[SimDrop], material: Material, contact_angle: f32, 
             i,
             Matrix4 {
                 elements: [
-                    x.x * sx, x.y * sx, x.z * sx, 0.0,
-                    n.x * r, n.y * r, n.z * r, 0.0,
-                    z.x * sz, z.y * sz, z.z * sz, 0.0,
-                    o.x, o.y, o.z, 1.0,
+                    x.x * sx,
+                    x.y * sx,
+                    x.z * sx,
+                    0.0,
+                    n.x * r,
+                    n.y * r,
+                    n.z * r,
+                    0.0,
+                    z.x * sz,
+                    z.y * sz,
+                    z.z * sz,
+                    0.0,
+                    o.x,
+                    o.y,
+                    o.z,
+                    1.0,
                 ],
             },
         );
@@ -302,7 +357,11 @@ fn volume(r: f32) -> f32 {
 /// Merge overlapping drops into one of their summed volume at their centre
 /// of mass, snapped back onto the surface, repeating while merges make new
 /// overlaps.
-fn coalesce(drops: &mut [Drop], sites: &[super::ScatterPoint], snap: &impl Fn(Vector3) -> Option<usize>) {
+fn coalesce(
+    drops: &mut [Drop],
+    sites: &[super::ScatterPoint],
+    snap: &impl Fn(Vector3) -> Option<usize>,
+) {
     for _ in 0..6 {
         let grid = DropGrid::build(drops);
         let mut merged = false;
@@ -369,7 +428,10 @@ fn slide(
         }
         let mut volume_now = volume(d.radius);
         for j in grid.near(sites[site].position, d.radius) {
-            if j != i && drops[j].alive && (drops[j].position - sites[site].position).length() < d.radius + drops[j].radius {
+            if j != i
+                && drops[j].alive
+                && (drops[j].position - sites[site].position).length() < d.radius + drops[j].radius
+            {
                 volume_now += volume(drops[j].radius);
                 drops[j].alive = false;
             }
@@ -388,16 +450,31 @@ fn slide(
 }
 
 fn any_tangent(n: Vector3) -> Vector3 {
-    let a = if n.x.abs() < 0.9 { Vector3::new(1.0, 0.0, 0.0) } else { Vector3::new(0.0, 1.0, 0.0) };
+    let a = if n.x.abs() < 0.9 {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else {
+        Vector3::new(0.0, 1.0, 0.0)
+    };
     (a - n * n.dot(a)).normalize()
 }
 
 /// A typical distance between neighbouring sites.
 fn site_spacing(sites: &[super::ScatterPoint]) -> f32 {
-    let (mut lo, mut hi) = (Vector3::new(f32::MAX, f32::MAX, f32::MAX), Vector3::new(f32::MIN, f32::MIN, f32::MIN));
+    let (mut lo, mut hi) = (
+        Vector3::new(f32::MAX, f32::MAX, f32::MAX),
+        Vector3::new(f32::MIN, f32::MIN, f32::MIN),
+    );
     for s in sites {
-        lo = Vector3::new(lo.x.min(s.position.x), lo.y.min(s.position.y), lo.z.min(s.position.z));
-        hi = Vector3::new(hi.x.max(s.position.x), hi.y.max(s.position.y), hi.z.max(s.position.z));
+        lo = Vector3::new(
+            lo.x.min(s.position.x),
+            lo.y.min(s.position.y),
+            lo.z.min(s.position.z),
+        );
+        hi = Vector3::new(
+            hi.x.max(s.position.x),
+            hi.y.max(s.position.y),
+            hi.z.max(s.position.z),
+        );
     }
     let e = hi - lo;
     // Sites spread over a surface: about the area's square root over theirs.
@@ -413,11 +490,18 @@ struct Grid {
 
 impl Grid {
     fn key(&self, p: Vector3) -> (i32, i32, i32) {
-        ((p.x / self.cell).floor() as i32, (p.y / self.cell).floor() as i32, (p.z / self.cell).floor() as i32)
+        (
+            (p.x / self.cell).floor() as i32,
+            (p.y / self.cell).floor() as i32,
+            (p.z / self.cell).floor() as i32,
+        )
     }
 
     fn build(points: &[Vector3], spacing: f32) -> Self {
-        let mut g = Self { cell: spacing * 2.0, bins: HashMap::new() };
+        let mut g = Self {
+            cell: spacing * 2.0,
+            bins: HashMap::new(),
+        };
         for (i, &p) in points.iter().enumerate() {
             let k = g.key(p);
             g.bins.entry(k).or_default().push(i);
@@ -432,7 +516,12 @@ impl Grid {
         for dx in -2..=2 {
             for dy in -2..=2 {
                 for dz in -2..=2 {
-                    for &i in self.bins.get(&(cx + dx, cy + dy, cz + dz)).into_iter().flatten() {
+                    for &i in self
+                        .bins
+                        .get(&(cx + dx, cy + dy, cz + dz))
+                        .into_iter()
+                        .flatten()
+                    {
                         let d = (at(i) - p).length_sq();
                         if best.is_none_or(|(_, b)| d < b) {
                             best = Some((i, d));
@@ -454,12 +543,23 @@ struct DropGrid {
 
 impl DropGrid {
     fn key(&self, p: Vector3) -> (i32, i32, i32) {
-        ((p.x / self.cell).floor() as i32, (p.y / self.cell).floor() as i32, (p.z / self.cell).floor() as i32)
+        (
+            (p.x / self.cell).floor() as i32,
+            (p.y / self.cell).floor() as i32,
+            (p.z / self.cell).floor() as i32,
+        )
     }
 
     fn build(drops: &[Drop]) -> Self {
-        let largest = drops.iter().filter(|d| d.alive).map(|d| d.radius).fold(1e-6f32, f32::max);
-        let mut g = Self { cell: largest * 2.0, bins: HashMap::new() };
+        let largest = drops
+            .iter()
+            .filter(|d| d.alive)
+            .map(|d| d.radius)
+            .fold(1e-6f32, f32::max);
+        let mut g = Self {
+            cell: largest * 2.0,
+            bins: HashMap::new(),
+        };
         for (i, d) in drops.iter().enumerate() {
             if d.alive {
                 let k = g.key(d.position);
@@ -477,7 +577,13 @@ impl DropGrid {
         for dx in -reach..=reach {
             for dy in -reach..=reach {
                 for dz in -reach..=reach {
-                    out.extend(self.bins.get(&(cx + dx, cy + dy, cz + dz)).into_iter().flatten().copied());
+                    out.extend(
+                        self.bins
+                            .get(&(cx + dx, cy + dy, cz + dz))
+                            .into_iter()
+                            .flatten()
+                            .copied(),
+                    );
                 }
             }
         }
@@ -485,7 +591,9 @@ impl DropGrid {
     }
 
     fn covered(&self, drops: &[Drop], p: Vector3, r: f32) -> bool {
-        self.near(p, r).into_iter().any(|j| drops[j].alive && (drops[j].position - p).length() < drops[j].radius + r)
+        self.near(p, r)
+            .into_iter()
+            .any(|j| drops[j].alive && (drops[j].position - p).length() < drops[j].radius + r)
     }
 }
 
@@ -494,7 +602,10 @@ struct Rng(u64);
 
 impl Rng {
     fn unit(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.0 >> 40) as f32 + 0.5) / (1u64 << 24) as f32
     }
 
@@ -524,7 +635,14 @@ mod tests {
 
     #[test]
     fn drops_never_overlap_and_volume_is_kept_in_merges() {
-        let drops = simulate_condensation(&pane(), Matrix4::identity(), &DropPhysics { critical_radius: 1.0, ..physics() });
+        let drops = simulate_condensation(
+            &pane(),
+            Matrix4::identity(),
+            &DropPhysics {
+                critical_radius: 1.0,
+                ..physics()
+            },
+        );
         assert!(drops.len() > 100, "{} drops", drops.len());
         for (i, a) in drops.iter().enumerate() {
             for b in &drops[i + 1..] {
@@ -536,32 +654,79 @@ mod tests {
 
     #[test]
     fn sizes_spread_over_orders_of_magnitude() {
-        let drops = simulate_condensation(&pane(), Matrix4::identity(), &DropPhysics { critical_radius: 1.0, ..physics() });
-        let (lo, hi) = drops.iter().fold((f32::MAX, 0.0f32), |(a, b), d| (a.min(d.radius), b.max(d.radius)));
+        let drops = simulate_condensation(
+            &pane(),
+            Matrix4::identity(),
+            &DropPhysics {
+                critical_radius: 1.0,
+                ..physics()
+            },
+        );
+        let (lo, hi) = drops.iter().fold((f32::MAX, 0.0f32), |(a, b), d| {
+            (a.min(d.radius), b.max(d.radius))
+        });
         assert!(hi / lo > 10.0, "radii {lo}..{hi}");
         // Two populations, as breath figures have late on: grown drops of
         // much the same size (diffusion-limited growth narrows them), and a
         // fresh mist re-nucleated in the gaps between them.
         let small = drops.iter().filter(|d| d.radius < hi * 0.25).count();
         let large = drops.iter().filter(|d| d.radius > hi * 0.5).count();
-        assert!(small * 5 > drops.len() && large * 5 > drops.len(), "{small} small, {large} large of {}", drops.len());
+        assert!(
+            small * 5 > drops.len() && large * 5 > drops.len(),
+            "{small} small, {large} large of {}",
+            drops.len()
+        );
     }
 
     #[test]
     fn heavy_drops_run_down_and_clear_a_track() {
-        let still = simulate_condensation(&pane(), Matrix4::identity(), &DropPhysics { critical_radius: 1.0, ..physics() });
-        let running = simulate_condensation(&pane(), Matrix4::identity(), &DropPhysics { critical_radius: 0.0012, ..physics() });
+        let still = simulate_condensation(
+            &pane(),
+            Matrix4::identity(),
+            &DropPhysics {
+                critical_radius: 1.0,
+                ..physics()
+            },
+        );
+        let running = simulate_condensation(
+            &pane(),
+            Matrix4::identity(),
+            &DropPhysics {
+                critical_radius: 0.0012,
+                ..physics()
+            },
+        );
         let largest = |d: &[SimDrop]| d.iter().map(|d| d.radius).fold(0.0f32, f32::max);
         // Shedding caps the size, and runs leave drawn-out drops.
-        assert!(largest(&running) < largest(&still) * 1.5 || running.iter().any(|d| d.stretch > 1.2));
+        assert!(
+            largest(&running) < largest(&still) * 1.5 || running.iter().any(|d| d.stretch > 1.2)
+        );
         // Drops that have run sit low.
-        let mean_y = |d: &[SimDrop]| d.iter().map(|d| d.position.y * d.radius.powi(3)).sum::<f32>() / d.iter().map(|d| d.radius.powi(3)).sum::<f32>();
-        assert!(mean_y(&running) < mean_y(&still), "water should gather low: {} vs {}", mean_y(&running), mean_y(&still));
+        let mean_y = |d: &[SimDrop]| {
+            d.iter()
+                .map(|d| d.position.y * d.radius.powi(3))
+                .sum::<f32>()
+                / d.iter().map(|d| d.radius.powi(3)).sum::<f32>()
+        };
+        assert!(
+            mean_y(&running) < mean_y(&still),
+            "water should gather low: {} vs {}",
+            mean_y(&running),
+            mean_y(&still)
+        );
     }
 
     #[test]
     fn a_seed_gives_the_same_water() {
-        let p = DropPhysics { sites: 4000, steps: 8, nucleation: 200, ..Default::default() };
-        assert_eq!(simulate_condensation(&pane(), Matrix4::identity(), &p), simulate_condensation(&pane(), Matrix4::identity(), &p));
+        let p = DropPhysics {
+            sites: 4000,
+            steps: 8,
+            nucleation: 200,
+            ..Default::default()
+        };
+        assert_eq!(
+            simulate_condensation(&pane(), Matrix4::identity(), &p),
+            simulate_condensation(&pane(), Matrix4::identity(), &p)
+        );
     }
 }

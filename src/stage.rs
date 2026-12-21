@@ -92,7 +92,19 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self { accent: 0x5b8def, surface: 0x12161d, raised: 0x222934, line: 0x2c3340, text: 0xeef1f6, muted: 0x8a93a3, alert: 0xe5484d, good: 0x30a46c, glass: 0.97, sheet: 1.0, radius: 14.0 }
+        Self {
+            accent: 0x5b8def,
+            surface: 0x12161d,
+            raised: 0x222934,
+            line: 0x2c3340,
+            text: 0xeef1f6,
+            muted: 0x8a93a3,
+            alert: 0xe5484d,
+            good: 0x30a46c,
+            glass: 0.97,
+            sheet: 1.0,
+            radius: 14.0,
+        }
     }
 }
 
@@ -198,7 +210,12 @@ pub fn draw_icon(o: &mut Overlay, icon: Icon, cx: f32, cy: f32, size: f32, color
         Crosshair => {
             let (x, y) = p(12.0, 12.0);
             o.circle(x, y, 7.5 * u);
-            for (a, b) in [((12.0, 1.5), (12.0, 7.0)), ((12.0, 17.0), (12.0, 22.5)), ((1.5, 12.0), (7.0, 12.0)), ((17.0, 12.0), (22.5, 12.0))] {
+            for (a, b) in [
+                ((12.0, 1.5), (12.0, 7.0)),
+                ((12.0, 17.0), (12.0, 22.5)),
+                ((1.5, 12.0), (7.0, 12.0)),
+                ((17.0, 12.0), (22.5, 12.0)),
+            ] {
                 line(o, a, b);
             }
         }
@@ -229,7 +246,15 @@ pub fn draw_icon(o: &mut Overlay, icon: Icon, cx: f32, cy: f32, size: f32, color
             o.circle(dx, dy, 1.3 * u);
         }
         Folder => {
-            o.polyline(&[v(3.0, 19.0), v(3.0, 5.0), v(9.0, 5.0), v(11.0, 7.5), v(21.0, 7.5), v(21.0, 19.0), v(3.0, 19.0)]);
+            o.polyline(&[
+                v(3.0, 19.0),
+                v(3.0, 5.0),
+                v(9.0, 5.0),
+                v(11.0, 7.5),
+                v(21.0, 7.5),
+                v(21.0, 19.0),
+                v(3.0, 19.0),
+            ]);
         }
         Play => {
             o.no_stroke();
@@ -251,7 +276,13 @@ pub fn draw_icon(o: &mut Overlay, icon: Icon, cx: f32, cy: f32, size: f32, color
             o.polyline(&[v(9.0, 4.5), v(16.5, 12.0), v(9.0, 19.5)]);
         }
         Pen => {
-            o.polygon(&[v(4.0, 20.0), v(5.0, 15.5), v(16.0, 4.5), v(19.5, 8.0), v(8.5, 19.0)]);
+            o.polygon(&[
+                v(4.0, 20.0),
+                v(5.0, 15.5),
+                v(16.0, 4.5),
+                v(19.5, 8.0),
+                v(8.5, 19.0),
+            ]);
             line(o, (13.5, 7.0), (17.0, 10.5));
         }
         Lens => {
@@ -322,7 +353,15 @@ pub fn draw_icon(o: &mut Overlay, icon: Icon, cx: f32, cy: f32, size: f32, color
             for (x, top) in [(7.5, 9.0), (10.5, 5.5), (13.5, 5.0), (16.5, 7.0)] {
                 line(o, (x, top), (x, 13.0));
             }
-            o.polyline(&[v(7.5, 13.0), v(7.5, 16.0), v(10.0, 20.5), v(16.5, 20.5), v(19.0, 15.0), v(19.0, 11.0), v(16.5, 11.0)]);
+            o.polyline(&[
+                v(7.5, 13.0),
+                v(7.5, 16.0),
+                v(10.0, 20.5),
+                v(16.5, 20.5),
+                v(19.0, 15.0),
+                v(19.0, 11.0),
+                v(16.5, 11.0),
+            ]);
         }
         Grid => {
             for (x, y) in [(4.0, 4.0), (13.0, 4.0), (4.0, 13.0), (13.0, 13.0)] {
@@ -331,7 +370,14 @@ pub fn draw_icon(o: &mut Overlay, icon: Icon, cx: f32, cy: f32, size: f32, color
             }
         }
         Bolt => {
-            o.polygon(&[v(13.5, 2.5), v(5.0, 13.5), v(11.0, 13.5), v(10.0, 21.5), v(19.0, 10.0), v(13.0, 10.0)]);
+            o.polygon(&[
+                v(13.5, 2.5),
+                v(5.0, 13.5),
+                v(11.0, 13.5),
+                v(10.0, 21.5),
+                v(19.0, 10.0),
+                v(13.0, 10.0),
+            ]);
         }
         Tilt => {
             let (a, b) = p(7.0, 3.0);
@@ -364,7 +410,12 @@ pub struct Dest<K> {
 
 impl<K> Dest<K> {
     pub fn new(icon: Icon, label: &str, key: K) -> Self {
-        Self { icon, label: label.to_owned(), key, selected: false }
+        Self {
+            icon,
+            label: label.to_owned(),
+            key,
+            selected: false,
+        }
     }
     pub fn selected(mut self, on: bool) -> Self {
         self.selected = on;
@@ -382,7 +433,11 @@ pub struct Entry<K> {
 
 impl<K> Entry<K> {
     pub fn new(label: &str, key: K) -> Self {
-        Self { label: label.to_owned(), key, checked: false }
+        Self {
+            label: label.to_owned(),
+            key,
+            checked: false,
+        }
     }
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = on;
@@ -394,20 +449,43 @@ impl<K> Entry<K> {
 #[derive(Clone, Debug)]
 pub enum Item<K> {
     /// A button: pressed, it gives its key; `on` shows it held down (a mode).
-    Button { icon: Option<Icon>, label: String, key: K, on: bool },
+    Button {
+        icon: Option<Icon>,
+        label: String,
+        key: K,
+        on: bool,
+    },
     /// A menu: pressed, it opens its entries under it.
-    Menu { icon: Option<Icon>, label: String, entries: Vec<Entry<K>> },
+    Menu {
+        icon: Option<Icon>,
+        label: String,
+        entries: Vec<Entry<K>>,
+    },
 }
 
 impl<K> Item<K> {
     pub fn button(icon: Option<Icon>, label: &str, key: K) -> Self {
-        Item::Button { icon, label: label.to_owned(), key, on: false }
+        Item::Button {
+            icon,
+            label: label.to_owned(),
+            key,
+            on: false,
+        }
     }
     pub fn toggle(icon: Option<Icon>, label: &str, key: K, on: bool) -> Self {
-        Item::Button { icon, label: label.to_owned(), key, on }
+        Item::Button {
+            icon,
+            label: label.to_owned(),
+            key,
+            on,
+        }
     }
     pub fn menu(icon: Option<Icon>, label: &str, entries: Vec<Entry<K>>) -> Self {
-        Item::Menu { icon, label: label.to_owned(), entries }
+        Item::Menu {
+            icon,
+            label: label.to_owned(),
+            entries,
+        }
     }
     fn icon(&self) -> Option<Icon> {
         match self {
@@ -444,7 +522,15 @@ pub struct Frame<K> {
 
 impl<K> Frame<K> {
     pub fn new(title: &str) -> Self {
-        Self { rail: Vec::new(), title: title.to_owned(), subtitle: String::new(), bar: Vec::new(), tray: Vec::new(), banner: None, drawer: None }
+        Self {
+            rail: Vec::new(),
+            title: title.to_owned(),
+            subtitle: String::new(),
+            bar: Vec::new(),
+            tray: Vec::new(),
+            banner: None,
+            drawer: None,
+        }
     }
 }
 
@@ -524,7 +610,24 @@ impl<K: Clone> Default for Stage<K> {
 
 impl<K: Clone> Stage<K> {
     pub fn new() -> Self {
-        Self { theme: Theme::default(), detent: Detent::Half, now: -1.0, speed: 0.0, drag: None, pressed_body: None, scroll: 0.0, content: 0.0, menu: None, more: false, hits: Vec::new(), layout: Layout::default(), scale: 1.0, menus: Vec::new(), overflow: Vec::new(), window: None }
+        Self {
+            theme: Theme::default(),
+            detent: Detent::Half,
+            now: -1.0,
+            speed: 0.0,
+            drag: None,
+            pressed_body: None,
+            scroll: 0.0,
+            content: 0.0,
+            menu: None,
+            more: false,
+            hits: Vec::new(),
+            layout: Layout::default(),
+            scale: 1.0,
+            menus: Vec::new(),
+            overflow: Vec::new(),
+            window: None,
+        }
     }
 
     pub fn layout(&self) -> Layout {
@@ -536,7 +639,11 @@ impl<K: Clone> Stage<K> {
     where
         K: PartialEq,
     {
-        self.hits.iter().rev().find(|(_, h)| matches!(h, Hit::Key(k) if k == key)).map(|(r, _)| *r)
+        self.hits
+            .iter()
+            .rev()
+            .find(|(_, h)| matches!(h, Hit::Key(k) if k == key))
+            .map(|(r, _)| *r)
     }
 
     /// Whether a point is on the chrome (not the app's content).
@@ -579,7 +686,12 @@ impl<K: Clone> Stage<K> {
                 self.surface(o, rail, 0.0);
                 o.stroke(col(th.line));
                 o.stroke_weight(1.0);
-                o.line(rail.right() - 0.5, rail.y, rail.right() - 0.5, rail.bottom());
+                o.line(
+                    rail.right() - 0.5,
+                    rail.y,
+                    rail.right() - 0.5,
+                    rail.bottom(),
+                );
                 o.no_stroke();
                 self.hits.push((rail, Hit::Surface));
                 let mut y = rail.y + 64.0 * s;
@@ -609,7 +721,11 @@ impl<K: Clone> Stage<K> {
                     if let Some(sel) = f.rail.iter().skip(4).find(|d| d.selected) {
                         shown[3] = sel;
                     }
-                    let rest = f.rail.iter().filter(|d| !shown.iter().any(|x| std::ptr::eq(*x, *d))).collect();
+                    let rest = f
+                        .rail
+                        .iter()
+                        .filter(|d| !shown.iter().any(|x| std::ptr::eq(*x, *d)))
+                        .collect();
                     (shown, rest)
                 };
                 let n = shown.len() + (!rest.is_empty()) as usize;
@@ -620,8 +736,18 @@ impl<K: Clone> Stage<K> {
                     self.hits.push((r, Hit::Key(d.key.clone())));
                 }
                 if !rest.is_empty() {
-                    let r = Rect::new(rail.x + shown.len() as f32 * w, rail.y + 4.0 * s, w, h - 8.0 * s);
-                    let more = Dest { icon: Icon::More, label: "More".into(), key: (), selected: self.more || rest.iter().any(|d| d.selected) };
+                    let r = Rect::new(
+                        rail.x + shown.len() as f32 * w,
+                        rail.y + 4.0 * s,
+                        w,
+                        h - 8.0 * s,
+                    );
+                    let more = Dest {
+                        icon: Icon::More,
+                        label: "More".into(),
+                        key: (),
+                        selected: self.more || rest.iter().any(|d| d.selected),
+                    };
                     self.dest(o, &more, r, false);
                     self.hits.push((r, Hit::More));
                     self.overflow = rest.into_iter().cloned().collect();
@@ -645,18 +771,33 @@ impl<K: Clone> Stage<K> {
         // a More menu at the end
         let pad = 10.0 * s;
         o.text_size(if wide { 17.0 } else { 15.0 } * s);
-        let title_w = o.measure_text(&f.title).0.min(bar.w * if wide { 0.3 } else { 0.38 });
+        let title_w = o
+            .measure_text(&f.title)
+            .0
+            .min(bar.w * if wide { 0.3 } else { 0.38 });
         let room = bar.w - title_w - 3.0 * pad;
         o.text_size(13.0 * s);
         let gap = 6.0 * s;
-        let fits = |o: &mut Overlay, labels: bool, n: usize| -> f32 { f.bar.iter().take(n).map(|it| self.chip_width(o, it, labels || it.icon().is_none()) + gap).sum::<f32>() };
+        let fits = |o: &mut Overlay, labels: bool, n: usize| -> f32 {
+            f.bar
+                .iter()
+                .take(n)
+                .map(|it| self.chip_width(o, it, labels || it.icon().is_none()) + gap)
+                .sum::<f32>()
+        };
         let with_labels = fits(o, true, f.bar.len()) <= room;
         let more_w = 34.0 * s + gap;
         let mut kept = f.bar.len();
-        while kept > 0 && fits(o, with_labels, kept) + if kept < f.bar.len() { more_w } else { 0.0 } > room {
+        while kept > 0
+            && fits(o, with_labels, kept) + if kept < f.bar.len() { more_w } else { 0.0 } > room
+        {
             kept -= 1;
         }
-        let mut x = bar.right() - pad - fits(o, with_labels, kept) - if kept < f.bar.len() { more_w } else { 0.0 } + gap;
+        let mut x = bar.right()
+            - pad
+            - fits(o, with_labels, kept)
+            - if kept < f.bar.len() { more_w } else { 0.0 }
+            + gap;
         for (i, it) in f.bar.iter().enumerate().take(kept) {
             let labels = with_labels || it.icon().is_none();
             let w = self.chip_width(o, it, labels);
@@ -676,12 +817,26 @@ impl<K: Clone> Stage<K> {
             let mut entries = Vec::new();
             for it in &f.bar[kept..] {
                 match it {
-                    Item::Button { label, key, on, .. } => entries.push(Entry { label: label.clone(), key: key.clone(), checked: *on }),
-                    Item::Menu { label, entries: es, .. } => entries.extend(es.iter().map(|e| Entry { label: format!("{label}: {}", e.label), key: e.key.clone(), checked: e.checked })),
+                    Item::Button { label, key, on, .. } => entries.push(Entry {
+                        label: label.clone(),
+                        key: key.clone(),
+                        checked: *on,
+                    }),
+                    Item::Menu {
+                        label, entries: es, ..
+                    } => entries.extend(es.iter().map(|e| Entry {
+                        label: format!("{label}: {}", e.label),
+                        key: e.key.clone(),
+                        checked: e.checked,
+                    })),
                 }
             }
             let r = Rect::new(x, bar.y + (bar_h - 34.0 * s) * 0.5, 34.0 * s, 34.0 * s);
-            let more: Item<K> = Item::Menu { icon: Some(Icon::More), label: "More".into(), entries: Vec::new() };
+            let more: Item<K> = Item::Menu {
+                icon: Some(Icon::More),
+                label: "More".into(),
+                entries: Vec::new(),
+            };
             self.chip(o, &more, r, false);
             let idx = f.bar.len();
             self.hits.push((r, Hit::Menu(false, idx)));
@@ -689,7 +844,11 @@ impl<K: Clone> Stage<K> {
         }
         o.fill(col(th.text));
         o.text_size(if wide { 17.0 } else { 15.0 } * s);
-        let ty = if f.subtitle.is_empty() { bar.y + (bar_h - 20.0 * s) * 0.5 } else { bar.y + 8.0 * s };
+        let ty = if f.subtitle.is_empty() {
+            bar.y + (bar_h - 20.0 * s) * 0.5
+        } else {
+            bar.y + 8.0 * s
+        };
         let line = ellipsize(o, &f.title, title_w);
         o.text(bar.x + 16.0 * s, ty, &line);
         if !f.subtitle.is_empty() {
@@ -707,25 +866,50 @@ impl<K: Clone> Stage<K> {
         if let Some(title) = &f.drawer {
             if wide {
                 let dw = (360.0 * s).min(view.w * 0.42);
-                let target = if self.detent == Detent::Peek { 0.0 } else { 1.0 };
+                let target = if self.detent == Detent::Peek {
+                    0.0
+                } else {
+                    1.0
+                };
                 if self.now < 0.0 {
                     self.now = target;
                 }
                 let open = self.now.clamp(0.0, 1.0);
-                let full = Rect::new(view.right() - dw - 10.0 * s, view.y + 10.0 * s, dw, view.h - 20.0 * s);
+                let full = Rect::new(
+                    view.right() - dw - 10.0 * s,
+                    view.y + 10.0 * s,
+                    dw,
+                    view.h - 20.0 * s,
+                );
                 let r = Rect::new(full.x + (dw + 10.0 * s) * (1.0 - open), full.y, dw, full.h);
                 // the tab to open or shut it, at its leading edge
                 let tab = Rect::new(r.x - 26.0 * s, r.y + 14.0 * s, 26.0 * s, 52.0 * s);
                 o.no_stroke();
                 o.fill_alpha(col(th.surface), th.glass);
                 o.rounded_rect(tab.x, tab.y, tab.w + 8.0 * s, tab.h, 9.0 * s);
-                draw_icon(o, if open > 0.5 { Icon::Forward } else { Icon::Back }, tab.x + 13.0 * s, tab.y + tab.h * 0.5, 16.0 * s, col(th.muted));
+                draw_icon(
+                    o,
+                    if open > 0.5 {
+                        Icon::Forward
+                    } else {
+                        Icon::Back
+                    },
+                    tab.x + 13.0 * s,
+                    tab.y + tab.h * 0.5,
+                    16.0 * s,
+                    col(th.muted),
+                );
                 self.hits.push((tab, Hit::Grabber));
                 if open > 0.01 {
                     self.surface_at(o, r, th.radius * s, th.sheet);
                     self.hits.push((r, Hit::Surface));
                     self.drawer_header(o, title, r);
-                    let b = Rect::new(r.x + 14.0 * s, r.y + 46.0 * s, r.w - 28.0 * s, r.h - 56.0 * s);
+                    let b = Rect::new(
+                        r.x + 14.0 * s,
+                        r.y + 46.0 * s,
+                        r.w - 28.0 * s,
+                        r.h - 56.0 * s,
+                    );
                     self.hits.push((b, Hit::Body));
                     body = Some(b);
                     drawer = Some(r);
@@ -748,7 +932,13 @@ impl<K: Clone> Stage<K> {
                 let g = Rect::new(r.x, r.y, r.w, 40.0 * s);
                 o.no_stroke();
                 o.fill(col(th.muted));
-                o.rounded_rect(r.x + r.w * 0.5 - 18.0 * s, r.y + 7.0 * s, 36.0 * s, 4.5 * s, 2.25 * s);
+                o.rounded_rect(
+                    r.x + r.w * 0.5 - 18.0 * s,
+                    r.y + 7.0 * s,
+                    36.0 * s,
+                    4.5 * s,
+                    2.25 * s,
+                );
                 self.hits.push((g, Hit::Grabber));
                 self.drawer_header(o, title, Rect::new(r.x, r.y + 8.0 * s, r.w, r.h));
                 if h > 70.0 * s {
@@ -766,13 +956,31 @@ impl<K: Clone> Stage<K> {
         // ---- the tray: a strip floating over the foot of the view
         if !f.tray.is_empty() {
             o.text_size(12.5 * s);
-            let widths: Vec<f32> = f.tray.iter().map(|it| self.chip_width(o, it, true)).collect();
-            let total: f32 = widths.iter().sum::<f32>() + 6.0 * s * (f.tray.len() as f32 - 1.0) + 16.0 * s;
+            let widths: Vec<f32> = f
+                .tray
+                .iter()
+                .map(|it| self.chip_width(o, it, true))
+                .collect();
+            let total: f32 =
+                widths.iter().sum::<f32>() + 6.0 * s * (f.tray.len() as f32 - 1.0) + 16.0 * s;
             let labels = total <= view.w - 24.0 * s;
-            let widths: Vec<f32> = if labels { widths } else { f.tray.iter().map(|it| self.chip_width(o, it, it.icon().is_none())).collect() };
-            let total: f32 = widths.iter().sum::<f32>() + 6.0 * s * (f.tray.len() as f32 - 1.0) + 16.0 * s;
+            let widths: Vec<f32> = if labels {
+                widths
+            } else {
+                f.tray
+                    .iter()
+                    .map(|it| self.chip_width(o, it, it.icon().is_none()))
+                    .collect()
+            };
+            let total: f32 =
+                widths.iter().sum::<f32>() + 6.0 * s * (f.tray.len() as f32 - 1.0) + 16.0 * s;
             let h = 46.0 * s;
-            let strip = Rect::new(view.x + ((view.w - total) * 0.5).max(8.0 * s), view.bottom() - h - 12.0 * s, total.min(view.w - 16.0 * s), h);
+            let strip = Rect::new(
+                view.x + ((view.w - total) * 0.5).max(8.0 * s),
+                view.bottom() - h - 12.0 * s,
+                total.min(view.w - 16.0 * s),
+                h,
+            );
             o.shadow(strip.x, strip.y, strip.w, strip.h, h * 0.5, 14.0 * s);
             o.no_stroke();
             o.fill_alpha(col(th.surface), th.glass);
@@ -811,7 +1019,18 @@ impl<K: Clone> Stage<K> {
             o.no_stroke();
             o.fill(col(c));
             o.rounded_rect(r.x, r.y, r.w, r.h, 19.0 * s);
-            draw_icon(o, if *tone == Tone::Alert { Icon::Alert } else { Icon::Info }, r.x + 22.0 * s, r.y + r.h * 0.5, 17.0 * s, col(0xffffff));
+            draw_icon(
+                o,
+                if *tone == Tone::Alert {
+                    Icon::Alert
+                } else {
+                    Icon::Info
+                },
+                r.x + 22.0 * s,
+                r.y + r.h * 0.5,
+                17.0 * s,
+                col(0xffffff),
+            );
             o.fill(col(0xffffff));
             let line = ellipsize(o, text, r.w - 52.0 * s);
             o.text(r.x + 40.0 * s, r.y + 10.0 * s, &line);
@@ -820,19 +1039,47 @@ impl<K: Clone> Stage<K> {
 
         // ---- an open menu, over everything
         if let Some((tray, i)) = self.menu {
-            let anchor = self.hits.iter().find(|(_, h)| matches!(h, Hit::Menu(t, j) if *t == tray && *j == i)).map(|(r, _)| *r);
-            let entries = self.menus.iter().find(|m| m.0 == tray && m.1 == i).map(|m| m.2.clone());
+            let anchor = self
+                .hits
+                .iter()
+                .find(|(_, h)| matches!(h, Hit::Menu(t, j) if *t == tray && *j == i))
+                .map(|(r, _)| *r);
+            let entries = self
+                .menus
+                .iter()
+                .find(|m| m.0 == tray && m.1 == i)
+                .map(|m| m.2.clone());
             match (anchor, entries) {
                 (Some(a), Some(entries)) => self.popup(o, a, &entries, area, !tray),
                 _ => self.menu = None,
             }
         }
         if self.more && !self.overflow.is_empty() {
-            let entries: Vec<Entry<K>> = self.overflow.iter().map(|d| Entry { label: d.label.clone(), key: d.key.clone(), checked: d.selected }).collect();
-            let a = self.hits.iter().find(|(_, h)| matches!(h, Hit::More)).map(|(r, _)| *r).unwrap_or(rail);
+            let entries: Vec<Entry<K>> = self
+                .overflow
+                .iter()
+                .map(|d| Entry {
+                    label: d.label.clone(),
+                    key: d.key.clone(),
+                    checked: d.selected,
+                })
+                .collect();
+            let a = self
+                .hits
+                .iter()
+                .find(|(_, h)| matches!(h, Hit::More))
+                .map(|(r, _)| *r)
+                .unwrap_or(rail);
             self.popup(o, a, &entries, area, false);
         }
-        self.layout = Layout { wide, view, bar, rail, drawer, body };
+        self.layout = Layout {
+            wide,
+            view,
+            bar,
+            rail,
+            drawer,
+            body,
+        };
         self.layout
     }
 
@@ -865,7 +1112,12 @@ impl<K: Clone> Stage<K> {
         o.text(r.x + 16.0 * s, r.y + 14.0 * s, &line);
         o.stroke(Color::from_hex(self.theme.line));
         o.stroke_weight(1.0);
-        o.line(r.x + 12.0 * s, r.y + 40.0 * s, r.right() - 12.0 * s, r.y + 40.0 * s);
+        o.line(
+            r.x + 12.0 * s,
+            r.y + 40.0 * s,
+            r.right() - 12.0 * s,
+            r.y + 40.0 * s,
+        );
         o.no_stroke();
     }
 
@@ -881,8 +1133,23 @@ impl<K: Clone> Stage<K> {
             o.rounded_rect(cx - 24.0 * s, cy - 14.0 * s, 48.0 * s, 28.0 * s, 14.0 * s);
         }
         let c = Color::from_hex(if d.selected { th.accent } else { th.muted });
-        draw_icon(o, d.icon, cx, cy, 20.0 * s, if d.selected { Color::from_hex(th.text) } else { c });
-        o.fill(if d.selected { Color::from_hex(th.text) } else { c });
+        draw_icon(
+            o,
+            d.icon,
+            cx,
+            cy,
+            20.0 * s,
+            if d.selected {
+                Color::from_hex(th.text)
+            } else {
+                c
+            },
+        );
+        o.fill(if d.selected {
+            Color::from_hex(th.text)
+        } else {
+            c
+        });
         o.text_size(if column { 11.0 } else { 10.5 } * s);
         let label = ellipsize(o, &d.label, r.w - 4.0 * s);
         o.text_centered(cx, cy + 18.0 * s, &label);
@@ -891,9 +1158,21 @@ impl<K: Clone> Stage<K> {
     fn chip_width(&self, o: &mut Overlay, it: &Item<K>, labels: bool) -> f32 {
         let s = self.scale;
         let icon = it.icon().is_some();
-        let text = if labels || !icon { o.measure_text(it.label()).0 } else { 0.0 };
-        let caret = if matches!(it, Item::Menu { .. }) && (labels || !icon) { 14.0 * s } else { 0.0 };
-        if icon && text == 0.0 { 34.0 * s } else { text + caret + if icon { 40.0 } else { 22.0 } * s }
+        let text = if labels || !icon {
+            o.measure_text(it.label()).0
+        } else {
+            0.0
+        };
+        let caret = if matches!(it, Item::Menu { .. }) && (labels || !icon) {
+            14.0 * s
+        } else {
+            0.0
+        };
+        if icon && text == 0.0 {
+            34.0 * s
+        } else {
+            text + caret + if icon { 40.0 } else { 22.0 } * s
+        }
     }
 
     fn chip(&self, o: &mut Overlay, it: &Item<K>, r: Rect, labels: bool) {
@@ -921,36 +1200,69 @@ impl<K: Clone> Stage<K> {
             let cy = r.y + r.h * 0.5;
             o.stroke(fg);
             o.stroke_weight(1.6 * s);
-            o.polyline(&[Vector2::new(cx - 4.0 * s, cy - 2.0 * s), Vector2::new(cx, cy + 2.5 * s), Vector2::new(cx + 4.0 * s, cy - 2.0 * s)]);
+            o.polyline(&[
+                Vector2::new(cx - 4.0 * s, cy - 2.0 * s),
+                Vector2::new(cx, cy + 2.5 * s),
+                Vector2::new(cx + 4.0 * s, cy - 2.0 * s),
+            ]);
             o.no_stroke();
         }
     }
 
     /// A menu's entries in a card by `anchor` (under it, or above it when
     /// `below` is false or there is no room under), inside `area`.
-    fn popup(&mut self, o: &mut Overlay, anchor: Rect, entries: &[Entry<K>], area: Rect, below: bool) {
+    fn popup(
+        &mut self,
+        o: &mut Overlay,
+        anchor: Rect,
+        entries: &[Entry<K>],
+        area: Rect,
+        below: bool,
+    ) {
         let s = self.scale;
         let th = self.theme;
         o.text_size(13.5 * s);
         let row = 36.0 * s;
-        let w = entries.iter().map(|e| o.measure_text(&e.label).0).fold(160.0 * s, f32::max) + 56.0 * s;
+        let w = entries
+            .iter()
+            .map(|e| o.measure_text(&e.label).0)
+            .fold(160.0 * s, f32::max)
+            + 56.0 * s;
         let w = w.min(area.w - 16.0 * s);
         let max_rows = (((area.h * 0.7) / row) as usize).max(3);
         let shown = entries.len().min(max_rows);
         let h = shown as f32 * row + 12.0 * s;
-        let x = (anchor.right() - w).clamp(area.x + 8.0 * s, area.right() - w - 8.0 * s).max(area.x + 8.0 * s);
+        let x = (anchor.right() - w)
+            .clamp(area.x + 8.0 * s, area.right() - w - 8.0 * s)
+            .max(area.x + 8.0 * s);
         let under = anchor.bottom() + 6.0 * s;
-        let y = if below && under + h < area.bottom() { under } else { (anchor.y - h - 6.0 * s).max(area.y + 8.0 * s) };
+        let y = if below && under + h < area.bottom() {
+            under
+        } else {
+            (anchor.y - h - 6.0 * s).max(area.y + 8.0 * s)
+        };
         let card = Rect::new(x, y, w, h);
         self.surface(o, card, 12.0 * s);
         self.hits.push((card, Hit::Surface));
         for (k, e) in entries.iter().take(shown).enumerate() {
-            let r = Rect::new(card.x + 6.0 * s, card.y + 6.0 * s + k as f32 * row, card.w - 12.0 * s, row);
+            let r = Rect::new(
+                card.x + 6.0 * s,
+                card.y + 6.0 * s + k as f32 * row,
+                card.w - 12.0 * s,
+                row,
+            );
             if e.checked {
                 o.no_stroke();
                 o.fill_alpha(Color::from_hex(th.accent), 0.2);
                 o.rounded_rect(r.x, r.y + 2.0 * s, r.w, r.h - 4.0 * s, 8.0 * s);
-                draw_icon(o, Icon::Check, r.x + 16.0 * s, r.y + r.h * 0.5, 15.0 * s, Color::from_hex(th.accent));
+                draw_icon(
+                    o,
+                    Icon::Check,
+                    r.x + 16.0 * s,
+                    r.y + r.h * 0.5,
+                    15.0 * s,
+                    Color::from_hex(th.accent),
+                );
             }
             o.fill(Color::from_hex(th.text));
             let line = ellipsize(o, &e.label, r.w - 40.0 * s);
@@ -961,7 +1273,12 @@ impl<K: Clone> Stage<K> {
 
     /// A press at `(x, y)`.
     pub fn press(&mut self, x: f32, y: f32) -> Press<K> {
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(r, h)| (*r, h.clone()));
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(x, y))
+            .map(|(r, h)| (*r, h.clone()));
         // a press anywhere closes an open menu; on one of its lines, chooses it
         let had_menu = self.menu.is_some() || self.more;
         self.menu = None;
@@ -978,7 +1295,11 @@ impl<K: Clone> Stage<K> {
             }
             Some((_, Hit::Grabber)) => {
                 if self.layout.wide {
-                    self.detent = if self.detent == Detent::Peek { Detent::Half } else { Detent::Peek };
+                    self.detent = if self.detent == Detent::Peek {
+                        Detent::Half
+                    } else {
+                        Detent::Peek
+                    };
                 } else {
                     self.drag = Some((y, self.now, y, 0.0));
                 }
@@ -986,7 +1307,11 @@ impl<K: Clone> Stage<K> {
             }
             Some((_, Hit::Body)) => {
                 self.pressed_body = Some((y, self.scroll, false));
-                if had_menu { Press::Chrome } else { Press::Body }
+                if had_menu {
+                    Press::Chrome
+                } else {
+                    Press::Body
+                }
             }
             Some((_, Hit::Surface)) => Press::Chrome,
             None if had_menu => Press::Chrome,
@@ -1026,7 +1351,14 @@ impl<K: Clone> Stage<K> {
         if let Some((_, _, _, flick)) = self.drag.take() {
             let room = self.room();
             let rests = [Detent::Peek, Detent::Half, Detent::Full];
-            let nearest = *rests.iter().min_by(|a, b| (self.rest(**a, room) - self.now).abs().total_cmp(&(self.rest(**b, room) - self.now).abs())).unwrap();
+            let nearest = *rests
+                .iter()
+                .min_by(|a, b| {
+                    (self.rest(**a, room) - self.now)
+                        .abs()
+                        .total_cmp(&(self.rest(**b, room) - self.now).abs())
+                })
+                .unwrap();
             let k = rests.iter().position(|d| *d == nearest).unwrap();
             let s = self.scale;
             self.detent = if flick > 12.0 * s && self.rest(nearest, room) < self.now && k < 2 {
@@ -1052,7 +1384,11 @@ impl<K: Clone> Stage<K> {
 
     fn room(&self) -> f32 {
         let l = self.layout;
-        let bottom = if l.wide || l.rail.h == 0.0 { l.view.bottom() } else { l.rail.y };
+        let bottom = if l.wide || l.rail.h == 0.0 {
+            l.view.bottom()
+        } else {
+            l.rail.y
+        };
         (bottom - l.bar.bottom()).max(60.0 * self.scale)
     }
 
@@ -1070,14 +1406,26 @@ impl<K: Clone> Stage<K> {
         if self.drag.is_some() || self.now < 0.0 {
             return false;
         }
-        let target = if self.layout.wide { if self.detent == Detent::Peek { 0.0 } else { 1.0 } } else { self.rest(self.detent, self.room()) };
+        let target = if self.layout.wide {
+            if self.detent == Detent::Peek {
+                0.0
+            } else {
+                1.0
+            }
+        } else {
+            self.rest(self.detent, self.room())
+        };
         // critically damped, a quarter second or so
         let w = 22.0;
         let x = self.now - target;
         let a = -w * w * x - 2.0 * w * self.speed;
         self.speed += a * dt;
         self.now += self.speed * dt;
-        let scale = if self.layout.wide { 1.0 } else { self.scale * 100.0 };
+        let scale = if self.layout.wide {
+            1.0
+        } else {
+            self.scale * 100.0
+        };
         if (self.now - target).abs() < 0.002 * scale && self.speed.abs() < 0.02 * scale {
             self.now = target;
             self.speed = 0.0;
@@ -1091,7 +1439,12 @@ impl<K: Clone> Stage<K> {
     /// without a body showing.
     pub fn begin_body(&mut self, o: &mut Overlay) -> Option<(f32, f32, f32)> {
         let b = self.layout.body?;
-        self.window = Some((b.x.max(0.0) as u32, b.y.max(0.0) as u32, b.right().max(0.0).ceil() as u32, b.bottom().max(0.0).ceil() as u32));
+        self.window = Some((
+            b.x.max(0.0) as u32,
+            b.y.max(0.0) as u32,
+            b.right().max(0.0).ceil() as u32,
+            b.bottom().max(0.0).ceil() as u32,
+        ));
         o.set_window(self.window);
         Some((b.x, b.y - self.scroll, b.w))
     }
@@ -1135,8 +1488,19 @@ mod tests {
     fn frame(dests: usize) -> Frame<K> {
         let mut f = Frame::new("Navigation");
         f.subtitle = "Atlas head".into();
-        f.rail = (0..dests).map(|i| Dest::new(Icon::Home, &format!("Place {i}"), K::Dest(i)).selected(i == 0)).collect();
-        f.bar = vec![Item::button(Some(Icon::Play), "Play", K::Play), Item::menu(None, "Operation", (0..3).map(|i| Entry::new(&format!("Op {i}"), K::Pick(i)).checked(i == 1)).collect())];
+        f.rail = (0..dests)
+            .map(|i| Dest::new(Icon::Home, &format!("Place {i}"), K::Dest(i)).selected(i == 0))
+            .collect();
+        f.bar = vec![
+            Item::button(Some(Icon::Play), "Play", K::Play),
+            Item::menu(
+                None,
+                "Operation",
+                (0..3)
+                    .map(|i| Entry::new(&format!("Op {i}"), K::Pick(i)).checked(i == 1))
+                    .collect(),
+            ),
+        ];
         f.drawer = Some("Approaches".into());
         f
     }
@@ -1156,7 +1520,9 @@ mod tests {
         let d = l.drawer.unwrap();
         assert!(d.x > 900.0 && d.h > 700.0);
         // the view is what is left between them
-        assert!(l.view.x >= l.rail.right() && l.view.right() <= d.x + 1.0 && l.view.y >= l.bar.bottom());
+        assert!(
+            l.view.x >= l.rail.right() && l.view.right() <= d.x + 1.0 && l.view.y >= l.bar.bottom()
+        );
         for i in 0..10 {
             assert_eq!(press_key(&mut st, K::Dest(i)), Press::Key(K::Dest(i)));
         }
@@ -1173,7 +1539,12 @@ mod tests {
         assert!(l.rail.y > 780.0);
         // four in the dock, the rest under More
         assert!(st.hit_of(&K::Dest(0)).is_some() && st.hit_of(&K::Dest(6)).is_none());
-        let more = st.hits.iter().find(|(_, h)| matches!(h, Hit::More)).unwrap().0;
+        let more = st
+            .hits
+            .iter()
+            .find(|(_, h)| matches!(h, Hit::More))
+            .unwrap()
+            .0;
         assert_eq!(st.press(more.x + 5.0, more.y + 5.0), Press::Chrome);
         st.paint(&mut o, &frame(8), area, 1.0);
         assert_eq!(press_key(&mut st, K::Dest(6)), Press::Key(K::Dest(6)));
@@ -1187,12 +1558,19 @@ mod tests {
         let mut o = Overlay::new(380, 800);
         let mut st: Stage<K> = Stage::new();
         let mut f = frame(3);
-        f.bar = (0..8).map(|i| Item::button(Some(Icon::Gear), &format!("Tool {i}"), K::Pick(i))).collect();
+        f.bar = (0..8)
+            .map(|i| Item::button(Some(Icon::Gear), &format!("Tool {i}"), K::Pick(i)))
+            .collect();
         let area = Rect::new(0.0, 0.0, 380.0, 800.0);
         st.paint(&mut o, &f, area, 1.0);
         assert!(st.hit_of(&K::Pick(0)).is_some(), "the first is kept");
         assert!(st.hit_of(&K::Pick(7)).is_none(), "the last is not");
-        let more = st.hits.iter().find(|(_, h)| matches!(h, Hit::Menu(false, 8))).unwrap().0;
+        let more = st
+            .hits
+            .iter()
+            .find(|(_, h)| matches!(h, Hit::Menu(false, 8)))
+            .unwrap()
+            .0;
         st.press(more.x + 4.0, more.y + 4.0);
         st.paint(&mut o, &f, area, 1.0);
         assert_eq!(press_key(&mut st, K::Pick(7)), Press::Key(K::Pick(7)));
@@ -1204,7 +1582,12 @@ mod tests {
         let mut st: Stage<K> = Stage::new();
         let area = Rect::new(0.0, 0.0, 1400.0, 900.0);
         st.paint(&mut o, &frame(3), area, 1.0);
-        let m = st.hits.iter().find(|(_, h)| matches!(h, Hit::Menu(false, 1))).unwrap().0;
+        let m = st
+            .hits
+            .iter()
+            .find(|(_, h)| matches!(h, Hit::Menu(false, 1)))
+            .unwrap()
+            .0;
         assert_eq!(st.press(m.x + 4.0, m.y + 4.0), Press::Chrome);
         st.paint(&mut o, &frame(3), area, 1.0);
         assert_eq!(press_key(&mut st, K::Pick(2)), Press::Key(K::Pick(2)));
@@ -1268,7 +1651,12 @@ mod tests {
         let mut st: Stage<K> = Stage::new();
         let area = Rect::new(0.0, 0.0, 1400.0, 900.0);
         let open = st.paint(&mut o, &frame(3), area, 1.0);
-        let tab = st.hits.iter().find(|(_, h)| matches!(h, Hit::Grabber)).unwrap().0;
+        let tab = st
+            .hits
+            .iter()
+            .find(|(_, h)| matches!(h, Hit::Grabber))
+            .unwrap()
+            .0;
         st.press(tab.x + 4.0, tab.y + 4.0);
         assert_eq!(st.detent, Detent::Peek);
         for _ in 0..120 {

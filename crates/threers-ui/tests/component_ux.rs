@@ -76,9 +76,19 @@ fn accent_text_reads_and_is_the_accent_where_that_does() {
             }
             let root = ui.root();
             let mut v = View::new(&mut ui, root, "display: flex");
-            v.update_with(&mut ui, &mut input, &(), vec![link("Profile", |_: &mut S| {})]);
+            v.update_with(
+                &mut ui,
+                &mut input,
+                &(),
+                vec![link("Profile", |_: &mut S| {})],
+            );
             layout(&mut ui);
-            let l = ui.accessibility_tree().into_iter().find(|n| n.role == Role::Link).unwrap().id;
+            let l = ui
+                .accessibility_tree()
+                .into_iter()
+                .find(|n| n.role == Role::Link)
+                .unwrap()
+                .id;
             for on in [Token::Background, Token::Surface, Token::Raised] {
                 let r = ratio(ui.style(l).color, ui.token(on));
                 assert!(r >= 4.5, "{a:?} {accent:?} on {on:?}: {r:.2}");
@@ -127,12 +137,31 @@ fn a_menu_is_in_the_themes_colours_highlighted_or_not() {
             MenuItem::action("copy", "Copy").shortcut("C"),
             MenuItem::action("delete", "Delete").destructive(true),
         ];
-        open_menu(&mut ui, &mut input, &mut (), MenuAt::Point(10.0, 10.0), items, |_, _, _| {});
+        open_menu(
+            &mut ui,
+            &mut input,
+            &mut (),
+            MenuAt::Point(10.0, 10.0),
+            items,
+            |_, _, _| {},
+        );
         layout(&mut ui);
-        let menu = ui.accessibility_tree().into_iter().find(|n| n.role == Role::Menu).unwrap().id;
-        assert!(same(ui.style(menu).background, t.light.raised), "{a:?} {:?}", ui.style(menu).background);
+        let menu = ui
+            .accessibility_tree()
+            .into_iter()
+            .find(|n| n.role == Role::Menu)
+            .unwrap()
+            .id;
+        assert!(
+            same(ui.style(menu).background, t.light.raised),
+            "{a:?} {:?}",
+            ui.style(menu).background
+        );
         let rows: Vec<NodeId> = ui.children(menu).to_vec();
-        assert!(same(Some(ui.style(rows[1]).color), ui.token(Token::Destructive)));
+        assert!(same(
+            Some(ui.style(rows[1]).color),
+            ui.token(Token::Destructive)
+        ));
         for &r in &rows {
             hover(&mut ui, &mut input, r);
             assert!(same(ui.style(r).background, t.light.accent));
@@ -140,11 +169,17 @@ fn a_menu_is_in_the_themes_colours_highlighted_or_not() {
         }
         // The shortcut reads on the highlight, and is quiet again off it.
         let key = ui.children(rows[0])[1];
-        assert!(same(Some(ui.style(key).color), ui.token(Token::SecondaryText)));
+        assert!(same(
+            Some(ui.style(key).color),
+            ui.token(Token::SecondaryText)
+        ));
         hover(&mut ui, &mut input, rows[0]);
         assert!(same(Some(ui.style(key).color), ui.token(Token::OnAccent)));
         assert!(ui.style(rows[1]).background.is_none_or(|c| c[3] == 0.0));
-        assert!(same(Some(ui.style(rows[1]).color), ui.token(Token::Destructive)));
+        assert!(same(
+            Some(ui.style(rows[1]).color),
+            ui.token(Token::Destructive)
+        ));
     }
 }
 
@@ -160,8 +195,16 @@ fn a_notices_tone_is_the_themes_and_its_cross_a_target() {
         let n = Notice::new("Saved", "").tone(tone);
         let card = all.push(&mut ui, &mut input, n, None);
         layout(&mut ui);
-        assert!(same(Some(ui.style(card).border_color), ui.token(token)), "{tone:?}");
-        let r = ui.accessibility_tree().into_iter().find(|n| n.role == Role::Button).unwrap().bounds;
+        assert!(
+            same(Some(ui.style(card).border_color), ui.token(token)),
+            "{tone:?}"
+        );
+        let r = ui
+            .accessibility_tree()
+            .into_iter()
+            .find(|n| n.role == Role::Button)
+            .unwrap()
+            .bounds;
         assert!(r.width >= 24.0 && r.height >= 24.0, "{r:?}");
     }
 }
@@ -170,8 +213,22 @@ fn a_notices_tone_is_the_themes_and_its_cross_a_target() {
 fn what_can_be_pressed_answers_the_pointer() {
     let (mut ui, mut input) = ui(Appearance::Dark);
     let root = ui.root();
-    let t = tabs(&mut ui, &mut input, &(), root, &["One", "Two"], Binding::local(0));
-    let (head, _) = disclosure(&mut ui, &mut input, &(), root, "More", Binding::local(false));
+    let t = tabs(
+        &mut ui,
+        &mut input,
+        &(),
+        root,
+        &["One", "Two"],
+        Binding::local(0),
+    );
+    let (head, _) = disclosure(
+        &mut ui,
+        &mut input,
+        &(),
+        root,
+        "More",
+        Binding::local(false),
+    );
     for n in [t.tabs[1], head] {
         let before = ui.style(n).clone();
         hover(&mut ui, &mut input, n);
@@ -195,16 +252,32 @@ fn an_empty_states_button_is_the_default_button() {
     t.light.prominent = [0.1, 0.1, 0.1, 1.0];
     ui.set_tokens(t);
     let root = ui.root();
-    empty_state(&mut ui, &mut input, root, "x", "None", "Yet", Some(("Add", Box::new(|_: &mut S, _: &mut Ui| {}))));
+    empty_state(
+        &mut ui,
+        &mut input,
+        root,
+        "x",
+        "None",
+        "Yet",
+        Some(("Add", Box::new(|_: &mut S, _: &mut Ui| {}))),
+    );
     layout(&mut ui);
-    let b = ui.accessibility_tree().into_iter().find(|n| n.role == Role::Button).unwrap();
+    let b = ui
+        .accessibility_tree()
+        .into_iter()
+        .find(|n| n.role == Role::Button)
+        .unwrap();
     assert!(same(ui.style(b.id).background, t.light.prominent));
     assert!(b.bounds.height >= 24.0, "{:?}", b.bounds);
 }
 
 #[test]
 fn a_badges_words_read_on_any_colour() {
-    for c in [[1.0, 0.9, 0.2, 1.0], [0.06, 0.73, 0.51, 1.0], [0.1, 0.1, 0.4, 1.0]] {
+    for c in [
+        [1.0, 0.9, 0.2, 1.0],
+        [0.06, 0.73, 0.51, 1.0],
+        [0.1, 0.1, 0.4, 1.0],
+    ] {
         let (mut ui, _) = ui(Appearance::Light);
         let root = ui.root();
         let b = badge(&mut ui, root, "3", c);
@@ -221,14 +294,34 @@ fn a_progress_bar_shows_how_far_and_out_of_what() {
     use threers_ui::view::{progress_view, View};
     let (mut ui, mut input) = ui(Appearance::Light);
     let root = ui.root();
-    let col = ui.add_box(root, threers_ui::style! { display: flex; flex-direction: column; gap: 8px; width: 300px; });
+    let col = ui.add_box(
+        root,
+        threers_ui::style! { display: flex; flex-direction: column; gap: 8px; width: 300px; },
+    );
     let a = progress(&mut ui, col, "A", Some(0.5)).bar;
-    let b = plain(&mut ui, col, "B", PlainStyle::new(PlainKind::Linear), Some(0.5)).node;
+    let b = plain(
+        &mut ui,
+        col,
+        "B",
+        PlainStyle::new(PlainKind::Linear),
+        Some(0.5),
+    )
+    .node;
     let host = ui.add_box(col, threers_ui::style! {});
     let mut v = View::new(&mut ui, host, "display: flex; flex-direction: column");
-    v.update_with(&mut ui, &mut input, &(), vec![progress_view::<S>(Some(0.5))]);
+    v.update_with(
+        &mut ui,
+        &mut input,
+        &(),
+        vec![progress_view::<S>(Some(0.5))],
+    );
     layout(&mut ui);
-    let c = ui.accessibility_tree().into_iter().find(|n| n.role == Role::ProgressBar && n.id != a && n.id != b).unwrap().id;
+    let c = ui
+        .accessibility_tree()
+        .into_iter()
+        .find(|n| n.role == Role::ProgressBar && n.id != a && n.id != b)
+        .unwrap()
+        .id;
     // Built light, then the theme moves under them.
     for contrast in [false, true] {
         ui.set_increase_contrast(contrast);
@@ -275,20 +368,50 @@ fn a_ring_or_gauge_shows_how_far_and_out_of_what() {
     use threers_ui::NodeKind;
     let (mut ui, mut input) = ui(Appearance::Light);
     let root = ui.root();
-    let col = ui.add_box(root, threers_ui::style! { display: flex; flex-direction: column; gap: 8px; width: 300px; });
-    let mut rings = vec![plain(&mut ui, col, "A", PlainStyle::new(PlainKind::Circular).size(48.0).stroke(5.0), Some(0.5)).node];
+    let col = ui.add_box(
+        root,
+        threers_ui::style! { display: flex; flex-direction: column; gap: 8px; width: 300px; },
+    );
+    let mut rings = vec![
+        plain(
+            &mut ui,
+            col,
+            "A",
+            PlainStyle::new(PlainKind::Circular).size(48.0).stroke(5.0),
+            Some(0.5),
+        )
+        .node,
+    ];
     for kind in [GaugeKind::Circular, GaugeKind::Ring] {
-        let mut g = gauge_styled(&mut ui, col, "B", 0.0..=1.0, kind, GaugeStyle { animate: false, ..Default::default() });
+        let mut g = gauge_styled(
+            &mut ui,
+            col,
+            "B",
+            0.0..=1.0,
+            kind,
+            GaugeStyle {
+                animate: false,
+                ..Default::default()
+            },
+        );
         g.set(&mut ui, 0.5);
         rings.push(ui.children(g.node)[0]);
     }
     let host = ui.add_box(col, threers_ui::style! {});
     let mut v = View::new(&mut ui, host, "display: flex");
-    v.update_with(&mut ui, &mut input, &(), vec![gauge::<S>(0.5, "C", "50", 96.0)]);
+    v.update_with(
+        &mut ui,
+        &mut input,
+        &(),
+        vec![gauge::<S>(0.5, "C", "50", 96.0)],
+    );
     rings.push(host);
     // Every path of a ring, as painted: the rail's edge, its middle, the arc.
     fn paths(ui: &Ui, n: NodeId, out: &mut Vec<(f32, Rgba)>) {
-        if let NodeKind::Path { stroke: Some(w), .. } = ui.kind(n) {
+        if let NodeKind::Path {
+            stroke: Some(w), ..
+        } = ui.kind(n)
+        {
             let mut at = n;
             let mut c = ui.style(at).color;
             while c == [1.0; 4] && ui.parent(at).is_some() {
@@ -321,7 +444,9 @@ fn a_ring_or_gauge_shows_how_far_and_out_of_what() {
             }
             // The stock levels' colours are told from the rail too.
             for tint in [GaugeTint::levels(), GaugeTint::heat()] {
-                let (GaugeTint::Bands(stops) | GaugeTint::Gradient(stops)) = tint else { unreachable!() };
+                let (GaugeTint::Bands(stops) | GaugeTint::Gradient(stops)) = tint else {
+                    unreachable!()
+                };
                 for (_, c) in stops {
                     let r = ratio(c, ui.token(Token::Surface));
                     assert!(r >= 3.0, "{look:?} {c:?}: {r:.2}");
@@ -333,14 +458,35 @@ fn a_ring_or_gauge_shows_how_far_and_out_of_what() {
     for kind in [GaugeKind::Linear, GaugeKind::Marker] {
         let g = gauge_styled(&mut ui, col, "D", 0.0..=1.0, kind, GaugeStyle::default());
         let track = ui.children(g.node)[1];
-        let rail = if kind == GaugeKind::Linear { track } else { ui.children(track)[0] };
-        assert!(same(Some(ui.style(rail).box_shadow[0].color), ui.token(Token::Track)));
+        let rail = if kind == GaugeKind::Linear {
+            track
+        } else {
+            ui.children(track)[0]
+        };
+        assert!(same(
+            Some(ui.style(rail).box_shadow[0].color),
+            ui.token(Token::Track)
+        ));
         let s = ui.style(g.fill);
-        let c = if kind == GaugeKind::Linear { s.background.unwrap() } else { s.border_color };
-        assert!(ratio(c, ui.style(rail).background.unwrap()) >= 4.5, "{kind:?}");
+        let c = if kind == GaugeKind::Linear {
+            s.background.unwrap()
+        } else {
+            s.border_color
+        };
+        assert!(
+            ratio(c, ui.style(rail).background.unwrap()) >= 4.5,
+            "{kind:?}"
+        );
     }
     // Too thin to outline: a hairline, thinner than what fills it.
-    let thin = plain(&mut ui, col, "E", PlainStyle::new(PlainKind::Circular).size(20.0).stroke(2.0), Some(0.5)).node;
+    let thin = plain(
+        &mut ui,
+        col,
+        "E",
+        PlainStyle::new(PlainKind::Circular).size(20.0).stroke(2.0),
+        Some(0.5),
+    )
+    .node;
     let mut p = vec![];
     paths(&ui, thin, &mut p);
     assert_eq!(p.len(), 2);
@@ -359,9 +505,21 @@ fn a_sliders_rail_is_seen_on_every_surface() {
                 ui.set_tokens(t);
             }
             let root = ui.root();
-            let n = slider(&mut ui, &mut input, &(), root, "Volume", Binding::local(0.5f32), 0.0..=1.0, 0.1);
+            let n = slider(
+                &mut ui,
+                &mut input,
+                &(),
+                root,
+                "Volume",
+                Binding::local(0.5f32),
+                0.0..=1.0,
+                0.1,
+            );
             let rail = ui.style(ui.children(n)[0]).background.unwrap();
-            assert_eq!(rail[3], 1.0, "{a:?}: a see-through rail is fainter than it measures");
+            assert_eq!(
+                rail[3], 1.0,
+                "{a:?}: a see-through rail is fainter than it measures"
+            );
             for on in [Token::Background, Token::Surface, Token::Raised] {
                 let r = ratio(rail, ui.token(on));
                 assert!(r >= 3.0, "{a:?} rail on {on:?}: {r:.2}");
@@ -374,7 +532,16 @@ fn a_sliders_rail_is_seen_on_every_surface() {
 fn a_sliders_thumb_has_an_edge_where_the_page_is_light() {
     let (mut ui, mut input) = ui(Appearance::Dark);
     let root = ui.root();
-    let n = slider(&mut ui, &mut input, &(), root, "Volume", Binding::local(0.5f32), 0.0..=1.0, 0.1);
+    let n = slider(
+        &mut ui,
+        &mut input,
+        &(),
+        root,
+        "Volume",
+        Binding::local(0.5f32),
+        0.0..=1.0,
+        0.1,
+    );
     let thumb = ui.children(n)[2];
     for a in [Appearance::Dark, Appearance::Light, Appearance::Dark] {
         ui.set_system_appearance(a);
@@ -397,11 +564,29 @@ fn a_sliders_thumb_has_an_edge_where_the_page_is_light() {
 fn a_sliders_value_is_said_to_its_steps_precision() {
     let (mut ui, mut input) = ui(Appearance::Light);
     let root = ui.root();
-    let n = slider(&mut ui, &mut input, &(), root, "Opacity", Binding::local(7.0f32 * 0.1), 0.0..=1.0, 0.1);
+    let n = slider(
+        &mut ui,
+        &mut input,
+        &(),
+        root,
+        "Opacity",
+        Binding::local(7.0f32 * 0.1),
+        0.0..=1.0,
+        0.1,
+    );
     assert_eq!(ui.semantics(n).unwrap().value.as_deref(), Some("0.7"));
     let (mut ui, mut input) = self::ui(Appearance::Light);
     let root = ui.root();
-    let n = slider(&mut ui, &mut input, &(), root, "Volume", Binding::local(50.0f32), 0.0..=100.0, 5.0);
+    let n = slider(
+        &mut ui,
+        &mut input,
+        &(),
+        root,
+        "Volume",
+        Binding::local(50.0f32),
+        0.0..=100.0,
+        5.0,
+    );
     assert_eq!(ui.semantics(n).unwrap().value.as_deref(), Some("50"));
 }
 
@@ -412,20 +597,36 @@ fn a_choice_no_longer_made_is_drawn_so() {
     let root = ui.root();
     let mut v = View::new(&mut ui, root, "display: flex");
     for k in [0, 1] {
-        v.update_with(&mut ui, &mut input, &(), vec![segmented(["One", "Two"], Some(k), |_: &mut S, _| {})]);
+        v.update_with(
+            &mut ui,
+            &mut input,
+            &(),
+            vec![segmented(["One", "Two"], Some(k), |_: &mut S, _| {})],
+        );
         layout(&mut ui);
     }
     let group = ui.children(v.root())[0];
     let items = ui.children(group).to_vec();
-    assert!(ui.style(items[0]).background.is_none_or(|c| c[3] == 0.0), "still drawn chosen");
-    assert!(ui.style(items[1]).background.is_some_and(|c| c[3] > 0.0), "the choice is drawn");
+    assert!(
+        ui.style(items[0]).background.is_none_or(|c| c[3] == 0.0),
+        "still drawn chosen"
+    );
+    assert!(
+        ui.style(items[1]).background.is_some_and(|c| c[3] > 0.0),
+        "the choice is drawn"
+    );
     // And hovers: what it has now, not what it had.
     for css in [Some("opacity: 0.5"), None] {
         let el = text::<S>("x").key("x");
-        v.update_with(&mut ui, &mut input, &(), vec![match css {
-            Some(c) => el.hover(c),
-            None => el,
-        }]);
+        v.update_with(
+            &mut ui,
+            &mut input,
+            &(),
+            vec![match css {
+                Some(c) => el.hover(c),
+                None => el,
+            }],
+        );
     }
     let x = ui.children(v.root())[0];
     hover(&mut ui, &mut input, x);
@@ -451,5 +652,9 @@ fn a_switchs_knob_stays_where_it_is_as_things_are_hovered() {
     assert_eq!((ui.rect(knob).x, ui.rect(knob2).x), (at, at2));
     ui.set_system_appearance(Appearance::Dark);
     layout(&mut ui);
-    assert_eq!((ui.rect(knob).x, ui.rect(knob2).x), (at, at2), "nor as the theme changes");
+    assert_eq!(
+        (ui.rect(knob).x, ui.rect(knob2).x),
+        (at, at2),
+        "nor as the theme changes"
+    );
 }

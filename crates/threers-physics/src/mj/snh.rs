@@ -16,7 +16,14 @@ pub fn cubic(tension: &mut [f64; 6], s: &[f64; 6], gamma: f64) {
     let d = (s[0] + s[2] - s[1]) / 2.0;
     let e = (s[0] + s[4] - s[5]) / 2.0;
     let f = (s[2] + s[4] - s[3]) / 2.0;
-    let cof = [b * c - f * f, a * c - e * e, a * b - d * d, e * f - c * d, d * f - b * e, d * e - a * f];
+    let cof = [
+        b * c - f * f,
+        a * c - e * e,
+        a * b - d * d,
+        e * f - c * d,
+        d * f - b * e,
+        d * e - a * f,
+    ];
     let g = [
         cof[0] + cof[3] + cof[4],
         -cof[3],
@@ -68,7 +75,12 @@ fn eigen3(a: &M3) -> (V3, M3) {
     }
     let bscale = b.iter().fold(0.0, |s: f64, x| s.max(x.abs()));
     b = b.map(|x| x / bscale);
-    let p = ((b[0] * b[0] + b[4] * b[4] + b[8] * b[8] + 2.0 * (b[1] * b[1] + b[2] * b[2] + b[5] * b[5])) / 6.0).sqrt();
+    let p = ((b[0] * b[0]
+        + b[4] * b[4]
+        + b[8] * b[8]
+        + 2.0 * (b[1] * b[1] + b[2] * b[2] + b[5] * b[5]))
+        / 6.0)
+        .sqrt();
     b = b.map(|x| x / p);
     let determinant = b[0] * (b[4] * b[8] - b[5] * b[5]) - b[1] * (b[1] * b[8] - b[2] * b[5])
         + b[2] * (b[1] * b[5] - b[2] * b[4]);
@@ -83,7 +95,11 @@ fn eigen3(a: &M3) -> (V3, M3) {
     // The rows left are perpendicular to its eigenvector: their longest
     // cross product.
     let rows = [[b[0], b[1], b[2]], [b[3], b[4], b[5]], [b[6], b[7], b[8]]];
-    let crosses = [cross(rows[0], rows[1]), cross(rows[0], rows[2]), cross(rows[1], rows[2])];
+    let crosses = [
+        cross(rows[0], rows[1]),
+        cross(rows[0], rows[2]),
+        cross(rows[1], rows[2]),
+    ];
     let mut nrm = [0.0; 3];
     let mut best = 0;
     for i in 0..3 {
@@ -117,7 +133,14 @@ fn eigen3(a: &M3) -> (V3, M3) {
         q9[3 * i + 1] = cosine * u[i] - sine * v[i];
         q9[3 * i + 2] = sine * u[i] + cosine * v[i];
     }
-    ([dot(q, dq) * scale, (a2 - t * b2) * scale, (c2 + t * b2) * scale], q9)
+    (
+        [
+            dot(q, dq) * scale,
+            (a2 - t * b2) * scale,
+            (c2 + t * b2) * scale,
+        ],
+        q9,
+    )
 }
 
 /// `F = U diag(sigma) V'` with proper rotations `U` and `V`, so a reflected
@@ -144,7 +167,8 @@ fn svd(f: &M3) -> (M3, V3, M3) {
                 }
                 converged = false;
                 let delta = (qq - pp) / 2.0;
-                let t = (if delta >= 0.0 { pq } else { -pq }) / (delta.abs() + (delta * delta + pq * pq).sqrt());
+                let t = (if delta >= 0.0 { pq } else { -pq })
+                    / (delta.abs() + (delta * delta + pq * pq).sqrt());
                 let c = 1.0 / (1.0 + t * t).sqrt();
                 let s = t * c;
                 for r in 0..3 {
@@ -160,7 +184,8 @@ fn svd(f: &M3) -> (M3, V3, M3) {
             break;
         }
     }
-    let mut sigma: V3 = std::array::from_fn(|i| a[i] * a[i] + a[3 + i] * a[3 + i] + a[6 + i] * a[6 + i]);
+    let mut sigma: V3 =
+        std::array::from_fn(|i| a[i] * a[i] + a[3 + i] * a[3 + i] + a[6 + i] * a[6 + i]);
     for i in 0..2 {
         for j in i + 1..3 {
             if sigma[j] > sigma[i] {
@@ -254,7 +279,14 @@ fn cubic_metric(metric: &mut [f64; 36], s: &[f64; 6], gamma: f64) {
             h[3] * f + d * h[5] - h[1] * e - b * h[4],
             h[3] * e + d * h[4] - h[0] * f - a * h[5],
         ];
-        let dg = [dc[0] + dc[3] + dc[4], -dc[3], dc[1] + dc[3] + dc[5], -dc[5], dc[2] + dc[4] + dc[5], -dc[4]];
+        let dg = [
+            dc[0] + dc[3] + dc[4],
+            -dc[3],
+            dc[1] + dc[3] + dc[5],
+            -dc[5],
+            dc[2] + dc[4] + dc[5],
+            -dc[4],
+        ];
         for i in 0..=j {
             let value = 2.0 * gamma * dg[i];
             metric[6 * i + j] += value;
@@ -278,16 +310,27 @@ pub struct Hessian {
 
 /// `snhProject`: the Hessian by the deformation gradient, each of its parts
 /// clamped to be positive semidefinite. `x0` is the element at rest.
-pub fn project(k: &[f64], edgevec: &[V3; 6], elongation: &[f64; 6], x0: &[V3; 4], size: V3) -> Hessian {
+pub fn project(
+    k: &[f64],
+    edgevec: &[V3; 6],
+    elongation: &[f64; 6],
+    x0: &[V3; 4],
+    size: V3,
+) -> Hessian {
     // The shape functions' gradients, from the coordinates at rest.
     let rest: [V3; 3] =
         std::array::from_fn(|v| std::array::from_fn(|x| 2.0 * size[x] * (x0[v + 1][x] - x0[0][x])));
-    let grad = [cross(rest[1], rest[2]), cross(rest[2], rest[0]), cross(rest[0], rest[1])].map(|g| scl(g, k[23]));
+    let grad = [
+        cross(rest[1], rest[2]),
+        cross(rest[2], rest[0]),
+        cross(rest[0], rest[1]),
+    ]
+    .map(|g| scl(g, k[23]));
     let mut f = [0.0; 9];
     for x in 0..3 {
         for y in 0..3 {
-            f[3 * x + y] =
-                -edgevec[0][x] * grad[0][y] + edgevec[2][x] * grad[1][y] - edgevec[4][x] * grad[2][y];
+            f[3 * x + y] = -edgevec[0][x] * grad[0][y] + edgevec[2][x] * grad[1][y]
+                - edgevec[4][x] * grad[2][y];
         }
     }
     let (rotation, sigma, v) = svd(&f);
@@ -325,20 +368,29 @@ pub fn project(k: &[f64], edgevec: &[V3; 6], elongation: &[f64; 6], x0: &[V3; 4]
         vertex[i] = mat_t_vec(&v, rest[i - 1]);
     }
     let reference = EDGES.map(|e| sub(vertex[e[0]], vertex[e[1]]));
-    let square: [[f64; 6]; 3] = std::array::from_fn(|i| std::array::from_fn(|e| reference[e][i] * reference[e][i]));
+    let square: [[f64; 6]; 3] =
+        std::array::from_fn(|i| std::array::from_fn(|e| reference[e][i] * reference[e][i]));
     let product = square.map(|s| apply(&s));
     let geo: V3 = std::array::from_fn(|i| mj_dot(&tension, &square[i], 6));
 
     let j3 = sigma[0] * sigma[1] * sigma[2];
     let volume_stiffness = 2.0 * k[22];
     let pressure = volume_stiffness * (j3 - 1.0);
-    let cof = [sigma[1] * sigma[2], sigma[0] * sigma[2], sigma[0] * sigma[1]];
+    let cof = [
+        sigma[1] * sigma[2],
+        sigma[0] * sigma[2],
+        sigma[0] * sigma[1],
+    ];
     let mut a = [0.0; 9];
     for i in 0..3 {
         for j in i..3 {
             let value = 2.0 * sigma[i] * sigma[j] * mj_dot(&square[i], &product[j], 6)
                 + volume_stiffness * cof[i] * cof[j]
-                + if i == j { geo[i] } else { pressure * sigma[3 - i - j] };
+                + if i == j {
+                    geo[i]
+                } else {
+                    pressure * sigma[3 - i - j]
+                };
             a[3 * i + j] = value;
             a[3 * j + i] = value;
         }
@@ -373,7 +425,13 @@ pub fn project(k: &[f64], edgevec: &[V3; 6], elongation: &[f64; 6], x0: &[V3; 4]
             mode += 1;
         }
     }
-    Hessian { rotation, gradient, stretch, symmetric, skew }
+    Hessian {
+        rotation,
+        gradient,
+        stretch,
+        symmetric,
+        skew,
+    }
 }
 
 impl Hessian {
@@ -403,7 +461,8 @@ impl Hessian {
         let mut out = [0.0; 9];
         for r in 0..3 {
             for c in 0..3 {
-                out[3 * r + c] = t[3 * r] * u[3 * c] + t[3 * r + 1] * u[3 * c + 1] + t[3 * r + 2] * u[3 * c + 2];
+                out[3 * r + c] =
+                    t[3 * r] * u[3 * c] + t[3 * r + 1] * u[3 * c + 1] + t[3 * r + 2] * u[3 * c + 2];
             }
         }
         out

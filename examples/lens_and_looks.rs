@@ -83,7 +83,10 @@ fn scene() -> (Scene, ObjectId) {
         standard(0x6a9a58, 0.6, 0.0),
         Vector3::new(-0.6, 1.2, -5.0),
     );
-    for (x, y, z, hex) in [(1.6f32, 2.2f32, -1.0f32, 0xffb070), (-2.6, 0.28, -2.6, 0x52e0ff)] {
+    for (x, y, z, hex) in [
+        (1.6f32, 2.2f32, -1.0f32, 0xffb070),
+        (-2.6, 0.28, -2.6, 0x52e0ff),
+    ] {
         let mut o = Object3D::mesh(Mesh::new(
             SphereGeometry::new(0.2, 32, 16),
             BasicMaterial::new(Color::from_hex(hex).scaled(12.0)).into(),
@@ -209,13 +212,23 @@ fn main() {
         ),
         (
             "newsprint",
-            Box::new(move || vec![shader(ShaderKind::Print, &[("mode", i(2)), ("dot", f(5.0))])]),
+            Box::new(move || {
+                vec![shader(
+                    ShaderKind::Print,
+                    &[("mode", i(2)), ("dot", f(5.0))],
+                )]
+            }),
             false,
             Motion::Still,
         ),
         (
             "thermal",
-            Box::new(move || vec![shader(ShaderKind::Vision, &[("mode", i(1)), ("gain", f(2.0))])]),
+            Box::new(move || {
+                vec![shader(
+                    ShaderKind::Vision,
+                    &[("mode", i(1)), ("gain", f(2.0))],
+                )]
+            }),
             false,
             Motion::Still,
         ),
@@ -241,7 +254,10 @@ fn main() {
             "letterbox, light leak",
             Box::new(move || {
                 vec![
-                    shader(ShaderKind::LightLeak, &[("amount", f(0.8)), ("time", f(2.0))]),
+                    shader(
+                        ShaderKind::LightLeak,
+                        &[("amount", f(0.8)), ("time", f(2.0))],
+                    ),
                     shader(ShaderKind::Letterbox, &[]),
                 ]
             }),
@@ -305,7 +321,11 @@ fn main() {
         let mut px = Vec::new();
         for frame in 0..count {
             let mut camera = PerspectiveCamera::new(45.0, W as f32 / H as f32, 0.1, 60.0);
-            let pan = if *motion == Motion::Pan { 0.6 * frame as f32 } else { 0.0 };
+            let pan = if *motion == Motion::Pan {
+                0.6 * frame as f32
+            } else {
+                0.0
+            };
             camera.position = Vector3::new(2.4 + pan, 2.6, 6.8);
             camera.look_at(Vector3::new(-0.2 + pan, 0.7, -0.6));
             if *motion == Motion::Knot {

@@ -16,7 +16,10 @@ fn a_nested_box_wraps_as_its_ancestor_says() {
     let mut ui = Ui::new();
     let root = ui.root();
     ui.set_style(root, style! { white-space: normal; });
-    let card = ui.add_box(root, style! { width: 120px; display: flex; flex-direction: column; });
+    let card = ui.add_box(
+        root,
+        style! { width: 120px; display: flex; flex-direction: column; },
+    );
     let p = ui.add_box(card, style! { font-size: 13px; });
     ui.add_text(p, LONG);
     let own = ui.add_box(card, style! { white-space: nowrap; });
@@ -30,7 +33,10 @@ fn a_nested_box_wraps_as_its_ancestor_says() {
 fn restyling_the_ancestor_reaches_its_descendants() {
     let mut ui = Ui::new();
     let root = ui.root();
-    let card = ui.add_box(root, style! { width: 120px; display: flex; flex-direction: column; });
+    let card = ui.add_box(
+        root,
+        style! { width: 120px; display: flex; flex-direction: column; },
+    );
     let p = ui.add_box(card, style! {});
     ui.add_text(p, LONG);
     ui.layout(400.0, 400.0, &mut FixedWidthText(7.0));
@@ -41,5 +47,8 @@ fn restyling_the_ancestor_reaches_its_descendants() {
     threers_ui::css::apply(&mut s, "white-space", "normal");
     ui.set_style(card, s);
     ui.layout(400.0, 400.0, &mut FixedWidthText(7.0));
-    assert!(lines(&ui, p) > 1, "the change came down to the grandchild's text");
+    assert!(
+        lines(&ui, p) > 1,
+        "the change came down to the grandchild's text"
+    );
 }

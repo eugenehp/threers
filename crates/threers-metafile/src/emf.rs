@@ -9,28 +9,52 @@ pub fn is_emf(b: &[u8]) -> bool {
 }
 
 fn utf16(b: &[u8]) -> String {
-    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = b
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
     String::from_utf16_lossy(&units)
 }
 
 fn points16(r: R, at: usize, n: usize) -> Vec<(f32, f32)> {
-    (0..n).map(|i| (f32::from(r.i16(at + 4 * i)), f32::from(r.i16(at + 4 * i + 2)))).collect()
+    (0..n)
+        .map(|i| {
+            (
+                f32::from(r.i16(at + 4 * i)),
+                f32::from(r.i16(at + 4 * i + 2)),
+            )
+        })
+        .collect()
 }
 
 fn points32(r: R, at: usize, n: usize) -> Vec<(f32, f32)> {
-    (0..n).map(|i| (r.i32(at + 8 * i) as f32, r.i32(at + 8 * i + 4) as f32)).collect()
+    (0..n)
+        .map(|i| (r.i32(at + 8 * i) as f32, r.i32(at + 8 * i + 4) as f32))
+        .collect()
 }
 
 pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
     let h = R(bytes);
     // the frame, in hundredths of a millimetre; the reference device
     let frame = [h.i32(24), h.i32(28), h.i32(32), h.i32(36)].map(|v| v as f32);
-    let (dev_px, dev_mm) = ((h.i32(72) as f32, h.i32(76) as f32), (h.i32(80) as f32, h.i32(84) as f32));
-    let mm_per_dev = if dev_px.0 > 0.0 && dev_mm.0 > 0.0 { (dev_mm.0 / dev_px.0, dev_mm.1 / dev_px.1) } else { (0.2646, 0.2646) };
+    let (dev_px, dev_mm) = (
+        (h.i32(72) as f32, h.i32(76) as f32),
+        (h.i32(80) as f32, h.i32(84) as f32),
+    );
+    let mm_per_dev = if dev_px.0 > 0.0 && dev_mm.0 > 0.0 {
+        (dev_mm.0 / dev_px.0, dev_mm.1 / dev_px.1)
+    } else {
+        (0.2646, 0.2646)
+    };
     let pt_per_mm = 72.0 / 25.4;
     let mut width = (frame[2] - frame[0]) / 100.0 * pt_per_mm;
     let mut height = (frame[3] - frame[1]) / 100.0 * pt_per_mm;
-    let mut origin = (frame[0] / 100.0 / mm_per_dev.0, frame[1] / 100.0 / mm_per_dev.1);
+    let mut origin = (
+        frame[0] / 100.0 / mm_per_dev.0,
+        frame[1] / 100.0 / mm_per_dev.1,
+    );
     if width <= 0.0 || height <= 0.0 {
         // no frame: the bounds, in device pixels
         let b = [h.i32(8), h.i32(12), h.i32(16), h.i32(20)].map(|v| v as f32);
@@ -68,9 +92,25 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
             24 => g.dc.text_color = colorref(r.u32(8)),
             33 => g.save(),
             34 => g.restore(r.i32(8)),
-            35 => g.dc.xform = [r.f32(8), r.f32(12), r.f32(16), r.f32(20), r.f32(24), r.f32(28)],
+            35 => {
+                g.dc.xform = [
+                    r.f32(8),
+                    r.f32(12),
+                    r.f32(16),
+                    r.f32(20),
+                    r.f32(24),
+                    r.f32(28),
+                ]
+            }
             36 => {
-                let m = [r.f32(8), r.f32(12), r.f32(16), r.f32(20), r.f32(24), r.f32(28)];
+                let m = [
+                    r.f32(8),
+                    r.f32(12),
+                    r.f32(16),
+                    r.f32(20),
+                    r.f32(24),
+                    r.f32(28),
+                ];
                 let w = g.dc.xform;
                 let mul = |a: [f32; 6], b: [f32; 6]| {
                     [
@@ -92,15 +132,33 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
             37 => g.select(r.u32(8)),
             38 => {
                 let style = r.u32(12);
-                g.objects.insert(r.u32(8), Obj::Pen { color: colorref(r.u32(24)), width: r.i32(16) as f32, null: style & 0xF == 5 });
+                g.objects.insert(
+                    r.u32(8),
+                    Obj::Pen {
+                        color: colorref(r.u32(24)),
+                        width: r.i32(16) as f32,
+                        null: style & 0xF == 5,
+                    },
+                );
             }
             95 => {
                 let style = r.u32(28);
-                g.objects.insert(r.u32(8), Obj::Pen { color: colorref(r.u32(40)), width: r.u32(32) as f32, null: style & 0xF == 5 });
+                g.objects.insert(
+                    r.u32(8),
+                    Obj::Pen {
+                        color: colorref(r.u32(40)),
+                        width: r.u32(32) as f32,
+                        null: style & 0xF == 5,
+                    },
+                );
             }
             39 => {
                 let style = r.u32(12);
-                let color = if style == 1 { None } else { Some(colorref(r.u32(16))) };
+                let color = if style == 1 {
+                    None
+                } else {
+                    Some(colorref(r.u32(16)))
+                };
                 g.objects.insert(r.u32(8), Obj::Brush { color });
             }
             40 => {
@@ -115,7 +173,11 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
                         width: r.i32(lf + 4) as f32,
                         weight: r.u32(lf + 16),
                         italic: r.u8(lf + 20) != 0,
-                        family: utf16(r.slice(lf + 28, 64)).split('\0').next().unwrap_or("").to_string(),
+                        family: utf16(r.slice(lf + 28, 64))
+                            .split('\0')
+                            .next()
+                            .unwrap_or("")
+                            .to_string(),
                         angle: r.i32(lf + 8) as f32 / 10.0,
                     },
                 );
@@ -160,10 +222,16 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
             7 | 8 | 90 | 91 => {
                 let n = r.u32(24) as usize;
                 let total = r.u32(28) as usize;
-                let counts: Vec<usize> = (0..n.min(10000)).map(|i| r.u32(32 + 4 * i) as usize).collect();
+                let counts: Vec<usize> = (0..n.min(10000))
+                    .map(|i| r.u32(32 + 4 * i) as usize)
+                    .collect();
                 let small = kind >= 90;
                 let base = 32 + 4 * n;
-                let all = if small { points16(r, base, total) } else { points32(r, base, total) };
+                let all = if small {
+                    points16(r, base, total)
+                } else {
+                    points32(r, base, total)
+                };
                 let mut polys = Vec::new();
                 let mut k = 0;
                 for c in counts {
@@ -191,17 +259,31 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
                 let (x, y) = (r.i32(t) as f32, r.i32(t + 4) as f32);
                 let n = r.u32(t + 8) as usize;
                 let off = r.u32(t + 12) as usize;
-                let text = if kind == 84 { utf16(r.slice(off, 2 * n)) } else { g.bytes(r.slice(off, n)) };
+                let text = if kind == 84 {
+                    utf16(r.slice(off, 2 * n))
+                } else {
+                    g.bytes(r.slice(off, n))
+                };
                 let dx_off = r.u32(t + 36) as usize;
-                let advance = (dx_off > 0 && dx_off + 4 * n <= size).then(|| (0..n).map(|i| r.i32(dx_off + 4 * i) as f32).sum::<f32>());
-                let (x, y) = if g.dc.text_align & 1 != 0 { g.dc.cur } else { (x, y) };
+                let advance = (dx_off > 0 && dx_off + 4 * n <= size)
+                    .then(|| (0..n).map(|i| r.i32(dx_off + 4 * i) as f32).sum::<f32>());
+                let (x, y) = if g.dc.text_align & 1 != 0 {
+                    g.dc.cur
+                } else {
+                    (x, y)
+                };
                 g.text(x, y, &text, advance);
             }
             81 => {
                 // STRETCHDIBITS
                 let (x, y) = (p(4), p(5));
                 let (w, hh) = (r.i32(72) as f32, r.i32(76) as f32);
-                let (bmi, cbmi, bits, cbits) = (r.u32(48) as usize, r.u32(52) as usize, r.u32(56) as usize, r.u32(60) as usize);
+                let (bmi, cbmi, bits, cbits) = (
+                    r.u32(48) as usize,
+                    r.u32(52) as usize,
+                    r.u32(56) as usize,
+                    r.u32(60) as usize,
+                );
                 if let Some(b) = dib(r.slice(bmi, cbmi), r.slice(bits, cbits)) {
                     g.image(x, y, w, hh, b);
                 }
@@ -209,14 +291,26 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
             76 | 77 => {
                 // BITBLT, STRETCHBLT with a bitmap
                 let (x, y, w, hh) = (p(4), p(5), p(6), p(7));
-                let (bmi, cbmi, bits, cbits) = (r.u32(84) as usize, r.u32(88) as usize, r.u32(92) as usize, r.u32(96) as usize);
+                let (bmi, cbmi, bits, cbits) = (
+                    r.u32(84) as usize,
+                    r.u32(88) as usize,
+                    r.u32(92) as usize,
+                    r.u32(96) as usize,
+                );
                 if cbmi > 0
                     && let Some(b) = dib(r.slice(bmi, cbmi), r.slice(bits, cbits))
                 {
                     g.image(x, y, w, hh, b);
                 } else if r.u32(40) == 0x00F0_0021 {
                     // PATCOPY: the brush over the rectangle
-                    let pen = std::mem::replace(&mut g.dc.pen, Obj::Pen { color: [0; 4], width: 0.0, null: true });
+                    let pen = std::mem::replace(
+                        &mut g.dc.pen,
+                        Obj::Pen {
+                            color: [0; 4],
+                            width: 0.0,
+                            null: true,
+                        },
+                    );
                     g.rect(x, y, x + w, y + hh, None);
                     g.dc.pen = pen;
                 }
@@ -225,7 +319,12 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
                 // SETDIBITSTODEVICE
                 let (x, y) = (p(4), p(5));
                 let (w, hh) = (r.i32(40) as f32, r.i32(44) as f32);
-                let (bmi, cbmi, bits, cbits) = (r.u32(48) as usize, r.u32(52) as usize, r.u32(56) as usize, r.u32(60) as usize);
+                let (bmi, cbmi, bits, cbits) = (
+                    r.u32(48) as usize,
+                    r.u32(52) as usize,
+                    r.u32(56) as usize,
+                    r.u32(60) as usize,
+                );
                 if let Some(b) = dib(r.slice(bmi, cbmi), r.slice(bits, cbits)) {
                     g.image(x, y, w, hh, b);
                 }
@@ -234,5 +333,9 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
         }
         at += size;
     }
-    Ok(Drawing { width, height, ops: g.ops })
+    Ok(Drawing {
+        width,
+        height,
+        ops: g.ops,
+    })
 }

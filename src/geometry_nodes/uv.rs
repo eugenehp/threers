@@ -39,7 +39,9 @@ fn edge_uses(m: &Mesh) -> HashMap<[u32; 2], Vec<(usize, usize, usize)>> {
             let (c0, c1) = (r.start + i, r.start + (i + 1) % n);
             let (a, b) = (m.corner_verts[c0], m.corner_verts[c1]);
             let (ca, cb) = if a < b { (c0, c1) } else { (c1, c0) };
-            uses.entry([a.min(b), a.max(b)]).or_default().push((f, ca, cb));
+            uses.entry([a.min(b), a.max(b)])
+                .or_default()
+                .push((f, ca, cb));
         }
     }
     uses
@@ -48,7 +50,11 @@ fn edge_uses(m: &Mesh) -> HashMap<[u32; 2], Vec<(usize, usize, usize)>> {
 /// Islands of the selected faces, cut along the seams: each face's island,
 /// and each corner's vertex within its island (corners joined across the
 /// uncut edges between selected faces).
-fn islands(m: &Mesh, selected: &[bool], seam: &dyn Fn([u32; 2]) -> bool) -> (Vec<usize>, Vec<usize>) {
+fn islands(
+    m: &Mesh,
+    selected: &[bool],
+    seam: &dyn Fn([u32; 2]) -> bool,
+) -> (Vec<usize>, Vec<usize>) {
     let mut face_p: Vec<usize> = (0..m.faces_len()).collect();
     let mut corner_p: Vec<usize> = (0..m.corner_verts.len()).collect();
     for (e, list) in edge_uses(m) {
@@ -64,7 +70,9 @@ fn islands(m: &Mesh, selected: &[bool], seam: &dyn Fn([u32; 2]) -> bool) -> (Vec
         }
     }
     let face_island = (0..m.faces_len()).map(|f| find(&mut face_p, f)).collect();
-    let corner_vertex = (0..m.corner_verts.len()).map(|c| find(&mut corner_p, c)).collect();
+    let corner_vertex = (0..m.corner_verts.len())
+        .map(|c| find(&mut corner_p, c))
+        .collect();
     (face_island, corner_vertex)
 }
 
@@ -79,7 +87,12 @@ struct LeastSquares {
 impl LeastSquares {
     fn solve(&self, iterations: usize) -> Vec<f64> {
         let n = self.unknowns;
-        let mul = |x: &[f64]| -> Vec<f64> { self.rows.iter().map(|r| r.iter().map(|&(j, a)| a * x[j]).sum()).collect() };
+        let mul = |x: &[f64]| -> Vec<f64> {
+            self.rows
+                .iter()
+                .map(|r| r.iter().map(|&(j, a)| a * x[j]).sum())
+                .collect()
+        };
         let mul_t = |y: &[f64]| -> Vec<f64> {
             let mut out = vec![0.0; n];
             for (r, &yi) in self.rows.iter().zip(y) {
@@ -132,7 +145,15 @@ fn lscm(pos: &[Vector3], tris: &[[usize; 3]]) -> Vec<[f64; 2]> {
     }
     // Pins: two points far apart (the farthest from the first, then the
     // farthest from that).
-    let far = |from: usize| (0..n).max_by(|&a, &b| pos[a].distance_to(pos[from]).total_cmp(&pos[b].distance_to(pos[from]))).unwrap();
+    let far = |from: usize| {
+        (0..n)
+            .max_by(|&a, &b| {
+                pos[a]
+                    .distance_to(pos[from])
+                    .total_cmp(&pos[b].distance_to(pos[from]))
+            })
+            .unwrap()
+    };
     let p0 = far(0);
     let p1 = far(p0);
     if p0 == p1 {
@@ -149,7 +170,11 @@ fn lscm(pos: &[Vector3], tris: &[[usize; 3]]) -> Vec<[f64; 2]> {
         }
     }
     let pinned = |v: usize| pin_uv.iter().find(|p| p.0 == v).map(|p| p.1);
-    let mut ls = LeastSquares { rows: Vec::new(), rhs: Vec::new(), unknowns: 2 * count };
+    let mut ls = LeastSquares {
+        rows: Vec::new(),
+        rhs: Vec::new(),
+        unknowns: 2 * count,
+    };
     for t in tris {
         let (a, b, c) = (pos[t[0]], pos[t[1]], pos[t[2]]);
         let e1 = b - a;
@@ -161,7 +186,11 @@ fn lscm(pos: &[Vector3], tris: &[[usize; 3]]) -> Vec<[f64; 2]> {
         // The triangle in its own plane.
         let x = e1.normalize();
         let y = nrm.normalize().cross(x);
-        let q = [(0.0f64, 0.0f64), (e1.length() as f64, 0.0), ((c - a).dot(x) as f64, (c - a).dot(y) as f64)];
+        let q = [
+            (0.0f64, 0.0f64),
+            (e1.length() as f64, 0.0),
+            ((c - a).dot(x) as f64, (c - a).dot(y) as f64),
+        ];
         let s = 1.0 / area2.sqrt();
         // W_j = (x_l − x_k) + i (y_l − y_k) for (j, k, l) cyclic.
         let w: Vec<(f64, f64)> = (0..3)
@@ -209,7 +238,12 @@ struct Island {
 /// edges into islands, each flattened by LSCM and scaled to its surface
 /// area, packed into the unit square `margin` apart. Corners of faces not
 /// selected get (0, 0).
-pub fn unwrap(m: &Mesh, selected: &[bool], seam: &dyn Fn([u32; 2]) -> bool, margin: f32) -> Vec<Vector3> {
+pub fn unwrap(
+    m: &Mesh,
+    selected: &[bool],
+    seam: &dyn Fn([u32; 2]) -> bool,
+    margin: f32,
+) -> Vec<Vector3> {
     let (face_island, corner_vertex) = islands(m, selected, seam);
     let mut by_island: HashMap<usize, Vec<usize>> = HashMap::new();
     for f in (0..m.faces_len()).filter(|&f| selected[f]) {
@@ -240,7 +274,10 @@ pub fn unwrap(m: &Mesh, selected: &[bool], seam: &dyn Fn([u32; 2]) -> bool, marg
                 .collect();
             for i in 1..local.len().saturating_sub(1) {
                 let t = [local[0], local[i], local[i + 1]];
-                area3 += 0.5 * (pos[t[1]] - pos[t[0]]).cross(pos[t[2]] - pos[t[0]]).length() as f64;
+                area3 += 0.5
+                    * (pos[t[1]] - pos[t[0]])
+                        .cross(pos[t[2]] - pos[t[0]])
+                        .length() as f64;
                 tris.push(t);
             }
         }
@@ -267,8 +304,14 @@ pub fn unwrap(m: &Mesh, selected: &[bool], seam: &dyn Fn([u32; 2]) -> bool, marg
                 p[1] *= k;
             }
         }
-        let corner_uv = corners.iter().map(|&c| uv[index[&corner_vertex[c]]]).collect();
-        out_islands.push(Island { corners, uv: corner_uv });
+        let corner_uv = corners
+            .iter()
+            .map(|&c| uv[index[&corner_vertex[c]]])
+            .collect();
+        out_islands.push(Island {
+            corners,
+            uv: corner_uv,
+        });
     }
     let mut out = vec![Vector3::ZERO; m.corner_verts.len()];
     pack(&mut out_islands, margin as f64, true);
@@ -288,7 +331,15 @@ fn pack(islands: &mut [Island], margin: f64, rotate: bool) {
         return;
     }
     let bbox = |uv: &[[f64; 2]]| {
-        uv.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
+        uv.iter()
+            .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+                [
+                    b[0].min(p[0]),
+                    b[1].min(p[1]),
+                    b[2].max(p[0]),
+                    b[3].max(p[1]),
+                ]
+            })
     };
     for island in islands.iter_mut() {
         if rotate {
@@ -296,7 +347,11 @@ fn pack(islands: &mut [Island], margin: f64, rotate: bool) {
             for step in 0..18 {
                 let a = (step as f64) * std::f64::consts::FRAC_PI_2 / 18.0;
                 let (s, c) = a.sin_cos();
-                let turned: Vec<[f64; 2]> = island.uv.iter().map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c]).collect();
+                let turned: Vec<[f64; 2]> = island
+                    .uv
+                    .iter()
+                    .map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c])
+                    .collect();
                 let b = bbox(&turned);
                 let area = (b[2] - b[0]) * (b[3] - b[1]);
                 if area < best.0 - 1e-12 {
@@ -367,13 +422,23 @@ fn pack(islands: &mut [Island], margin: f64, rotate: bool) {
 /// Pack UV Islands: the islands of an existing UV map (faces joined where
 /// their corners' UVs meet) packed afresh into the unit square, `margin`
 /// apart, each turned to its smallest box when `rotate`.
-pub fn pack_islands(m: &Mesh, uv: &[Vector3], selected: &[bool], margin: f32, rotate: bool) -> Vec<Vector3> {
+pub fn pack_islands(
+    m: &Mesh,
+    uv: &[Vector3],
+    selected: &[bool],
+    margin: f32,
+    rotate: bool,
+) -> Vec<Vector3> {
     let mut face_p: Vec<usize> = (0..m.faces_len()).collect();
     for list in edge_uses(m).into_values() {
         for x in 0..list.len() {
             for y in x + 1..list.len() {
                 let (a, b) = (list[x], list[y]);
-                if selected[a.0] && selected[b.0] && uv[a.1].distance_to(uv[b.1]) < 1e-6 && uv[a.2].distance_to(uv[b.2]) < 1e-6 {
+                if selected[a.0]
+                    && selected[b.0]
+                    && uv[a.1].distance_to(uv[b.1]) < 1e-6
+                    && uv[a.2].distance_to(uv[b.2]) < 1e-6
+                {
                     unite(&mut face_p, a.0, b.0);
                 }
             }
@@ -389,7 +454,10 @@ pub fn pack_islands(m: &Mesh, uv: &[Vector3], selected: &[bool], margin: f32, ro
         .iter()
         .map(|k| {
             let corners: Vec<usize> = groups[k].iter().flat_map(|&f| m.corner_range(f)).collect();
-            let uv = corners.iter().map(|&c| [uv[c].x as f64, uv[c].y as f64]).collect();
+            let uv = corners
+                .iter()
+                .map(|&c| [uv[c].x as f64, uv[c].y as f64])
+                .collect();
             Island { corners, uv }
         })
         .collect();

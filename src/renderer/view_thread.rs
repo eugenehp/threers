@@ -89,7 +89,7 @@
 //! thread) or by saying whether a frame is due (in an event loop, and in the
 //! browser, where `requestAnimationFrame` sets the beat).
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -347,7 +347,11 @@ impl Output {
     fn cost_ms(&self) -> f32 {
         let gpu = self.timers.0.as_ref().map_or(0.0, |t| t.last_ms())
             + self.timers.1.as_ref().map_or(0.0, |t| t.last_ms());
-        if gpu > 0.0 { gpu } else { self.cpu_ms }
+        if gpu > 0.0 {
+            gpu
+        } else {
+            self.cpu_ms
+        }
     }
 
     fn live(&self) -> bool {
@@ -440,8 +444,7 @@ impl ViewProducer {
         options: RendererOptions,
         gate: Option<SubmitGate>,
     ) -> (Self, ViewFrames) {
-        let renderer =
-            Renderer::with_options(device.clone(), queue.clone(), format, 1, 1, options);
+        let renderer = Renderer::with_options(device.clone(), queue.clone(), format, 1, 1, options);
         let signal = Arc::new(Signal {
             dirty: Mutex::new(false),
             #[cfg(not(target_arch = "wasm32"))]
@@ -552,7 +555,10 @@ impl ViewProducer {
     /// # Panics
     /// When `id` is not one of this producer's.
     pub fn view(&mut self, id: ViewId) -> ViewMut<'_> {
-        assert!(id.0 < self.views.len(), "{id:?} is not a view of this producer");
+        assert!(
+            id.0 < self.views.len(),
+            "{id:?} is not a view of this producer"
+        );
         ViewMut { producer: self, id }
     }
 
@@ -647,7 +653,11 @@ impl ViewProducer {
         while !*dirty && !self.is_closed() {
             match deadline {
                 None => {
-                    dirty = self.signal.wake.wait(dirty).unwrap_or_else(|e| e.into_inner());
+                    dirty = self
+                        .signal
+                        .wake
+                        .wait(dirty)
+                        .unwrap_or_else(|e| e.into_inner());
                 }
                 Some(d) => {
                     let left = d.saturating_duration_since(Instant::now());
@@ -670,7 +680,11 @@ impl ViewProducer {
     /// Records why the producer is stopping, for [`ViewFrames::failure`].
     /// [`RenderThread`](super::RenderThread) does this with a panic's message.
     pub fn fail(&self, why: impl Into<String>) {
-        let mut failure = self.signal.failure.lock().unwrap_or_else(|e| e.into_inner());
+        let mut failure = self
+            .signal
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         failure.get_or_insert_with(|| why.into());
     }
 
@@ -919,7 +933,9 @@ impl ViewMut<'_> {
         shared
             .cost_us
             .store((o.cost_ms() * 1000.0) as u32, Ordering::Relaxed);
-        shared.scale_bits.store(o.scale.to_bits(), Ordering::Relaxed);
+        shared
+            .scale_bits
+            .store(o.scale.to_bits(), Ordering::Relaxed);
         // Release publishes the slot's contents. The submission above already
         // happened, so the consumer's later submissions are ordered after it.
         let old = shared.ready.swap(o.back | FRESH, Ordering::AcqRel);
@@ -987,13 +1003,21 @@ impl ViewFrames {
     /// closure calling `window.request_redraw()`, which works from any thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn on_frame(&self, f: impl Fn() + Send + Sync + 'static) {
-        *self.shared.on_frame.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+        *self
+            .shared
+            .on_frame
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
     }
 
     /// Calls `f` each time a frame is published.
     #[cfg(target_arch = "wasm32")]
     pub fn on_frame(&self, f: impl Fn() + 'static) {
-        *self.shared.on_frame.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+        *self
+            .shared
+            .on_frame
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
     }
 
     /// Asks the producer for a frame, for example after a camera move.
@@ -1087,7 +1111,11 @@ impl ViewFrames {
             self.taken += 1;
             let at = self.shared.published_at.load(Ordering::Acquire);
             let age = self.shared.signal.since_epoch().saturating_sub(at) as f32 / 1e6;
-            self.latency_ms = if self.taken == 1 { age } else { self.latency_ms + 0.2 * (age - self.latency_ms) };
+            self.latency_ms = if self.taken == 1 {
+                age
+            } else {
+                self.latency_ms + 0.2 * (age - self.latency_ms)
+            };
         }
         let slot = self.shared.slot(self.front);
         let slot = slot.as_ref().filter(|s| s.frame > 0)?;
@@ -1146,7 +1174,10 @@ impl ViewFrame {
             submission_index: Some(index),
             timeout: None,
         });
-        let data = buffer.slice(..).get_mapped_range().expect("mapped after the wait");
+        let data = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped after the wait");
         data.chunks(row as usize)
             .flat_map(|r| r[..(w * 4) as usize].iter().copied())
             .collect()
@@ -1158,7 +1189,11 @@ fn aspect(size: Option<(u32, u32)>) -> f32 {
 }
 
 fn clamp_scale(scale: f32) -> f32 {
-    if scale.is_finite() { scale.clamp(1.0 / 16.0, 1.0) } else { 1.0 }
+    if scale.is_finite() {
+        scale.clamp(1.0 / 16.0, 1.0)
+    } else {
+        1.0
+    }
 }
 
 fn scaled((w, h): (u32, u32), scale: f32) -> (u32, u32) {
@@ -1226,7 +1261,11 @@ impl AdaptiveScale {
         } else {
             let up = scale + step;
             let predicted = cost * (up / scale).powi(2);
-            if predicted <= self.margin * self.budget_ms { up } else { scale }
+            if predicted <= self.margin * self.budget_ms {
+                up
+            } else {
+                scale
+            }
         };
         let next = next.clamp(self.min, self.max);
         if (next - scale).abs() > 1e-4 {

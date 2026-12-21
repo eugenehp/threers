@@ -20,17 +20,27 @@ pub fn clip(geometry: &Geometry, origin: Vector3, normal: Vector3, cap: bool) ->
     }
     let keep = |p: Vector3| (p - origin).dot(normal) >= 0.0;
     if let Some(p) = &g.points {
-        let kept: Vec<usize> = (0..p.positions.len()).filter(|&i| keep(p.positions[i])).collect();
+        let kept: Vec<usize> = (0..p.positions.len())
+            .filter(|&i| keep(p.positions[i]))
+            .collect();
         g.points = Some(super::geometry::PointCloud {
             positions: kept.iter().map(|&i| p.positions[i]).collect(),
-            attributes: p.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect(),
+            attributes: p
+                .attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&kept)))
+                .collect(),
         });
     }
     g
 }
 
 pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -> Mesh {
-    let n = if normal.length() > 0.0 { normal.normalize() } else { Vector3::UP };
+    let n = if normal.length() > 0.0 {
+        normal.normalize()
+    } else {
+        Vector3::UP
+    };
     let d: Vec<f32> = m.positions.iter().map(|p| (*p - origin).dot(n)).collect();
     if d.iter().all(|&x| x >= 0.0) {
         return m.clone();
@@ -49,7 +59,12 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
         }
     }
     let mut cut: HashMap<[u32; 2], u32> = HashMap::new();
-    let mut cut_point = |a: u32, b: u32, positions: &mut Vec<Vector3>, point_mix: &mut Vec<Vec<(usize, f32)>>, on_plane: &mut Vec<bool>| -> u32 {
+    let mut cut_point = |a: u32,
+                         b: u32,
+                         positions: &mut Vec<Vector3>,
+                         point_mix: &mut Vec<Vec<(usize, f32)>>,
+                         on_plane: &mut Vec<bool>|
+     -> u32 {
         *cut.entry([a.min(b), a.max(b)]).or_insert_with(|| {
             let (lo, hi) = (a.min(b) as usize, a.max(b) as usize);
             let t = d[lo] / (d[lo] - d[hi]);
@@ -76,7 +91,13 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
                 mix.push(vec![(c0, 1.0)]);
             }
             if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
-                out.push(cut_point(a, b, &mut positions, &mut point_mix, &mut on_plane));
+                out.push(cut_point(
+                    a,
+                    b,
+                    &mut positions,
+                    &mut point_mix,
+                    &mut on_plane,
+                ));
                 let t = da / (da - db);
                 mix.push(vec![(c0, 1.0 - t), (c1, t)]);
             }
@@ -88,9 +109,21 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
         }
     }
     let mut out = Mesh::new(positions.clone(), &faces);
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.mix_rows(&point_mix))).collect();
-    out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&face_src))).collect();
-    out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.mix_rows(&corner_mix))).collect();
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.mix_rows(&point_mix)))
+        .collect();
+    out.face_attributes = m
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&face_src)))
+        .collect();
+    out.corner_attributes = m
+        .corner_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.mix_rows(&corner_mix)))
+        .collect();
     let n_faces = out.faces_len();
     let mut caps = 0;
     if cap {
@@ -138,7 +171,11 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
                 }
                 seen.insert(at);
                 ring.push(at);
-                let next = if adj[&at][0] == prev { adj[&at][1] } else { adj[&at][0] };
+                let next = if adj[&at][0] == prev {
+                    adj[&at][1]
+                } else {
+                    adj[&at][0]
+                };
                 prev = at;
                 at = next;
             }
@@ -149,10 +186,15 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
         if !loops.is_empty() {
             // Filled as curves (holes found by nesting), then put back on
             // the cut's own points.
-            let mut curves = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+            let mut curves = Curves {
+                curve_offsets: vec![0].into(),
+                ..Default::default()
+            };
             let mut index = Vec::new();
             for ring in &loops {
-                curves.positions.extend(ring.iter().map(|&v| positions[v as usize]));
+                curves
+                    .positions
+                    .extend(ring.iter().map(|&v| positions[v as usize]));
                 index.extend(ring.iter().copied());
                 curves.curve_offsets.push(curves.positions.len() as u32);
                 curves.cyclic.push(true);
@@ -161,7 +203,8 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
             if let Some(fm) = &filled.mesh {
                 let fnormals = fm.face_normals();
                 for (f, fnormal) in fnormals.iter().enumerate().take(fm.faces_len()) {
-                    let mut face: Vec<u32> = fm.face(f).iter().map(|&k| index[k as usize]).collect();
+                    let mut face: Vec<u32> =
+                        fm.face(f).iter().map(|&k| index[k as usize]).collect();
                     // Out of the kept part: away from the normal.
                     if fnormal.dot(n) > 0.0 {
                         face.reverse();
@@ -190,13 +233,15 @@ pub(super) fn clip_mesh(m: &Mesh, origin: Vector3, normal: Vector3, cap: bool) -
         None => vec![true; n_faces],
     };
     smooth.resize(total, false);
-    out.face_attributes.insert("shade_smooth".into(), Column::Bool(smooth.into()));
+    out.face_attributes
+        .insert("shade_smooth".into(), Column::Bool(smooth.into()));
     let mut is_cap: Vec<bool> = match m.face_attributes.get("cap") {
         Some(c) => face_src.iter().map(|&f| c.get(f).as_bool()).collect(),
         None => vec![false; n_faces],
     };
     is_cap.resize(n_faces + caps, true);
-    out.face_attributes.insert("cap".into(), Column::Bool(is_cap.into()));
+    out.face_attributes
+        .insert("cap".into(), Column::Bool(is_cap.into()));
     out
 }
 
@@ -214,12 +259,22 @@ pub fn voronoi_fracture(geometry: &Geometry, seeds: &[Vector3]) -> Geometry {
     for (i, &si) in seeds.iter().enumerate() {
         let mut piece = m.clone();
         // Nearest neighbours first: their planes cut the most.
-        let mut others: Vec<usize> = (0..seeds.len()).filter(|&j| j != i && seeds[j].distance_to(si) > 1e-9).collect();
-        others.sort_by(|&a, &b| seeds[a].distance_to(si).total_cmp(&seeds[b].distance_to(si)));
+        let mut others: Vec<usize> = (0..seeds.len())
+            .filter(|&j| j != i && seeds[j].distance_to(si) > 1e-9)
+            .collect();
+        others.sort_by(|&a, &b| {
+            seeds[a]
+                .distance_to(si)
+                .total_cmp(&seeds[b].distance_to(si))
+        });
         for j in others {
             let mid = (si + seeds[j]) * 0.5;
             let normal = (si - seeds[j]).normalize();
-            if piece.positions.iter().all(|p| (*p - mid).dot(normal) >= 0.0) {
+            if piece
+                .positions
+                .iter()
+                .all(|p| (*p - mid).dot(normal) >= 0.0)
+            {
                 continue;
             }
             piece = clip_mesh(&piece, mid, normal, true);
@@ -230,8 +285,13 @@ pub fn voronoi_fracture(geometry: &Geometry, seeds: &[Vector3]) -> Geometry {
         if piece.faces_len() == 0 {
             continue;
         }
-        let centre = piece.positions.iter().fold(Vector3::ZERO, |a, p| a + *p) * (1.0 / piece.positions.len() as f32);
-        piece.transform(&Matrix4::compose(-centre, Quaternion::IDENTITY, Vector3::ONE));
+        let centre = piece.positions.iter().fold(Vector3::ZERO, |a, p| a + *p)
+            * (1.0 / piece.positions.len() as f32);
+        piece.transform(&Matrix4::compose(
+            -centre,
+            Quaternion::IDENTITY,
+            Vector3::ONE,
+        ));
         references.push(Arc::new(Geometry::from_mesh(piece)));
         transforms.push(Matrix4::compose(centre, Quaternion::IDENTITY, Vector3::ONE));
         pieces.push(i as i32);
@@ -239,7 +299,12 @@ pub fn voronoi_fracture(geometry: &Geometry, seeds: &[Vector3]) -> Geometry {
     let n = references.len();
     let mut attributes = super::geometry::Attributes::new();
     attributes.insert("piece".into(), Column::Int(pieces.into()));
-    Geometry::from_instances(Instances { references, reference_index: (0..n as u32).collect(), transforms: transforms.into(), attributes })
+    Geometry::from_instances(Instances {
+        references,
+        reference_index: (0..n as u32).collect(),
+        transforms: transforms.into(),
+        attributes,
+    })
 }
 
 /// Solidify: the surface given `thickness` — an offset copy turned inside
@@ -254,8 +319,18 @@ pub fn solidify(geometry: &Geometry, thickness: f32, offset: f32) -> Geometry {
     let np = m.positions.len();
     let outer = thickness * (1.0 + offset) * 0.5;
     let inner = thickness * (offset - 1.0) * 0.5;
-    let mut positions: Vec<Vector3> = m.positions.iter().zip(&normals).map(|(p, n)| *p + *n * outer).collect();
-    positions.extend(m.positions.iter().zip(&normals).map(|(p, n)| *p + *n * inner));
+    let mut positions: Vec<Vector3> = m
+        .positions
+        .iter()
+        .zip(&normals)
+        .map(|(p, n)| *p + *n * outer)
+        .collect();
+    positions.extend(
+        m.positions
+            .iter()
+            .zip(&normals)
+            .map(|(p, n)| *p + *n * inner),
+    );
     let mut faces: Vec<Vec<u32>> = (0..m.faces_len()).map(|f| m.face(f).to_vec()).collect();
     let mut face_src: Vec<usize> = (0..m.faces_len()).collect();
     for f in 0..m.faces_len() {
@@ -273,23 +348,36 @@ pub fn solidify(geometry: &Geometry, thickness: f32, offset: f32) -> Geometry {
             uses.entry([a.min(b), a.max(b)]).or_default().push((a, b));
         }
     }
-    let mut rims: Vec<Vec<u32>> = uses.values().filter(|u| u.len() == 1).map(|u| {
-        let (a, b) = u[0];
-        vec![b, a, a + np as u32, b + np as u32]
-    }).collect();
+    let mut rims: Vec<Vec<u32>> = uses
+        .values()
+        .filter(|u| u.len() == 1)
+        .map(|u| {
+            let (a, b) = u[0];
+            vec![b, a, a + np as u32, b + np as u32]
+        })
+        .collect();
     rims.sort();
     let n_rims = rims.len();
     faces.extend(rims);
     let mut out = Mesh::new(positions, &faces);
     let point_src: Vec<usize> = (0..np).chain(0..np).collect();
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_src))).collect();
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&point_src)))
+        .collect();
     let mut fsrc = face_src.clone();
     fsrc.extend(std::iter::repeat_n(0, n_rims));
-    out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&fsrc))).collect();
+    out.face_attributes = m
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&fsrc)))
+        .collect();
     if m.faces_len() > 0 {
         let mut rim = vec![false; 2 * m.faces_len()];
         rim.resize(out.faces_len(), true);
-        out.face_attributes.insert("rim".into(), Column::Bool(rim.into()));
+        out.face_attributes
+            .insert("rim".into(), Column::Bool(rim.into()));
     }
     g.mesh = Some(out);
     g
@@ -303,7 +391,11 @@ pub fn mirror(geometry: &Geometry, axis: super::deform::Axis, merge: f32) -> Geo
     let scale = Vector3::ONE - a * 2.0;
     let mirrored = super::nodes::transform(geometry, Vector3::ZERO, Vector3::ZERO, scale);
     let joined = super::nodes::join(&[geometry.clone(), mirrored]);
-    if merge > 0.0 { super::nodes::merge_by_distance(&joined, merge) } else { joined }
+    if merge > 0.0 {
+        super::nodes::merge_by_distance(&joined, merge)
+    } else {
+        joined
+    }
 }
 
 /// Wireframe: every edge of the mesh a tube `thickness` across,
@@ -313,17 +405,34 @@ pub fn wireframe(geometry: &Geometry, thickness: f32, resolution: u32, joints: b
         return Geometry::default();
     };
     let edges = Geometry::from_curves(Curves {
-        positions: m.edges().iter().flat_map(|e| [m.positions[e[0] as usize], m.positions[e[1] as usize]]).collect(),
+        positions: m
+            .edges()
+            .iter()
+            .flat_map(|e| [m.positions[e[0] as usize], m.positions[e[1] as usize]])
+            .collect(),
         curve_offsets: (0..=m.edges().len() as u32).map(|k| 2 * k).collect(),
         cyclic: vec![false; m.edges().len()].into(),
         ..Default::default()
     });
-    let tubes = super::nodes::curve_to_mesh(&edges, Some(&super::nodes::curve_circle(resolution.max(3), thickness / 2.0)), false);
+    let tubes = super::nodes::curve_to_mesh(
+        &edges,
+        Some(&super::nodes::curve_circle(
+            resolution.max(3),
+            thickness / 2.0,
+        )),
+        false,
+    );
     if !joints {
         return tubes;
     }
     let ball = super::nodes::ico_sphere(thickness / 2.0, 1);
-    let at = super::nodes::instance_on_points(&Geometry::from_mesh(m.clone()), &Field::from(true), &ball, &Field::vector(0.0, 0.0, 0.0), &Field::vector(1.0, 1.0, 1.0));
+    let at = super::nodes::instance_on_points(
+        &Geometry::from_mesh(m.clone()),
+        &Field::from(true),
+        &ball,
+        &Field::vector(0.0, 0.0, 0.0),
+        &Field::vector(1.0, 1.0, 1.0),
+    );
     super::nodes::join(&[tubes, super::nodes::realize_instances(&at)])
 }
 
@@ -332,7 +441,11 @@ pub fn wireframe(geometry: &Geometry, thickness: f32, resolution: u32, joints: b
 pub fn voxel_remesh(geometry: &Geometry, voxel_size: f32, smooth: u32) -> Result<Geometry, String> {
     let vol = super::volume::mesh_to_volume(geometry, voxel_size)?;
     let surface = super::volume::volume_to_mesh(&vol, 0.5);
-    Ok(if smooth > 0 { super::deform::smooth(&surface, smooth, 0.5, &Field::from(1.0)) } else { surface })
+    Ok(if smooth > 0 {
+        super::deform::smooth(&surface, smooth, 0.5, &Field::from(1.0))
+    } else {
+        surface
+    })
 }
 
 /// Decimate (collapse): the mesh reduced to about `ratio` of its triangles
@@ -356,7 +469,9 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
         return g;
     }
     let mut pos: Vec<Vector3> = m.positions.to_vec();
-    let mut faces: Vec<[u32; 3]> = (0..nf).map(|f| [m.face(f)[0], m.face(f)[1], m.face(f)[2]]).collect();
+    let mut faces: Vec<[u32; 3]> = (0..nf)
+        .map(|f| [m.face(f)[0], m.face(f)[1], m.face(f)[2]])
+        .collect();
     let mut alive = vec![true; nf];
     let mut vfaces: Vec<Vec<usize>> = vec![Vec::new(); pos.len()];
     for (f, t) in faces.iter().enumerate() {
@@ -370,7 +485,18 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
     let plane_q = |n: Vector3, p: Vector3, w: f64| -> Q {
         let (a, b, c) = (n.x as f64, n.y as f64, n.z as f64);
         let d = -(n.dot(p) as f64);
-        [a * a * w, a * b * w, a * c * w, a * d * w, b * b * w, b * c * w, b * d * w, c * c * w, c * d * w, d * d * w]
+        [
+            a * a * w,
+            a * b * w,
+            a * c * w,
+            a * d * w,
+            b * b * w,
+            b * c * w,
+            b * d * w,
+            c * c * w,
+            c * d * w,
+            d * d * w,
+        ]
     };
     let add = |a: &mut Q, b: &Q| a.iter_mut().zip(b).for_each(|(x, y)| *x += y);
     let mut q: Vec<Q> = vec![[0.0; 10]; pos.len()];
@@ -401,7 +527,8 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
         if fs.len() == 1 {
             let t = faces[fs[0]];
             let (a, b) = (pos[e[0] as usize], pos[e[1] as usize]);
-            let n = (pos[t[1] as usize] - pos[t[0] as usize]).cross(pos[t[2] as usize] - pos[t[0] as usize]);
+            let n = (pos[t[1] as usize] - pos[t[0] as usize])
+                .cross(pos[t[2] as usize] - pos[t[0] as usize]);
             let across = (b - a).cross(n).normalize();
             if across.length() > 0.0 {
                 let pq = plane_q(across, a, ((b - a).length_sq() as f64) * 10.0);
@@ -412,13 +539,28 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
     }
     let error = |q: &Q, p: Vector3| -> f64 {
         let (x, y, z) = (p.x as f64, p.y as f64, p.z as f64);
-        q[0] * x * x + 2.0 * q[1] * x * y + 2.0 * q[2] * x * z + 2.0 * q[3] * x + q[4] * y * y + 2.0 * q[5] * y * z + 2.0 * q[6] * y + q[7] * z * z + 2.0 * q[8] * z + q[9]
+        q[0] * x * x
+            + 2.0 * q[1] * x * y
+            + 2.0 * q[2] * x * z
+            + 2.0 * q[3] * x
+            + q[4] * y * y
+            + 2.0 * q[5] * y * z
+            + 2.0 * q[6] * y
+            + q[7] * z * z
+            + 2.0 * q[8] * z
+            + q[9]
     };
     // The best point for an edge: the quadric's minimum when it has one,
     // else the better of the ends and the middle.
     let best = |qs: &Q, a: Vector3, b: Vector3| -> (f64, Vector3) {
-        let m3 = [[qs[0], qs[1], qs[2]], [qs[1], qs[4], qs[5]], [qs[2], qs[5], qs[7]]];
-        let det = m3[0][0] * (m3[1][1] * m3[2][2] - m3[1][2] * m3[2][1]) - m3[0][1] * (m3[1][0] * m3[2][2] - m3[1][2] * m3[2][0]) + m3[0][2] * (m3[1][0] * m3[2][1] - m3[1][1] * m3[2][0]);
+        let m3 = [
+            [qs[0], qs[1], qs[2]],
+            [qs[1], qs[4], qs[5]],
+            [qs[2], qs[5], qs[7]],
+        ];
+        let det = m3[0][0] * (m3[1][1] * m3[2][2] - m3[1][2] * m3[2][1])
+            - m3[0][1] * (m3[1][0] * m3[2][2] - m3[1][2] * m3[2][0])
+            + m3[0][2] * (m3[1][0] * m3[2][1] - m3[1][1] * m3[2][0]);
         let mut candidates = vec![a, b, (a + b) * 0.5];
         if det.abs() > 1e-12 {
             let r = [-qs[3], -qs[6], -qs[8]];
@@ -427,7 +569,10 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
                 for row in 0..3 {
                     mm[row][col] = r[row];
                 }
-                (mm[0][0] * (mm[1][1] * mm[2][2] - mm[1][2] * mm[2][1]) - mm[0][1] * (mm[1][0] * mm[2][2] - mm[1][2] * mm[2][0]) + mm[0][2] * (mm[1][0] * mm[2][1] - mm[1][1] * mm[2][0])) / det
+                (mm[0][0] * (mm[1][1] * mm[2][2] - mm[1][2] * mm[2][1])
+                    - mm[0][1] * (mm[1][0] * mm[2][2] - mm[1][2] * mm[2][0])
+                    + mm[0][2] * (mm[1][0] * mm[2][1] - mm[1][1] * mm[2][0]))
+                    / det
             };
             let p = Vector3::new(solve(0) as f32, solve(1) as f32, solve(2) as f32);
             // Only a minimum near the edge: far away is ill-conditioned.
@@ -435,7 +580,11 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
                 candidates.push(p);
             }
         }
-        candidates.into_iter().map(|p| (error(qs, p), p)).min_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal)).unwrap()
+        candidates
+            .into_iter()
+            .map(|p| (error(qs, p), p))
+            .min_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal))
+            .unwrap()
     };
     #[derive(PartialEq)]
     struct Item(f64, u32, u32, u32, u32);
@@ -450,12 +599,18 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
         // one cost, and ties left to the heap's insertion order made the
         // result change from run to run.
         fn cmp(&self, o: &Self) -> Ordering {
-            o.0.total_cmp(&self.0).then_with(|| (o.1, o.2).cmp(&(self.1, self.2)))
+            o.0.total_cmp(&self.0)
+                .then_with(|| (o.1, o.2).cmp(&(self.1, self.2)))
         }
     }
     let mut stamp = vec![0u32; pos.len()];
     let mut heap = BinaryHeap::new();
-    let push = |heap: &mut BinaryHeap<Item>, q: &Vec<Q>, pos: &Vec<Vector3>, stamp: &Vec<u32>, u: u32, v: u32| {
+    let push = |heap: &mut BinaryHeap<Item>,
+                q: &Vec<Q>,
+                pos: &Vec<Vector3>,
+                stamp: &Vec<u32>,
+                u: u32,
+                v: u32| {
         let mut qs = q[u as usize];
         add(&mut qs, &q[v as usize]);
         let (cost, _) = best(&qs, pos[u as usize], pos[v as usize]);
@@ -464,8 +619,17 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
     for e in &edges {
         push(&mut heap, &q, &pos, &stamp, e[0], e[1]);
     }
-    let neighbours = |vfaces: &Vec<Vec<usize>>, faces: &Vec<[u32; 3]>, alive: &Vec<bool>, v: u32| -> std::collections::BTreeSet<u32> {
-        vfaces[v as usize].iter().filter(|&&f| alive[f]).flat_map(|&f| faces[f]).filter(|&w| w != v).collect()
+    let neighbours = |vfaces: &Vec<Vec<usize>>,
+                      faces: &Vec<[u32; 3]>,
+                      alive: &Vec<bool>,
+                      v: u32|
+     -> std::collections::BTreeSet<u32> {
+        vfaces[v as usize]
+            .iter()
+            .filter(|&&f| alive[f])
+            .flat_map(|&f| faces[f])
+            .filter(|&w| w != v)
+            .collect()
     };
     let mut live = nf;
     let mut gone = vec![false; pos.len()];
@@ -473,15 +637,26 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
         let Some(Item(_, u, v, su, sv)) = heap.pop() else {
             break;
         };
-        if gone[u as usize] || gone[v as usize] || stamp[u as usize] != su || stamp[v as usize] != sv {
+        if gone[u as usize]
+            || gone[v as usize]
+            || stamp[u as usize] != su
+            || stamp[v as usize] != sv
+        {
             continue;
         }
-        let shared: Vec<usize> = vfaces[u as usize].iter().copied().filter(|&f| alive[f] && faces[f].contains(&v)).collect();
+        let shared: Vec<usize> = vfaces[u as usize]
+            .iter()
+            .copied()
+            .filter(|&f| alive[f] && faces[f].contains(&v))
+            .collect();
         if shared.is_empty() {
             continue;
         }
         // Link condition: the edge's ends share only its faces' far points.
-        let (nu, nv) = (neighbours(&vfaces, &faces, &alive, u), neighbours(&vfaces, &faces, &alive, v));
+        let (nu, nv) = (
+            neighbours(&vfaces, &faces, &alive, u),
+            neighbours(&vfaces, &faces, &alive, v),
+        );
         if nu.intersection(&nv).count() != shared.len() {
             continue;
         }
@@ -489,13 +664,18 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
         add(&mut qs, &q[v as usize]);
         let (_, p) = best(&qs, pos[u as usize], pos[v as usize]);
         // No face turned over or squashed flat.
-        let flips = vfaces[u as usize].iter().chain(&vfaces[v as usize]).filter(|&&f| alive[f] && !shared.contains(&f)).any(|&f| {
-            let t = faces[f];
-            let at = |w: u32| if w == u || w == v { p } else { pos[w as usize] };
-            let before = (pos[t[1] as usize] - pos[t[0] as usize]).cross(pos[t[2] as usize] - pos[t[0] as usize]);
-            let after = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
-            after.length() < 1e-12 || before.normalize().dot(after.normalize()) < 0.2
-        });
+        let flips = vfaces[u as usize]
+            .iter()
+            .chain(&vfaces[v as usize])
+            .filter(|&&f| alive[f] && !shared.contains(&f))
+            .any(|&f| {
+                let t = faces[f];
+                let at = |w: u32| if w == u || w == v { p } else { pos[w as usize] };
+                let before = (pos[t[1] as usize] - pos[t[0] as usize])
+                    .cross(pos[t[2] as usize] - pos[t[0] as usize]);
+                let after = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
+                after.length() < 1e-12 || before.normalize().dot(after.normalize()) < 0.2
+            });
         if flips {
             continue;
         }
@@ -503,7 +683,11 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
             alive[f] = false;
         }
         live -= shared.len();
-        let moved: Vec<usize> = vfaces[v as usize].iter().copied().filter(|&f| alive[f]).collect();
+        let moved: Vec<usize> = vfaces[v as usize]
+            .iter()
+            .copied()
+            .filter(|&f| alive[f])
+            .collect();
         for &f in &moved {
             for w in faces[f].iter_mut() {
                 if *w == v {
@@ -534,12 +718,30 @@ pub fn decimate(geometry: &Geometry, ratio: f32) -> Geometry {
             }
         }
     }
-    let out_faces: Vec<Vec<u32>> = kept.iter().map(|&f| faces[f].iter().map(|&w| remap[w as usize]).collect()).collect();
+    let out_faces: Vec<Vec<u32>> = kept
+        .iter()
+        .map(|&f| faces[f].iter().map(|&w| remap[w as usize]).collect())
+        .collect();
     let mut out = Mesh::new(point_src.iter().map(|&w| pos[w]).collect(), &out_faces);
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_src))).collect();
-    out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect();
-    let corners: Vec<usize> = kept.iter().flat_map(|&f| [3 * f, 3 * f + 1, 3 * f + 2]).collect();
-    out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corners))).collect();
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&point_src)))
+        .collect();
+    out.face_attributes = m
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&kept)))
+        .collect();
+    let corners: Vec<usize> = kept
+        .iter()
+        .flat_map(|&f| [3 * f, 3 * f + 1, 3 * f + 2])
+        .collect();
+    out.corner_attributes = m
+        .corner_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&corners)))
+        .collect();
     let _ = src;
     g.mesh = Some(out);
     g
@@ -554,7 +756,14 @@ pub fn inset(geometry: &Geometry, selection: &Field, thickness: f32, depth: f32)
     let Some(m) = &geometry.mesh else {
         return g;
     };
-    let sel: Vec<bool> = selection.evaluate(&super::field::MeshContext { mesh: m, domain: super::geometry::Domain::Face }).iter().map(|v| v.as_bool()).collect();
+    let sel: Vec<bool> = selection
+        .evaluate(&super::field::MeshContext {
+            mesh: m,
+            domain: super::geometry::Domain::Face,
+        })
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
     let normals = m.face_normals();
     let mut positions = m.positions.clone();
     let mut point_src: Vec<usize> = (0..m.positions.len()).collect();
@@ -606,11 +815,25 @@ pub fn inset(geometry: &Geometry, selection: &Field, thickness: f32, depth: f32)
     }
     let mut out = Mesh::new(positions.into_vec(), &faces);
     out.loose_edges = m.loose_edges.clone();
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_src))).collect();
-    out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&face_src))).collect();
-    out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corner_src))).collect();
-    out.face_attributes.insert("top".into(), Column::Bool(top.into()));
-    out.face_attributes.insert("side".into(), Column::Bool(side.into()));
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&point_src)))
+        .collect();
+    out.face_attributes = m
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&face_src)))
+        .collect();
+    out.corner_attributes = m
+        .corner_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&corner_src)))
+        .collect();
+    out.face_attributes
+        .insert("top".into(), Column::Bool(top.into()));
+    out.face_attributes
+        .insert("side".into(), Column::Bool(side.into()));
     g.mesh = Some(out);
     g
 }
@@ -649,7 +872,10 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
     let normals = m.face_normals();
     let edges = m.edges();
     let picked: std::collections::HashSet<[u32; 2]> = selection
-        .evaluate(&super::field::MeshContext { mesh: m, domain: super::geometry::Domain::Edge })
+        .evaluate(&super::field::MeshContext {
+            mesh: m,
+            domain: super::geometry::Domain::Edge,
+        })
         .iter()
         .zip(&edges)
         .filter(|(v, _)| v.as_bool())
@@ -689,7 +915,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
         let n = normals[f];
         for i in 0..k {
             let (prev, v, next) = (face[(i + k - 1) % k], face[i], face[(i + 1) % k]);
-            let (p, here, q) = (m.positions[prev as usize], m.positions[v as usize], m.positions[next as usize]);
+            let (p, here, q) = (
+                m.positions[prev as usize],
+                m.positions[v as usize],
+                m.positions[next as usize],
+            );
             let (bin, bout) = (bevelled(prev, v), bevelled(v, next));
             let c = m.face_offsets[f] as usize + i;
             corners[c] = match (bin, bout) {
@@ -708,7 +938,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
                     let d = (other - here).normalize();
                     let sin = u.cross(d).length().max(0.1);
                     let point = here + u * (width / sin);
-                    let key = if bin { [v.min(next), v.max(next)] } else { [prev.min(v), prev.max(v)] };
+                    let key = if bin {
+                        [v.min(next), v.max(next)]
+                    } else {
+                        [prev.min(v), prev.max(v)]
+                    };
                     let e = slide_sum.entry((key, v)).or_insert((Vector3::ZERO, 0.0));
                     e.0 = e.0 + point;
                     e.1 += 1.0;
@@ -743,7 +977,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
     let corner_of = |f: usize, v: u32| m.corner_range(f).find(|&c| m.corner_verts[c] == v).unwrap();
     // A wall point below each end of a bevelled open edge.
     let mut wall: HashMap<u32, u32> = HashMap::new();
-    let mut border: Vec<(u32, u32)> = directed.keys().filter(|(a, b)| !directed.contains_key(&(*b, *a)) && bevelled(*a, *b)).copied().collect();
+    let mut border: Vec<(u32, u32)> = directed
+        .keys()
+        .filter(|(a, b)| !directed.contains_key(&(*b, *a)) && bevelled(*a, *b))
+        .copied()
+        .collect();
     border.sort();
     for (a, b) in border {
         for v in [a, b] {
@@ -758,7 +996,12 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
     // (a face's corner, or the wall) to the hi→lo side, through the old
     // point.
     let mut arcs: HashMap<([u32; 2], u32), Vec<u32>> = HashMap::new();
-    let mut arc = |lo: u32, hi: u32, v: u32, positions: &mut Vec<Vector3>, own_point: &Vec<u32>| -> Vec<u32> {
+    let mut arc = |lo: u32,
+                   hi: u32,
+                   v: u32,
+                   positions: &mut Vec<Vector3>,
+                   own_point: &Vec<u32>|
+     -> Vec<u32> {
         if let Some(a) = arcs.get(&([lo, hi], v)) {
             return a.clone();
         }
@@ -767,7 +1010,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
             None => wall_of(v),
         };
         let (from, to) = (side(lo, hi), side(hi, lo));
-        let (pa, pb, pc) = (positions[from as usize], positions[to as usize], m.positions[v as usize]);
+        let (pa, pb, pc) = (
+            positions[from as usize],
+            positions[to as usize],
+            m.positions[v as usize],
+        );
         let mut out = vec![from];
         for k in 1..s {
             let t = k as f32 / s as f32;
@@ -794,9 +1041,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
                 let key = [a.min(b), a.max(b)];
                 for end in [a, b] {
                     if let Some(&sp) = slide_point.get(&(key, end))
-                        && !poly.contains(&sp) && sp != corner_index(c1, &own_point) {
-                            poly.push(sp);
-                        }
+                        && !poly.contains(&sp)
+                        && sp != corner_index(c1, &own_point)
+                    {
+                        poly.push(sp);
+                    }
                 }
             }
         }
@@ -827,7 +1076,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
         let at_lo = arc(lo, hi, lo, &mut positions, &own_point);
         let at_hi = arc(lo, hi, hi, &mut positions, &own_point);
         for k in 0..s {
-            faces.push((vec![at_lo[k], at_lo[k + 1], at_hi[k + 1], at_hi[k]], want, true));
+            faces.push((
+                vec![at_lo[k], at_lo[k + 1], at_hi[k + 1], at_hi[k]],
+                want,
+                true,
+            ));
         }
     }
     // Caps: round each point with a bevelled edge, its faces in order.
@@ -838,7 +1091,11 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
                 continue;
             }
             capped[v as usize] = true;
-            let around: Vec<u32> = edges.iter().filter(|e| e[0] == v || e[1] == v).map(|e| if e[0] == v { e[1] } else { e[0] }).collect();
+            let around: Vec<u32> = edges
+                .iter()
+                .filter(|e| e[0] == v || e[1] == v)
+                .map(|e| if e[0] == v { e[1] } else { e[0] })
+                .collect();
             if !around.iter().any(|&u| bevelled(v, u)) {
                 continue;
             }
@@ -912,7 +1169,10 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
                 continue;
             }
             if s > 1 {
-                let mean = ring.iter().fold(Vector3::ZERO, |a, &i| a + positions[i as usize]) * (1.0 / ring.len() as f32);
+                let mean = ring
+                    .iter()
+                    .fold(Vector3::ZERO, |a, &i| a + positions[i as usize])
+                    * (1.0 / ring.len() as f32);
                 positions.push(mean + (m.positions[v as usize] - mean) * 0.5);
                 let c = (positions.len() - 1) as u32;
                 for k in 0..ring.len() {
@@ -931,7 +1191,8 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
         if bev {
             let mut n = Vector3::ZERO;
             for i in 0..face.len() {
-                n = n + positions[face[i] as usize].cross(positions[face[(i + 1) % face.len()] as usize]);
+                n = n + positions[face[i] as usize]
+                    .cross(positions[face[(i + 1) % face.len()] as usize]);
             }
             if n.dot(want) < 0.0 {
                 face.reverse();
@@ -954,11 +1215,16 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
             kept.push(positions[i]);
         }
     }
-    let out_faces: Vec<Vec<u32>> = out_faces.iter().map(|f| f.iter().map(|&v| remap[v as usize]).collect()).collect();
+    let out_faces: Vec<Vec<u32>> = out_faces
+        .iter()
+        .map(|f| f.iter().map(|&v| remap[v as usize]).collect())
+        .collect();
     let mut out = Mesh::new(kept, &out_faces);
     let smooth: Vec<bool> = is_bevel.iter().map(|b| *b && s > 1).collect();
-    out.face_attributes.insert("shade_smooth".into(), Column::Bool(smooth.into()));
-    out.face_attributes.insert("bevel".into(), Column::Bool(is_bevel.into()));
+    out.face_attributes
+        .insert("shade_smooth".into(), Column::Bool(smooth.into()));
+    out.face_attributes
+        .insert("bevel".into(), Column::Bool(is_bevel.into()));
     g.mesh = Some(out);
     g
 }
@@ -967,22 +1233,41 @@ pub fn bevel_edges(geometry: &Geometry, selection: &Field, width: f32, segments:
 /// of new faces only round the region's border, its inside raised by
 /// `depth`, each border point moved in along the border's bisector so
 /// the border keeps `thickness` from where it was.
-pub fn inset_region(geometry: &Geometry, selection: &Field, thickness: f32, depth: f32) -> Geometry {
+pub fn inset_region(
+    geometry: &Geometry,
+    selection: &Field,
+    thickness: f32,
+    depth: f32,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = &geometry.mesh else {
         return g;
     };
-    let sel: Vec<bool> = selection.evaluate(&super::field::MeshContext { mesh: m, domain: super::geometry::Domain::Face }).iter().map(|v| v.as_bool()).collect();
+    let sel: Vec<bool> = selection
+        .evaluate(&super::field::MeshContext {
+            mesh: m,
+            domain: super::geometry::Domain::Face,
+        })
+        .iter()
+        .map(|v| v.as_bool())
+        .collect();
     let normals = m.face_normals();
     let mut in_region: HashMap<(u32, u32), usize> = HashMap::new();
     for f in (0..m.faces_len()).filter(|&f| sel[f]) {
         let face = m.face(f);
         for i in 0..face.len() {
-            in_region.insert((face[i], face[(i + 1) % face.len()]), m.face_offsets[f] as usize + i);
+            in_region.insert(
+                (face[i], face[(i + 1) % face.len()]),
+                m.face_offsets[f] as usize + i,
+            );
         }
     }
     // The border: region edges whose twin is not in the region.
-    let border: Vec<(u32, u32)> = in_region.keys().filter(|(a, b)| !in_region.contains_key(&(*b, *a))).copied().collect();
+    let border: Vec<(u32, u32)> = in_region
+        .keys()
+        .filter(|(a, b)| !in_region.contains_key(&(*b, *a)))
+        .copied()
+        .collect();
     let mut outgoing: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut incoming: HashMap<u32, Vec<u32>> = HashMap::new();
     for &(a, b) in &border {
@@ -1005,7 +1290,10 @@ pub fn inset_region(geometry: &Geometry, selection: &Field, thickness: f32, dept
     for &v in &region_points {
         let n = vn[v as usize].normalize();
         let p = m.positions[v as usize];
-        match (incoming.get(&v).map(|x| x.as_slice()), outgoing.get(&v).map(|x| x.as_slice())) {
+        match (
+            incoming.get(&v).map(|x| x.as_slice()),
+            outgoing.get(&v).map(|x| x.as_slice()),
+        ) {
             (Some([x]), Some([y])) => {
                 let in_prev = n.cross((p - m.positions[*x as usize]).normalize());
                 let in_next = n.cross((m.positions[*y as usize] - p).normalize());
@@ -1029,7 +1317,17 @@ pub fn inset_region(geometry: &Geometry, selection: &Field, thickness: f32, dept
     let mut corner_src = Vec::new();
     let (mut top, mut side) = (Vec::new(), Vec::new());
     for (f, &selected) in sel.iter().enumerate().take(m.faces_len()) {
-        let face: Vec<u32> = m.face(f).iter().map(|&v| if selected { *moved_to.get(&v).unwrap_or(&v) } else { v }).collect();
+        let face: Vec<u32> = m
+            .face(f)
+            .iter()
+            .map(|&v| {
+                if selected {
+                    *moved_to.get(&v).unwrap_or(&v)
+                } else {
+                    v
+                }
+            })
+            .collect();
         faces.push(face);
         face_src.push(f);
         corner_src.extend(m.corner_range(f));
@@ -1040,7 +1338,9 @@ pub fn inset_region(geometry: &Geometry, selection: &Field, thickness: f32, dept
     border.sort();
     for (a, b) in border {
         let c = in_region[&(a, b)];
-        let f = (0..m.faces_len()).find(|&f| m.corner_range(f).contains(&c)).unwrap();
+        let f = (0..m.faces_len())
+            .find(|&f| m.corner_range(f).contains(&c))
+            .unwrap();
         let r = m.corner_range(f);
         let cn = if c + 1 == r.end { r.start } else { c + 1 };
         faces.push(vec![a, b, moved_to[&b], moved_to[&a]]);
@@ -1051,11 +1351,25 @@ pub fn inset_region(geometry: &Geometry, selection: &Field, thickness: f32, dept
     }
     let mut out = Mesh::new(positions.into_vec(), &faces);
     out.loose_edges = m.loose_edges.clone();
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_src))).collect();
-    out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&face_src))).collect();
-    out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corner_src))).collect();
-    out.face_attributes.insert("top".into(), Column::Bool(top.into()));
-    out.face_attributes.insert("side".into(), Column::Bool(side.into()));
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&point_src)))
+        .collect();
+    out.face_attributes = m
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&face_src)))
+        .collect();
+    out.corner_attributes = m
+        .corner_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&corner_src)))
+        .collect();
+    out.face_attributes
+        .insert("top".into(), Column::Bool(top.into()));
+    out.face_attributes
+        .insert("side".into(), Column::Bool(side.into()));
     g.mesh = Some(out);
     g
 }

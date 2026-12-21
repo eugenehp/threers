@@ -233,7 +233,12 @@ fn make_bvh(out: &mut Bvh, elems: &mut [usize], aamms: &[[f64; 6]], lpos: &[V3])
 
 /// libstdc++'s `__adjust_heap`, then `__push_heap`: `value` put in the
 /// heap `v` from `hole` down.
-fn adjust_heap(v: &mut [usize], mut hole: usize, value: usize, less: &dyn Fn(usize, usize) -> bool) {
+fn adjust_heap(
+    v: &mut [usize],
+    mut hole: usize,
+    value: usize,
+    less: &dyn Fn(usize, usize) -> bool,
+) {
     let (top, len) = (hole, v.len());
     let mut second = hole;
     while second < (len - 1) / 2 {
@@ -506,7 +511,13 @@ fn closest(
 /// Signed distance from `p` to the mesh: to its nearest triangle, negative
 /// behind it — behind the corner's or edge's pseudonormal when the nearest
 /// point is on one (`querySignedDistance`).
-pub fn signed_distance(bvh: &Bvh, vert: &[V3], faces: &[[usize; 3]], normals: &Pseudonormals, p: V3) -> f64 {
+pub fn signed_distance(
+    bvh: &Bvh,
+    vert: &[V3],
+    faces: &[[usize; 3]],
+    normals: &Pseudonormals,
+    p: V3,
+) -> f64 {
     if bvh.aabb.is_empty() {
         return 0.0;
     }

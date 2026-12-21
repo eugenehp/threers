@@ -87,7 +87,10 @@ impl Contact {
         let f = &m.flexes[self.flex[side].expect("a flex side")];
         let first = |bodies: &mut dyn Iterator<Item = usize>| {
             let all: Vec<usize> = bodies.collect();
-            all.iter().copied().find(|&b| m.body_treeid[b].is_some()).unwrap_or(all[0])
+            all.iter()
+                .copied()
+                .find(|&b| m.body_treeid[b].is_some())
+                .unwrap_or(all[0])
         };
         if f.order > 0 {
             return first(&mut f.nodebody.iter().copied());
@@ -128,11 +131,19 @@ impl Contact {
         let e = self.elem[side].expect("a flex element");
         let ev = &f.elem[(f.dim + 1) * e..(f.dim + 1) * (e + 1)];
         let xpos = &d.flexvert_xpos[fi];
-        let other = if self.flex[1 - side] == Some(fi) { self.vert[1 - side] } else { None };
+        let other = if self.flex[1 - side] == Some(fi) {
+            self.vert[1 - side]
+        } else {
+            None
+        };
         // The element's vertices, the other side's own vertex left out,
         // weighted barycentrically at the element's point closest to the
         // contact (`mj_elemVertWeight`).
-        let pts: Vec<[f64; 3]> = ev.iter().filter(|&&v| Some(v) != other).map(|&v| xpos[v]).collect();
+        let pts: Vec<[f64; 3]> = ev
+            .iter()
+            .filter(|&&v| Some(v) != other)
+            .map(|&v| xpos[v])
+            .collect();
         let w = super::collision::simplex_weights(self.pos, &pts);
         let out: Vec<(usize, f64)> = ev
             .iter()
@@ -188,10 +199,20 @@ impl Contact {
             for (b, w) in self.side_weights(m, d, side) {
                 bw.push((b, sign * w));
             }
-            bw.extend(super::rod::contact_bodies(m, self, side).into_iter().map(|b| (b, 0.0)));
+            bw.extend(
+                super::rod::contact_bodies(m, self, side)
+                    .into_iter()
+                    .map(|b| (b, 0.0)),
+            );
         }
         // Nothing to move one side over the other (`noDofs`).
-        let root = |b: usize| if m.body_treeid[b].is_some() { m.bodies[b].weldid } else { 0 };
+        let root = |b: usize| {
+            if m.body_treeid[b].is_some() {
+                m.bodies[b].weldid
+            } else {
+                0
+            }
+        };
         if bw.iter().all(|&(b, _)| root(b) == root(bw[0].0)) {
             return None;
         }
@@ -555,7 +576,9 @@ fn instantiate_friction(m: &Model, d: &mut Data) {
     // tendon's bends, if any of them slips at all.
     let filter = super::sleep::filtering(m, d);
     for (t, ten) in m.tendons.iter().enumerate() {
-        if ten.capnum == 0 || (filter && super::sleep::tendon(m, d, t) == super::sleep::State::Asleep) {
+        if ten.capnum == 0
+            || (filter && super::sleep::tendon(m, d, t) == super::sleep::State::Asleep)
+        {
             continue;
         }
         let caps = ten.capadr..ten.capadr + ten.capnum;
@@ -570,7 +593,17 @@ fn instantiate_friction(m: &Model, d: &mut Data) {
             if d.cap_beta[c] > 0.0 {
                 let from = d.efc_cols.len();
                 let jac = d.ten_jslip[c * nv..(c + 1) * nv].to_vec();
-                add_rows(d, nv, &jac, &[0.0], &[0.0], 0.0, 1, EfcType::FrictionCapstan, c);
+                add_rows(
+                    d,
+                    nv,
+                    &jac,
+                    &[0.0],
+                    &[0.0],
+                    0.0,
+                    1,
+                    EfcType::FrictionCapstan,
+                    c,
+                );
                 set_pattern(d, from, &cols);
             }
         }
@@ -839,7 +872,10 @@ fn diag_approx(m: &Model, d: &mut Data) {
                         } else {
                             let c = [e.data[0] as usize, e.data[1] as usize, e.data[2] as usize];
                             let [_, cy, cz] = f.cellnum;
-                            (super::flex::cell_nodes(o, f.cellnum, c), c[0] * cy * cz + c[1] * cz + c[2])
+                            (
+                                super::flex::cell_nodes(o, f.cellnum, c),
+                                c[0] * cy * cz + c[1] * cz + c[2],
+                            )
                         };
                         let mut avg = 0.0;
                         for &k in &g {
@@ -911,7 +947,8 @@ fn diag_approx(m: &Model, d: &mut Data) {
                 let (mut tran, mut rot) = (0.0, 0.0);
                 let (mut t2, mut r2) = (0.0, 0.0);
                 for side in 0..2 {
-                    let sq = c.flex[side].is_some_and(|fi| m.flexes[fi].order >= 2 || m.flexes[fi].shell);
+                    let sq = c.flex[side]
+                        .is_some_and(|fi| m.flexes[fi].order >= 2 || m.flexes[fi].shell);
                     for (b, w) in c.side_weights(m, d, side) {
                         let wk = if sq { w * w } else { w };
                         tran += m.bodies[b].invweight0[0] * wk;
@@ -1220,10 +1257,14 @@ pub fn regularize(m: &Model, d: &mut Data) {
 /// `scaleDiagApproxMetric`: each row's approximate diagonal scaled by how
 /// the metric's diagonal compares with M's over the row.
 fn scale_diag_approx(d: &mut Data) {
-    let Some(sdiag) = d.efm.as_ref().and_then(|e| e.sdiag.as_ref()) else { return };
+    let Some(sdiag) = d.efm.as_ref().and_then(|e| e.sdiag.as_ref()) else {
+        return;
+    };
     let nv = sdiag.len();
     let dm: Vec<f64> = (0..nv).map(|c| d.m[c * (nv + 1)].max(MINVAL)).collect();
-    let dms: Vec<f64> = (0..nv).map(|c| (d.m[c * (nv + 1)] + sdiag[c]).max(MINVAL)).collect();
+    let dms: Vec<f64> = (0..nv)
+        .map(|c| (d.m[c * (nv + 1)] + sdiag[c]).max(MINVAL))
+        .collect();
     for (r, a) in d.efc_diag_approx.iter_mut().enumerate() {
         let (mut num, mut den) = (0.0, 0.0);
         for (c, &j) in d.efc_j[r * nv..(r + 1) * nv].iter().enumerate() {
@@ -1336,16 +1377,27 @@ fn make_implicit_impedance(m: &Model, d: &mut Data) {
                 let r1 = row_r(da, unclamped) / m.opt.impratio.max(MINVAL);
                 let c = &mut d.contacts[id];
                 let fr = c.friction;
-                c.mu = if r1 == r0 { fr[0] } else { fr[0] * (r1 / r0).sqrt() };
-                let bf = if srf != [0.0; 2] { damper(srf) } else { damper(sr) };
+                c.mu = if r1 == r0 {
+                    fr[0]
+                } else {
+                    fr[0] * (r1 / r0).sqrt()
+                };
+                let bf = if srf != [0.0; 2] {
+                    damper(srf)
+                } else {
+                    damper(sr)
+                };
                 for j in 1..dim {
                     d.efc_kbip[i + j] = [0.0, bf, imp, impp];
                 }
                 d.efc_r[i] = r0;
                 d.efc_r[i + 1] = r1;
                 for j in 1..dim - 1 {
-                    d.efc_r[i + j + 1] =
-                        if fr[0] == 1.0 && fr[j] == 1.0 { r1 } else { r1 * fr[0] * fr[0] / (fr[j] * fr[j]) };
+                    d.efc_r[i + j + 1] = if fr[0] == 1.0 && fr[j] == 1.0 {
+                        r1
+                    } else {
+                        r1 * fr[0] * fr[0] / (fr[j] * fr[j])
+                    };
                 }
             }
             _ => {
@@ -1422,7 +1474,9 @@ pub fn velocity(m: &Model, d: &mut Data) {
 fn surface_vel(m: &Model, d: &mut Data) {
     let pyramid = m.opt.cone == Cone::Pyramidal;
     for c in &d.contacts {
-        let (Some(adr), sv) = (c.efc_address, c.surfacevel) else { continue };
+        let (Some(adr), sv) = (c.efc_address, c.surfacevel) else {
+            continue;
+        };
         if c.dim <= 1 || sv == [0.0; 3] {
             continue;
         }

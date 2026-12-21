@@ -23,7 +23,15 @@ fn samples(seed: u32, n: usize, mid: f32, spread: f32, bimodal: bool) -> Vec<f32
     (0..n)
         .map(|i| {
             let z = (u() + u() + u() + u() - 2.0) * 1.7;
-            let off = if bimodal { if i % 2 == 0 { -1.2 } else { 1.2 } } else { 0.0 };
+            let off = if bimodal {
+                if i % 2 == 0 {
+                    -1.2
+                } else {
+                    1.2
+                }
+            } else {
+                0.0
+            };
             mid + spread * (z * if bimodal { 0.5 } else { 1.0 } + off)
         })
         .collect()
@@ -70,9 +78,18 @@ fn page(ui: &mut Ui, root: NodeId) {
         "Visitors by platform",
         &months,
         &[
-            Series::new("Web", [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0]),
-            Series::new("iOS", [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0]),
-            Series::new("Android", [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0]),
+            Series::new(
+                "Web",
+                [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0],
+            ),
+            Series::new(
+                "iOS",
+                [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0],
+            ),
+            Series::new(
+                "Android",
+                [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::Lines,
@@ -192,8 +209,24 @@ fn page(ui: &mut Ui, root: NodeId) {
         ui,
         c,
         "Budget",
-        &["Housing", "Food", "Transport", "Savings", "Leisure", "Other bills", "Gifts", "Books", "Pets", "Plants"],
-        &[Series::new("Spend", [1450.0, 620.0, 310.0, 500.0, 280.0, 190.0, 60.0, 45.0, 90.0, 20.0])],
+        &[
+            "Housing",
+            "Food",
+            "Transport",
+            "Savings",
+            "Leisure",
+            "Other bills",
+            "Gifts",
+            "Books",
+            "Pets",
+            "Plants",
+        ],
+        &[Series::new(
+            "Spend",
+            [
+                1450.0, 620.0, 310.0, 500.0, 280.0, 190.0, 60.0, 45.0, 90.0, 20.0,
+            ],
+        )],
         &ChartStyle {
             kind: ChartKind::Donut,
             height: 150.0,
@@ -274,8 +307,12 @@ fn page(ui: &mut Ui, root: NodeId) {
     let sample = |seed: u32, mid: f32, spread: f32| -> Vec<f32> {
         (0..60u32)
             .map(|i| {
-                let u = |k: u32| ((((seed * 131 + i) * 2654435761u32).wrapping_add(k * 40503)) >> 8) as f32 / 16_777_216.0;
-                mid + spread * (u(1) + u(2) + u(3) - 1.5) + if i % 29 == 0 { spread * 1.6 } else { 0.0 }
+                let u = |k: u32| {
+                    ((((seed * 131 + i) * 2654435761u32).wrapping_add(k * 40503)) >> 8) as f32
+                        / 16_777_216.0
+                };
+                mid + spread * (u(1) + u(2) + u(3) - 1.5)
+                    + if i % 29 == 0 { spread * 1.6 } else { 0.0 }
             })
             .collect()
     };
@@ -285,8 +322,24 @@ fn page(ui: &mut Ui, root: NodeId) {
         "Response times by region",
         &["EU", "US", "Asia", "LatAm"],
         &[
-            Series::samples("Web", vec![sample(1, 110.0, 40.0), sample(2, 95.0, 30.0), sample(3, 160.0, 70.0), sample(4, 140.0, 50.0)]),
-            Series::samples("App", vec![sample(5, 90.0, 30.0), sample(6, 80.0, 25.0), sample(7, 130.0, 60.0), sample(8, 120.0, 45.0)]),
+            Series::samples(
+                "Web",
+                vec![
+                    sample(1, 110.0, 40.0),
+                    sample(2, 95.0, 30.0),
+                    sample(3, 160.0, 70.0),
+                    sample(4, 140.0, 50.0),
+                ],
+            ),
+            Series::samples(
+                "App",
+                vec![
+                    sample(5, 90.0, 30.0),
+                    sample(6, 80.0, 25.0),
+                    sample(7, 130.0, 60.0),
+                    sample(8, 120.0, 45.0),
+                ],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::BoxPlot,
@@ -303,8 +356,24 @@ fn page(ui: &mut Ui, root: NodeId) {
         "Income and life expectancy",
         &["A", "B", "C", "D", "E", "F", "G", "H"],
         &[
-            Series::bubbles("Asia", &[(4.0, 71.0, 1400.0), (12.0, 77.0, 120.0), (2.5, 69.0, 270.0), (40.0, 84.0, 125.0)]),
-            Series::bubbles("Europe", &[(45.0, 81.0, 83.0), (38.0, 82.0, 67.0), (30.0, 83.0, 47.0), (14.0, 75.0, 38.0)]),
+            Series::bubbles(
+                "Asia",
+                &[
+                    (4.0, 71.0, 1400.0),
+                    (12.0, 77.0, 120.0),
+                    (2.5, 69.0, 270.0),
+                    (40.0, 84.0, 125.0),
+                ],
+            ),
+            Series::bubbles(
+                "Europe",
+                &[
+                    (45.0, 81.0, 83.0),
+                    (38.0, 82.0, 67.0),
+                    (30.0, 83.0, 47.0),
+                    (14.0, 75.0, 38.0),
+                ],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::Scatter,
@@ -322,7 +391,10 @@ fn page(ui: &mut Ui, root: NodeId) {
         c,
         "Releases per month",
         &["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"],
-        &[Series::new("Releases", [3.0, 5.0, 4.0, 7.0, 6.0, 9.0, 8.0, 4.0, 6.0, 11.0, 7.0, 5.0])],
+        &[Series::new(
+            "Releases",
+            [3.0, 5.0, 4.0, 7.0, 6.0, 9.0, 8.0, 4.0, 6.0, 11.0, 7.0, 5.0],
+        )],
         &ChartStyle {
             kind: ChartKind::Lollipop,
             width: Some(368.0),
@@ -354,8 +426,14 @@ fn page(ui: &mut Ui, root: NodeId) {
         ui,
         c,
         "Disk use",
-        &["Photos", "Videos", "Apps", "Music", "Mail", "Docs", "System", "Games", "Cache", "Other"],
-        &[Series::new("GB", [182.0, 140.0, 64.0, 38.0, 22.0, 18.0, 30.0, 52.0, 9.0, 6.0])],
+        &[
+            "Photos", "Videos", "Apps", "Music", "Mail", "Docs", "System", "Games", "Cache",
+            "Other",
+        ],
+        &[Series::new(
+            "GB",
+            [182.0, 140.0, 64.0, 38.0, 22.0, 18.0, 30.0, 52.0, 9.0, 6.0],
+        )],
         &ChartStyle {
             kind: ChartKind::Treemap,
             width: Some(368.0),
@@ -365,15 +443,21 @@ fn page(ui: &mut Ui, root: NodeId) {
     );
 
     let c = card(ui, page, "Listening by genre");
-    let genres: Vec<Series> = [("Pop", 30.0, 0.0), ("Rock", 22.0, 1.3), ("Hip-hop", 14.0, 2.6), ("Jazz", 8.0, 3.9), ("Electronic", 12.0, 5.2)]
-        .iter()
-        .map(|&(name, base, phase)| {
-            let v: Vec<f32> = (0..20)
-                .map(|i| (base * (1.0 + 0.6 * ((i as f32 * 0.45 + phase).sin()))).max(1.0))
-                .collect();
-            Series::new(name, v)
-        })
-        .collect();
+    let genres: Vec<Series> = [
+        ("Pop", 30.0, 0.0),
+        ("Rock", 22.0, 1.3),
+        ("Hip-hop", 14.0, 2.6),
+        ("Jazz", 8.0, 3.9),
+        ("Electronic", 12.0, 5.2),
+    ]
+    .iter()
+    .map(|&(name, base, phase)| {
+        let v: Vec<f32> = (0..20)
+            .map(|i| (base * (1.0 + 0.6 * ((i as f32 * 0.45 + phase).sin()))).max(1.0))
+            .collect();
+        Series::new(name, v)
+    })
+    .collect();
     let weeks: Vec<String> = (1..=20).map(|w| format!("W{w}")).collect();
     let weeks: Vec<&str> = weeks.iter().map(|w| w.as_str()).collect();
     chart(
@@ -412,8 +496,13 @@ fn page(ui: &mut Ui, root: NodeId) {
         ui,
         c,
         "Interest rate",
-        &["2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025"],
-        &[Series::new("Rate", [1.5, 2.25, 0.25, 0.25, 4.25, 5.25, 4.5, 3.75])],
+        &[
+            "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025",
+        ],
+        &[Series::new(
+            "Rate",
+            [1.5, 2.25, 0.25, 0.25, 4.25, 5.25, 4.5, 3.75],
+        )],
         &ChartStyle {
             kind: ChartKind::Lines,
             curve: Curve::Step,
@@ -444,8 +533,17 @@ fn page(ui: &mut Ui, root: NodeId) {
         ui,
         c,
         "Checkout funnel",
-        &["Visited", "Viewed item", "Added to cart", "Checked out", "Paid"],
-        &[Series::new("People", [12_400.0, 7_900.0, 3_100.0, 1_450.0, 1_210.0])],
+        &[
+            "Visited",
+            "Viewed item",
+            "Added to cart",
+            "Checked out",
+            "Paid",
+        ],
+        &[Series::new(
+            "People",
+            [12_400.0, 7_900.0, 3_100.0, 1_450.0, 1_210.0],
+        )],
         &ChartStyle {
             kind: ChartKind::Funnel,
             width: Some(368.0),
@@ -499,8 +597,26 @@ fn page(ui: &mut Ui, root: NodeId) {
         "Release plan",
         &["Design", "Backend", "Frontend", "Testing", "Launch"],
         &[
-            Series::spans("Plan", &[(0.0, 3.0), (2.0, 8.0), (4.0, 10.0), (8.0, 12.0), (12.0, 13.0)]),
-            Series::spans("Actual", &[(0.0, 4.0), (3.0, 10.0), (5.0, 11.0), (10.0, 14.0), (14.0, 15.0)]),
+            Series::spans(
+                "Plan",
+                &[
+                    (0.0, 3.0),
+                    (2.0, 8.0),
+                    (4.0, 10.0),
+                    (8.0, 12.0),
+                    (12.0, 13.0),
+                ],
+            ),
+            Series::spans(
+                "Actual",
+                &[
+                    (0.0, 4.0),
+                    (3.0, 10.0),
+                    (5.0, 11.0),
+                    (10.0, 14.0),
+                    (14.0, 15.0),
+                ],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::RangeBars,
@@ -512,9 +628,19 @@ fn page(ui: &mut Ui, root: NodeId) {
 
     let c = card(ui, page, "Demand forecast, with 90% range");
     let months: Vec<&str> = vec!["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
-    let mid: Vec<f32> = (0..12).map(|i| 100.0 + 4.0 * i as f32 + 10.0 * (i as f32 * 0.8).sin()).collect();
-    let lows: Vec<f32> = mid.iter().enumerate().map(|(i, v)| v - 3.0 - 1.6 * i as f32).collect();
-    let highs: Vec<f32> = mid.iter().enumerate().map(|(i, v)| v + 3.0 + 1.6 * i as f32).collect();
+    let mid: Vec<f32> = (0..12)
+        .map(|i| 100.0 + 4.0 * i as f32 + 10.0 * (i as f32 * 0.8).sin())
+        .collect();
+    let lows: Vec<f32> = mid
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v - 3.0 - 1.6 * i as f32)
+        .collect();
+    let highs: Vec<f32> = mid
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v + 3.0 + 1.6 * i as f32)
+        .collect();
     let forecast = chart(
         ui,
         c,
@@ -551,7 +677,11 @@ fn page(ui: &mut Ui, root: NodeId) {
             let weekend = matches!((d + 2) % 7, 5 | 6);
             let busy = ((d as f32 / 40.0).sin() * 0.5 + 0.5) * if weekend { 1.5 } else { 7.0 };
             let u = ((d.wrapping_mul(2654435761)) >> 24) as f32 / 256.0;
-            if u < 0.18 { 0.0 } else { (busy * (0.4 + u)).round() }
+            if u < 0.18 {
+                0.0
+            } else {
+                (busy * (0.4 + u)).round()
+            }
         })
         .collect();
     let cal = chart(
@@ -575,11 +705,29 @@ fn page(ui: &mut Ui, root: NodeId) {
         ui,
         c,
         "Causes of death",
-        &["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"],
         &[
-            Series::new("Wounds", [0.0, 0.0, 0.0, 0.0, 1.0, 81.0, 132.0, 287.0, 114.0, 83.0, 42.0, 32.0]),
-            Series::new("Other", [5.0, 9.0, 6.0, 23.0, 30.0, 70.0, 128.0, 106.0, 131.0, 324.0, 361.0, 172.0]),
-            Series::new("Disease", [1.0, 12.0, 11.0, 359.0, 828.0, 788.0, 503.0, 844.0, 1725.0, 2761.0, 2120.0, 1205.0]),
+            "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar",
+        ],
+        &[
+            Series::new(
+                "Wounds",
+                [
+                    0.0, 0.0, 0.0, 0.0, 1.0, 81.0, 132.0, 287.0, 114.0, 83.0, 42.0, 32.0,
+                ],
+            ),
+            Series::new(
+                "Other",
+                [
+                    5.0, 9.0, 6.0, 23.0, 30.0, 70.0, 128.0, 106.0, 131.0, 324.0, 361.0, 172.0,
+                ],
+            ),
+            Series::new(
+                "Disease",
+                [
+                    1.0, 12.0, 11.0, 359.0, 828.0, 788.0, 503.0, 844.0, 1725.0, 2761.0, 2120.0,
+                    1205.0,
+                ],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::Rose,
@@ -612,16 +760,26 @@ fn page(ui: &mut Ui, root: NodeId) {
     slope.show(ui, Some(1));
 
     let c = card(ui, page, "Signups by region");
-    let regions: Vec<Series> = [("EU", 1.0), ("US", 1.4), ("Asia", 0.7), ("LatAm", 0.5), ("Africa", 0.3), ("Oceania", 0.2)]
-        .iter()
-        .enumerate()
-        .map(|(k, &(name, scale))| {
-            let v: Vec<f32> = (0..12)
-                .map(|m| (scale * (40.0 + 3.0 * m as f32 + 12.0 * ((m as f32 + k as f32) * 0.7).sin())).round())
-                .collect();
-            Series::new(name, v)
-        })
-        .collect();
+    let regions: Vec<Series> = [
+        ("EU", 1.0),
+        ("US", 1.4),
+        ("Asia", 0.7),
+        ("LatAm", 0.5),
+        ("Africa", 0.3),
+        ("Oceania", 0.2),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(k, &(name, scale))| {
+        let v: Vec<f32> = (0..12)
+            .map(|m| {
+                (scale * (40.0 + 3.0 * m as f32 + 12.0 * ((m as f32 + k as f32) * 0.7).sin()))
+                    .round()
+            })
+            .collect();
+        Series::new(name, v)
+    })
+    .collect();
     let multiples = chart(
         ui,
         c,
@@ -669,8 +827,22 @@ fn page(ui: &mut Ui, root: NodeId) {
         "Session length by plan",
         &["Free", "Pro", "Team"],
         &[
-            Series::samples("Web", vec![samples(5, 40, 12.0, 3.0, false), samples(6, 40, 19.0, 4.0, false), samples(7, 30, 24.0, 5.0, false)]),
-            Series::samples("App", vec![samples(8, 40, 9.0, 2.5, false), samples(9, 40, 15.0, 3.5, false), samples(10, 30, 21.0, 6.0, false)]),
+            Series::samples(
+                "Web",
+                vec![
+                    samples(5, 40, 12.0, 3.0, false),
+                    samples(6, 40, 19.0, 4.0, false),
+                    samples(7, 30, 24.0, 5.0, false),
+                ],
+            ),
+            Series::samples(
+                "App",
+                vec![
+                    samples(8, 40, 9.0, 2.5, false),
+                    samples(9, 40, 15.0, 3.5, false),
+                    samples(10, 30, 21.0, 6.0, false),
+                ],
+            ),
         ],
         &ChartStyle {
             kind: ChartKind::Beeswarm,
@@ -685,7 +857,15 @@ fn page(ui: &mut Ui, root: NodeId) {
     let c = card(ui, page, "Daily high by month (°C)");
     let months12 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"];
     let highs: Vec<Vec<f32>> = (0..8)
-        .map(|m| samples(20 + m, 31, 4.0 + 18.0 * ((m as f32 - 0.5) / 12.0 * std::f32::consts::PI).sin(), 2.5, m == 3))
+        .map(|m| {
+            samples(
+                20 + m,
+                31,
+                4.0 + 18.0 * ((m as f32 - 0.5) / 12.0 * std::f32::consts::PI).sin(),
+                2.5,
+                m == 3,
+            )
+        })
         .collect();
     let ridges = chart(
         ui,
@@ -751,7 +931,8 @@ fn page(ui: &mut Ui, root: NodeId) {
     let prices: Vec<(f32, f32, f32, f32)> = (0..30)
         .map(|d| {
             let open = close;
-            close = open + noise.next().unwrap_or(0.0) * 1.6 + 0.15 + if d == 18 { -6.0 } else { 0.0 };
+            close =
+                open + noise.next().unwrap_or(0.0) * 1.6 + 0.15 + if d == 18 { -6.0 } else { 0.0 };
             let high = open.max(close) + noise.next().unwrap_or(0.0).abs() * 1.2;
             let low = open.min(close) - noise.next().unwrap_or(0.0).abs() * 1.2;
             (open, high, low, close)

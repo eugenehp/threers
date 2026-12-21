@@ -23,10 +23,14 @@ use std::sync::OnceLock;
 
 use super::device::{compile_library, MetalDevice, MetalError};
 use super::enums::*;
-use super::objc::{alloc_init, msg0, msg1, msg2, msg3, msg9, sel, class, AutoreleasePool, Id, Owned, NIL, YES};
+use super::objc::{
+    alloc_init, class, msg0, msg1, msg2, msg3, msg9, sel, AutoreleasePool, Id, Owned, NIL, YES,
+};
 use super::postfx::render_pass_descriptor;
 use super::renderer::{MetalRenderer, RenderView};
-use super::resources::{cpu_writable_storage, library_function, new_sampler, new_texture_2d, SamplerKey};
+use super::resources::{
+    cpu_writable_storage, library_function, new_sampler, new_texture_2d, SamplerKey,
+};
 use super::target::MetalRenderTarget;
 use crate::cameras::Camera;
 use crate::postprocessing::{PostBackend, Target};
@@ -83,17 +87,24 @@ fn postfx_msl() -> &'static Result<(String, String, String), String> {
             }
             resources.insert(naga::ResourceBinding { group: 0, binding }, target);
         }
-        let entry = msl::EntryPointResources { resources, ..Default::default() };
+        let entry = msl::EntryPointResources {
+            resources,
+            ..Default::default()
+        };
         let options = msl::Options {
             lang_version: (2, 1),
-            per_entry_point_map: [("vs_main".to_string(), entry.clone()), ("fs_main".to_string(), entry)]
-                .into_iter()
-                .collect(),
+            per_entry_point_map: [
+                ("vs_main".to_string(), entry.clone()),
+                ("fs_main".to_string(), entry),
+            ]
+            .into_iter()
+            .collect(),
             fake_missing_bindings: false,
             ..Default::default()
         };
         let pipeline = msl::PipelineOptions::default();
-        let (text, tinfo) = msl::write_string(&module, &info, &options, &pipeline).map_err(|e| format!("{e:?}"))?;
+        let (text, tinfo) =
+            msl::write_string(&module, &info, &options, &pipeline).map_err(|e| format!("{e:?}"))?;
         let name = |wanted: &str| -> Result<String, String> {
             module
                 .entry_points
@@ -166,7 +177,16 @@ impl MetalPostFx {
     pub fn new(device: &MetalDevice) -> Result<Self, MetalError> {
         let storage = cpu_writable_storage(device);
         let tex = |w: u32, h: u32, format: NSUInteger| {
-            new_texture_2d(device, w, h, format, texture_usage::SHADER_READ, storage, 1, 1)
+            new_texture_2d(
+                device,
+                w,
+                h,
+                format,
+                texture_usage::SHADER_READ,
+                storage,
+                1,
+                1,
+            )
         };
         let ssao_noise = tex(4, 4, pixel_format::R32_FLOAT)?;
         replace(&ssao_noise, 4, 4, 4, bytemuck::cast_slice(&[0f32; 16]));
@@ -237,7 +257,9 @@ impl MetalPostFx {
         if let Some(lib) = &self.library {
             return Ok(lib.id());
         }
-        let (msl, _, _) = postfx_msl().as_ref().map_err(|e| MetalError::ShaderCompilation(e.clone()))?;
+        let (msl, _, _) = postfx_msl()
+            .as_ref()
+            .map_err(|e| MetalError::ShaderCompilation(e.clone()))?;
         let lib = unsafe { compile_library(self.device.device_id(), msl)? };
         let id = lib.id();
         self.library = Some(lib);
@@ -249,7 +271,9 @@ impl MetalPostFx {
             return Ok(p.id());
         }
         let library = self.library()?;
-        let (_, vs_name, fs_name) = postfx_msl().as_ref().map_err(|e| MetalError::ShaderCompilation(e.clone()))?;
+        let (_, vs_name, fs_name) = postfx_msl()
+            .as_ref()
+            .map_err(|e| MetalError::ShaderCompilation(e.clone()))?;
         let _pool = AutoreleasePool::new();
         let vs = library_function(library, vs_name)?;
         let fs = library_function(library, fs_name)?;
@@ -277,16 +301,20 @@ impl MetalPostFx {
                 desc.id(),
                 &mut err as *mut Id,
             );
-            Owned::from_retained(state).ok_or_else(|| {
-                MetalError::PipelineCreation(super::objc::error_message(err))
-            })?
+            Owned::from_retained(state)
+                .ok_or_else(|| MetalError::PipelineCreation(super::objc::error_message(err)))?
         };
         let id = state.id();
         self.pipelines.insert((blend, format), state);
         Ok(id)
     }
 
-    fn register(&mut self, width: u32, height: u32, format: wgpu::TextureFormat) -> Result<Target, MetalError> {
+    fn register(
+        &mut self,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Result<Target, MetalError> {
         let rt = MetalRenderTarget::new(&self.device, width, height, metal_format(format), 1)?;
         let id = Target::next_id();
         let t = Target::external(id, width, height, format);
@@ -321,9 +349,18 @@ impl MetalPostFx {
             PostFxNoise::Depth(id) => self.depth(id),
             PostFxNoise::Color(id) => self.color(id),
         }
-        .unwrap_or(if glitchy { self.glitch.0.id() } else { self.ssao_noise.id() });
+        .unwrap_or(if glitchy {
+            self.glitch.0.id()
+        } else {
+            self.ssao_noise.id()
+        });
         let uniforms = Uniforms {
-            params: [op.kind as f32, op.time, op.p0z, if op.hw_depth != 0 { 1.0 } else { 0.0 }],
+            params: [
+                op.kind as f32,
+                op.time,
+                op.p0z,
+                if op.hw_depth != 0 { 1.0 } else { 0.0 },
+            ],
             params2: op.p2,
             params3: op.p3,
             resolution: [
@@ -334,12 +371,22 @@ impl MetalPostFx {
                 // is never reversed, so bit 16 stays clear.
                 u32::from(display && pixel_format::is_srgb(out_format)) as f32,
             ],
-            ssao0: [op.camera.near, op.camera.far, op.camera.kernel_radius, op.camera.kernel_size as f32],
+            ssao0: [
+                op.camera.near,
+                op.camera.far,
+                op.camera.kernel_radius,
+                op.camera.kernel_size as f32,
+            ],
             inv_proj: op.camera.inv_proj,
             proj: op.camera.proj,
         };
-        let aux = if op.linear_aux || glitchy { self.linear.id() } else { self.nearest.id() };
-        let clear = (op.blend == PostFxBlend::Replace).then(|| clear_color(op.clear, out_format, display));
+        let aux = if op.linear_aux || glitchy {
+            self.linear.id()
+        } else {
+            self.nearest.id()
+        };
+        let clear =
+            (op.blend == PostFxBlend::Replace).then(|| clear_color(op.clear, out_format, display));
         let _pool = AutoreleasePool::new();
         unsafe {
             let cmd = self.device.command_buffer();
@@ -348,17 +395,41 @@ impl MetalPostFx {
             }
             let enc = begin(cmd, out_tex, clear)?;
             let _: () = msg1(enc, sel!("setRenderPipelineState:"), pipeline);
-            for (slot, tex) in [input, depth, normal, hw_depth, noise].into_iter().enumerate() {
+            for (slot, tex) in [input, depth, normal, hw_depth, noise]
+                .into_iter()
+                .enumerate()
+            {
                 let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), tex, slot);
             }
-            for (slot, s) in [self.linear.id(), aux, self.noise_sampler.id()].into_iter().enumerate() {
+            for (slot, s) in [self.linear.id(), aux, self.noise_sampler.id()]
+                .into_iter()
+                .enumerate()
+            {
                 let _: () = msg2(enc, sel!("setFragmentSamplerState:atIndex:"), s, slot);
             }
             let u = bytemuck::bytes_of(&uniforms);
-            let _: () = msg3(enc, sel!("setFragmentBytes:length:atIndex:"), u.as_ptr(), u.len(), 0usize);
+            let _: () = msg3(
+                enc,
+                sel!("setFragmentBytes:length:atIndex:"),
+                u.as_ptr(),
+                u.len(),
+                0usize,
+            );
             let k: &[u8] = bytemuck::cast_slice(&self.kernel);
-            let _: () = msg3(enc, sel!("setFragmentBytes:length:atIndex:"), k.as_ptr(), k.len(), 1usize);
-            let _: () = msg3(enc, sel!("drawPrimitives:vertexStart:vertexCount:"), primitive::TRIANGLE, 0usize, 3usize);
+            let _: () = msg3(
+                enc,
+                sel!("setFragmentBytes:length:atIndex:"),
+                k.as_ptr(),
+                k.len(),
+                1usize,
+            );
+            let _: () = msg3(
+                enc,
+                sel!("drawPrimitives:vertexStart:vertexCount:"),
+                primitive::TRIANGLE,
+                0usize,
+                3usize,
+            );
             let _: () = msg0(enc, sel!("endEncoding"));
             let _: () = msg0(cmd, sel!("commit"));
         }
@@ -395,7 +466,9 @@ impl MetalPostFx {
         let mut bytes = Vec::with_capacity(texels.len() * 8);
         for texel in &texels[..(w * h) as usize] {
             for c in texel {
-                bytes.extend_from_slice(&crate::renderer::gpu_texture::f32_to_f16_bits(*c).to_le_bytes());
+                bytes.extend_from_slice(
+                    &crate::renderer::gpu_texture::f32_to_f16_bits(*c).to_le_bytes(),
+                );
             }
         }
         // The target is private to the GPU; the texels go through a buffer.
@@ -482,7 +555,9 @@ unsafe fn begin(cmd: Id, tex: Id, clear: Option<MTLClearColor>) -> Result<Id, Me
     }
     let enc: Id = unsafe { msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), desc) };
     if enc.is_null() {
-        return Err(MetalError::Unsupported("post-fx render encoder failed".into()));
+        return Err(MetalError::Unsupported(
+            "post-fx render encoder failed".into(),
+        ));
     }
     Ok(enc)
 }
@@ -490,7 +565,12 @@ unsafe fn begin(cmd: Id, tex: Id, clear: Option<MTLClearColor>) -> Result<Id, Me
 /// `stored_clear`, for a Metal format.
 fn clear_color(c: [f64; 4], format: NSUInteger, display: bool) -> MTLClearColor {
     let c = crate::renderer::stored_clear(c, wgpu_equivalent(format), display);
-    MTLClearColor { red: c.r, green: c.g, blue: c.b, alpha: c.a }
+    MTLClearColor {
+        red: c.r,
+        green: c.g,
+        blue: c.b,
+        alpha: c.a,
+    }
 }
 
 /// `[(colour src, dst), (alpha src, dst)]`, as `PostFxBlend::state` has them.
@@ -501,7 +581,10 @@ fn blend_factors(blend: PostFxBlend) -> Option<[(NSUInteger, NSUInteger); 2]> {
         PostFxBlend::Add => [(ONE, ONE), (ONE, ONE)],
         PostFxBlend::AddAlpha => [(SOURCE_ALPHA, ONE), (SOURCE_ALPHA, ONE)],
         PostFxBlend::Multiply => [(DESTINATION_COLOR, ZERO), (DESTINATION_ALPHA, ZERO)],
-        PostFxBlend::Normal => [(SOURCE_ALPHA, ONE_MINUS_SOURCE_ALPHA), (ONE, ONE_MINUS_SOURCE_ALPHA)],
+        PostFxBlend::Normal => [
+            (SOURCE_ALPHA, ONE_MINUS_SOURCE_ALPHA),
+            (ONE, ONE_MINUS_SOURCE_ALPHA),
+        ],
         PostFxBlend::NormalPremultiplied => {
             [(ONE, ONE_MINUS_SOURCE_ALPHA), (ONE, ONE_MINUS_SOURCE_ALPHA)]
         }
@@ -512,7 +595,11 @@ fn blend_factors(blend: PostFxBlend) -> Option<[(NSUInteger, NSUInteger); 2]> {
 fn replace(tex: &Owned, width: u32, height: u32, bpp: usize, bytes: &[u8]) {
     let region = MTLRegion {
         origin: MTLOrigin::default(),
-        size: MTLSize { width: width as NSUInteger, height: height as NSUInteger, depth: 1 },
+        size: MTLSize {
+            width: width as NSUInteger,
+            height: height as NSUInteger,
+            depth: 1,
+        },
     };
     unsafe {
         let _: () = super::objc::msg4(
@@ -594,12 +681,27 @@ impl PostBackend for MetalPostBackend<'_> {
         }
         if self.fx.glitch.1 != sz {
             let storage = cpu_writable_storage(&self.fx.device);
-            match new_texture_2d(&self.fx.device, sz, sz, pixel_format::R32_FLOAT, texture_usage::SHADER_READ, storage, 1, 1) {
+            match new_texture_2d(
+                &self.fx.device,
+                sz,
+                sz,
+                pixel_format::R32_FLOAT,
+                texture_usage::SHADER_READ,
+                storage,
+                1,
+                1,
+            ) {
                 Ok(t) => self.fx.glitch = (t, sz),
                 Err(e) => return Self::report("the glitch map", e),
             }
         }
-        replace(&self.fx.glitch.0, sz, sz, 4, bytemuck::cast_slice(&data[..(sz * sz) as usize]));
+        replace(
+            &self.fx.glitch.0,
+            sz,
+            sz,
+            4,
+            bytemuck::cast_slice(&data[..(sz * sz) as usize]),
+        );
     }
 
     fn run_postfx(&mut self, op: &PostFxOp, output: PostFxOutput<'_>) {
@@ -635,19 +737,30 @@ impl PostBackend for MetalPostBackend<'_> {
     }
 
     fn render_to_target(&mut self, scene: &mut Scene, camera: &dyn Camera, target: &Target) {
-        if let Err(e) = self.fx.draw_scene(self.renderer, scene, camera, target.id()) {
+        if let Err(e) = self
+            .fx
+            .draw_scene(self.renderer, scene, camera, target.id())
+        {
             Self::report("a scene draw", e);
         }
     }
 
-    fn render_to_view(&mut self, _scene: &mut Scene, _camera: &dyn Camera, _view: &wgpu::TextureView) {}
+    fn render_to_view(
+        &mut self,
+        _scene: &mut Scene,
+        _camera: &dyn Camera,
+        _view: &wgpu::TextureView,
+    ) {
+    }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn postfx_shader_translates_to_msl() {
-        let (msl, vs, fs) = super::postfx_msl().as_ref().expect("POSTFX_SHADER translates");
+        let (msl, vs, fs) = super::postfx_msl()
+            .as_ref()
+            .expect("POSTFX_SHADER translates");
         assert!(msl.contains(vs.as_str()) && msl.contains(fs.as_str()));
     }
 }

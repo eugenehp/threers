@@ -106,7 +106,14 @@ pub fn hfield_prism_coords(prism_id: i32, nc: usize) -> (i32, i32, usize) {
 
 /// `mjc_hfieldCellMask`: which of a cell's two prisms have a top vertex at
 /// or above `zmin`.
-pub fn hfield_cell_mask(hdata: &[f32], ncol: usize, size2: f64, r: usize, c: usize, zmin: f64) -> u8 {
+pub fn hfield_cell_mask(
+    hdata: &[f32],
+    ncol: usize,
+    size2: f64,
+    r: usize,
+    c: usize,
+    zmin: f64,
+) -> u8 {
     let h00 = hdata[r * ncol + c] as f64 * size2;
     let h10 = hdata[(r + 1) * ncol + c] as f64 * size2;
     let h01 = hdata[r * ncol + (c + 1)] as f64 * size2;
@@ -359,7 +366,11 @@ fn hfield_project_exterior(
     let x_prism_orig = *x_prism_out;
     let x_other_orig = *x_other_out;
     let margin_prism = prism.margin / 2.0;
-    let margin_other = if other.is_geom() { other.margin / 2.0 } else { 0.0 };
+    let margin_other = if other.is_geom() {
+        other.margin / 2.0
+    } else {
+        0.0
+    };
     let margin_tol = margin_prism + margin_other + DIST_TOL;
     let max_fallback_depth = DEPTH_RATIO_MAX * depth + margin_tol;
 
@@ -522,8 +533,16 @@ fn hfield_project_exterior(
 fn hfield_is_outer_corner(prism: &Obj, k: usize) -> bool {
     let (nrow, ncol) = (prism.hfield_nrow as i32, prism.hfield_ncol as i32);
     let (r, c, tri) = hfield_prism_coords(prism.prism_id, prism.hfield_ncol - 1);
-    let vr = r + if tri == 0 { (k != 1) as i32 } else { (k == 2) as i32 };
-    let vc = c + if tri == 0 { (k == 2) as i32 } else { (k != 0) as i32 };
+    let vr = r + if tri == 0 {
+        (k != 1) as i32
+    } else {
+        (k == 2) as i32
+    };
+    let vc = c + if tri == 0 {
+        (k == 2) as i32
+    } else {
+        (k != 0) as i32
+    };
     (vr == 0 || vr == nrow - 1) && (vc == 0 || vc == ncol - 1)
 }
 
@@ -615,7 +634,11 @@ fn hfield_classify_feature(
         if f == 1 {
             let s = hfield_face_index(common & 0x1c);
             let (seam, _) = hfield_bottom_edge_cliff(prism, hf, s, local_n);
-            return if seam { ConClass::Seam } else { ConClass::Project };
+            return if seam {
+                ConClass::Seam
+            } else {
+                ConClass::Project
+            };
         }
         // A vertical edge between a rim wall and an internal wall: real
         // only at the field's corners.
@@ -803,10 +826,18 @@ pub fn hfield_bounds_to_subgrid(
     {
         return None;
     }
-    let mut cmin = ((aamm[0] + size[0]) / (2.0 * size[0]) * nc as f64).floor().max(0.0) as i64;
-    let mut cmax = ((aamm[3] + size[0]) / (2.0 * size[0]) * nc as f64).ceil().min(nc as f64) as i64;
-    let mut rmin = ((aamm[1] + size[1]) / (2.0 * size[1]) * nr as f64).floor().max(0.0) as i64;
-    let mut rmax = ((aamm[4] + size[1]) / (2.0 * size[1]) * nr as f64).ceil().min(nr as f64) as i64;
+    let mut cmin = ((aamm[0] + size[0]) / (2.0 * size[0]) * nc as f64)
+        .floor()
+        .max(0.0) as i64;
+    let mut cmax = ((aamm[3] + size[0]) / (2.0 * size[0]) * nc as f64)
+        .ceil()
+        .min(nc as f64) as i64;
+    let mut rmin = ((aamm[1] + size[1]) / (2.0 * size[1]) * nr as f64)
+        .floor()
+        .max(0.0) as i64;
+    let mut rmax = ((aamm[4] + size[1]) / (2.0 * size[1]) * nr as f64)
+        .ceil()
+        .min(nr as f64) as i64;
     // A box exactly on a grid line still gets its cells.
     if cmin == cmax {
         if cmin > 0 {
@@ -824,7 +855,12 @@ pub fn hfield_bounds_to_subgrid(
             rmax += 1;
         }
     }
-    Some((rmin as usize, rmax.max(0) as usize, cmin as usize, cmax.max(0) as usize))
+    Some((
+        rmin as usize,
+        rmax.max(0) as usize,
+        cmin as usize,
+        cmax.max(0) as usize,
+    ))
 }
 
 /// `areHFieldPrismsAdjacent`: the same prism or prisms of neighbouring

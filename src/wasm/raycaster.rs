@@ -225,7 +225,9 @@ pub struct WebTreeWalk {
 impl WebTreeWalk {
     #[wasm_bindgen(constructor)]
     pub fn new(roots: u32, descend: bool) -> WebTreeWalk {
-        WebTreeWalk { inner: crate::three_shim::raycast::TreeWalk::new(roots, descend) }
+        WebTreeWalk {
+            inner: crate::three_shim::raycast::TreeWalk::new(roots, descend),
+        }
     }
 
     /// The next entry to visit, -1 when the walk is over.

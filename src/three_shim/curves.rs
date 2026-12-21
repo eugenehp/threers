@@ -17,7 +17,10 @@ mod tests {
     fn assert_close(got: &[f64], want: &[f64]) {
         assert_eq!(got.len(), want.len(), "lengths");
         for (k, (a, b)) in got.iter().zip(want).enumerate() {
-            assert!((a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0), "[{k}]: {a} != {b}");
+            assert!(
+                (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0),
+                "[{k}]: {a} != {b}"
+            );
         }
     }
 
@@ -39,9 +42,19 @@ mod tests {
     fn path_bookkeeping_matches_three() {
         let p = path();
         assert_eq!([p.current_point.x, p.current_point.y], [-1.0, 3.0]);
-        assert_eq!(p.curves.len(), 3, "the arc starts at the pen: no joining line");
-        assert_close(&p.get_curve_lengths(), &[3.0, 7.5415682590509885, 15.306531452312097]);
-        let at: Vec<Vec2d> = [0.13, 0.5, 0.91].iter().map(|&t| p.get_point(t).unwrap()).collect();
+        assert_eq!(
+            p.curves.len(),
+            3,
+            "the arc starts at the pen: no joining line"
+        );
+        assert_close(
+            &p.get_curve_lengths(),
+            &[3.0, 7.5415682590509885, 15.306531452312097],
+        );
+        let at: Vec<Vec2d> = [0.13, 0.5, 0.91]
+            .iter()
+            .map(|&t| p.get_point(t).unwrap())
+            .collect();
         assert_close_xy(
             &at,
             &[
@@ -123,7 +136,10 @@ mod tests {
                 })
                 .collect()
         };
-        assert_eq!(shapes(false), [(inner.clone(), vec![square(0.0, 0.0, 10.0, 10.0)])]);
+        assert_eq!(
+            shapes(false),
+            [(inner.clone(), vec![square(0.0, 0.0, 10.0, 10.0)])]
+        );
         assert_eq!(
             shapes(true),
             [
@@ -150,10 +166,14 @@ mod tests {
         }
         impl CurveFields for Obj {
             fn defined(&self, key: &str) -> bool {
-                self.nums.contains_key(key) || self.flags.contains(&key) || self.vecs.contains_key(key)
+                self.nums.contains_key(key)
+                    || self.flags.contains(&key)
+                    || self.vecs.contains_key(key)
             }
             fn truthy(&self, key: &str) -> bool {
-                self.flags.contains(&key) || self.vecs.contains_key(key) || self.nums.get(key).is_some_and(|&n| n != 0.0)
+                self.flags.contains(&key)
+                    || self.vecs.contains_key(key)
+                    || self.nums.get(key).is_some_and(|&n| n != 0.0)
             }
             fn number(&self, key: &str) -> Option<f64> {
                 self.nums.get(key).copied()
@@ -169,10 +189,18 @@ mod tests {
             }
         }
         let v = |x, y| Vec2d::new(x, y);
-        let vecs = |keys: &[&'static str]| keys.iter().enumerate().map(|(i, &k)| (k, v(i as f64, 1.0))).collect();
+        let vecs = |keys: &[&'static str]| {
+            keys.iter()
+                .enumerate()
+                .map(|(i, &k)| (k, v(i as f64, 1.0)))
+                .collect()
+        };
 
         // An ArcCurve: aRadius stands in for both radii; unset angles default.
-        let arc = Obj { nums: [("aX", 2.0), ("aRadius", 3.0)].into(), ..Default::default() };
+        let arc = Obj {
+            nums: [("aX", 2.0), ("aRadius", 3.0)].into(),
+            ..Default::default()
+        };
         assert_eq!(
             shape_curve_of(&arc),
             Some(ShapeCurve::Ellipse {
@@ -186,22 +214,60 @@ mod tests {
                 rotation: 0.0
             })
         );
-        let flagged = Obj { flags: vec!["isEllipseCurve", "aClockwise"], nums: [("xRadius", 4.0)].into(), ..Default::default() };
+        let flagged = Obj {
+            flags: vec!["isEllipseCurve", "aClockwise"],
+            nums: [("xRadius", 4.0)].into(),
+            ..Default::default()
+        };
         assert!(matches!(shape_curve_of(&flagged),
             Some(ShapeCurve::Ellipse { x_radius, y_radius, clockwise: true, .. }) if x_radius == 4.0 && y_radius == 1.0));
 
-        let spline = Obj { points: Some(vec![v(0.0, 0.0), v(1.0, 2.0)]), ..Default::default() };
-        assert_eq!(shape_curve_of(&spline), Some(ShapeCurve::Spline { points: vec![v(0.0, 0.0), v(1.0, 2.0)] }));
+        let spline = Obj {
+            points: Some(vec![v(0.0, 0.0), v(1.0, 2.0)]),
+            ..Default::default()
+        };
+        assert_eq!(
+            shape_curve_of(&spline),
+            Some(ShapeCurve::Spline {
+                points: vec![v(0.0, 0.0), v(1.0, 2.0)]
+            })
+        );
 
-        let cubic = Obj { vecs: vecs(&["v0", "v1", "v2", "v3"]), ..Default::default() };
-        assert!(matches!(shape_curve_of(&cubic), Some(ShapeCurve::CubicBezier { v3, .. }) if v3 == v(3.0, 1.0)));
-        let quadratic = Obj { vecs: vecs(&["v0", "v1", "v2"]), ..Default::default() };
-        assert!(matches!(shape_curve_of(&quadratic), Some(ShapeCurve::QuadraticBezier { .. })));
+        let cubic = Obj {
+            vecs: vecs(&["v0", "v1", "v2", "v3"]),
+            ..Default::default()
+        };
+        assert!(
+            matches!(shape_curve_of(&cubic), Some(ShapeCurve::CubicBezier { v3, .. }) if v3 == v(3.0, 1.0))
+        );
+        let quadratic = Obj {
+            vecs: vecs(&["v0", "v1", "v2"]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            shape_curve_of(&quadratic),
+            Some(ShapeCurve::QuadraticBezier { .. })
+        ));
         // A LineCurve has v1 and v2 only.
-        let line = Obj { vecs: vecs(&["v1", "v2"]), ..Default::default() };
-        assert_eq!(shape_curve_of(&line), Some(ShapeCurve::Line { v1: v(0.0, 1.0), v2: v(1.0, 1.0) }));
+        let line = Obj {
+            vecs: vecs(&["v1", "v2"]),
+            ..Default::default()
+        };
+        assert_eq!(
+            shape_curve_of(&line),
+            Some(ShapeCurve::Line {
+                v1: v(0.0, 1.0),
+                v2: v(1.0, 1.0)
+            })
+        );
 
-        assert_eq!(shape_curve_of(&Obj { vecs: vecs(&["v0"]), ..Default::default() }), None);
+        assert_eq!(
+            shape_curve_of(&Obj {
+                vecs: vecs(&["v0"]),
+                ..Default::default()
+            }),
+            None
+        );
         assert_eq!(shape_curve_of(&Obj::default()), None);
     }
 
@@ -211,13 +277,36 @@ mod tests {
         use crate::curves::shapes::ShapeCurve;
         let v = |x, y| Vec2d::new(x, y);
         let kind = |c: ShapeCurve| shape_curve_json(&c).0;
-        assert_eq!(kind(ShapeCurve::Line { v1: v(0.0, 0.0), v2: v(1.0, 0.0) }), "LineCurve");
-        assert_eq!(kind(ShapeCurve::QuadraticBezier { v0: v(0.0, 0.0), v1: v(1.0, 1.0), v2: v(2.0, 0.0) }), "QuadraticBezierCurve");
         assert_eq!(
-            kind(ShapeCurve::CubicBezier { v0: v(0.0, 0.0), v1: v(1.0, 1.0), v2: v(2.0, 1.0), v3: v(3.0, 0.0) }),
+            kind(ShapeCurve::Line {
+                v1: v(0.0, 0.0),
+                v2: v(1.0, 0.0)
+            }),
+            "LineCurve"
+        );
+        assert_eq!(
+            kind(ShapeCurve::QuadraticBezier {
+                v0: v(0.0, 0.0),
+                v1: v(1.0, 1.0),
+                v2: v(2.0, 0.0)
+            }),
+            "QuadraticBezierCurve"
+        );
+        assert_eq!(
+            kind(ShapeCurve::CubicBezier {
+                v0: v(0.0, 0.0),
+                v1: v(1.0, 1.0),
+                v2: v(2.0, 1.0),
+                v3: v(3.0, 0.0)
+            }),
             "CubicBezierCurve"
         );
-        assert_eq!(kind(ShapeCurve::Spline { points: vec![v(0.0, 0.0)] }), "SplineCurve");
+        assert_eq!(
+            kind(ShapeCurve::Spline {
+                points: vec![v(0.0, 0.0)]
+            }),
+            "SplineCurve"
+        );
         let (ty, fields) = shape_curve_json(&ShapeCurve::Ellipse {
             x: 1.0,
             y: 2.0,
@@ -273,11 +362,23 @@ pub fn shape_curve_of(c: &impl CurveFields) -> Option<ShapeCurve> {
     }
     let has = |key| c.truthy(key);
     Some(if has("v3") {
-        ShapeCurve::CubicBezier { v0: c.vec2("v0"), v1: c.vec2("v1"), v2: c.vec2("v2"), v3: c.vec2("v3") }
+        ShapeCurve::CubicBezier {
+            v0: c.vec2("v0"),
+            v1: c.vec2("v1"),
+            v2: c.vec2("v2"),
+            v3: c.vec2("v3"),
+        }
     } else if has("v0") && has("v2") {
-        ShapeCurve::QuadraticBezier { v0: c.vec2("v0"), v1: c.vec2("v1"), v2: c.vec2("v2") }
+        ShapeCurve::QuadraticBezier {
+            v0: c.vec2("v0"),
+            v1: c.vec2("v1"),
+            v2: c.vec2("v2"),
+        }
     } else if has("v1") && has("v2") {
-        ShapeCurve::Line { v1: c.vec2("v1"), v2: c.vec2("v2") }
+        ShapeCurve::Line {
+            v1: c.vec2("v1"),
+            v2: c.vec2("v2"),
+        }
     } else {
         return None;
     })
@@ -301,16 +402,37 @@ pub enum CurveJsonValue {
 pub fn shape_curve_json(c: &ShapeCurve) -> (&'static str, Vec<(&'static str, CurveJsonValue)>) {
     use CurveJsonValue::{Bool, Number, Points, Vector};
     let (ty, mut fields) = match c {
-        ShapeCurve::Line { v1, v2 } => ("LineCurve", vec![("v1", Vector(*v1)), ("v2", Vector(*v2))]),
-        ShapeCurve::QuadraticBezier { v0, v1, v2 } => {
-            ("QuadraticBezierCurve", vec![("v0", Vector(*v0)), ("v1", Vector(*v1)), ("v2", Vector(*v2))])
+        ShapeCurve::Line { v1, v2 } => {
+            ("LineCurve", vec![("v1", Vector(*v1)), ("v2", Vector(*v2))])
         }
+        ShapeCurve::QuadraticBezier { v0, v1, v2 } => (
+            "QuadraticBezierCurve",
+            vec![
+                ("v0", Vector(*v0)),
+                ("v1", Vector(*v1)),
+                ("v2", Vector(*v2)),
+            ],
+        ),
         ShapeCurve::CubicBezier { v0, v1, v2, v3 } => (
             "CubicBezierCurve",
-            vec![("v0", Vector(*v0)), ("v1", Vector(*v1)), ("v2", Vector(*v2)), ("v3", Vector(*v3))],
+            vec![
+                ("v0", Vector(*v0)),
+                ("v1", Vector(*v1)),
+                ("v2", Vector(*v2)),
+                ("v3", Vector(*v3)),
+            ],
         ),
         ShapeCurve::Spline { points } => ("SplineCurve", vec![("points", Points(points.clone()))]),
-        ShapeCurve::Ellipse { x, y, x_radius, y_radius, start_angle, end_angle, clockwise, rotation } => (
+        ShapeCurve::Ellipse {
+            x,
+            y,
+            x_radius,
+            y_radius,
+            start_angle,
+            end_angle,
+            clockwise,
+            rotation,
+        } => (
             "EllipseCurve",
             vec![
                 ("aX", Number(*x)),

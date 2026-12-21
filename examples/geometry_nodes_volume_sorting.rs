@@ -33,7 +33,11 @@ fn standard(hex: u32, roughness: f32, metalness: f32) -> StandardMaterial {
 fn main() {
     let mut s = Scene::new();
     s.background = Color::from_hex(0x1b1f27);
-    s.add_light(HemisphereLight::new(Color::from_hex(0xc8d8ff), Color::from_hex(0x2a241c), 0.8));
+    s.add_light(HemisphereLight::new(
+        Color::from_hex(0xc8d8ff),
+        Color::from_hex(0x2a241c),
+        0.8,
+    ));
     let mut sun = DirectionalLight::new(Color::from_hex(0xfff2e0), 2.4);
     sun.cast_shadow = true;
     sun.shadow.camera_size = 10.0;
@@ -41,15 +45,30 @@ fn main() {
     let mut l = Object3D::light(Light::Directional(sun));
     l.position = Vector3::new(-5.0, 9.0, 6.0);
     s.add(l);
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(30.0, 30.0), standard(0x6c6a66, 0.9, 0.0).into()));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(30.0, 30.0),
+        standard(0x6c6a66, 0.9, 0.0).into(),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position.y = -1.0;
     floor.receive_shadow = true;
     s.add(floor);
 
-    let density = Field::formula("clamp((0.9 - length(P * vec(0.8, 1.2, 0.8))) * 2.5 + (noise(P * 2.5) - 0.5) * 1.2, 0, 1)").unwrap();
-    let cloud = nodes::volume_cube(&density, Vector3::new(-1.3, -0.9, -1.3), Vector3::new(1.3, 0.9, 1.3), 72).unwrap();
-    let look = VolumeLook { density: 3.0, ..Default::default() };
+    let density = Field::formula(
+        "clamp((0.9 - length(P * vec(0.8, 1.2, 0.8))) * 2.5 + (noise(P * 2.5) - 0.5) * 1.2, 0, 1)",
+    )
+    .unwrap();
+    let cloud = nodes::volume_cube(
+        &density,
+        Vector3::new(-1.3, -0.9, -1.3),
+        Vector3::new(1.3, 0.9, 1.3),
+        72,
+    )
+    .unwrap();
+    let look = VolumeLook {
+        density: 3.0,
+        ..Default::default()
+    };
 
     for (k, x) in [-1.8f32, 1.8].into_iter().enumerate() {
         let at = Vector3::new(x, 0.0, 0.0);
@@ -78,7 +97,10 @@ fn main() {
         ball.position = at + Vector3::new(0.25, 0.1, 0.3);
         s.add(ball);
         // An opaque post through the cloud, behind the ball.
-        let mut post = Object3D::mesh(Mesh::new(BoxGeometry::new(0.18, 2.2, 0.18), standard(0x3a7bd5, 0.5, 0.0).into()));
+        let mut post = Object3D::mesh(Mesh::new(
+            BoxGeometry::new(0.18, 2.2, 0.18),
+            standard(0x3a7bd5, 0.5, 0.0).into(),
+        ));
         post.position = at + Vector3::new(-0.35, 0.1, -0.25);
         post.cast_shadow = true;
         s.add(post);
@@ -98,6 +120,10 @@ fn main() {
     composer.add_pass(OutputPass::new());
     let px = hr.compose(&mut composer, &mut s, &camera);
     std::fs::create_dir_all("out").unwrap();
-    std::fs::write("out/geometry_nodes_volume_sorting.png", encode_png(W, H, &px)).unwrap();
+    std::fs::write(
+        "out/geometry_nodes_volume_sorting.png",
+        encode_png(W, H, &px),
+    )
+    .unwrap();
     println!("wrote out/geometry_nodes_volume_sorting.png");
 }

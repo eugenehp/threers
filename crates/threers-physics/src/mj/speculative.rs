@@ -64,7 +64,11 @@ pub(super) fn sweeps(m: &Model, d: &Data) -> Vec<Sweep> {
             let w = [c[0], c[1], c[2]];
             let dif = sub(d.geom_xpos[g], d.subtree_com[m.bodies[geom.body].rootid]);
             let v = sub([c[3], c[4], c[5]], cross(dif, w));
-            let dw = if geom.ty == GeomType::Sphere { [0.0; 3] } else { scl(w, t) };
+            let dw = if geom.ty == GeomType::Sphere {
+                [0.0; 3]
+            } else {
+                scl(w, t)
+            };
             let dx = scl(v, t);
             Sweep {
                 dx,
@@ -92,7 +96,11 @@ fn pair_min_size(m: &Model, g1: usize, g2: usize) -> f64 {
 
 /// How far a geom travels when that is past `min_size`, else 0.
 fn if_fast(s: &Sweep, min_size: f64) -> f64 {
-    if s.sweep > 0.0 && s.sweep >= min_size { s.sweep } else { 0.0 }
+    if s.sweep > 0.0 && s.sweep >= min_size {
+        s.sweep
+    } else {
+        0.0
+    }
 }
 
 /// Whether either geom of a pair crosses the pair's thickness in a step.
@@ -128,7 +136,9 @@ pub(super) fn bodies_fast(
     }
     min_size < MAXVAL
         && sides.iter().any(|(geoms, other)| {
-            geoms.clone().any(|g| meets(g, *other) && if_fast(&sweeps[g], min_size) > 0.0)
+            geoms
+                .clone()
+                .any(|g| meets(g, *other) && if_fast(&sweeps[g], min_size) > 0.0)
         })
 }
 
@@ -160,7 +170,11 @@ pub(super) fn sphere_filter(
         let diff = sub(d.geom_xpos[g2], d.geom_xpos[g1]);
         let v = sub(dx2, dx1);
         let vv = dot(v, v);
-        let tau = if vv > MINVAL { (-dot(diff, v) / vv).clamp(0.0, 1.0) } else { 0.0 };
+        let tau = if vv > MINVAL {
+            (-dot(diff, v) / vv).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let closest = add_scl(diff, v, tau);
         return Some(dot(closest, closest) <= bound * bound);
     }
@@ -201,7 +215,11 @@ pub(super) fn contacts(
 
 /// A sphere's or capsule's radius, left out of the shape GJK sees.
 fn radius(o: &Obj) -> f64 {
-    if matches!(o.ty, GeomType::Sphere | GeomType::Capsule) { o.size[0] } else { 0.0 }
+    if matches!(o.ty, GeomType::Sphere | GeomType::Capsule) {
+        o.size[0]
+    } else {
+        0.0
+    }
 }
 
 /// A geom for the distance queries here: spheres and capsules shrunk to a
@@ -251,8 +269,15 @@ fn pair_dist<'a>(
         return (dist, scl(n, if first { 1.0 } else { -1.0 }));
     }
     let mut normal = [0.0, 0.0, 1.0];
-    let dist =
-        gjk::warm_distance(o1, o2, x1, x2, cutoff, m.opt.ccd_tolerance, m.opt.ccd_iterations);
+    let dist = gjk::warm_distance(
+        o1,
+        o2,
+        x1,
+        x2,
+        cutoff,
+        m.opt.ccd_tolerance,
+        m.opt.ccd_iterations,
+    );
     if dist <= cutoff {
         let mut diff = sub(*x2, *x1);
         if normalize(&mut diff) > 0.0 {
@@ -372,10 +397,7 @@ fn ray_occluded(m: &Model, d: &Data, g1: usize, g2: usize, a: V3, b: V3) -> bool
         if ipair.is_none()
             && (((one.contype & geom.conaffinity) == 0 && (geom.contype & one.conaffinity) == 0)
                 || m.excludes.contains(&(b1.min(b3), b1.max(b3)))
-                || (m.opt.filterparent
-                    && weld1 != 0
-                    && weld3 != 0
-                    && (weld1 == p3 || weld3 == p1)))
+                || (m.opt.filterparent && weld1 != 0 && weld3 != 0 && (weld1 == p3 || weld3 == p1)))
         {
             continue;
         }

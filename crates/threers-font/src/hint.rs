@@ -100,7 +100,13 @@ struct Zone {
 
 impl Zone {
     fn with_points(n: usize) -> Zone {
-        Zone { orus: vec![(0, 0); n], org: vec![(0, 0); n], cur: vec![(0, 0); n], tags: vec![0; n], contours: Vec::new() }
+        Zone {
+            orus: vec![(0, 0); n],
+            org: vec![(0, 0); n],
+            cur: vec![(0, 0); n],
+            tags: vec![0; n],
+            contours: Vec::new(),
+        }
     }
 
     fn len(&self) -> usize {
@@ -175,7 +181,9 @@ fn symmetric_smoothing(face: &Face, ppem: u32) -> bool {
             && version >= 1
         {
             for r in 0..usize::from(count) {
-                let (Some(max_ppem), Some(flags)) = (u16_at(4 + r * 4), u16_at(6 + r * 4)) else { break };
+                let (Some(max_ppem), Some(flags)) = (u16_at(4 + r * 4), u16_at(6 + r * 4)) else {
+                    break;
+                };
 
                 if ppem <= u32::from(max_ppem) {
                     // GASP_SYMMETRIC_SMOOTHING
@@ -242,7 +250,10 @@ fn mul_fix14(a: i64, b: i64) -> i64 {
 /// `FT_Vector_NormLen`: a vector to a 16.16 unit vector.
 fn norm_len(x0: i64, y0: i64) -> (i64, i64) {
     let (x_, y_) = (x0 as i32, y0 as i32);
-    let (sx, sy) = (if x_ < 0 { -1i64 } else { 1 }, if y_ < 0 { -1i64 } else { 1 });
+    let (sx, sy) = (
+        if x_ < 0 { -1i64 } else { 1 },
+        if y_ < 0 { -1i64 } else { 1 },
+    );
     let mut x = x_.unsigned_abs();
     let mut y = y_.unsigned_abs();
 
@@ -254,7 +265,11 @@ fn norm_len(x0: i64, y0: i64) -> (i64, i64) {
         return (if x > 0 { sx * 0x10000 } else { x0 }, 0);
     }
 
-    let mut l: u32 = if x > y { x.wrapping_add(y >> 1) } else { y.wrapping_add(x >> 1) };
+    let mut l: u32 = if x > y {
+        x.wrapping_add(y >> 1)
+    } else {
+        y.wrapping_add(x >> 1)
+    };
     let msb = 31 - l.leading_zeros() as i32;
     let mut shift = 31 - msb;
     shift -= 15 + i32::from(l >= (0xAAAA_AAAAu32 >> shift));
@@ -262,7 +277,11 @@ fn norm_len(x0: i64, y0: i64) -> (i64, i64) {
     if shift > 0 {
         x <<= shift;
         y <<= shift;
-        l = if x > y { x.wrapping_add(y >> 1) } else { y.wrapping_add(x >> 1) };
+        l = if x > y {
+            x.wrapping_add(y >> 1)
+        } else {
+            y.wrapping_add(x >> 1)
+        };
     } else {
         x >>= -shift;
         y >>= -shift;
@@ -324,11 +343,21 @@ impl Hinter {
     pub fn new(face: &Face, size: &Size) -> Hinter {
         let cvt_units: Vec<i64> = face
             .table(b"cvt ")
-            .map(|t| t.as_chunks::<2>().0.iter().map(|c| i64::from(i16::from_be_bytes([c[0], c[1]])) * 64).collect())
+            .map(|t| {
+                t.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| i64::from(i16::from_be_bytes([c[0], c[1]])) * 64)
+                    .collect()
+            })
             .unwrap_or_default();
 
         let m = size.hinted;
-        let (scale, ppem) = if m.x_ppem >= m.y_ppem { (m.x_scale, m.x_ppem) } else { (m.y_scale, m.y_ppem) };
+        let (scale, ppem) = if m.x_ppem >= m.y_ppem {
+            (m.x_scale, m.x_ppem)
+        } else {
+            (m.y_scale, m.y_ppem)
+        };
 
         let mut h = Hinter {
             cvt: vec![0; cvt_units.len()],
@@ -393,7 +422,17 @@ impl Hinter {
         let gs = self.gs;
         let cvt = std::mem::take(&mut self.cvt);
         let storage = std::mem::take(&mut self.storage);
-        let mut exec = Exec::new(self, cvt, storage, Zone::default(), gs, subpixel, false, 1 << 16, 1 << 16);
+        let mut exec = Exec::new(
+            self,
+            cvt,
+            storage,
+            Zone::default(),
+            gs,
+            subpixel,
+            false,
+            1 << 16,
+            1 << 16,
+        );
         exec.ini_range = range;
         exec.range = range;
         let ok = exec.run_code(&[]).is_ok();
@@ -459,11 +498,19 @@ impl<'a> Exec<'a> {
     }
 
     fn zone(&self, i: usize) -> &Zone {
-        if self.zp[i] { &self.pts } else { &self.h.twilight }
+        if self.zp[i] {
+            &self.pts
+        } else {
+            &self.h.twilight
+        }
     }
 
     fn zone_mut(&mut self, i: usize) -> &mut Zone {
-        if self.zp[i] { &mut self.pts } else { &mut self.h.twilight }
+        if self.zp[i] {
+            &mut self.pts
+        } else {
+            &mut self.h.twilight
+        }
     }
 
     // --- projections and moves -------------------------------------
@@ -648,10 +695,18 @@ impl<'a> Exec<'a> {
             RoundState::HalfGrid => {
                 if d >= 0 {
                     let v = pix_floor(d) + 32;
-                    if v < 0 { 32 } else { v }
+                    if v < 0 {
+                        32
+                    } else {
+                        v
+                    }
                 } else {
                     let v = -(pix_floor(d.wrapping_neg()) + 32);
-                    if v > 0 { -32 } else { v }
+                    if v > 0 {
+                        -32
+                    } else {
+                        v
+                    }
                 }
             }
             RoundState::DoubleGrid => {
@@ -678,11 +733,21 @@ impl<'a> Exec<'a> {
             RoundState::Off => Self::round_none(d),
             RoundState::Super => {
                 if d >= 0 {
-                    let v = (d.wrapping_add(self.threshold - self.phase) & -self.period).wrapping_add(self.phase);
-                    if v < 0 { self.phase } else { v }
+                    let v = (d.wrapping_add(self.threshold - self.phase) & -self.period)
+                        .wrapping_add(self.phase);
+                    if v < 0 {
+                        self.phase
+                    } else {
+                        v
+                    }
                 } else {
-                    let v = (-((self.threshold - self.phase).wrapping_sub(d) & -self.period)).wrapping_sub(self.phase);
-                    if v > 0 { -self.phase } else { v }
+                    let v = (-((self.threshold - self.phase).wrapping_sub(d) & -self.period))
+                        .wrapping_sub(self.phase);
+                    if v > 0 {
+                        -self.phase
+                    } else {
+                        v
+                    }
                 }
             }
             RoundState::Super45 => {
@@ -691,11 +756,23 @@ impl<'a> Exec<'a> {
                 }
 
                 if d >= 0 {
-                    let v = (d.wrapping_add(self.threshold - self.phase) / self.period) * self.period + self.phase;
-                    if v < 0 { self.phase } else { v }
+                    let v = (d.wrapping_add(self.threshold - self.phase) / self.period)
+                        * self.period
+                        + self.phase;
+                    if v < 0 {
+                        self.phase
+                    } else {
+                        v
+                    }
                 } else {
-                    let v = -(((self.threshold - self.phase).wrapping_sub(d) / self.period) * self.period) - self.phase;
-                    if v > 0 { -self.phase } else { v }
+                    let v = -(((self.threshold - self.phase).wrapping_sub(d) / self.period)
+                        * self.period)
+                        - self.phase;
+                    if v > 0 {
+                        -self.phase
+                    } else {
+                        v
+                    }
                 }
             }
         }
@@ -703,7 +780,11 @@ impl<'a> Exec<'a> {
 
     /// `Round_None`
     fn round_none(d: i64) -> i64 {
-        if d >= 0 { d.max(0) } else { d.min(0) }
+        if d >= 0 {
+            d.max(0)
+        } else {
+            d.min(0)
+        }
     }
 
     /// `SetSuperRound`
@@ -721,7 +802,11 @@ impl<'a> Exec<'a> {
             _ => self.period * 3 / 4,
         };
 
-        self.threshold = if selector & 0x0F == 0 { self.period - 1 } else { ((selector & 0x0F) - 4) * self.period / 8 };
+        self.threshold = if selector & 0x0F == 0 {
+            self.period - 1
+        } else {
+            ((selector & 0x0F) - 4) * self.period / 8
+        };
         self.period >>= 8;
         self.phase >>= 8;
         self.threshold >>= 8;
@@ -743,7 +828,11 @@ impl<'a> Exec<'a> {
     }
 
     fn read_cvt(&self, i: i64) -> i64 {
-        usize::try_from(i).ok().and_then(|i| self.cvt.get(i)).copied().unwrap_or(0)
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| self.cvt.get(i))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// A loop instruction that cannot run (too few arguments, a bad
@@ -765,8 +854,14 @@ impl<'a> Exec<'a> {
 
         // backward compatibility as the font asks for a glyph, its IUP
         // bits cleared for each program; the CVT program runs without it
-        self.backward_compatibility =
-            if self.ini_range == Range::Glyph && self.subpixel_hinting_lean && self.gs.instruct_control & 4 == 0 { 4 } else { 0 };
+        self.backward_compatibility = if self.ini_range == Range::Glyph
+            && self.subpixel_hinting_lean
+            && self.gs.instruct_control & 4 == 0
+        {
+            4
+        } else {
+            0
+        };
 
         let mut steps: u64 = 0;
 
@@ -795,21 +890,46 @@ impl<'a> Exec<'a> {
             }
 
             let trace = self.trace && self.ini_range == Range::Glyph;
-            let before = if trace { self.pts.cur.clone() } else { Vec::new() };
+            let before = if trace {
+                self.pts.cur.clone()
+            } else {
+                Vec::new()
+            };
             let (free_before, proj_before) = (self.gs.free, self.gs.proj);
-            let stack_top: Vec<i64> = if trace { self.stack[self.stack.len().saturating_sub(4)..].to_vec() } else { Vec::new() };
+            let stack_top: Vec<i64> = if trace {
+                self.stack[self.stack.len().saturating_sub(4)..].to_vec()
+            } else {
+                Vec::new()
+            };
             let next = match self.step(len) {
                 Ok(next) => next,
                 Err(e) => {
                     if self.trace {
-                        eprintln!("abort: {:?} ip {} opcode {:#04x} stack {:?} calls {}", self.range, self.ip, self.opcode, &self.stack[self.stack.len().saturating_sub(8)..], self.calls.len());
+                        eprintln!(
+                            "abort: {:?} ip {} opcode {:#04x} stack {:?} calls {}",
+                            self.range,
+                            self.ip,
+                            self.opcode,
+                            &self.stack[self.stack.len().saturating_sub(8)..],
+                            self.calls.len()
+                        );
                     }
 
                     return Err(e);
                 }
             };
             if trace && (self.gs.free != free_before || self.gs.proj != proj_before) {
-                eprintln!("{:?}@{} op {:#04x} args {:?}: free {:?} -> {:?} proj {:?} -> {:?}", self.range, self.ip, self.opcode, stack_top, free_before, self.gs.free, proj_before, self.gs.proj);
+                eprintln!(
+                    "{:?}@{} op {:#04x} args {:?}: free {:?} -> {:?} proj {:?} -> {:?}",
+                    self.range,
+                    self.ip,
+                    self.opcode,
+                    stack_top,
+                    free_before,
+                    self.gs.free,
+                    proj_before,
+                    self.gs.proj
+                );
             }
 
             if trace {
@@ -837,7 +957,11 @@ impl<'a> Exec<'a> {
 
         match op {
             0x00..=0x05 => {
-                let a = if op & 1 != 0 { (0x4000, 0) } else { (0, 0x4000) };
+                let a = if op & 1 != 0 {
+                    (0x4000, 0)
+                } else {
+                    (0, 0x4000)
+                };
 
                 match op >> 1 {
                     0 => {
@@ -874,7 +998,11 @@ impl<'a> Exec<'a> {
                 self.compute_funcs();
             }
             0x0C | 0x0D => {
-                let v = if op == 0x0C { self.gs.proj } else { self.gs.free };
+                let v = if op == 0x0C {
+                    self.gs.proj
+                } else {
+                    self.gs.free
+                };
                 self.push(v.0)?;
                 self.push(v.1)?;
             }
@@ -968,9 +1096,10 @@ impl<'a> Exec<'a> {
                     }
 
                     if let Some(call) = self.calls.last()
-                        && target as usize > call.def.end {
-                            return Err(Abort);
-                        }
+                        && target as usize > call.def.end
+                    {
+                        return Err(Abort);
+                    }
 
                     return Ok(Some(target as usize));
                 }
@@ -1005,7 +1134,11 @@ impl<'a> Exec<'a> {
             0x25 => {
                 let l = self.pop()?;
                 let n = self.stack.len() as i64;
-                let v = if l <= 0 || l > n { 0 } else { self.stack[(n - l) as usize] };
+                let v = if l <= 0 || l > n {
+                    0
+                } else {
+                    self.stack[(n - l) as usize]
+                };
                 self.push(v)?;
             }
             0x26 => {
@@ -1049,7 +1182,10 @@ impl<'a> Exec<'a> {
             0x2A | 0x2B => {
                 let f = self.pop()?;
                 let count = if op == 0x2A { self.pop()? } else { 1 };
-                let def = usize::try_from(f).ok().and_then(|f| self.h.fdefs.get(f).copied().flatten()).ok_or(Abort)?;
+                let def = usize::try_from(f)
+                    .ok()
+                    .and_then(|f| self.h.fdefs.get(f).copied().flatten())
+                    .ok_or(Abort)?;
 
                 if count <= 0 {
                     return Ok(None);
@@ -1059,7 +1195,12 @@ impl<'a> Exec<'a> {
                     return Err(Abort);
                 }
 
-                self.calls.push(Call { range: self.range, ip: self.ip + len, def, count });
+                self.calls.push(Call {
+                    range: self.range,
+                    ip: self.ip + len,
+                    def,
+                    count,
+                });
                 self.range = def.range;
                 return Ok(Some(def.start));
             }
@@ -1100,7 +1241,11 @@ impl<'a> Exec<'a> {
                     }
                 }
 
-                self.h.fdefs[f] = Some(Def { range: self.range, start, end: at });
+                self.h.fdefs[f] = Some(Def {
+                    range: self.range,
+                    start,
+                    end: at,
+                });
                 return Ok(Some(at + 1));
             }
             0x2D => {
@@ -1140,7 +1285,9 @@ impl<'a> Exec<'a> {
                     return self.fail_loop();
                 }
 
-                let Some((dx, dy, _, _)) = self.displacement() else { return Ok(None) };
+                let Some((dx, dy, _, _)) = self.displacement() else {
+                    return Ok(None);
+                };
 
                 while self.gs.loop_ > 0 {
                     let p = self.pop()? as u16 as usize;
@@ -1156,15 +1303,29 @@ impl<'a> Exec<'a> {
             }
             0x34 | 0x35 => {
                 let contour = self.pop()? as u16 as usize;
-                let bounds = if self.gs.gep2 == 0 { 1 } else { self.zone(2).contours.len() };
+                let bounds = if self.gs.gep2 == 0 {
+                    1
+                } else {
+                    self.zone(2).contours.len()
+                };
 
                 if contour >= bounds {
                     return Ok(None);
                 }
 
-                let Some((dx, dy, refz, refp)) = self.displacement() else { return Ok(None) };
-                let start = if contour == 0 { 0 } else { self.zone(2).contours[contour - 1] + 1 };
-                let limit = if self.gs.gep2 == 0 { self.zone(2).len() } else { self.zone(2).contours[contour] + 1 };
+                let Some((dx, dy, refz, refp)) = self.displacement() else {
+                    return Ok(None);
+                };
+                let start = if contour == 0 {
+                    0
+                } else {
+                    self.zone(2).contours[contour - 1] + 1
+                };
+                let limit = if self.gs.gep2 == 0 {
+                    self.zone(2).len()
+                } else {
+                    self.zone(2).contours[contour] + 1
+                };
                 let same_zone = self.zp[refz] == self.zp[2];
 
                 for i in start..limit.min(self.zone(2).len()) {
@@ -1180,7 +1341,9 @@ impl<'a> Exec<'a> {
                     return Ok(None);
                 }
 
-                let Some((dx, dy, refz, refp)) = self.displacement() else { return Ok(None) };
+                let Some((dx, dy, refz, refp)) = self.displacement() else {
+                    return Ok(None);
+                };
 
                 // Ins_SHZ (2.15): the zone the argument names, its phantom
                 // points left; points moved untouched, x not at all in
@@ -1188,8 +1351,16 @@ impl<'a> Exec<'a> {
                 let glyph = e == 1;
                 let same_zone = self.zp[refz] == glyph;
                 let (xb, yb) = (self.x_blocked(), self.y_blocked());
-                let zone = if glyph { &mut self.pts } else { &mut self.h.twilight };
-                let limit = if glyph { zone.len().saturating_sub(4) } else { zone.len() };
+                let zone = if glyph {
+                    &mut self.pts
+                } else {
+                    &mut self.h.twilight
+                };
+                let limit = if glyph {
+                    zone.len().saturating_sub(4)
+                } else {
+                    zone.len()
+                };
 
                 for (i, p) in zone.cur.iter_mut().enumerate().take(limit) {
                     if same_zone && refp == i {
@@ -1228,7 +1399,8 @@ impl<'a> Exec<'a> {
                         let touched_y = self.zone(2).tags[p] & TOUCH_Y != 0;
 
                         if in_twilight
-                            || (self.backward_compatibility != 7 && ((self.is_composite && self.gs.free.1 != 0) || touched_y))
+                            || (self.backward_compatibility != 7
+                                && ((self.is_composite && self.gs.free.1 != 0) || touched_y))
                         {
                             self.move_zp2(p, 0, dy, true);
                         }
@@ -1349,19 +1521,30 @@ impl<'a> Exec<'a> {
                 let v = self.pop()?;
                 let i = self.pop()?;
 
-                if let Some(s) = usize::try_from(i).ok().and_then(|i| self.storage.get_mut(i)) {
+                if let Some(s) = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| self.storage.get_mut(i))
+                {
                     *s = v;
                 }
             }
             0x43 => {
                 let i = self.pop()?;
-                let v = usize::try_from(i).ok().and_then(|i| self.storage.get(i)).copied().unwrap_or(0);
+                let v = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| self.storage.get(i))
+                    .copied()
+                    .unwrap_or(0);
                 self.push(v)?;
             }
             0x44 | 0x70 => {
                 let v = self.pop()?;
                 let i = self.pop()?;
-                let v = if op == 0x70 { mul_fix(v, self.h.scale) } else { v };
+                let v = if op == 0x70 {
+                    mul_fix(v, self.h.scale)
+                } else {
+                    v
+                };
 
                 if let Some(c) = usize::try_from(i).ok().and_then(|i| self.cvt.get_mut(i)) {
                     *c = v;
@@ -1471,7 +1654,11 @@ impl<'a> Exec<'a> {
             0x5A | 0x5B => {
                 let b = self.pop()?;
                 let a = self.pop()?;
-                self.push(i64::from(if op == 0x5A { a != 0 && b != 0 } else { a != 0 || b != 0 }))?;
+                self.push(i64::from(if op == 0x5A {
+                    a != 0 && b != 0
+                } else {
+                    a != 0 || b != 0
+                }))?;
             }
             0x5C => {
                 let a = self.pop()?;
@@ -1522,7 +1709,11 @@ impl<'a> Exec<'a> {
             0x73..=0x75 => self.deltac()?,
             0x76 | 0x77 => {
                 let s = self.pop()?;
-                self.gs.round_state = if op == 0x76 { RoundState::Super } else { RoundState::Super45 };
+                self.gs.round_state = if op == 0x76 {
+                    RoundState::Super
+                } else {
+                    RoundState::Super45
+                };
                 self.set_super_round(if op == 0x76 { 0x4000 } else { 0x2D41 }, s);
             }
             0x7A => self.gs.round_state = RoundState::Off,
@@ -1603,7 +1794,11 @@ impl<'a> Exec<'a> {
                         self.h.idefs.resize(n + 1, None);
                     }
 
-                    self.h.idefs[n] = Some(Def { range: self.range, start, end: at });
+                    self.h.idefs[n] = Some(Def {
+                        range: self.range,
+                        start,
+                        end: at,
+                    });
                 }
 
                 return Ok(Some(at + 1));
@@ -1625,13 +1820,24 @@ impl<'a> Exec<'a> {
             0xE0..=0xFF => self.mirp()?,
             _ => {
                 // a user instruction (IDEF), else an invalid opcode
-                let def = self.h.idefs.get(usize::from(op)).copied().flatten().ok_or(Abort)?;
+                let def = self
+                    .h
+                    .idefs
+                    .get(usize::from(op))
+                    .copied()
+                    .flatten()
+                    .ok_or(Abort)?;
 
                 if self.calls.len() >= 32 {
                     return Err(Abort);
                 }
 
-                self.calls.push(Call { range: self.range, ip: self.ip + len, def, count: 1 });
+                self.calls.push(Call {
+                    range: self.range,
+                    ip: self.ip + len,
+                    def,
+                    count: 1,
+                });
                 self.range = def.range;
                 return Ok(Some(def.start));
             }
@@ -1645,7 +1851,10 @@ impl<'a> Exec<'a> {
         if self.x_scale == self.y_scale {
             mul_fix(self.dual_pts(a, b), self.x_scale)
         } else {
-            let v = (mul_fix(a.0.wrapping_sub(b.0), self.x_scale), mul_fix(a.1.wrapping_sub(b.1), self.y_scale));
+            let v = (
+                mul_fix(a.0.wrapping_sub(b.0), self.x_scale),
+                mul_fix(a.1.wrapping_sub(b.1), self.y_scale),
+            );
             self.dual_project(v.0, v.1)
         }
     }
@@ -1656,7 +1865,10 @@ impl<'a> Exec<'a> {
         if self.x_scale == self.y_scale {
             self.dual_pts(a, b)
         } else {
-            let v = (mul_fix(a.0.wrapping_sub(b.0), self.x_scale), mul_fix(a.1.wrapping_sub(b.1), self.y_scale));
+            let v = (
+                mul_fix(a.0.wrapping_sub(b.0), self.x_scale),
+                mul_fix(a.1.wrapping_sub(b.1), self.y_scale),
+            );
             self.dual_project(v.0, v.1)
         }
     }
@@ -1746,7 +1958,12 @@ impl<'a> Exec<'a> {
         let a0 = self.pop()? as u16 as usize;
         let p = self.pop()? as u16 as usize;
 
-        if b0 >= self.zone(0).len() || b1 >= self.zone(0).len() || a0 >= self.zone(1).len() || a1 >= self.zone(1).len() || p >= self.zone(2).len() {
+        if b0 >= self.zone(0).len()
+            || b1 >= self.zone(0).len()
+            || a0 >= self.zone(1).len()
+            || a1 >= self.zone(1).len()
+            || p >= self.zone(2).len()
+        {
             return Ok(());
         }
 
@@ -1760,9 +1977,15 @@ impl<'a> Exec<'a> {
 
         let point = if 19 * discriminant.abs() > dotproduct.abs() {
             let val = mul_div(dx, -dby, 0x40) + mul_div(dy, dbx, 0x40);
-            (za0.0 + mul_div(val, dax, discriminant), za0.1 + mul_div(val, day, discriminant))
+            (
+                za0.0 + mul_div(val, dax, discriminant),
+                za0.1 + mul_div(val, day, discriminant),
+            )
         } else {
-            ((za0.0 + za1.0 + zb0.0 + zb1.0) / 4, (za0.1 + za1.1 + zb0.1 + zb1.1) / 4)
+            (
+                (za0.0 + za1.0 + zb0.0 + zb1.0) / 4,
+                (za0.1 + za1.1 + zb0.1 + zb1.1) / 4,
+            )
         };
 
         let z = self.zone_mut(2);
@@ -1774,7 +1997,11 @@ impl<'a> Exec<'a> {
     /// `Compute_Point_Displacement` of SHP, SHC and SHZ: the move, the
     /// reference point's zone and number.
     fn displacement(&mut self) -> Option<(i64, i64, usize, usize)> {
-        let (z, p) = if self.opcode & 1 != 0 { (0, self.gs.rp1) } else { (1, self.gs.rp2) };
+        let (z, p) = if self.opcode & 1 != 0 {
+            (0, self.gs.rp1)
+        } else {
+            (1, self.gs.rp2)
+        };
 
         if p >= self.zone(z).len() {
             return None;
@@ -1782,7 +2009,12 @@ impl<'a> Exec<'a> {
 
         let zone = self.zone(z);
         let d = self.project_pts(zone.cur[p], zone.org[p]);
-        Some((mul_fix(d, self.move_vec.0), mul_fix(d, self.move_vec.1), z, p))
+        Some((
+            mul_fix(d, self.move_vec.0),
+            mul_fix(d, self.move_vec.1),
+            z,
+            p,
+        ))
     }
 
     /// `Ins_IP`
@@ -1800,7 +2032,11 @@ impl<'a> Exec<'a> {
             return Ok(());
         }
 
-        let orus_base = if in_twilight { self.zone(0).org[rp1] } else { self.zone(0).orus[rp1] };
+        let orus_base = if in_twilight {
+            self.zone(0).org[rp1]
+        } else {
+            self.zone(0).orus[rp1]
+        };
         let cur_base = self.zone(0).cur[rp1];
 
         let (old_range, cur_range) = if rp2 >= self.zone(1).len() {
@@ -1830,7 +2066,11 @@ impl<'a> Exec<'a> {
             let cur_dist = self.project_pts(self.zone(2).cur[p], cur_base);
 
             let new_dist = if org_dist != 0 {
-                if old_range != 0 { mul_div(org_dist, cur_range, old_range) } else { org_dist }
+                if old_range != 0 {
+                    mul_div(org_dist, cur_range, old_range)
+                } else {
+                    org_dist
+                }
             } else {
                 0
             };
@@ -1857,10 +2097,18 @@ impl<'a> Exec<'a> {
             };
 
             if (org_dist - self.gs.single_width_value).abs() < self.gs.single_width_cutin {
-                org_dist = if org_dist >= 0 { self.gs.single_width_value } else { -self.gs.single_width_value };
+                org_dist = if org_dist >= 0 {
+                    self.gs.single_width_value
+                } else {
+                    -self.gs.single_width_value
+                };
             }
 
-            let mut distance = if op & 4 != 0 { self.round(org_dist) } else { Self::round_none(org_dist) };
+            let mut distance = if op & 4 != 0 {
+                self.round(org_dist)
+            } else {
+                Self::round_none(org_dist)
+            };
 
             if op & 8 != 0 {
                 let md = self.gs.minimum_distance;
@@ -1904,18 +2152,32 @@ impl<'a> Exec<'a> {
         let rp0 = self.gs.rp0;
         let op = self.opcode;
 
-        let fail = p >= self.zone(1).len() || entry < 0 || entry as u64 > self.cvt.len() as u64 || rp0 >= self.zone(0).len();
+        let fail = p >= self.zone(1).len()
+            || entry < 0
+            || entry as u64 > self.cvt.len() as u64
+            || rp0 >= self.zone(0).len();
 
         if !fail {
-            let mut cvt_dist = if entry == 0 { 0 } else { self.read_cvt(entry - 1) };
+            let mut cvt_dist = if entry == 0 {
+                0
+            } else {
+                self.read_cvt(entry - 1)
+            };
 
             if (cvt_dist - self.gs.single_width_value).abs() < self.gs.single_width_cutin {
-                cvt_dist = if cvt_dist >= 0 { self.gs.single_width_value } else { -self.gs.single_width_value };
+                cvt_dist = if cvt_dist >= 0 {
+                    self.gs.single_width_value
+                } else {
+                    -self.gs.single_width_value
+                };
             }
 
             if self.gs.gep1 == 0 {
                 let base = self.zone(0).org[rp0];
-                let o = (base.0 + mul_fix14(cvt_dist, self.gs.free.0), base.1 + mul_fix14(cvt_dist, self.gs.free.1));
+                let o = (
+                    base.0 + mul_fix14(cvt_dist, self.gs.free.0),
+                    base.1 + mul_fix14(cvt_dist, self.gs.free.1),
+                );
                 let z = self.zone_mut(1);
                 z.org[p] = o;
                 z.cur[p] = o;
@@ -1929,7 +2191,9 @@ impl<'a> Exec<'a> {
             }
 
             let mut distance = if op & 4 != 0 {
-                if self.gs.gep0 == self.gs.gep1 && (cvt_dist - org_dist).abs() > self.gs.control_value_cutin {
+                if self.gs.gep0 == self.gs.gep1
+                    && (cvt_dist - org_dist).abs() > self.gs.control_value_cutin
+                {
                     cvt_dist = org_dist;
                 }
 
@@ -2001,7 +2265,9 @@ impl<'a> Exec<'a> {
                 if self.backward_compatibility != 0 {
                     let touched_y = self.zone(0).tags[a] & TOUCH_Y != 0;
 
-                    if self.backward_compatibility != 7 && ((self.is_composite && self.gs.free.1 != 0) || touched_y) {
+                    if self.backward_compatibility != 7
+                        && ((self.is_composite && self.gs.free.1 != 0) || touched_y)
+                    {
                         self.move_point(0, a, d);
                     }
                 } else {
@@ -2101,7 +2367,13 @@ impl<'a> Exec<'a> {
                     self.iup_interpolate(x, cur_touched + 1, end, cur_touched, first_touched);
 
                     if first_touched > 0 {
-                        self.iup_interpolate(x, first, first_touched - 1, cur_touched, first_touched);
+                        self.iup_interpolate(
+                            x,
+                            first,
+                            first_touched - 1,
+                            cur_touched,
+                            first_touched,
+                        );
                     }
                 }
             }
@@ -2163,7 +2435,8 @@ impl<'a> Exec<'a> {
             } else if cur1 == cur2 || orus1 == orus2 {
                 cur1
             } else {
-                let s = *scale.get_or_insert_with(|| div_fix(cur2.wrapping_sub(cur1), orus2 - orus1));
+                let s =
+                    *scale.get_or_insert_with(|| div_fix(cur2.wrapping_sub(cur1), orus2 - orus1));
                 cur1.wrapping_add(mul_fix(get(self.pts.orus[i]) - orus1, s))
             };
 
@@ -2285,7 +2558,17 @@ impl Loader<'_> {
             let cvt = std::mem::take(&mut self.cvt);
             let storage = std::mem::take(&mut self.storage);
             let pts = std::mem::take(zone);
-            let mut exec = Exec::new(self.hinter, cvt, storage, pts, gs, true, is_composite, xs, ys);
+            let mut exec = Exec::new(
+                self.hinter,
+                cvt,
+                storage,
+                pts,
+                gs,
+                true,
+                is_composite,
+                xs,
+                ys,
+            );
             exec.ini_range = Range::Glyph;
             exec.range = Range::Glyph;
             // TT_Run_Context
@@ -2330,13 +2613,27 @@ impl Loader<'_> {
         let (tsb, ah) = v_metrics(face, i64::from(bbox[3]));
         let pp1x = i64::from(bbox[0]) - i64::from(lsb);
         let top = tsb + i64::from(bbox[3]);
-        let pp_units = [(pp1x, 0), (pp1x + i64::from(advance), 0), (0, top), (0, top - ah)];
+        let pp_units = [
+            (pp1x, 0),
+            (pp1x + i64::from(advance), 0),
+            (0, top),
+            (0, top - ah),
+        ];
         let scale = |p: (i64, i64)| (mul_fix(p.0, xs), mul_fix(p.1, ys));
         let mut pp = pp_units.map(scale);
 
         match raw {
-            RawGlyph::Empty => Ok(Loaded { outline: Outline::default(), pp }),
-            RawGlyph::Simple { points, flags, contours, instructions, .. } => {
+            RawGlyph::Empty => Ok(Loaded {
+                outline: Outline::default(),
+                pp,
+            }),
+            RawGlyph::Simple {
+                points,
+                flags,
+                contours,
+                instructions,
+                ..
+            } => {
                 let n = points.len();
                 let mut zone = Zone::with_points(n + 4);
 
@@ -2365,7 +2662,11 @@ impl Loader<'_> {
 
                 Ok(Loaded { outline, pp })
             }
-            RawGlyph::Composite { components, instructions, .. } => {
+            RawGlyph::Composite {
+                components,
+                instructions,
+                ..
+            } => {
                 let mut outline = Outline::default();
 
                 for c in components {
@@ -2402,7 +2703,13 @@ impl Loader<'_> {
     }
 
     /// A component placed in a composite (`TT_Process_Composite_Component`).
-    fn add_component(&mut self, outline: &mut Outline, pp: &mut [(i64, i64); 4], c: Component, depth: u32) -> Result<(), Error> {
+    fn add_component(
+        &mut self,
+        outline: &mut Outline,
+        pp: &mut [(i64, i64); 4],
+        c: Component,
+        depth: u32,
+    ) -> Result<(), Error> {
         let (xs, ys) = (self.hinter.x_scale, self.hinter.y_scale);
         let mut sub = self.load(c.gid, depth + 1)?;
 
@@ -2420,10 +2727,12 @@ impl Loader<'_> {
             let (mut x, mut y) = (i64::from(c.arg1), i64::from(c.arg2));
 
             if let Some(m) = c.transform
-                && c.flags & glyph::SCALED_COMPONENT_OFFSET != 0 && c.flags & glyph::UNSCALED_COMPONENT_OFFSET == 0 {
-                    x = mul_fix(x, glyph::hypot(m[0], m[2]));
-                    y = mul_fix(y, glyph::hypot(m[1], m[3]));
-                }
+                && c.flags & glyph::SCALED_COMPONENT_OFFSET != 0
+                && c.flags & glyph::UNSCALED_COMPONENT_OFFSET == 0
+            {
+                x = mul_fix(x, glyph::hypot(m[0], m[2]));
+                y = mul_fix(y, glyph::hypot(m[1], m[3]));
+            }
 
             x = mul_fix(x, xs);
             y = mul_fix(y, ys);
@@ -2436,14 +2745,25 @@ impl Loader<'_> {
             (x, y)
         } else {
             let (k, l) = (c.arg1 as usize, c.arg2 as usize);
-            let base = outline.points.get(k).ok_or(Error::Unsupported("a component anchor past the points"))?;
-            let own = sub.outline.points.get(l).ok_or(Error::Unsupported("a component anchor past the points"))?;
+            let base = outline
+                .points
+                .get(k)
+                .ok_or(Error::Unsupported("a component anchor past the points"))?;
+            let own = sub
+                .outline
+                .points
+                .get(l)
+                .ok_or(Error::Unsupported("a component anchor past the points"))?;
             (base.0 - own.0, base.1 - own.1)
         };
 
         let offset = outline.points.len() as u16;
-        outline.contours.extend(sub.outline.contours.iter().map(|e| e + offset));
-        outline.points.extend(sub.outline.points.iter().map(|p| (p.0 + dx, p.1 + dy)));
+        outline
+            .contours
+            .extend(sub.outline.contours.iter().map(|e| e + offset));
+        outline
+            .points
+            .extend(sub.outline.points.iter().map(|p| (p.0 + dx, p.1 + dy)));
         outline.tags.extend(sub.outline.tags);
         Ok(())
     }
@@ -2451,7 +2771,12 @@ impl Loader<'_> {
 
 /// A glyph loaded with hinting, as `FT_Load_Glyph` with the default load
 /// flags gives it.
-pub(crate) fn load_hinted(face: &Face, size: &Size, hinter: &mut Hinter, gid: u16) -> Result<Glyph, Error> {
+pub(crate) fn load_hinted(
+    face: &Face,
+    size: &Size,
+    hinter: &mut Hinter,
+    gid: u16,
+) -> Result<Glyph, Error> {
     // the control value program can turn hinting off for the size
     if hinter.gs.instruct_control & 1 != 0 {
         return Glyph::load(face, size, gid);
@@ -2462,7 +2787,12 @@ pub(crate) fn load_hinted(face: &Face, size: &Size, hinter: &mut Hinter, gid: u1
     }
 
     let (cvt, storage) = (hinter.cvt.clone(), hinter.storage.clone());
-    let mut loader = Loader { face, hinter, cvt, storage };
+    let mut loader = Loader {
+        face,
+        hinter,
+        cvt,
+        storage,
+    };
     let loaded = loader.load(gid, 0)?;
     let mut outline = loaded.outline;
     let pp1 = loaded.pp[0].0;
@@ -2475,5 +2805,9 @@ pub(crate) fn load_hinted(face: &Face, size: &Size, hinter: &mut Hinter, gid: u1
 
     let advance = glyph::hinted_advance(loaded.pp[0].0, loaded.pp[1].0);
     let left_bearing = pix_floor(outline.points.iter().map(|p| p.0).min().unwrap_or(0));
-    Ok(Glyph { outline, advance, left_bearing })
+    Ok(Glyph {
+        outline,
+        advance,
+        left_bearing,
+    })
 }

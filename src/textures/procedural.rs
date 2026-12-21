@@ -61,7 +61,9 @@ pub fn softbox_gradient(size: u32, falloff: SoftboxFalloff) -> Arc<Texture> {
             let v = (y as f32 + 0.5) / size as f32;
             let k = match falloff {
                 SoftboxFalloff::Radial { edge, exponent } => {
-                    let r = (((u - 0.5) * 2.0).powi(2) + ((v - 0.5) * 2.0).powi(2)).sqrt().min(1.0);
+                    let r = (((u - 0.5) * 2.0).powi(2) + ((v - 0.5) * 2.0).powi(2))
+                        .sqrt()
+                        .min(1.0);
                     1.0 - (1.0 - edge.clamp(0.0, 1.0)) * r.powf(exponent.max(1e-3))
                 }
                 SoftboxFalloff::Linear { start, end } => {
@@ -109,7 +111,12 @@ pub fn gobo(size: u32, pattern: Gobo) -> Arc<Texture> {
             let u = (x as f32 + 0.5) / size as f32;
             let v = (y as f32 + 0.5) / size as f32;
             let k = match pattern {
-                Gobo::Blinds { slats, open, softness, angle } => {
+                Gobo::Blinds {
+                    slats,
+                    open,
+                    softness,
+                    angle,
+                } => {
                     let (s, c) = angle.sin_cos();
                     let w = ((u - 0.5) * c + (v - 0.5) * s + 0.5) * slats.max(1) as f32;
                     let f = w - w.floor();
@@ -120,7 +127,10 @@ pub fn gobo(size: u32, pattern: Gobo) -> Arc<Texture> {
                 Gobo::Dapple { cover, seed } => {
                     // Summed noise huddles round a half; spread it out so
                     // `cover` is close to the share it stops.
-                    let n = (fbm(u, v, 4, 4, seed) * 0.75 + fbm(u, v, 16, 2, seed ^ 0x51) * 0.25 - 0.5) * 3.0 + 0.5;
+                    let n = (fbm(u, v, 4, 4, seed) * 0.75 + fbm(u, v, 16, 2, seed ^ 0x51) * 0.25
+                        - 0.5)
+                        * 3.0
+                        + 0.5;
                     let t = cover.clamp(0.0, 1.0) * 0.5 + 0.25;
                     smoothstep(t, t + 0.06, n)
                 }
@@ -177,13 +187,22 @@ pub fn relief_height(size: u32, relief: Relief) -> Vec<f32> {
                     let across_u = (std::f32::consts::PI * (fu - fu.floor())).sin();
                     let along_u = 0.5 + 0.5 * (std::f32::consts::PI * (fu - cu as f32)).sin();
                     let along_v = 0.5 + 0.5 * (std::f32::consts::PI * (fv - cv as f32)).sin();
-                    if over_u { across_v * along_u } else { across_u * along_v }
+                    if over_u {
+                        across_v * along_u
+                    } else {
+                        across_u * along_v
+                    }
                 }
                 // Fine noise, smeared along u below into streaks.
-                Relief::Brushed { seed } => (0..4)
-                    .map(|k| value_noise(u, v, 1 << (6 + k), seed.wrapping_add(k as u32 * 77)) / (k + 1) as f32)
-                    .sum::<f32>()
-                    * 0.5,
+                Relief::Brushed { seed } => {
+                    (0..4)
+                        .map(|k| {
+                            value_noise(u, v, 1 << (6 + k), seed.wrapping_add(k as u32 * 77))
+                                / (k + 1) as f32
+                        })
+                        .sum::<f32>()
+                        * 0.5
+                }
             };
         }
     }
@@ -210,9 +229,13 @@ pub fn relief_height(size: u32, relief: Relief) -> Vec<f32> {
 /// [`height_to_normal_map`].
 pub fn emboss_height(mask: &[f32], size: u32, soften: f32, depth: f32) -> Vec<f32> {
     let n = size as usize;
-    let blurred = crate::compositing::Plate::from_rgba(size, size, mask.iter().flat_map(|&m| [m, m, m, 1.0]).collect())
-        .blur(soften.max(0.0))
-        .rgba;
+    let blurred = crate::compositing::Plate::from_rgba(
+        size,
+        size,
+        mask.iter().flat_map(|&m| [m, m, m, 1.0]).collect(),
+    )
+    .blur(soften.max(0.0))
+    .rgba;
     (0..n * n).map(|i| blurred[i * 4] * depth).collect()
 }
 
@@ -221,7 +244,9 @@ pub fn emboss_height(mask: &[f32], size: u32, soften: f32, depth: f32) -> Vec<f3
 /// material's `normal_map`.
 pub fn height_to_normal_map(height: &[f32], size: u32, strength: f32) -> Arc<Texture> {
     let n = size as usize;
-    let at = |x: isize, y: isize| height[(y.rem_euclid(n as isize) as usize) * n + x.rem_euclid(n as isize) as usize];
+    let at = |x: isize, y: isize| {
+        height[(y.rem_euclid(n as isize) as usize) * n + x.rem_euclid(n as isize) as usize]
+    };
     let mut data = Vec::with_capacity(n * n * 4);
     for y in 0..n as isize {
         for x in 0..n as isize {
@@ -256,11 +281,22 @@ pub struct SurfaceMaps {
 }
 
 impl SurfaceMaps {
-    fn build(size: u32, color: &[[f32; 3]], roughness: &[f32], height: &[f32], relief: f32) -> Self {
+    fn build(
+        size: u32,
+        color: &[[f32; 3]],
+        roughness: &[f32],
+        height: &[f32],
+        relief: f32,
+    ) -> Self {
         let n = size as usize;
         let enc = |v: f32| {
             let v = v.clamp(0.0, 1.0);
-            ((if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }) * 255.0 + 0.5) as u8
+            ((if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }) * 255.0
+                + 0.5) as u8
         };
         let mut c = Vec::with_capacity(n * n * 4);
         for p in color {
@@ -290,7 +326,11 @@ impl SurfaceMaps {
 /// darker, rougher and sunken. `base` is its linear colour.
 pub fn travertine(size: u32, seed: u32, base: [f32; 3]) -> SurfaceMaps {
     let n = size.max(16) as usize;
-    let (mut color, mut rough, mut height) = (Vec::with_capacity(n * n), Vec::with_capacity(n * n), Vec::with_capacity(n * n));
+    let (mut color, mut rough, mut height) = (
+        Vec::with_capacity(n * n),
+        Vec::with_capacity(n * n),
+        Vec::with_capacity(n * n),
+    );
     for y in 0..n {
         for x in 0..n {
             let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
@@ -300,10 +340,15 @@ pub fn travertine(size: u32, seed: u32, base: [f32; 3]) -> SurfaceMaps {
             let streak = smoothstep(0.75, 0.95, layer) * 0.5;
             let mottle = fbm(u, v, 4, 4, seed ^ 0x1f) - 0.5;
             // Pores: rare, sharp dips in fine noise.
-            let pore = smoothstep(0.78, 0.9, 1.0 - value_noise(u, v, 96, seed ^ 0x77)) * smoothstep(0.4, 0.7, fbm(u, v, 8, 2, seed ^ 0x33));
+            let pore = smoothstep(0.78, 0.9, 1.0 - value_noise(u, v, 96, seed ^ 0x77))
+                * smoothstep(0.4, 0.7, fbm(u, v, 8, 2, seed ^ 0x33));
             let shade = 1.0 + mottle * 0.18 - streak * 0.12 - pore * 0.45;
             let warm = 1.0 + (band - 0.5) * 0.08;
-            color.push([base[0] * shade * warm, base[1] * shade, base[2] * shade / warm]);
+            color.push([
+                base[0] * shade * warm,
+                base[1] * shade,
+                base[2] * shade / warm,
+            ]);
             rough.push(0.55 + mottle * 0.15 + pore * 0.35);
             height.push(-pore * 1.0 + band * 0.15);
         }
@@ -315,7 +360,11 @@ pub fn travertine(size: u32, seed: u32, base: [f32; 3]) -> SurfaceMaps {
 /// matte with a little variation in its sheen, a fine tooth in relief.
 pub fn paper(size: u32, seed: u32, base: [f32; 3], roughness: f32) -> SurfaceMaps {
     let n = size.max(16) as usize;
-    let (mut color, mut rough, mut height) = (Vec::with_capacity(n * n), Vec::with_capacity(n * n), Vec::with_capacity(n * n));
+    let (mut color, mut rough, mut height) = (
+        Vec::with_capacity(n * n),
+        Vec::with_capacity(n * n),
+        Vec::with_capacity(n * n),
+    );
     for y in 0..n {
         for x in 0..n {
             let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
@@ -401,7 +450,8 @@ impl Imperfections {
                 for x in 0..n {
                     let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
                     let f = fbm(u, v, 3, 5, s);
-                    let k = smoothstep(0.52, 0.8, f) * 0.7 + smoothstep(0.35, 0.9, fbm(u, v, 12, 3, s ^ 7)) * 0.3;
+                    let k = smoothstep(0.52, 0.8, f) * 0.7
+                        + smoothstep(0.35, 0.9, fbm(u, v, 12, 3, s ^ 7)) * 0.3;
                     m[y * n + x] += k * self.smudges;
                 }
             }
@@ -467,7 +517,9 @@ impl Pcg {
 
     fn next_u32(&mut self) -> u32 {
         let old = self.0;
-        self.0 = old.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.0 = old
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
         let xorshifted = (((old >> 18) ^ old) >> 27) as u32;
         xorshifted.rotate_right((old >> 59) as u32)
     }
@@ -478,7 +530,9 @@ impl Pcg {
 }
 
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0xcb1a_b31f);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ seed.wrapping_mul(0xcb1a_b31f);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2c1b_3c6d);
     h ^= h >> 12;
@@ -525,7 +579,10 @@ fn fbm(u: f32, v: f32, period: i32, octaves: u32, seed: u32) -> f32 {
 
 /// Add `a` to texel (x, y), wrapping.
 fn add(m: &mut [f32], n: usize, x: i32, y: i32, a: f32) {
-    let (x, y) = (x.rem_euclid(n as i32) as usize, y.rem_euclid(n as i32) as usize);
+    let (x, y) = (
+        x.rem_euclid(n as i32) as usize,
+        y.rem_euclid(n as i32) as usize,
+    );
     let v = &mut m[y * n + x];
     *v = (*v + a).min(1.5);
 }
@@ -569,9 +626,16 @@ fn fingerprint(m: &mut [f32], n: usize, rng: &mut Pcg, strength: f32) {
                 continue;
             }
             let warp = fbm(lx * 0.25 + 0.5, ly * 0.25 + 0.5, 4, 2, warp_seed) - 0.5;
-            let ridge = 0.5 + 0.5 * ((r + warp * 0.35 + lx * 0.08) * ridges * std::f32::consts::TAU).cos();
+            let ridge =
+                0.5 + 0.5 * ((r + warp * 0.35 + lx * 0.08) * ridges * std::f32::consts::TAU).cos();
             let fade = 1.0 - smoothstep(0.55, 1.0, r);
-            add(m, n, cx as i32 + dx, cy as i32 + dy, alpha * fade * smoothstep(0.45, 0.85, ridge));
+            add(
+                m,
+                n,
+                cx as i32 + dx,
+                cy as i32 + dy,
+                alpha * fade * smoothstep(0.45, 0.85, ridge),
+            );
         }
     }
 }
@@ -619,7 +683,11 @@ mod tests {
 
     #[test]
     fn a_clean_surface_has_no_wear() {
-        let m = Imperfections { size: 64, ..Default::default() }.mask();
+        let m = Imperfections {
+            size: 64,
+            ..Default::default()
+        }
+        .mask();
         assert!(m.iter().all(|&v| v == 0.0));
     }
 
@@ -628,8 +696,18 @@ mod tests {
         // The noise wraps: the first column continues from the last as
         // smoothly as any two neighbours do.
         let n = 128usize;
-        let m = Imperfections { size: n as u32, smudges: 1.0, ..Default::default() }.mask();
-        let step = |a: usize, b: usize| (0..n).map(|y| (m[y * n + a] - m[y * n + b]).abs()).sum::<f32>() / n as f32;
+        let m = Imperfections {
+            size: n as u32,
+            smudges: 1.0,
+            ..Default::default()
+        }
+        .mask();
+        let step = |a: usize, b: usize| {
+            (0..n)
+                .map(|y| (m[y * n + a] - m[y * n + b]).abs())
+                .sum::<f32>()
+                / n as f32
+        };
         let seam = step(n - 1, 0);
         let inside = (1..n).map(|x| step(x - 1, x)).sum::<f32>() / (n - 1) as f32;
         assert!(seam < 4.0 * inside + 1e-3, "seam {seam} against {inside}");
@@ -637,18 +715,33 @@ mod tests {
 
     #[test]
     fn roughness_runs_from_base_to_worn() {
-        let t = Imperfections { size: 64, ..Imperfections::handled(1) }.roughness_map(0.1, 0.5);
+        let t = Imperfections {
+            size: 64,
+            ..Imperfections::handled(1)
+        }
+        .roughness_map(0.1, 0.5);
         let g: Vec<u8> = t.data.chunks(4).map(|p| p[1]).collect();
         let (lo, hi) = (*g.iter().min().unwrap(), *g.iter().max().unwrap());
         assert_eq!(lo, (0.1f32 * 255.0 + 0.5) as u8);
-        assert!(hi > lo + 40 && hi <= (0.5f32 * 255.0 + 0.5) as u8, "{lo}..{hi}");
+        assert!(
+            hi > lo + 40 && hi <= (0.5f32 * 255.0 + 0.5) as u8,
+            "{lo}..{hi}"
+        );
     }
 
     #[test]
     fn gobos_pass_some_light_and_stop_some() {
         for g in [
-            Gobo::Blinds { slats: 8, open: 0.5, softness: 0.1, angle: 0.3 },
-            Gobo::Dapple { cover: 0.5, seed: 3 },
+            Gobo::Blinds {
+                slats: 8,
+                open: 0.5,
+                softness: 0.1,
+                angle: 0.3,
+            },
+            Gobo::Dapple {
+                cover: 0.5,
+                seed: 3,
+            },
         ] {
             let t = gobo(64, g);
             let lit = t.data.chunks(4).filter(|p| p[0] > 200).count() as f32 / (64.0 * 64.0);
@@ -660,7 +753,14 @@ mod tests {
 
     #[test]
     fn reliefs_make_unit_normals_that_lean_both_ways() {
-        for r in [Relief::Knurl { pitch: 12, angle: 0.5 }, Relief::Weave { threads: 8 }, Relief::Brushed { seed: 2 }] {
+        for r in [
+            Relief::Knurl {
+                pitch: 12,
+                angle: 0.5,
+            },
+            Relief::Weave { threads: 8 },
+            Relief::Brushed { seed: 2 },
+        ] {
             let t = relief_normal_map(64, r, 8.0);
             let dec = |b: u8| b as f32 / 255.0 * 2.0 - 1.0;
             let (mut left, mut right) = (0, 0);
@@ -668,8 +768,12 @@ mod tests {
                 let n = [dec(p[0]), dec(p[1]), dec(p[2])];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                 assert!((l - 1.0).abs() < 0.02 && n[2] > 0.0, "{r:?}: {n:?}");
-                if n[0] < -0.05 { left += 1 }
-                if n[0] > 0.05 { right += 1 }
+                if n[0] < -0.05 {
+                    left += 1
+                }
+                if n[0] > 0.05 {
+                    right += 1
+                }
             }
             assert!(left > 0 && right > 0, "{r:?}: flat");
         }
@@ -678,7 +782,15 @@ mod tests {
     #[test]
     fn an_emboss_rises_where_the_mask_is() {
         let n = 32usize;
-        let mask: Vec<f32> = (0..n * n).map(|i| if (i % n) > 8 && (i % n) < 24 && (i / n) > 8 && (i / n) < 24 { 1.0 } else { 0.0 }).collect();
+        let mask: Vec<f32> = (0..n * n)
+            .map(|i| {
+                if (i % n) > 8 && (i % n) < 24 && (i / n) > 8 && (i / n) < 24 {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
         let h = emboss_height(&mask, n as u32, 1.5, 1.0);
         assert!(h[16 * n + 16] > 0.9 && h[2 * n + 2] < 0.01);
         let d = emboss_height(&mask, n as u32, 1.5, -1.0);
@@ -687,9 +799,14 @@ mod tests {
 
     #[test]
     fn stone_and_paper_vary_but_stay_near_their_base() {
-        for maps in [travertine(64, 3, [0.62, 0.56, 0.48]), paper(64, 3, [0.6, 0.6, 0.6], 0.8)] {
+        for maps in [
+            travertine(64, 3, [0.62, 0.56, 0.48]),
+            paper(64, 3, [0.6, 0.6, 0.6], 0.8),
+        ] {
             let px: Vec<&[u8]> = maps.color.data.chunks(4).collect();
-            let (lo, hi) = px.iter().fold((255u8, 0u8), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+            let (lo, hi) = px
+                .iter()
+                .fold((255u8, 0u8), |(a, b), p| (a.min(p[1]), b.max(p[1])));
             assert!(hi > lo + 3, "flat colour {lo}..{hi}");
             assert!(hi < 245 && lo > 40, "too far from its base {lo}..{hi}");
             assert_eq!(maps.roughness.width, 64);
@@ -703,7 +820,13 @@ mod tests {
         let at = |x: usize, y: usize| t.data[(y * 64 + x) * 4];
         assert_eq!(at(32, 32), 255);
         assert!(at(63, 32) < 110 && at(63, 32) > 80, "{}", at(63, 32));
-        let strip = softbox_gradient(16, SoftboxFalloff::Linear { start: 1.0, end: 0.2 });
+        let strip = softbox_gradient(
+            16,
+            SoftboxFalloff::Linear {
+                start: 1.0,
+                end: 0.2,
+            },
+        );
         assert!(strip.data[0] > strip.data[15 * 16 * 4] + 150);
     }
 }

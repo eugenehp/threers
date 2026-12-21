@@ -80,12 +80,18 @@ fn to_mesh(g: &BufferGeometry) -> Option<MeshGL64> {
 /// feature and well above `f32` rounding there.
 fn settle(m: Manifold) -> Manifold {
     let b = m.bounding_box();
-    let size = (b.max.x - b.min.x).max(b.max.y - b.min.y).max(b.max.z - b.min.z);
+    let size = (b.max.x - b.min.x)
+        .max(b.max.y - b.min.y)
+        .max(b.max.z - b.min.z);
     if !size.is_finite() || size <= 0.0 {
         return m;
     }
     let settled = m.set_tolerance(size * 1e-6);
-    if settled.status() == manifold_rust::types::Error::NoError { settled } else { m }
+    if settled.status() == manifold_rust::types::Error::NoError {
+        settled
+    } else {
+        m
+    }
 }
 
 /// Convert a Manifold result back to a geometry.

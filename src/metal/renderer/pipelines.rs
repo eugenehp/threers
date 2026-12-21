@@ -3,7 +3,11 @@ use super::*;
 impl MetalRenderer {
     /// The `MTLDepthStencilState` for one compare function and write flag,
     /// made on first use.
-    pub(super) fn depth_state(&mut self, compare: NSUInteger, write: bool) -> Result<Id, MetalError> {
+    pub(super) fn depth_state(
+        &mut self,
+        compare: NSUInteger,
+        write: bool,
+    ) -> Result<Id, MetalError> {
         if !self.depth_states.contains_key(&(compare, write)) {
             let state = depth_stencil_state(&self.device, compare, write)?;
             self.depth_states.insert((compare, write), state);
@@ -21,7 +25,9 @@ impl MetalRenderer {
                         .get(&id)
                         .and_then(|l| l.as_ref())
                         .map(|l| l.id())
-                        .ok_or_else(|| MetalError::Unsupported("custom shader not compiled".into()))?;
+                        .ok_or_else(|| {
+                            MetalError::Unsupported("custom shader not compiled".into())
+                        })?;
                     crate::metal::resources::custom_render_pipeline(&self.device, key, library)?
                 }
             };
@@ -35,7 +41,9 @@ impl MetalRenderer {
     /// when it has one, otherwise its WGSL — fragment and any custom vertex
     /// stage — translated (`wgsl_material_to_msl`).
     pub(super) fn custom_shader(&mut self, material: &Material) -> u64 {
-        let Material::Shader(m) = material else { return 0 };
+        let Material::Shader(m) = material else {
+            return 0;
+        };
         let msl: Arc<str> = match &m.msl {
             Some(msl) => msl.as_str().into(),
             None => {
@@ -78,7 +86,9 @@ impl MetalRenderer {
         }
         let source = format!("{}\n{msl}", self.device.shader_source());
         let _pool = crate::metal::objc::AutoreleasePool::new();
-        let lib = match unsafe { crate::metal::device::compile_library(self.device.device_id(), &source) } {
+        let lib = match unsafe {
+            crate::metal::device::compile_library(self.device.device_id(), &source)
+        } {
             Ok(lib) => Some(lib),
             Err(e) => {
                 // The compiler names a line of the combined source, most of

@@ -231,16 +231,23 @@ pub fn suggest(model: &dyn WordModel, before: &str, n: usize) -> Vec<String> {
 pub fn cased(word: &str, typed: &str, sentence_start: bool) -> String {
     let capital = |w: &str| {
         let mut c = w.chars();
-        c.next()
-            .map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+        c.next().map_or_else(String::new, |f| {
+            f.to_uppercase().collect::<String>() + c.as_str()
+        })
     };
     let mut letters = typed.chars().filter(|c| c.is_alphabetic());
     let shouting = typed.chars().filter(|c| c.is_alphabetic()).count() > 1
-        && typed.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
+        && typed
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .all(char::is_uppercase);
     if shouting {
         return word.to_uppercase();
     }
-    let is_i = word == "i" || word.strip_prefix("i'").is_some_and(|r| ["m", "ll", "d", "ve"].contains(&r));
+    let is_i = word == "i"
+        || word
+            .strip_prefix("i'")
+            .is_some_and(|r| ["m", "ll", "d", "ve"].contains(&r));
     if is_i || sentence_start || letters.next().is_some_and(char::is_uppercase) {
         capital(word)
     } else {
@@ -358,9 +365,15 @@ mod tests {
     #[test]
     fn context_before_the_caret() {
         let (c, t) = split_context("Fine. See you to", 3);
-        assert_eq!((c, t.as_str()), (vec![BOS.to_owned(), "see".into(), "you".into()], "to"));
+        assert_eq!(
+            (c, t.as_str()),
+            (vec![BOS.to_owned(), "see".into(), "you".into()], "to")
+        );
         let (c, t) = split_context("one two three four ", 2);
-        assert_eq!((c, t.as_str()), (vec!["three".to_owned(), "four".into()], ""));
+        assert_eq!(
+            (c, t.as_str()),
+            (vec!["three".to_owned(), "four".into()], "")
+        );
         let (c, _) = split_context("", 2);
         assert_eq!(c, vec![BOS]);
         let (c, _) = split_context("a b ", 3);
@@ -409,14 +422,23 @@ mod tests {
                 Some(0.1f32.ln())
             }
         }
-        let freq = |w: &str| if w == "zed" { 0.5f32.ln() } else { 0.25f32.ln() };
+        let freq = |w: &str| {
+            if w == "zed" {
+                0.5f32.ln()
+            } else {
+                0.25f32.ln()
+            }
+        };
         let plain = log_probs_or(&Fixed(vec![("a", 0.9)]), &[], &["a", "zed"], freq);
         assert_eq!(plain, [0.9f32.ln(), 0.5f32.ln()], "the frequency alone");
         let m = Unk(Fixed(vec![("a", 0.9)]));
         let lp = log_probs_or(&m, &[], &["a", "zed", "qua"], freq);
         assert!((lp[1].exp() - 0.05).abs() < 1e-6 && (lp[2].exp() - 0.025).abs() < 1e-6);
         let mixed = Interpolated::new().with(m, 1.0).with(Fixed(vec![]), 1.0);
-        assert!((mixed.unknown_log_prob(&[]).unwrap().exp() - 0.1).abs() < 1e-6, "only the model that can say");
+        assert!(
+            (mixed.unknown_log_prob(&[]).unwrap().exp() - 0.1).abs() < 1e-6,
+            "only the model that can say"
+        );
     }
 
     #[test]
@@ -428,7 +450,11 @@ mod tests {
         assert_eq!(cased("nasa", "NA", false), "NASA");
         assert_eq!(cased("the", "th", false), "the");
         let m = Fixed(vec![("the", 0.5), ("i", 0.3), ("then", 0.2)]);
-        assert_eq!(suggest(&m, "", 3), ["The", "I", "Then"], "a sentence's start");
+        assert_eq!(
+            suggest(&m, "", 3),
+            ["The", "I", "Then"],
+            "a sentence's start"
+        );
         assert_eq!(suggest(&m, "Fine. ", 3), ["The", "I", "Then"]);
         assert_eq!(suggest(&m, "so ", 3), ["the", "I", "then"]);
         assert_eq!(suggest(&m, "so Th", 3), ["The", "Then"]);
@@ -442,11 +468,18 @@ mod tests {
         let lp = m.log_probs(&[], &["a", "b", "c", "d"]);
         assert!((lp[0].unwrap().exp() - 0.5).abs() < 1e-6);
         assert!((lp[1].unwrap().exp() - 0.3).abs() < 1e-6);
-        assert!((lp[2].unwrap().exp() - 0.2).abs() < 1e-6, "only the share of the model knowing it");
+        assert!(
+            (lp[2].unwrap().exp() - 0.2).abs() < 1e-6,
+            "only the share of the model knowing it"
+        );
         assert_eq!(lp[3], None);
         let p: Vec<String> = m.predict(&[], "", 2).into_iter().map(|x| x.0).collect();
         assert_eq!(p, ["a", "b"], "c's 0.4 is half of it: 0.2 < b's 0.3");
-        assert_eq!(suggest(&m, "x.", 3), Vec::<String>::new(), "no word glued to a period");
+        assert_eq!(
+            suggest(&m, "x.", 3),
+            Vec::<String>::new(),
+            "no word glued to a period"
+        );
         assert_eq!(suggest(&m, "x b", 3), ["b"]);
     }
 }

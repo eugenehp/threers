@@ -31,7 +31,11 @@ impl Jade {
         let mut out = MeshExport {
             positions: s.position.iter().map(|p| p.to_f32()).collect(),
             normals: (0..n).map(|c| s.normal(c).to_f32()).collect(),
-            colors: s.base_color.iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect(),
+            colors: s
+                .base_color
+                .iter()
+                .map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])
+                .collect(),
             roughness: (0..n).map(|c| s.roughness(c) as f32).collect(),
             indices: Vec::new(),
             mean_free_path: self.medium.sigma_t.map(|v| (1.0 / v.max(1e-9)) as f32),
@@ -98,7 +102,11 @@ impl MeshExport {
     pub fn to_obj(&self) -> String {
         use std::fmt::Write;
         let mut s = String::new();
-        let _ = writeln!(s, "# threers-foam JADE export; mean free path {:?}, ior {}", self.mean_free_path, self.ior);
+        let _ = writeln!(
+            s,
+            "# threers-foam JADE export; mean free path {:?}, ior {}",
+            self.mean_free_path, self.ior
+        );
         for (p, c) in self.positions.iter().zip(&self.colors) {
             let _ = writeln!(s, "v {} {} {} {} {} {}", p[0], p[1], p[2], c[0], c[1], c[2]);
         }
@@ -106,7 +114,13 @@ impl MeshExport {
             let _ = writeln!(s, "vn {} {} {}", n[0], n[1], n[2]);
         }
         for t in self.indices.chunks(3) {
-            let _ = writeln!(s, "f {0}//{0} {1}//{1} {2}//{2}", t[0] + 1, t[1] + 1, t[2] + 1);
+            let _ = writeln!(
+                s,
+                "f {0}//{0} {1}//{1} {2}//{2}",
+                t[0] + 1,
+                t[1] + 1,
+                t[2] + 1
+            );
         }
         s
     }

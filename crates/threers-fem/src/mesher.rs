@@ -94,9 +94,17 @@ impl TetMesh {
                 .copied()
                 .filter(|&(a, b, _)| crosses(f[a as usize], f[b as usize]))
                 .collect();
-            let roots: Vec<(f64, V3)> = map_maybe_parallel(&crossing_edges, &|&(a, b, _): &(u32, u32, bool)| {
-                root(&sdf, pos[a as usize], pos[b as usize], f[a as usize], f[b as usize], h)
-            });
+            let roots: Vec<(f64, V3)> =
+                map_maybe_parallel(&crossing_edges, &|&(a, b, _): &(u32, u32, bool)| {
+                    root(
+                        &sdf,
+                        pos[a as usize],
+                        pos[b as usize],
+                        f[a as usize],
+                        f[b as usize],
+                        h,
+                    )
+                });
             let mut out = Vec::new();
             for (&(a, b, long), (t, p)) in crossing_edges.iter().zip(roots) {
                 let alpha = if long { ALPHA_LONG } else { ALPHA_SHORT };
@@ -130,7 +138,15 @@ impl TetMesh {
             .map(|&(a, b, _)| (a.min(b), a.max(b)))
             .collect();
         let cut_points: Vec<V3> = map_maybe_parallel(&surviving, &|&(a, b): &(u32, u32)| {
-            root(&sdf, pos[a as usize], pos[b as usize], f[a as usize], f[b as usize], h).1
+            root(
+                &sdf,
+                pos[a as usize],
+                pos[b as usize],
+                f[a as usize],
+                f[b as usize],
+                h,
+            )
+            .1
         });
         for (i, e) in surviving.iter().enumerate() {
             cut_index.insert(*e, (count + i) as u32);
@@ -267,7 +283,11 @@ fn prism(v: [u32; 6], out: &mut Vec<[u32; 4]>) {
     // Relabel so the smallest vertex is v0, keeping the prism's structure:
     // a rotation of the triangles, and a swap of top and bottom.
     let m = (0..6).min_by_key(|&i| v[i]).unwrap();
-    let (bottom, top) = if m < 3 { ([0, 1, 2], [3, 4, 5]) } else { ([3, 4, 5], [0, 1, 2]) };
+    let (bottom, top) = if m < 3 {
+        ([0, 1, 2], [3, 4, 5])
+    } else {
+        ([3, 4, 5], [0, 1, 2])
+    };
     let r = m % 3;
     let w = [
         v[bottom[r]],
@@ -448,7 +468,11 @@ mod tests {
             [1.0, 0.0, 1.0],
             [0.0, 1.0, 1.0],
         ];
-        for perm in [[0u32, 1, 2, 3, 4, 5], [4, 2, 5, 0, 3, 1], [5, 4, 3, 2, 1, 0]] {
+        for perm in [
+            [0u32, 1, 2, 3, 4, 5],
+            [4, 2, 5, 0, 3, 1],
+            [5, 4, 3, 2, 1, 0],
+        ] {
             // Relabel vertex ids without moving the points.
             let mut out = Vec::new();
             prism(perm, &mut out);

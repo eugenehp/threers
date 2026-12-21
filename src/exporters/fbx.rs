@@ -8,7 +8,9 @@
 //! to model and model to the scene root. Arrays are written uncompressed,
 //! which every reader accepts.
 
-use super::{apply_matrix4, attr3, count, normal_matrix, transform_normal, ExportKind, ExportObject};
+use super::{
+    apply_matrix4, attr3, count, normal_matrix, transform_normal, ExportKind, ExportObject,
+};
 
 /// What [`write_fbx_binary`] writes beyond the geometry.
 #[derive(Debug, Clone)]
@@ -105,8 +107,18 @@ impl Prop {
                 out.extend((v.len() as u32).to_le_bytes());
                 out.extend(v.as_bytes());
             }
-            Prop::F64s(v) => array(out, b'd', v.len(), v.iter().flat_map(|x| x.to_le_bytes()).collect()),
-            Prop::I32s(v) => array(out, b'i', v.len(), v.iter().flat_map(|x| x.to_le_bytes()).collect()),
+            Prop::F64s(v) => array(
+                out,
+                b'd',
+                v.len(),
+                v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+            ),
+            Prop::I32s(v) => array(
+                out,
+                b'i',
+                v.len(),
+                v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+            ),
         }
     }
 }
@@ -152,11 +164,19 @@ pub fn write_fbx_binary(objects: &[ExportObject], options: &FbxOptions) -> Vec<u
     for (k, o) in &meshes {
         let model_id = 1_000_000 + *k as i64 * 10;
         let (geometry_id, material_id) = (model_id + 1, model_id + 2);
-        let name = if o.name.is_empty() { format!("mesh{k}") } else { o.name.clone() };
+        let name = if o.name.is_empty() {
+            format!("mesh{k}")
+        } else {
+            o.name.clone()
+        };
         nodes.push(geometry(geometry_id, &name, o));
         nodes.push(node(
             "Model",
-            vec![Prop::I64(model_id), s(&format!("{name}\0\u{1}Model")), s("Mesh")],
+            vec![
+                Prop::I64(model_id),
+                s(&format!("{name}\0\u{1}Model")),
+                s("Mesh"),
+            ],
             vec![
                 node("Version", vec![Prop::I32(232)], vec![]),
                 node("Properties70", vec![], vec![]),
@@ -164,14 +184,26 @@ pub fn write_fbx_binary(objects: &[ExportObject], options: &FbxOptions) -> Vec<u
                 node("Culling", vec![s("CullingOff")], vec![]),
             ],
         ));
-        connections.push(node("C", vec![s("OO"), Prop::I64(model_id), Prop::I64(0)], vec![]));
-        connections.push(node("C", vec![s("OO"), Prop::I64(geometry_id), Prop::I64(model_id)], vec![]));
+        connections.push(node(
+            "C",
+            vec![s("OO"), Prop::I64(model_id), Prop::I64(0)],
+            vec![],
+        ));
+        connections.push(node(
+            "C",
+            vec![s("OO"), Prop::I64(geometry_id), Prop::I64(model_id)],
+            vec![],
+        ));
         if let Some(c) = options.colors.get(*k) {
             materials += 1;
             let rgb = c.map(|v| Prop::F64(v as f64)).to_vec();
             nodes.push(node(
                 "Material",
-                vec![Prop::I64(material_id), s(&format!("{name}\0\u{1}Material")), s("")],
+                vec![
+                    Prop::I64(material_id),
+                    s(&format!("{name}\0\u{1}Material")),
+                    s(""),
+                ],
                 vec![
                     node("Version", vec![Prop::I32(102)], vec![]),
                     node("ShadingModel", vec![s("phong")], vec![]),
@@ -186,10 +218,20 @@ pub fn write_fbx_binary(objects: &[ExportObject], options: &FbxOptions) -> Vec<u
                     ),
                 ],
             ));
-            connections.push(node("C", vec![s("OO"), Prop::I64(material_id), Prop::I64(model_id)], vec![]));
+            connections.push(node(
+                "C",
+                vec![s("OO"), Prop::I64(material_id), Prop::I64(model_id)],
+                vec![],
+            ));
         }
     }
-    let definition = |kind: &str, n: usize| node("ObjectType", vec![s(kind)], vec![node("Count", vec![Prop::I32(n as i32)], vec![])]);
+    let definition = |kind: &str, n: usize| {
+        node(
+            "ObjectType",
+            vec![s(kind)],
+            vec![node("Count", vec![Prop::I32(n as i32)], vec![])],
+        )
+    };
     let top = vec![
         node(
             "FBXHeaderExtension",
@@ -215,8 +257,18 @@ pub fn write_fbx_binary(objects: &[ExportObject], options: &FbxOptions) -> Vec<u
                         p70("FrontAxisSign", "int", "Integer", vec![Prop::I32(1)]),
                         p70("CoordAxis", "int", "Integer", vec![Prop::I32(0)]),
                         p70("CoordAxisSign", "int", "Integer", vec![Prop::I32(1)]),
-                        p70("UnitScaleFactor", "double", "Number", vec![Prop::F64(options.unit_scale_factor)]),
-                        p70("OriginalUnitScaleFactor", "double", "Number", vec![Prop::F64(options.unit_scale_factor)]),
+                        p70(
+                            "UnitScaleFactor",
+                            "double",
+                            "Number",
+                            vec![Prop::F64(options.unit_scale_factor)],
+                        ),
+                        p70(
+                            "OriginalUnitScaleFactor",
+                            "double",
+                            "Number",
+                            vec![Prop::F64(options.unit_scale_factor)],
+                        ),
                     ],
                 ),
             ],
@@ -226,7 +278,11 @@ pub fn write_fbx_binary(objects: &[ExportObject], options: &FbxOptions) -> Vec<u
             vec![],
             vec![
                 node("Version", vec![Prop::I32(100)], vec![]),
-                node("Count", vec![Prop::I32((meshes.len() * 2 + materials) as i32)], vec![]),
+                node(
+                    "Count",
+                    vec![Prop::I32((meshes.len() * 2 + materials) as i32)],
+                    vec![],
+                ),
                 definition("Model", meshes.len()),
                 definition("Geometry", meshes.len()),
                 definition("Material", materials),
@@ -325,7 +381,15 @@ fn geometry(id: i64, name: &str, o: &ExportObject) -> Node {
         ],
     ));
     children.push(node("Layer", vec![Prop::I32(0)], layer));
-    node("Geometry", vec![Prop::I64(id), s(&format!("{name}\0\u{1}Geometry")), s("Mesh")], children)
+    node(
+        "Geometry",
+        vec![
+            Prop::I64(id),
+            s(&format!("{name}\0\u{1}Geometry")),
+            s("Mesh"),
+        ],
+        children,
+    )
 }
 
 #[cfg(test)]
@@ -347,30 +411,47 @@ mod tests {
                         at += 1;
                     }
                     b'I' => {
-                        out.push(Prop::I32(i32::from_le_bytes(b[at..at + 4].try_into().unwrap())));
+                        out.push(Prop::I32(i32::from_le_bytes(
+                            b[at..at + 4].try_into().unwrap(),
+                        )));
                         at += 4;
                     }
                     b'L' => {
-                        out.push(Prop::I64(i64::from_le_bytes(b[at..at + 8].try_into().unwrap())));
+                        out.push(Prop::I64(i64::from_le_bytes(
+                            b[at..at + 8].try_into().unwrap(),
+                        )));
                         at += 8;
                     }
                     b'D' => {
-                        out.push(Prop::F64(f64::from_le_bytes(b[at..at + 8].try_into().unwrap())));
+                        out.push(Prop::F64(f64::from_le_bytes(
+                            b[at..at + 8].try_into().unwrap(),
+                        )));
                         at += 8;
                     }
                     b'S' => {
                         let len = u32_at(at) as usize;
-                        out.push(Prop::Str(String::from_utf8(b[at + 4..at + 4 + len].to_vec()).unwrap()));
+                        out.push(Prop::Str(
+                            String::from_utf8(b[at + 4..at + 4 + len].to_vec()).unwrap(),
+                        ));
                         at += 4 + len;
                     }
                     b'd' | b'i' => {
-                        let (n, enc, len) = (u32_at(at) as usize, u32_at(at + 4), u32_at(at + 8) as usize);
+                        let (n, enc, len) =
+                            (u32_at(at) as usize, u32_at(at + 4), u32_at(at + 8) as usize);
                         assert_eq!(enc, 0);
                         let data = &b[at + 12..at + 12 + len];
                         out.push(if code == b'd' {
-                            Prop::F64s(data.chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect())
+                            Prop::F64s(
+                                data.chunks(8)
+                                    .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                                    .collect(),
+                            )
                         } else {
-                            Prop::I32s(data.chunks(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect())
+                            Prop::I32s(
+                                data.chunks(4)
+                                    .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+                                    .collect(),
+                            )
                         });
                         assert_eq!(len, n * if code == b'd' { 8 } else { 4 });
                         at += 12 + len;
@@ -383,7 +464,8 @@ mod tests {
         fn list(b: &[u8], mut at: usize, end: usize) -> (Vec<Node>, usize) {
             let mut nodes = vec![];
             while at + 13 <= end {
-                let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+                let u32_at =
+                    |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
                 let (node_end, n, plen) = (u32_at(at), u32_at(at + 4), u32_at(at + 8));
                 if node_end == 0 {
                     return (nodes, at + 13);
@@ -418,20 +500,57 @@ mod tests {
         let mut o = ExportObject::mesh("box", g);
         // Moved 10 along x: the vertices are written in world space.
         o.matrix_world[12] = 10.0;
-        let bytes = write_fbx_binary(&[o], &FbxOptions { unit_scale_factor: 0.1, colors: vec![[1.0, 0.5, 0.0]] });
+        let bytes = write_fbx_binary(
+            &[o],
+            &FbxOptions {
+                unit_scale_factor: 0.1,
+                colors: vec![[1.0, 0.5, 0.0]],
+            },
+        );
         let top = read(&bytes);
         let names: Vec<&str> = top.iter().map(|n| n.name.as_str()).collect();
-        assert_eq!(names, ["FBXHeaderExtension", "GlobalSettings", "Definitions", "Objects", "Connections"]);
+        assert_eq!(
+            names,
+            [
+                "FBXHeaderExtension",
+                "GlobalSettings",
+                "Definitions",
+                "Objects",
+                "Connections"
+            ]
+        );
         let objects = &top[3].children;
         let geometry = objects.iter().find(|n| n.name == "Geometry").unwrap();
-        let get = |n: &str| geometry.children.iter().find(|c| c.name == n).unwrap().props[0].clone();
-        let Prop::F64s(v) = get("Vertices") else { panic!() };
-        let Prop::I32s(idx) = get("PolygonVertexIndex") else { panic!() };
+        let get = |n: &str| {
+            geometry
+                .children
+                .iter()
+                .find(|c| c.name == n)
+                .unwrap()
+                .props[0]
+                .clone()
+        };
+        let Prop::F64s(v) = get("Vertices") else {
+            panic!()
+        };
+        let Prop::I32s(idx) = get("PolygonVertexIndex") else {
+            panic!()
+        };
         assert_eq!(idx.len(), 36, "twelve triangles");
-        assert_eq!(idx.iter().filter(|&&i| i < 0).count(), 12, "each closed by a complemented index");
+        assert_eq!(
+            idx.iter().filter(|&&i| i < 0).count(),
+            12,
+            "each closed by a complemented index"
+        );
         let xs: Vec<f64> = v.chunks(3).map(|c| c[0]).collect();
-        assert!(xs.iter().all(|&x| (x - 9.0).abs() < 1e-6 || (x - 11.0).abs() < 1e-6));
+        assert!(xs
+            .iter()
+            .all(|&x| (x - 9.0).abs() < 1e-6 || (x - 11.0).abs() < 1e-6));
         assert_eq!(objects.iter().filter(|n| n.name == "Material").count(), 1);
-        assert_eq!(top[4].children.len(), 3, "model to root, geometry and material to model");
+        assert_eq!(
+            top[4].children.len(),
+            3,
+            "model to root, geometry and material to model"
+        );
     }
 }

@@ -3,7 +3,10 @@ use std::time::Instant;
 use threers_foam::{foam::Foam, V3};
 
 fn main() {
-    let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(200_000);
+    let n: usize = std::env::args()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(200_000);
     let mut s = 1u64;
     let mut r = || {
         s ^= s << 13;
@@ -17,5 +20,9 @@ fn main() {
     println!("foam of {n}: {:.2?}, {} edges", t.elapsed(), foam.adj.len());
     let t = Instant::now();
     let g = foam.geometry();
-    println!("geometry: {:.2?}, volume {:.4}", t.elapsed(), g.volume.iter().sum::<f64>());
+    println!(
+        "geometry: {:.2?}, volume {:.4}",
+        t.elapsed(),
+        g.volume.iter().sum::<f64>()
+    );
 }

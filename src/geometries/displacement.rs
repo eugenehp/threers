@@ -116,9 +116,15 @@ impl Mesh {
     fn from(g: &BufferGeometry, span: Option<(u32, u32)>) -> Option<Self> {
         let pos = g.get_attribute("position").filter(|a| a.item_size >= 3)?;
         let count = pos.count();
-        let nrm = g.get_attribute("normal").filter(|a| a.item_size >= 3 && a.count() == count);
-        let uva = g.get_attribute("uv").filter(|a| a.item_size >= 2 && a.count() == count);
-        let col = g.get_attribute("color").filter(|a| a.item_size >= 3 && a.count() == count);
+        let nrm = g
+            .get_attribute("normal")
+            .filter(|a| a.item_size >= 3 && a.count() == count);
+        let uva = g
+            .get_attribute("uv")
+            .filter(|a| a.item_size >= 2 && a.count() == count);
+        let col = g
+            .get_attribute("color")
+            .filter(|a| a.item_size >= 3 && a.count() == count);
         let v3 = |a: &BufferAttribute, i: usize| {
             let b = i * a.item_size;
             Vector3::new(a.array[b], a.array[b + 1], a.array[b + 2])
@@ -141,13 +147,22 @@ impl Mesh {
         let mut vertex = |i: usize, m: &mut Mesh| -> u32 {
             let p = v3(pos, i);
             let n = nrm.map_or(Vector3::ZERO, |a| v3(a, i));
-            let uv = uva.map_or(Vector2::new(0.0, 0.0), |a| Vector2::new(a.array[i * a.item_size], a.array[i * a.item_size + 1]));
+            let uv = uva.map_or(Vector2::new(0.0, 0.0), |a| {
+                Vector2::new(a.array[i * a.item_size], a.array[i * a.item_size + 1])
+            });
             let c = col.map_or(Vector3::ZERO, |a| v3(a, i));
             let key = [
-                p.x.to_bits(), p.y.to_bits(), p.z.to_bits(),
-                n.x.to_bits(), n.y.to_bits(), n.z.to_bits(),
-                uv.x.to_bits(), uv.y.to_bits(),
-                c.x.to_bits(), c.y.to_bits(), c.z.to_bits(),
+                p.x.to_bits(),
+                p.y.to_bits(),
+                p.z.to_bits(),
+                n.x.to_bits(),
+                n.y.to_bits(),
+                n.z.to_bits(),
+                uv.x.to_bits(),
+                uv.y.to_bits(),
+                c.x.to_bits(),
+                c.y.to_bits(),
+                c.z.to_bits(),
             ];
             *weld.entry(key).or_insert_with(|| {
                 m.p.push(p);
@@ -193,7 +208,11 @@ impl Mesh {
         let (a, b) = (a as usize, b as usize);
         self.p.push((self.p[a] + self.p[b]) * 0.5);
         let n = self.n[a] + self.n[b];
-        self.n.push(if n.length_sq() > 0.0 { n.normalize() } else { n });
+        self.n.push(if n.length_sq() > 0.0 {
+            n.normalize()
+        } else {
+            n
+        });
         self.uv.push(Vector2::new(
             (self.uv[a].x + self.uv[b].x) * 0.5,
             (self.uv[a].y + self.uv[b].y) * 0.5,
@@ -224,7 +243,12 @@ fn needs_split(m: &Mesh, a: u32, b: u32, map: &CpuTexture, o: &TessellateOptions
     }
     if o.tolerance > 0.0 {
         let (ua, ub) = (m.uv[a as usize], m.uv[b as usize]);
-        let h = |t: f32| map.sample(Vector2::new(ua.x + (ub.x - ua.x) * t, ua.y + (ub.y - ua.y) * t))[0];
+        let h = |t: f32| {
+            map.sample(Vector2::new(
+                ua.x + (ub.x - ua.x) * t,
+                ua.y + (ub.y - ua.y) * t,
+            ))[0]
+        };
         let (ha, hb) = (h(0.0), h(1.0));
         for t in [0.25f32, 0.5, 0.75] {
             let line = ha + (hb - ha) * t;
@@ -331,8 +355,16 @@ pub fn bake_displacement(mesh: &mut crate::core::Mesh, options: &TessellateOptio
     }
     let mut material = (*mesh.material).clone();
     let (map, scale, bias) = match &mut material {
-        Material::Standard(m) => (m.displacement_map.take(), m.displacement_scale, m.displacement_bias),
-        Material::Physical(m) => (m.displacement_map.take(), m.displacement_scale, m.displacement_bias),
+        Material::Standard(m) => (
+            m.displacement_map.take(),
+            m.displacement_scale,
+            m.displacement_bias,
+        ),
+        Material::Physical(m) => (
+            m.displacement_map.take(),
+            m.displacement_scale,
+            m.displacement_bias,
+        ),
         _ => return false,
     };
     let Some(map) = map.and_then(|t| CpuTexture::from_texture(&t)) else {
@@ -345,13 +377,22 @@ pub fn bake_displacement(mesh: &mut crate::core::Mesh, options: &TessellateOptio
     true
 }
 
-pub(crate) fn displace_cpu(geometry: &BufferGeometry, map: &CpuTexture, scale: f32, bias: f32) -> BufferGeometry {
+pub(crate) fn displace_cpu(
+    geometry: &BufferGeometry,
+    map: &CpuTexture,
+    scale: f32,
+    bias: f32,
+) -> BufferGeometry {
     let Some(mut m) = Mesh::from(geometry, None) else {
         return geometry.clone();
     };
     for i in 0..m.p.len() {
         let h = map.sample(m.uv[i])[0] * scale + bias;
-        let n = if m.n[i].length_sq() > 0.0 { m.n[i].normalize() } else { m.n[i] };
+        let n = if m.n[i].length_sq() > 0.0 {
+            m.n[i].normalize()
+        } else {
+            m.n[i]
+        };
         m.p[i] = m.p[i] + n * h;
     }
     let mut g = m.into_geometry();
@@ -372,7 +413,11 @@ mod tests {
         let data = (0..s * s)
             .flat_map(|i| {
                 let (x, y) = (i % s, i / s);
-                let v = if (24..40).contains(&x) && (24..40).contains(&y) { 255 } else { 0 };
+                let v = if (24..40).contains(&x) && (24..40).contains(&y) {
+                    255
+                } else {
+                    0
+                };
                 [v, v, v, 255]
             })
             .collect();
@@ -404,10 +449,19 @@ mod tests {
         let g = tessellate_for_displacement(
             &PlaneGeometry::new(1.0, 1.0),
             &spot_map(),
-            &TessellateOptions { max_edge: 0.05, ..Default::default() },
+            &TessellateOptions {
+                max_edge: 0.05,
+                ..Default::default()
+            },
         );
         let pos = &g.get_attribute("position").unwrap().array;
-        let p = |i: u32| Vector3::new(pos[i as usize * 3], pos[i as usize * 3 + 1], pos[i as usize * 3 + 2]);
+        let p = |i: u32| {
+            Vector3::new(
+                pos[i as usize * 3],
+                pos[i as usize * 3 + 1],
+                pos[i as usize * 3 + 2],
+            )
+        };
         for t in g.index.as_ref().unwrap().chunks(3) {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 assert!((p(a) - p(b)).length() <= 0.05 + 1e-6);
@@ -422,20 +476,39 @@ mod tests {
     #[test]
     fn view_dicing_is_fine_near_the_camera_and_coarse_far() {
         // A square running away from a camera low over its near edge.
-        let view = ViewDicing { eye: Vector3::new(0.0, -0.6, 0.15), pixels_per_unit: 300.0, perspective: true, rate: 4.0 };
+        let view = ViewDicing {
+            eye: Vector3::new(0.0, -0.6, 0.15),
+            pixels_per_unit: 300.0,
+            perspective: true,
+            rate: 4.0,
+        };
         let g = tessellate_for_displacement(
             &PlaneGeometry::new(1.0, 1.0),
             &spot_map(),
-            &TessellateOptions { view: Some(view), max_depth: 12, ..Default::default() },
+            &TessellateOptions {
+                view: Some(view),
+                max_depth: 12,
+                ..Default::default()
+            },
         );
         assert!(edges_ok(&g));
         let pos = &g.get_attribute("position").unwrap().array;
-        let p = |i: u32| Vector3::new(pos[i as usize * 3], pos[i as usize * 3 + 1], pos[i as usize * 3 + 2]);
+        let p = |i: u32| {
+            Vector3::new(
+                pos[i as usize * 3],
+                pos[i as usize * 3 + 1],
+                pos[i as usize * 3 + 2],
+            )
+        };
         let (mut near, mut far) = ((0.0f32, 0), (0.0f32, 0));
         for t in g.index.as_ref().unwrap().chunks(3) {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 let (pa, pb) = (p(a), p(b));
-                assert!(view.pixels(pa, pb) <= view.rate + 1e-3, "an edge of {} px", view.pixels(pa, pb));
+                assert!(
+                    view.pixels(pa, pb) <= view.rate + 1e-3,
+                    "an edge of {} px",
+                    view.pixels(pa, pb)
+                );
                 let y = (pa.y + pb.y) * 0.5;
                 let len = (pa - pb).length();
                 if y < -0.4 {
@@ -454,7 +527,12 @@ mod tests {
         let g = tessellate_for_displacement(
             &PlaneGeometry::new(1.0, 1.0),
             &spot_map(),
-            &TessellateOptions { tolerance: 0.002, scale: 0.1, max_depth: 7, ..Default::default() },
+            &TessellateOptions {
+                tolerance: 0.002,
+                scale: 0.1,
+                max_depth: 7,
+                ..Default::default()
+            },
         );
         assert!(edges_ok(&g));
         // Count triangles near the square's edge (u or v about 0.375 or 0.625)
@@ -462,15 +540,25 @@ mod tests {
         let uv = &g.get_attribute("uv").unwrap().array;
         let (mut edge, mut corner) = (0, 0);
         for t in g.index.as_ref().unwrap().chunks(3) {
-            let c = t.iter().fold((0.0, 0.0), |a, &i| (a.0 + uv[i as usize * 2] / 3.0, a.1 + uv[i as usize * 2 + 1] / 3.0));
+            let c = t.iter().fold((0.0, 0.0), |a, &i| {
+                (
+                    a.0 + uv[i as usize * 2] / 3.0,
+                    a.1 + uv[i as usize * 2 + 1] / 3.0,
+                )
+            });
             let near = |v: f32| (v - 0.375).abs() < 0.03 || (v - 0.625).abs() < 0.03;
-            if (near(c.0) && (0.35..0.65).contains(&c.1)) || (near(c.1) && (0.35..0.65).contains(&c.0)) {
+            if (near(c.0) && (0.35..0.65).contains(&c.1))
+                || (near(c.1) && (0.35..0.65).contains(&c.0))
+            {
                 edge += 1;
             } else if c.0 < 0.2 && c.1 < 0.2 {
                 corner += 1;
             }
         }
-        assert!(edge > 20 * corner.max(1), "{edge} triangles along the step, {corner} in a flat corner");
+        assert!(
+            edge > 20 * corner.max(1),
+            "{edge} triangles along the step, {corner} in a flat corner"
+        );
     }
 
     #[test]
@@ -479,7 +567,10 @@ mod tests {
         let dense = tessellate_for_displacement(
             &PlaneGeometry::new(1.0, 1.0),
             &map,
-            &TessellateOptions { max_edge: 0.02, ..Default::default() },
+            &TessellateOptions {
+                max_edge: 0.02,
+                ..Default::default()
+            },
         );
         let g = displace(&dense, &map, 0.1, 0.0);
         let pos = &g.get_attribute("position").unwrap().array;

@@ -52,7 +52,11 @@ pub(crate) fn report(what: impl std::fmt::Display) {
     if panics() {
         panic!("{what}");
     }
-    let line = format!("threers-ui: {what} (at {}:{}); skipped", at.file(), at.line());
+    let line = format!(
+        "threers-ui: {what} (at {}:{}); skipped",
+        at.file(),
+        at.line()
+    );
     {
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
         let seen = seen.get_or_insert_with(HashSet::new);

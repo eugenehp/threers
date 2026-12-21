@@ -26,10 +26,19 @@ pub(crate) struct Hit {
 /// is taken as facing the head.
 pub(crate) fn hit(head: (Vector3, Quaternion), pieces: &[Piece]) -> Option<Hit> {
     let (from, turn) = head;
-    let ahead = Vector3::new(0.0, 0.0, -1.0).apply_quaternion(turn).normalize();
+    let ahead = Vector3::new(0.0, 0.0, -1.0)
+        .apply_quaternion(turn)
+        .normalize();
     let mut best: Option<Hit> = None;
-    for p in pieces.iter().filter(|p| p.at == PieceIn::Room && p.dwell > 0.0) {
-        let rotation = if p.faces_you { facing(p.position, from) } else { p.rotation };
+    for p in pieces
+        .iter()
+        .filter(|p| p.at == PieceIn::Room && p.dwell > 0.0)
+    {
+        let rotation = if p.faces_you {
+            facing(p.position, from)
+        } else {
+            p.rotation
+        };
         let normal = Vector3::new(0.0, 0.0, 1.0).apply_quaternion(rotation);
         let towards = ahead.dot(normal);
         // (from behind, or along it)
@@ -49,7 +58,14 @@ pub(crate) fn hit(head: (Vector3, Quaternion), pieces: &[Piece]) -> Option<Hit> 
             continue;
         }
         if best.is_none_or(|b| t < b.distance) {
-            best = Some(Hit { piece: p.id, x, y, at, normal, distance: t });
+            best = Some(Hit {
+                piece: p.id,
+                x,
+                y,
+                at,
+                normal,
+                distance: t,
+            });
         }
     }
     best
@@ -88,7 +104,11 @@ impl Dwell {
     /// press now. Once pressed, it waits till something else is pointed at.
     pub fn step(&mut self, target: Option<(u32, u64)>, now: f64, wait: f32) -> (f32, bool) {
         if target != self.target {
-            *self = Dwell { target, since: now, pressed: false };
+            *self = Dwell {
+                target,
+                since: now,
+                pressed: false,
+            };
         }
         if target.is_none() || self.pressed {
             return (if self.pressed { 1.0 } else { 0.0 }, false);
@@ -119,7 +139,10 @@ mod tests {
         let p = piece(3, Vector3::new(0.0, 1.5, -1.0));
         let h = hit(head, &[p]).expect("straight ahead");
         assert_eq!(h.piece, 3);
-        assert!((h.x - 100.0).abs() < 1e-3 && (h.y - 50.0).abs() < 1e-3, "{h:?}");
+        assert!(
+            (h.x - 100.0).abs() < 1e-3 && (h.y - 50.0).abs() < 1e-3,
+            "{h:?}"
+        );
         assert!((h.distance - 1.0).abs() < 1e-4);
         // a little up and to the left: up the piece, to its left
         let turn = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.02)
@@ -129,7 +152,10 @@ mod tests {
         // turned away, behind it, or one not dwelt on: none
         let away = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), std::f32::consts::PI);
         assert!(hit((head.0, away), &[p]).is_none());
-        assert!(hit((Vector3::new(0.0, 1.5, -2.0), away), &[p]).is_none(), "from behind");
+        assert!(
+            hit((Vector3::new(0.0, 1.5, -2.0), away), &[p]).is_none(),
+            "from behind"
+        );
         let mut off = p;
         off.dwell = 0.0;
         assert!(hit(head, &[off]).is_none());
@@ -141,13 +167,18 @@ mod tests {
     #[test]
     fn a_turned_piece_is_hit_in_its_own_pixels() {
         let mut p = piece(1, Vector3::new(1.0, 1.5, -1.0));
-        p.rotation = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -std::f32::consts::FRAC_PI_4);
+        p.rotation =
+            Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -std::f32::consts::FRAC_PI_4);
         // looked at square on, along its normal back: its middle
         let normal = Vector3::new(0.0, 0.0, 1.0).apply_quaternion(p.rotation);
         let from = p.position + normal * 2.0;
-        let look = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), normal.x.atan2(normal.z));
+        let look =
+            Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), normal.x.atan2(normal.z));
         let h = hit((from, look), &[p]).unwrap();
-        assert!((h.x - 100.0).abs() < 0.01 && (h.y - 50.0).abs() < 0.01, "{h:?}");
+        assert!(
+            (h.x - 100.0).abs() < 0.01 && (h.y - 50.0).abs() < 0.01,
+            "{h:?}"
+        );
         // one that faces you, from anywhere in front of it
         let mut f = piece(2, Vector3::new(0.0, 1.5, -1.0));
         f.faces_you = true;
@@ -155,7 +186,10 @@ mod tests {
         let d = f.position - from;
         let look = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), (-d.x).atan2(-d.z));
         let h = hit((from, look), &[f]).unwrap();
-        assert!((h.x - 100.0).abs() < 0.5 && (h.y - 50.0).abs() < 0.5, "{h:?}");
+        assert!(
+            (h.x - 100.0).abs() < 0.5 && (h.y - 50.0).abs() < 0.5,
+            "{h:?}"
+        );
     }
 
     /// Shown twice its size (a volume's scale), a metre of it is half the
@@ -166,7 +200,10 @@ mod tests {
         p.metres_per_pixel *= 2.0;
         let turn = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -(0.1f32).atan());
         let h = hit((Vector3::new(0.0, 1.5, 0.0), turn), &[p]).unwrap();
-        assert!((h.x - 150.0).abs() < 0.5, "0.1 m right of the middle at 2 mm a pixel: {h:?}");
+        assert!(
+            (h.x - 150.0).abs() < 0.5,
+            "0.1 m right of the middle at 2 mm a pixel: {h:?}"
+        );
     }
 
     #[test]

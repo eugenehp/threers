@@ -81,7 +81,10 @@ fn scene() -> (Scene, ObjectId) {
         standard(0x6a9a58, 0.6, 0.0),
         Vector3::new(-0.6, 1.2, -5.0),
     );
-    for (x, y, z, hex) in [(1.6f32, 2.2f32, -1.0f32, 0xffb070), (-2.6, 0.28, -2.6, 0x52e0ff)] {
+    for (x, y, z, hex) in [
+        (1.6f32, 2.2f32, -1.0f32, 0xffb070),
+        (-2.6, 0.28, -2.6, 0x52e0ff),
+    ] {
         let mut o = Object3D::mesh(Mesh::new(
             SphereGeometry::new(0.2, 32, 16),
             BasicMaterial::new(Color::from_hex(hex).scaled(12.0)).into(),
@@ -151,7 +154,10 @@ fn main() {
         (
             "PICO-8",
             Box::new(move || {
-                vec![shader(ShaderKind::Palette, &[("palette", i(2)), ("pixel", f(3.0))])]
+                vec![shader(
+                    ShaderKind::Palette,
+                    &[("palette", i(2)), ("pixel", f(3.0))],
+                )]
             }),
             45.0,
             1,
@@ -194,7 +200,10 @@ fn main() {
         (
             "pointillism",
             Box::new(move || {
-                vec![shader(ShaderKind::Mosaic, &[("mode", i(1)), ("cell", f(6.0))])]
+                vec![shader(
+                    ShaderKind::Mosaic,
+                    &[("mode", i(1)), ("cell", f(6.0))],
+                )]
             }),
             45.0,
             1,
@@ -208,7 +217,10 @@ fn main() {
         (
             "ASCII",
             Box::new(move || {
-                vec![shader(ShaderKind::Ascii, &[("colored", ParamValue::Bool(true))])]
+                vec![shader(
+                    ShaderKind::Ascii,
+                    &[("colored", ParamValue::Bool(true))],
+                )]
             }),
             45.0,
             1,
@@ -227,7 +239,10 @@ fn main() {
         (
             "lens vignette",
             Box::new(move || {
-                vec![shader(ShaderKind::LensVignette, &[("fov", f(90.0)), ("breathing", f(1.04))])]
+                vec![shader(
+                    ShaderKind::LensVignette,
+                    &[("fov", f(90.0)), ("breathing", f(1.04))],
+                )]
             }),
             45.0,
             1,
@@ -248,7 +263,11 @@ fn main() {
         composer.add_pass(OutputPass::new());
         let mut px = Vec::new();
         for frame in 0..*count {
-            let pan = if name.contains("panning") { 0.12 * frame as f32 } else { 0.0 };
+            let pan = if name.contains("panning") {
+                0.12 * frame as f32
+            } else {
+                0.0
+            };
             let mut camera = PerspectiveCamera::new(*fov, W as f32 / H as f32, 0.1, 60.0);
             let back = if *fov > 90.0 { 0.45 } else { 1.0 };
             camera.position = Vector3::new(2.4 * back + pan, 2.6 * back.max(0.7), 6.8 * back);

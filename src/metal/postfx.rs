@@ -7,10 +7,10 @@
 use super::device::{wait_until_completed, MetalDevice, MetalError};
 use super::enums::*;
 use super::objc::{msg0, msg2, msg3, sel, AutoreleasePool, Id, Owned};
-use super::resources::new_texture_2d;
 pub(crate) use super::pass::{
     encode_fullscreen, fullscreen_pipeline_blend, fullscreen_pipeline_with, render_pass_descriptor,
 };
+use super::resources::new_texture_2d;
 
 const BLOOM_SHRINK: u32 = 4;
 
@@ -205,14 +205,29 @@ impl MetalSsao {
         depth: Id,
         color_format: NSUInteger,
     ) -> Result<(), MetalError> {
-        let (Some(pipeline), Some(occ_pipeline)) = (pipelines.ssao_for(color_format), pipelines.ssao_occ.as_ref().map(|p| p.id())) else {
+        let (Some(pipeline), Some(occ_pipeline)) = (
+            pipelines.ssao_for(color_format),
+            pipelines.ssao_occ.as_ref().map(|p| p.id()),
+        ) else {
             return Ok(());
         };
         // the occluded fraction, at half resolution
-        encode_fullscreen(cmd, occ_pipeline, self.occ.id(), pixel_format::R16_FLOAT, |enc| unsafe {
-            let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), depth, 1usize);
-            let _: () = msg3(enc, sel!("setFragmentBuffer:offset:atIndex:"), self.params.id(), 0usize, 0usize);
-        })?;
+        encode_fullscreen(
+            cmd,
+            occ_pipeline,
+            self.occ.id(),
+            pixel_format::R16_FLOAT,
+            |enc| unsafe {
+                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), depth, 1usize);
+                let _: () = msg3(
+                    enc,
+                    sel!("setFragmentBuffer:offset:atIndex:"),
+                    self.params.id(),
+                    0usize,
+                    0usize,
+                );
+            },
+        )?;
         // then averaged and applied to the frame
         encode_fullscreen(
             cmd,
@@ -221,7 +236,12 @@ impl MetalSsao {
             color_format,
             |enc| unsafe {
                 let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), src, 0usize);
-                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), self.occ.id(), 2usize);
+                let _: () = msg2(
+                    enc,
+                    sel!("setFragmentTexture:atIndex:"),
+                    self.occ.id(),
+                    2usize,
+                );
                 let _: () = msg3(
                     enc,
                     sel!("setFragmentBuffer:offset:atIndex:"),
@@ -271,11 +291,19 @@ fn is_hdr(format: NSUInteger) -> bool {
 
 impl PostFxPipelines {
     fn downsample_for(&self, format: NSUInteger) -> Id {
-        if is_hdr(format) { self.downsample_hdr.id() } else { self.downsample.id() }
+        if is_hdr(format) {
+            self.downsample_hdr.id()
+        } else {
+            self.downsample.id()
+        }
     }
 
     fn composite_for(&self, format: NSUInteger) -> Id {
-        if is_hdr(format) { self.composite_hdr.id() } else { self.composite.id() }
+        if is_hdr(format) {
+            self.composite_hdr.id()
+        } else {
+            self.composite.id()
+        }
     }
 
     fn ssao_for(&self, format: NSUInteger) -> Option<Id> {
@@ -308,11 +336,7 @@ impl PostFxPipelines {
                 "fs_downsample",
                 pixel_format::RGBA8_UNORM_SRGB,
             )?,
-            upscale: fullscreen_pipeline(
-                device,
-                "fs_upscale",
-                pixel_format::RGBA8_UNORM_SRGB,
-            )?,
+            upscale: fullscreen_pipeline(device, "fs_upscale", pixel_format::RGBA8_UNORM_SRGB)?,
             #[cfg(feature = "metalfx")]
             motion: fullscreen_pipeline(device, "fs_camera_motion", pixel_format::RG16_FLOAT)?,
             composite: fullscreen_pipeline(
@@ -445,17 +469,15 @@ impl MetalBloom {
     ) -> Result<(), MetalError> {
         let bloom_fmt = pixel_format::RGBA16_FLOAT;
         let pass = |dst: Id, pipeline: Id, input: Id, params: &Owned| -> Result<(), MetalError> {
-            encode_fullscreen(cmd, pipeline, dst, bloom_fmt, |enc| {
-                unsafe {
-                    let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), input, 0usize);
-                    let _: () = msg3(
-                        enc,
-                        sel!("setFragmentBuffer:offset:atIndex:"),
-                        params.id(),
-                        0usize,
-                        0usize,
-                    );
-                }
+            encode_fullscreen(cmd, pipeline, dst, bloom_fmt, |enc| unsafe {
+                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), input, 0usize);
+                let _: () = msg3(
+                    enc,
+                    sel!("setFragmentBuffer:offset:atIndex:"),
+                    params.id(),
+                    0usize,
+                    0usize,
+                );
             })
         };
         pass(
@@ -588,17 +610,15 @@ impl MetalDownsampler {
             pipelines.downsample_for(color_format),
             self.texture.id(),
             color_format,
-            |enc| {
-                unsafe {
-                    let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), src, 0usize);
-                    let _: () = msg3(
-                        enc,
-                        sel!("setFragmentBuffer:offset:atIndex:"),
-                        self.params.id(),
-                        0usize,
-                        0usize,
-                    );
-                }
+            |enc| unsafe {
+                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), src, 0usize);
+                let _: () = msg3(
+                    enc,
+                    sel!("setFragmentBuffer:offset:atIndex:"),
+                    self.params.id(),
+                    0usize,
+                    0usize,
+                );
             },
         )
     }
@@ -678,7 +698,15 @@ impl MetalUpscaler {
         dst_h: u32,
         color_format: NSUInteger,
     ) -> Result<Self, MetalError> {
-        Self::with_mode(device, src_w, src_h, dst_w, dst_h, color_format, MetalUpscale::Bilinear)
+        Self::with_mode(
+            device,
+            src_w,
+            src_h,
+            dst_w,
+            dst_h,
+            color_format,
+            MetalUpscale::Bilinear,
+        )
     }
 
     /// [`new`](Self::new) with the scaler chosen.
@@ -692,7 +720,9 @@ impl MetalUpscaler {
         mode: MetalUpscale,
     ) -> Result<Self, MetalError> {
         if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-            return Err(MetalError::Unsupported("upscale sizes must be non-zero".into()));
+            return Err(MetalError::Unsupported(
+                "upscale sizes must be non-zero".into(),
+            ));
         }
         #[cfg(feature = "metalfx")]
         let fx_temporal = match mode {
@@ -716,7 +746,8 @@ impl MetalUpscaler {
                     1,
                 )
                 .ok()?;
-                let params = param_buffer(device, <MotionParams as bytemuck::Zeroable>::zeroed()).ok()?;
+                let params =
+                    param_buffer(device, <MotionParams as bytemuck::Zeroable>::zeroed()).ok()?;
                 Some((t, motion, params))
             }),
             _ => None,
@@ -733,7 +764,9 @@ impl MetalUpscaler {
                 if fx.is_none() {
                     static SAID: std::sync::Once = std::sync::Once::new();
                     SAID.call_once(|| {
-                        eprintln!("threers: MetalFX declined this device or format; upscaling bilinearly");
+                        eprintln!(
+                            "threers: MetalFX declined this device or format; upscaling bilinearly"
+                        );
                     });
                 }
                 fx
@@ -845,11 +878,32 @@ impl MetalUpscaler {
                     );
                 }
             }
-            encode_fullscreen(cmd, pipelines.motion.id(), motion.id(), pixel_format::RG16_FLOAT, |enc| unsafe {
-                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), f.depth, 1usize);
-                let _: () = msg3(enc, sel!("setFragmentBuffer:offset:atIndex:"), params.id(), 0usize, 0usize);
-            })?;
-            scaler.encode(cmd, src, f.depth, motion.id(), self.texture.id(), f.jitter, f.motion_scale, f.reset);
+            encode_fullscreen(
+                cmd,
+                pipelines.motion.id(),
+                motion.id(),
+                pixel_format::RG16_FLOAT,
+                |enc| unsafe {
+                    let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), f.depth, 1usize);
+                    let _: () = msg3(
+                        enc,
+                        sel!("setFragmentBuffer:offset:atIndex:"),
+                        params.id(),
+                        0usize,
+                        0usize,
+                    );
+                },
+            )?;
+            scaler.encode(
+                cmd,
+                src,
+                f.depth,
+                motion.id(),
+                self.texture.id(),
+                f.jitter,
+                f.motion_scale,
+                f.reset,
+            );
             return Ok(());
         }
         #[cfg(feature = "metalfx")]
@@ -862,17 +916,15 @@ impl MetalUpscaler {
             pipelines.upscale.id(),
             self.texture.id(),
             color_format,
-            |enc| {
-                unsafe {
-                    let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), src, 0usize);
-                    let _: () = msg3(
-                        enc,
-                        sel!("setFragmentBuffer:offset:atIndex:"),
-                        self.params.id(),
-                        0usize,
-                        0usize,
-                    );
-                }
+            |enc| unsafe {
+                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), src, 0usize);
+                let _: () = msg3(
+                    enc,
+                    sel!("setFragmentBuffer:offset:atIndex:"),
+                    self.params.id(),
+                    0usize,
+                    0usize,
+                );
             },
         )
     }
@@ -1224,20 +1276,17 @@ impl PostFxChain {
                     self.pipelines.composite_for(format),
                     scratch_id,
                     format,
-                    |enc| {
-                        unsafe {
-                            let _: () =
-                                msg2(enc, sel!("setFragmentTexture:atIndex:"), current, 0usize);
-                            let _: () =
-                                msg2(enc, sel!("setFragmentTexture:atIndex:"), bloom_tex, 1usize);
-                            let _: () = msg3(
-                                enc,
-                                sel!("setFragmentBuffer:offset:atIndex:"),
-                                composite.id(),
-                                0usize,
-                                0usize,
-                            );
-                        }
+                    |enc| unsafe {
+                        let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), current, 0usize);
+                        let _: () =
+                            msg2(enc, sel!("setFragmentTexture:atIndex:"), bloom_tex, 1usize);
+                        let _: () = msg3(
+                            enc,
+                            sel!("setFragmentBuffer:offset:atIndex:"),
+                            composite.id(),
+                            0usize,
+                            0usize,
+                        );
                     },
                 )?;
                 current = scratch_id;
@@ -1429,7 +1478,10 @@ impl PostFxChain {
     }
 }
 
-fn param_buffer<T: Copy + bytemuck::Pod>(device: &MetalDevice, value: T) -> Result<Owned, MetalError> {
+fn param_buffer<T: Copy + bytemuck::Pod>(
+    device: &MetalDevice,
+    value: T,
+) -> Result<Owned, MetalError> {
     device.new_buffer(bytemuck::bytes_of(&value))
 }
 

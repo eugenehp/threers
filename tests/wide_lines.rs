@@ -336,7 +336,11 @@ fn multisampled_opaque_lines_are_smooth_at_the_edge() {
     };
     let hard = draw(&mut plain);
     let soft = draw(&mut msaa);
-    assert_eq!(shades(&hard), 0, "single-sampled, an opaque line has no shades");
+    assert_eq!(
+        shades(&hard),
+        0,
+        "single-sampled, an opaque line has no shades"
+    );
     assert!(
         shades(&soft) > 60,
         "multisampled, its edge is shaded: {} pixels",
@@ -345,5 +349,8 @@ fn multisampled_opaque_lines_are_smooth_at_the_edge() {
     // as heavy as it is: the same ink down its middle either way
     let ink = |px: &[u8]| (0..H).map(|v| at(px, W / 2, v) as u32).sum::<u32>();
     let (a, b) = (ink(&hard) as f32, ink(&soft) as f32);
-    assert!((a - b).abs() < 0.25 * a, "ink {a} single-sampled, {b} multisampled");
+    assert!(
+        (a - b).abs() < 0.25 * a,
+        "ink {a} single-sampled, {b} multisampled"
+    );
 }

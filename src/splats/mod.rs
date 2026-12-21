@@ -75,13 +75,13 @@ mod sog;
 mod spz;
 
 pub use io::SplatError;
-/// The depth sort itself (`threers-splat-sort`), to run on another thread:
-/// see [`SplatSorter::view_axis`].
-pub use threers_splat_sort::DepthSort;
 pub use render::{
     splat_material, splat_object, splat_sh_degree, SplatOptions, SplatSorter,
     DEFAULT_MAX_STORAGE_BYTES, SPLATS_PER_INSTANCE,
 };
+/// The depth sort itself (`threers-splat-sort`), to run on another thread:
+/// see [`SplatSorter::view_axis`].
+pub use threers_splat_sort::DepthSort;
 
 use crate::math::{Box3, Vector3};
 
@@ -236,7 +236,11 @@ impl GaussianSplats {
     /// distance: in captured scenes the 90th percentile was 5.5–10 times it,
     /// in scanned objects 1.7–3.1 times.
     pub fn framing(&self) -> (Vector3, f32) {
-        let finite = || self.positions.iter().filter(|p| p.iter().all(|v| v.is_finite()));
+        let finite = || {
+            self.positions
+                .iter()
+                .filter(|p| p.iter().all(|v| v.is_finite()))
+        };
         if finite().next().is_none() {
             return (Vector3::ZERO, 1.0);
         }
@@ -307,7 +311,13 @@ pub(crate) fn normalize_quat(q: [f32; 4]) -> [f32; 4] {
 }
 
 const SH_C1: f32 = 0.488_602_5;
-const SH_C2: [f32; 5] = [1.092_548_4, -1.092_548_4, 0.315_391_57, -1.092_548_4, 0.546_274_2];
+const SH_C2: [f32; 5] = [
+    1.092_548_4,
+    -1.092_548_4,
+    0.315_391_57,
+    -1.092_548_4,
+    0.546_274_2,
+];
 const SH_C3: [f32; 7] = [
     -0.590_043_6,
     2.890_611_4,
@@ -357,4 +367,3 @@ fn eval_sh(base: [f32; 3], degree: u32, rest: &[f32], d: Vector3) -> [f32; 3] {
     }
     c
 }
-

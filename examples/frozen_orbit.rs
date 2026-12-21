@@ -27,7 +27,11 @@ fn grid(n: usize) -> Scene {
         m.roughness = 0.3 + (i % 7) as f32 * 0.1;
         let mut o = Object3D::mesh(Mesh::new(BoxGeometry::new(0.4, 0.4, 0.4), m.into()));
         let (x, z) = ((i % side) as f32, (i / side) as f32);
-        o.position = Vector3::new(x - side as f32 / 2.0, (x * 0.7 + z).sin() * 0.3, z - side as f32 / 2.0);
+        o.position = Vector3::new(
+            x - side as f32 / 2.0,
+            (x * 0.7 + z).sin() * 0.3,
+            z - side as f32 / 2.0,
+        );
         o.cast_shadow = true;
         s.add(o);
     }
@@ -45,8 +49,16 @@ fn camera(n: usize, k: usize) -> PerspectiveCamera {
 
 fn orbit(n: usize, frozen: bool, temporal: bool) -> f64 {
     let mut s = grid(n);
-    let level = if temporal { Antialias::Temporal } else { Antialias::Fast };
-    let mut hr = HeadlessRenderer::builder().size(1920, 1080).antialias(level).build().unwrap();
+    let level = if temporal {
+        Antialias::Temporal
+    } else {
+        Antialias::Fast
+    };
+    let mut hr = HeadlessRenderer::builder()
+        .size(1920, 1080)
+        .antialias(level)
+        .build()
+        .unwrap();
     hr.set_frozen(frozen);
     let mut frame = |hr: &mut HeadlessRenderer, k| {
         if temporal {
@@ -64,14 +76,24 @@ fn orbit(n: usize, frozen: bool, temporal: bool) -> f64 {
     let _ = hr.read_rgba();
     let ms = t.elapsed().as_secs_f64() * 1000.0 / 30.0;
     if frozen {
-        assert!(hr.renderer().frames_replayed() >= 30, "every frame after the first replayed");
+        assert!(
+            hr.renderer().frames_replayed() >= 30,
+            "every frame after the first replayed"
+        );
     }
     ms
 }
 
 fn main() {
-    let sizes: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-    let sizes = if sizes.is_empty() { vec![5000, 20000] } else { sizes };
+    let sizes: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let sizes = if sizes.is_empty() {
+        vec![5000, 20000]
+    } else {
+        sizes
+    };
     println!(
         "{:>8}{:>12}{:>12}{:>16}{:>16}   (ms a frame, 1920x1080)",
         "meshes", "full", "frozen", "temporal full", "temporal frozen"

@@ -58,7 +58,12 @@ use crate::text_hit::word_at;
 use crate::tree::Rect;
 
 /// A view that keeps no knob in: a field's handles stand off its line.
-const ANYWHERE: Rect = Rect { x: -1e6, y: -1e6, width: 2e6, height: 2e6 };
+const ANYWHERE: Rect = Rect {
+    x: -1e6,
+    y: -1e6,
+    width: 2e6,
+    height: 2e6,
+};
 
 /// How touch editing behaves: its gestures, their timing and reach, and
 /// the edit menu's built-in actions. The default is iOS's.
@@ -587,8 +592,20 @@ impl TouchSelection {
     /// the caret, which goes where the finger is and then follows it.
     /// Returns whether the field changed.
     pub fn tick(&mut self, field: &mut TextField, time: f64) -> bool {
-        let Some(Press::Text { time: t0, index, moved: false, long: false, words: None, .. }) = self.press else { return false };
-        if !(self.config.hold_caret || self.config.hold_selects_word) || time - t0 < self.config.long_press {
+        let Some(Press::Text {
+            time: t0,
+            index,
+            moved: false,
+            long: false,
+            words: None,
+            ..
+        }) = self.press
+        else {
+            return false;
+        };
+        if !(self.config.hold_caret || self.config.hold_selects_word)
+            || time - t0 < self.config.long_press
+        {
             return false;
         }
         if let Some(Press::Text { long, .. }) = &mut self.press {
@@ -598,7 +615,11 @@ impl TouchSelection {
             // read, not edited: the word held on, with the menu; dragged on
             // from here, by words
             let chars: Vec<char> = field.text.chars().collect();
-            let (a, b) = if chars.is_empty() { (0, 0) } else { word_at(&chars, index.min(chars.len() - 1)) };
+            let (a, b) = if chars.is_empty() {
+                (0, 0)
+            } else {
+                word_at(&chars, index.min(chars.len() - 1))
+            };
             let changed = (field.anchor, field.caret) != (a, b);
             (field.anchor, field.caret) = (a, b);
             if let Some(Press::Text { words, .. }) = &mut self.press {
@@ -618,7 +639,11 @@ impl TouchSelection {
     /// end (a handle, or words after a second tap), where a magnifier
     /// should look, as iOS's loupe does; `None` otherwise, and with
     /// [`TouchConfig::magnifier`] off.
-    pub fn magnifier_focus(&self, field: &TextField, caret_at: &mut dyn FnMut(usize) -> Rect) -> Option<MagnifierFocus> {
+    pub fn magnifier_focus(
+        &self,
+        field: &TextField,
+        caret_at: &mut dyn FnMut(usize) -> Rect,
+    ) -> Option<MagnifierFocus> {
         if !self.config.magnifier {
             return None;
         }
@@ -627,18 +652,36 @@ impl TouchSelection {
         // the caret it took)
         let x = match self.press? {
             Press::Handle { dx, .. } => finger.0 - dx,
-            Press::Text { long: true, .. } | Press::Text { words: Some(_), moved: true, .. } => finger.0,
-            Press::Text { moved: true, words: None, .. } if self.config.drag_caret => finger.0,
+            Press::Text { long: true, .. }
+            | Press::Text {
+                words: Some(_),
+                moved: true,
+                ..
+            } => finger.0,
+            Press::Text {
+                moved: true,
+                words: None,
+                ..
+            } if self.config.drag_caret => finger.0,
             _ => return None,
         };
         let line = caret_at(field.caret);
-        Some(MagnifierFocus { finger, focus: (x, line.y + line.height / 2.0), line })
+        Some(MagnifierFocus {
+            finger,
+            focus: (x, line.y + line.height / 2.0),
+            line,
+        })
     }
 
     /// Whether the finger down is the selection's: on a handle, or held
     /// (or tapped twice) and selecting — not one to scroll with.
     pub fn engaged(&self) -> bool {
-        matches!(self.press, Some(Press::Handle { .. }) | Some(Press::Text { long: true, .. }) | Some(Press::Text { words: Some(_), .. }))
+        matches!(
+            self.press,
+            Some(Press::Handle { .. })
+                | Some(Press::Text { long: true, .. })
+                | Some(Press::Text { words: Some(_), .. })
+        )
     }
 
     /// How firmly the finger is pressing, 0 to 1 (a touch's `force`, where
@@ -1086,8 +1129,14 @@ mod tests {
         );
         // A fingertip landing a little high, by the bar's lower half, still
         // takes it; the middle of the line is the text's.
-        assert_eq!(t.handle_at(&f, 76.0, 13.0, &mut caret), Some(RangeEnd::Finish));
-        assert_eq!(t.handle_at(&f, 36.0, 6.0, &mut caret), Some(RangeEnd::Start));
+        assert_eq!(
+            t.handle_at(&f, 76.0, 13.0, &mut caret),
+            Some(RangeEnd::Finish)
+        );
+        assert_eq!(
+            t.handle_at(&f, 36.0, 6.0, &mut caret),
+            Some(RangeEnd::Start)
+        );
         assert_eq!(t.handle_at(&f, 55.0, 10.0, &mut caret), None);
         assert!(!t.wants(&f, 140.0, 80.0, false, &mut caret));
         // The end handle out to the end of the text.

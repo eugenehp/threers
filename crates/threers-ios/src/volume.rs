@@ -360,38 +360,75 @@ impl<A: App> Volume<A> {
             self.piece_ids.push(p.id);
             if p.dwell > 0.0 && p.dwell.is_finite() {
                 let mut kept = p;
-                (kept.width, kept.height) = (p.width.min(MAX_PIECE_SIDE), p.height.min(MAX_PIECE_SIDE));
+                (kept.width, kept.height) =
+                    (p.width.min(MAX_PIECE_SIDE), p.height.min(MAX_PIECE_SIDE));
                 self.dwelt.push(kept);
             }
             if p.glass != crate::Glass::None {
                 self.on_glass.push((p.id, p.glass.is_pale()));
             }
-            let at = if p.at == crate::PieceIn::Room { 1.0 } else { 0.0 };
+            let at = if p.at == crate::PieceIn::Room {
+                1.0
+            } else {
+                0.0
+            };
             let (w, h) = (p.width.min(MAX_PIECE_SIDE), p.height.min(MAX_PIECE_SIDE));
-            self.pieces.extend([p.id as f32, at, w, h, p.metres_per_pixel]);
+            self.pieces
+                .extend([p.id as f32, at, w, h, p.metres_per_pixel]);
             self.pieces.extend(place);
-            let some = |v: f32, most: f32| if v.is_finite() { v.clamp(0.0, most) } else { 0.0 };
+            let some = |v: f32, most: f32| {
+                if v.is_finite() {
+                    v.clamp(0.0, most)
+                } else {
+                    0.0
+                }
+            };
             let half = w.min(h) / 2.0;
             let (kind, radius, thick, tint) = match p.glass {
                 crate::Glass::None => (0.0, 0.0, 0.0, [0.0; 4]),
                 crate::Glass::Bare => (8.0, 0.0, 0.0, [0.0; 4]),
                 crate::Glass::System { radius } => (1.0, some(radius, half), 0.0, [0.0; 4]),
                 crate::Glass::Plate { radius } => (3.0, some(radius, half), 0.0, [0.0; 4]),
-                crate::Glass::Feathered { radius, soft } => (4.0, some(radius, half), some(soft, half), [0.0; 4]),
+                crate::Glass::Feathered { radius, soft } => {
+                    (4.0, some(radius, half), some(soft, half), [0.0; 4])
+                }
                 crate::Glass::Frosted { radius } => (5.0, some(radius, half), 0.0, [0.0; 4]),
-                crate::Glass::Clear { radius, thickness } => {
-                    (6.0, some(radius, half), some(thickness, 0.1), [1.0, 1.0, 1.0, 0.08])
-                }
-                crate::Glass::Prism { radius, thickness } => {
-                    (7.0, some(radius, half), some(thickness, 0.1), [1.0, 1.0, 1.0, 0.04])
-                }
-                crate::Glass::Liquid { radius, thickness, tint } => {
-                    (2.0, some(radius, half), some(thickness, 0.1), tint.map(|t| some(t, 1.0)))
-                }
+                crate::Glass::Clear { radius, thickness } => (
+                    6.0,
+                    some(radius, half),
+                    some(thickness, 0.1),
+                    [1.0, 1.0, 1.0, 0.08],
+                ),
+                crate::Glass::Prism { radius, thickness } => (
+                    7.0,
+                    some(radius, half),
+                    some(thickness, 0.1),
+                    [1.0, 1.0, 1.0, 0.04],
+                ),
+                crate::Glass::Liquid {
+                    radius,
+                    thickness,
+                    tint,
+                } => (
+                    2.0,
+                    some(radius, half),
+                    some(thickness, 0.1),
+                    tint.map(|t| some(t, 1.0)),
+                ),
             };
-            self.pieces.extend([f32::from(u8::from(p.faces_you)), kind, radius, thick]);
+            self.pieces
+                .extend([f32::from(u8::from(p.faces_you)), kind, radius, thick]);
             self.pieces.extend(tint);
-            self.pieces.extend([some(p.raised, 0.05), f32::from(u8::from(p.movable)), f32::from(u8::from(p.glass.is_pale())), if crate::legibility().is_some_and(|l| l.reduce_transparency) { 0.0 } else { some(p.see_through, 0.9) }]);
+            self.pieces.extend([
+                some(p.raised, 0.05),
+                f32::from(u8::from(p.movable)),
+                f32::from(u8::from(p.glass.is_pale())),
+                if crate::legibility().is_some_and(|l| l.reduce_transparency) {
+                    0.0
+                } else {
+                    some(p.see_through, 0.9)
+                },
+            ]);
         }
         let ids = &self.piece_ids;
         self.piece_uis.retain(|id, _| ids.contains(id));
@@ -412,7 +449,8 @@ impl<A: App> Volume<A> {
             .filter_map(|p| match crate::piece_pose(p.id) {
                 Some((at, turn, scale)) => {
                     let mut p = *p;
-                    (p.position, p.rotation, p.faces_you, p.at) = (at, turn, false, crate::PieceIn::Room);
+                    (p.position, p.rotation, p.faces_you, p.at) =
+                        (at, turn, false, crate::PieceIn::Room);
                     p.metres_per_pixel *= scale;
                     Some(p)
                 }
@@ -429,13 +467,24 @@ impl<A: App> Volume<A> {
             Some((h.piece, std::hash::Hasher::finish(&id), c.key))
         });
         let target = found.map(|(piece, node, _)| (piece, node));
-        let wait = hit.and_then(|h| shown.iter().find(|p| p.id == h.piece)).map_or(1.0, |p| p.dwell);
+        let wait = hit
+            .and_then(|h| shown.iter().find(|p| p.id == h.piece))
+            .map_or(1.0, |p| p.dwell);
         let (k, press) = self.dwell.step(target, now, wait);
         if let (true, Some((piece, _, key))) = (press, found) {
             crate::threers_ios_press_on(PIECES as u32 + piece, key);
         }
         self.gaze = match hit {
-            Some(h) => [if target.is_some() { 1.0 } else { 0.5 }, h.at.x, h.at.y, h.at.z, h.normal.x, h.normal.y, h.normal.z, k],
+            Some(h) => [
+                if target.is_some() { 1.0 } else { 0.5 },
+                h.at.x,
+                h.at.y,
+                h.at.z,
+                h.normal.x,
+                h.normal.y,
+                h.normal.z,
+                k,
+            ],
             None => [0.0; 8],
         };
     }
@@ -513,7 +562,9 @@ impl<A: App> Volume<A> {
             && let Some(o) = self.scene.get(item.id)
             && let ObjectKind::InstancedMesh(m) = &o.kind
         {
-            self.geometry.instances.extend(m.transforms.iter().flat_map(|t| t.elements));
+            self.geometry
+                .instances
+                .extend(m.transforms.iter().flat_map(|t| t.elements));
         }
         &self.geometry.instances
     }
@@ -532,13 +583,21 @@ impl<A: App> Volume<A> {
     /// when that is not a scale): see-through, the screen's within its safe
     /// area.
     fn surface(&self, place: Place, width: u32, height: u32, scale: f32) -> Surface {
-        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
         Surface {
             place,
             width: width.max(1) as f32 / scale,
             height: height.max(1) as f32 / scale,
             scale,
-            insets: if place == Place::Screen { self.insets } else { [0.0; 4] },
+            insets: if place == Place::Screen {
+                self.insets
+            } else {
+                [0.0; 4]
+            },
             see_through: true,
         }
     }
@@ -553,7 +612,9 @@ impl<A: App> Volume<A> {
     /// at `(x, y)` (its image's pixels at `scale`): a finger there is the
     /// UI's, elsewhere RealityKit's (the camera, a tap on the scene).
     pub fn ui_hit(&mut self, which: usize, x: f32, y: f32, scale: f32) -> bool {
-        let Some(&place) = SURFACES.get(which) else { return false };
+        let Some(&place) = SURFACES.get(which) else {
+            return false;
+        };
         let strip = &self.surfaces[which];
         if !strip.ui.shown {
             return false;
@@ -788,7 +849,11 @@ impl<A: App> Volume<A> {
         {
             // the set and the transform of its maps' (one for all of them)
             let map = material_of(&o.kind).and_then(reality::uv_map);
-            let set = if map.is_some_and(|t| t.channel == 1) { "uv1" } else { "uv" };
+            let set = if map.is_some_and(|t| t.channel == 1) {
+                "uv1"
+            } else {
+                "uv"
+            };
             if let Some(a) = g.get_attribute(set).or_else(|| g.get_attribute("uv")) {
                 self.geometry.uvs.clone_from(&a.array);
             }
@@ -873,7 +938,9 @@ impl<A: App> Volume<A> {
         command_buffer: *mut c_void,
     ) -> bool {
         // SAFETY: the caller's live texture and command buffer.
-        let Some(r) = self.draw_quad(q, size) else { return false };
+        let Some(r) = self.draw_quad(q, size) else {
+            return false;
+        };
         let copied = unsafe { r.copy_into(texture as _, command_buffer as _) }.is_ok();
         // a picture asked for ([`crate::snapshot`]): this frame, read back
         // (clear round the model, as the volume shows it)
@@ -923,13 +990,15 @@ impl<A: App> Volume<A> {
         let (tone, exposure) = self.app.tone_mapping();
         renderer.renderer_mut().set_tone_mapping(tone, exposure);
         // the folds shaded as the app asks, for this frame's camera
-        renderer.set_ssao(self.app.ambient_occlusion().map(|(radius, strength)| threers::metal::SsaoSettings {
-            strength,
-            radius,
-            near: camera.near,
-            far: camera.far,
-            tan_half_fov: (camera.fov * 0.5).tan(),
-            aspect: 1.0,
+        renderer.set_ssao(self.app.ambient_occlusion().map(|(radius, strength)| {
+            threers::metal::SsaoSettings {
+                strength,
+                radius,
+                near: camera.near,
+                far: camera.far,
+                tan_half_fov: (camera.fov * 0.5).tan(),
+                aspect: 1.0,
+            }
         }));
         let alpha = self.scene.background_alpha;
         self.scene.background_alpha = 0.0;
@@ -1078,7 +1147,9 @@ impl<A: App> Volume<A> {
         };
         if let ObjectKind::Sprite(_) = o.kind {
             // a unit quad facing +z; the shell turns it to the viewer
-            geometry.positions = vec![-0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0];
+            geometry.positions = vec![
+                -0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0,
+            ];
             geometry.normals = [0.0, 0.0, 1.0].repeat(4);
             (geometry.colors, geometry.color_size) = (vec![], 0);
             geometry.indices = vec![0, 1, 2, 0, 2, 3];
@@ -1152,7 +1223,15 @@ impl<A: App> Volume<A> {
     }
 
     /// [`ui`](Self::ui)'s, for `strip`.
-    fn draw_ui(&mut self, strip: &mut Strip, which: usize, place: Place, width: u32, height: u32, scale: f32) -> Send {
+    fn draw_ui(
+        &mut self,
+        strip: &mut Strip,
+        which: usize,
+        place: Place,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Send {
         let surface = self.surface(place, width, height, scale);
         let scale = surface.scale;
         if let Place::Piece(id) = place {
@@ -1198,7 +1277,8 @@ impl<A: App> Volume<A> {
                 .ui_event(place, Event::PointerUp { x, y, button }, time);
             // and away: a press is no pointer left over it (its hover look
             // would stay till the next)
-            self.app.ui_event(place, Event::PointerMove { x: -1e6, y: -1e6 }, time);
+            self.app
+                .ui_event(place, Event::PointerMove { x: -1e6, y: -1e6 }, time);
         }
         // typed into a native text field: its control focused (a click on
         // it), then given the text
@@ -1250,7 +1330,11 @@ impl<A: App> Volume<A> {
         }
         strip.told_hidden = false;
         let fresh = std::mem::replace(&mut strip.fresh, false);
-        if changed || fresh { Send::Pixels } else { Send::Nothing }
+        if changed || fresh {
+            Send::Pixels
+        } else {
+            Send::Nothing
+        }
     }
 
     /// The controls of surface `which` as [`ui`](Self::ui) last drew them,
@@ -1605,7 +1689,9 @@ pub unsafe fn map<A: App>(
     if w.is_null() || h.is_null() || len.is_null() {
         return std::ptr::null();
     }
-    let Some((bytes, tw, th)) = unsafe { get::<A>(v) }.and_then(|v| v.map(i as usize, slot as usize)) else {
+    let Some((bytes, tw, th)) =
+        unsafe { get::<A>(v) }.and_then(|v| v.map(i as usize, slot as usize))
+    else {
         return std::ptr::null();
     };
     unsafe { (*w, *h, *len) = (tw, th, bytes.len()) };
@@ -1625,7 +1711,10 @@ pub unsafe fn ui_hit<A: App>(v: *mut c_void, which: u32, x: f32, y: f32, scale: 
 pub unsafe fn ray<A: App>(v: *mut c_void, ray: *const f32) {
     if let (Some(v), false) = (unsafe { get::<A>(v) }, ray.is_null()) {
         let r = unsafe { std::slice::from_raw_parts(ray, 6) };
-        v.ray(Vector3::new(r[0], r[1], r[2]), Vector3::new(r[3], r[4], r[5]));
+        v.ray(
+            Vector3::new(r[0], r[1], r[2]),
+            Vector3::new(r[3], r[4], r[5]),
+        );
     }
 }
 
@@ -1657,20 +1746,29 @@ mod tests {
 
     impl App for Shapes {
         fn setup(scene: &mut Scene) -> Self {
-            let normal = Texture::new(2, 2, TextureFormat::Rgba8Unorm, [128, 128, 255, 255].repeat(4));
+            let normal = Texture::new(
+                2,
+                2,
+                TextureFormat::Rgba8Unorm,
+                [128, 128, 255, 255].repeat(4),
+            );
             let lit = StandardMaterial {
                 normal_map: Some(Arc::new(normal)),
                 normal_scale: threers::math::Vector2::new(0.5, 0.5),
                 ..Default::default()
             };
-            scene.add(Object3D::mesh(Mesh::new(BoxGeometry::new(1.0, 1.0, 1.0), Material::Standard(lit))));
+            scene.add(Object3D::mesh(Mesh::new(
+                BoxGeometry::new(1.0, 1.0, 1.0),
+                Material::Standard(lit),
+            )));
             let coat = PhysicalMaterial {
                 clearcoat: 0.75,
                 sheen: 1.0,
                 sheen_color: Color::new(1.0, 0.0, 0.0),
                 ..Default::default()
             };
-            let mut many = InstancedMesh::new(BoxGeometry::new(0.1, 0.1, 0.1), Material::Physical(coat), 3);
+            let mut many =
+                InstancedMesh::new(BoxGeometry::new(0.1, 0.1, 0.1), Material::Physical(coat), 3);
             for (k, t) in many.transforms.iter_mut().enumerate() {
                 *t = Matrix4::translation(Vector3::new(k as f32, 0.0, 0.0));
             }
@@ -1679,13 +1777,20 @@ mod tests {
             let skin = SkinnedMesh::from_unweighted(
                 BoxGeometry::new(1.0, 1.0, 1.0),
                 Material::Standard(StandardMaterial::default()),
-                Skeleton::new(vec![Bone { node: bone, inverse_bind: Matrix4::identity() }]),
+                Skeleton::new(vec![Bone {
+                    node: bone,
+                    inverse_bind: Matrix4::identity(),
+                }]),
             );
             let mut o = Object3D::skinned_mesh(skin);
             o.cast_shadow = true;
             scene.add(o);
             scene.add_light(DirectionalLight::new(Color::new(1.0, 1.0, 1.0), 1.0));
-            scene.add_light(HemisphereLight::new(Color::new(0.5, 0.5, 1.0), Color::new(0.2, 0.1, 0.0), 1.0));
+            scene.add_light(HemisphereLight::new(
+                Color::new(0.5, 0.5, 1.0),
+                Color::new(0.2, 0.1, 0.0),
+                1.0,
+            ));
             Shapes { bone, t: 0.0 }
         }
 
@@ -1726,7 +1831,11 @@ mod tests {
         let (k, f) = v.object(i).unwrap();
         assert_eq!(f[36], 3.0);
         assert_eq!((f[27], f[28]), (0.75, 0.0));
-        assert!((f[32] - 1.0).abs() < 1e-5 && f[33] == 0.0 && f[34] == 0.0, "the sheen, sRGB: {:?}", &f[32..35]);
+        assert!(
+            (f[32] - 1.0).abs() < 1e-5 && f[33] == 0.0 && f[34] == 0.0,
+            "the sheen, sRGB: {:?}",
+            &f[32..35]
+        );
         let m = v.instances(i).to_vec();
         assert_eq!(m.len(), 48);
         assert_eq!(m[16 + 12], 1.0, "the second one along x");
@@ -1748,7 +1857,10 @@ mod tests {
         assert_eq!(k0[1], k1[1], "its geometry is the same");
         assert_ne!(k0[3], k1[3], "its pose is not");
         let y1 = v.geometry(i).unwrap().0[1];
-        assert!((y1 - y0 - 1.0).abs() < 1e-4, "the bone rose one: {y0} → {y1}");
+        assert!(
+            (y1 - y0 - 1.0).abs() < 1e-4,
+            "the bone rose one: {y0} → {y1}"
+        );
     }
 
     #[test]
@@ -1774,7 +1886,11 @@ mod tests {
             let root = ui.root();
             for (x, c) in [(10.0, [200, 40, 20, 255]), (60.0, [20, 40, 200, 128])] {
                 let image = Image::new(4, 4, c.repeat(16)).unwrap();
-                let n = ui.add_image(root, style! { position: absolute; top: 10px; width: 40px; height: 40px; }, image);
+                let n = ui.add_image(
+                    root,
+                    style! { position: absolute; top: 10px; width: 40px; height: 40px; },
+                    image,
+                );
                 ui.update_style(n, |s| s.left = threers::ui::Length::Px(x));
             }
             Picture(ui)
@@ -1811,14 +1927,31 @@ mod tests {
                 .map(|id| {
                     let (mut ui, mut input) = (Ui::new(), Input::new());
                     let root = ui.root();
-                    let b = ui.add_box(root, style! { width: 100px; height: 40px; background: #ff0000; });
+                    let b = ui.add_box(
+                        root,
+                        style! { width: 100px; height: 40px; background: #ff0000; },
+                    );
                     ui.set_semantics(b, Semantics::new(Role::Button).label("Go"));
                     input.on_click(b, |n: &mut u32, _, _| *n += 1);
                     (id, (ui, input, 0))
                 })
                 .into();
-            let at = |id, x| crate::Piece::new(id, crate::PieceIn::Room, 100.0, 40.0, Vector3::new(x, 1.2, -1.0));
-            let list = vec![at(1, 0.0), at(2, 0.3), at(2, 9.0), at(3, f32::NAN), at(u32::MAX, 0.0)];
+            let at = |id, x| {
+                crate::Piece::new(
+                    id,
+                    crate::PieceIn::Room,
+                    100.0,
+                    40.0,
+                    Vector3::new(x, 1.2, -1.0),
+                )
+            };
+            let list = vec![
+                at(1, 0.0),
+                at(2, 0.3),
+                at(2, 9.0),
+                at(3, f32::NAN),
+                at(u32::MAX, 0.0),
+            ];
             Pieces { uis, list }
         }
         fn pieces(&mut self) -> Vec<crate::Piece> {
@@ -1831,7 +1964,9 @@ mod tests {
             }
         }
         fn ui_event(&mut self, place: Place, event: Event, _: f64) -> bool {
-            let Place::Piece(id) = place else { return false };
+            let Place::Piece(id) = place else {
+                return false;
+            };
             let (ui, input, n) = self.uis.get_mut(&id).unwrap();
             input.dispatch(ui, n, event);
             true
@@ -1845,10 +1980,15 @@ mod tests {
         let mut v = Volume::<Pieces>::new();
         v.frame();
         let p = v.pieces().to_vec();
-        assert_eq!(p.len(), 2 * PIECE_FLOATS, "each once, the impossible left out");
+        assert_eq!(
+            p.len(),
+            2 * PIECE_FLOATS,
+            "each once, the impossible left out"
+        );
         assert_eq!((p[0], p[1], p[2], p[3], p[6]), (1.0, 1.0, 100.0, 40.0, 1.2));
         assert_eq!((p[PIECE_FLOATS], p[13]), (2.0, 0.0));
-        let draw = |v: &mut Volume<Pieces>, id: usize| v.ui(PIECES + id, 200, 80, 2.0).map(<[u8]>::to_vec);
+        let draw =
+            |v: &mut Volume<Pieces>, id: usize| v.ui(PIECES + id, 200, 80, 2.0).map(<[u8]>::to_vec);
         for id in [1, 2] {
             assert_eq!(draw(&mut v, id).expect("drawn")[..4], [255, 0, 0, 255]);
         }
@@ -1857,11 +1997,23 @@ mod tests {
         let json = |v: &mut Volume<Pieces>, id: usize| v.controls(PIECES + id).map(str::to_owned);
         let (a, b) = (json(&mut v, 1).unwrap(), json(&mut v, 2).unwrap());
         assert_eq!(a, b, "alike, key and all");
-        let key: u64 = a.split("\"key\":\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        let key: u64 = a
+            .split("\"key\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         crate::threers_ios_press_on((PIECES + 2) as u32, key);
         draw(&mut v, 1);
         draw(&mut v, 2);
-        assert_eq!((v.app().uis[&1].2, v.app().uis[&2].2), (0, 1), "the one pressed");
+        assert_eq!(
+            (v.app().uis[&1].2, v.app().uis[&2].2),
+            (0, 1),
+            "the one pressed"
+        );
         // a finger on it: down and up
         for phase in [0, 2] {
             crate::threers_ios_touch((PIECES + 1) as u32, phase, 40.0, 40.0);
@@ -1875,11 +2027,19 @@ mod tests {
         assert_eq!(v.pieces().len(), PIECE_FLOATS);
         assert!(draw(&mut v, 2).is_none());
         let mut again = crate::Piece::new(2, crate::PieceIn::Volume, 100.0, 40.0, Vector3::ZERO);
-        again.glass = crate::Glass::Liquid { radius: 99.0, thickness: 0.02, tint: [0.2, 0.4, f32::NAN, 0.5] };
+        again.glass = crate::Glass::Liquid {
+            radius: 99.0,
+            thickness: 0.02,
+            tint: [0.2, 0.4, f32::NAN, 0.5],
+        };
         v.app().list.push(again);
         v.frame();
         assert_eq!(v.pieces()[PIECE_FLOATS + 1], 0.0, "in the volume");
-        assert_eq!(v.pieces()[PIECE_FLOATS + 13..][..7], [2.0, 20.0, 0.02, 0.2, 0.4, 0.0, 0.5], "its glass, as far as it can be");
+        assert_eq!(
+            v.pieces()[PIECE_FLOATS + 13..][..7],
+            [2.0, 20.0, 0.02, 0.2, 0.4, 0.0, 0.5],
+            "its glass, as far as it can be"
+        );
         assert!(draw(&mut v, 2).is_some());
     }
 
@@ -1891,12 +2051,19 @@ mod tests {
         impl App for One {
             fn setup(_: &mut Scene) -> Self {
                 let mut ui = threers::ui::Ui::new();
-                let b = ui.add_box(ui.root(), threers::ui::style! { width: 100%; height: 100%; });
-                ui.set_semantics(b, threers::ui::Semantics::new(threers::ui::Role::Button).label("Go"));
+                let b = ui.add_box(
+                    ui.root(),
+                    threers::ui::style! { width: 100%; height: 100%; },
+                );
+                ui.set_semantics(
+                    b,
+                    threers::ui::Semantics::new(threers::ui::Role::Button).label("Go"),
+                );
                 One(ui, 0)
             }
             fn pieces(&mut self) -> Vec<crate::Piece> {
-                let mut p = crate::Piece::new(77, crate::PieceIn::Volume, 100.0, 100.0, Vector3::ZERO);
+                let mut p =
+                    crate::Piece::new(77, crate::PieceIn::Volume, 100.0, 100.0, Vector3::ZERO);
                 p.dwell = 0.2;
                 vec![p]
             }
@@ -1947,7 +2114,8 @@ mod tests {
             let mut p = some();
             Piece::row(&mut p, middle, Quaternion::IDENTITY, 0.02, align);
             for w in p.windows(2) {
-                let gap = (w[1].position.x - w[1].metres().0 / 2.0) - (w[0].position.x + w[0].metres().0 / 2.0);
+                let gap = (w[1].position.x - w[1].metres().0 / 2.0)
+                    - (w[0].position.x + w[0].metres().0 / 2.0);
                 assert!(near(gap, 0.02), "{gap}");
             }
             let (l, r) = (p[0].position.x - 0.1, p[2].position.x + 0.2);
@@ -1957,11 +2125,16 @@ mod tests {
                 Align::Center => q.position.y,
                 Align::End => q.position.y - q.metres().1 / 2.0,
             };
-            assert!(p.iter().all(|q| near(edge(q), edge(&p[0])) && near(q.position.z, -2.0)), "{align:?}");
+            assert!(
+                p.iter()
+                    .all(|q| near(edge(q), edge(&p[0])) && near(q.position.z, -2.0)),
+                "{align:?}"
+            );
             let mut p = some();
             Piece::column(&mut p, middle, Quaternion::IDENTITY, 0.02, align);
             for w in p.windows(2) {
-                let gap = (w[0].position.y - w[0].metres().1 / 2.0) - (w[1].position.y + w[1].metres().1 / 2.0);
+                let gap = (w[0].position.y - w[0].metres().1 / 2.0)
+                    - (w[1].position.y + w[1].metres().1 / 2.0);
                 assert!(near(gap, 0.02), "{gap}");
             }
             let edge = |q: &Piece| match align {
@@ -1973,16 +2146,22 @@ mod tests {
         }
         // turned, a row turns whole
         let mut p = some();
-        let turn = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
+        let turn =
+            Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), std::f32::consts::FRAC_PI_2);
         Piece::row(&mut p, middle, turn, 0.0, Align::Center);
-        assert!(p.iter().all(|q| near(q.position.x, 1.0) && near(q.position.y, 1.5)));
+        assert!(p
+            .iter()
+            .all(|q| near(q.position.x, 1.0) && near(q.position.y, 1.5)));
         // round you: each as far off, facing back
         let mut p = some();
         Piece::around(&mut p, 1.4, 1.5, 1.2);
         for q in &p {
             assert!(near(q.position.x.hypot(q.position.z), 1.5));
             let facing = Vector3::new(0.0, 0.0, 1.0).apply_quaternion(q.rotation);
-            assert!(near(facing.x, -q.position.x / 1.5) && near(facing.z, -q.position.z / 1.5), "{facing:?}");
+            assert!(
+                near(facing.x, -q.position.x / 1.5) && near(facing.z, -q.position.z / 1.5),
+                "{facing:?}"
+            );
         }
         assert!(p[0].position.x < 0.0 && p[2].position.x > 0.0);
         Piece::row(&mut [], middle, turn, 0.1, Align::Start);

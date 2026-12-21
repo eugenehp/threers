@@ -219,7 +219,12 @@ impl Pass for SubsurfacePass {
                 .normal(&mask)
                 .hw_depth(&mask)
                 .camera(cam.clone())
-                .p2([dir[0], dir[1], self.props.f("width"), self.props.f("strength")])
+                .p2([
+                    dir[0],
+                    dir[1],
+                    self.props.f("width"),
+                    self.props.f("strength"),
+                ])
                 .p3([f[0], f[1], f[2], 0.0])
         };
         ctx.fx(

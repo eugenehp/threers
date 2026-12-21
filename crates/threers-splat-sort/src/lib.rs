@@ -72,7 +72,10 @@ impl DepthSort {
     ///
     /// If the columns' lengths differ.
     pub fn from_columns(x: Vec<f32>, y: Vec<f32>, z: Vec<f32>) -> Self {
-        assert!(x.len() == y.len() && y.len() == z.len(), "columns of different lengths");
+        assert!(
+            x.len() == y.len() && y.len() == z.len(),
+            "columns of different lengths"
+        );
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
         for i in 0..x.len() {
@@ -85,7 +88,16 @@ impl DepthSort {
             }
         }
         let n = x.len() as u32;
-        Self { x, y, z, min, max, keys: Vec::new(), pairs: Vec::new(), order: (0..n).collect() }
+        Self {
+            x,
+            y,
+            z,
+            min,
+            max,
+            keys: Vec::new(),
+            pairs: Vec::new(),
+            order: (0..n).collect(),
+        }
     }
 
     /// The centres, as their `x`, `y` and `z` columns.
@@ -131,7 +143,11 @@ impl DepthSort {
             lo += a.min(b);
             hi += a.max(b);
         }
-        let scale = if hi > lo && (hi - lo).is_finite() { MAX / (hi - lo) } else { 0.0 };
+        let scale = if hi > lo && (hi - lo).is_finite() {
+            MAX / (hi - lo)
+        } else {
+            0.0
+        };
         self.make_keys(axis, lo, scale);
 
         let mut low = vec![0u32; BUCKETS];

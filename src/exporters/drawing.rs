@@ -18,7 +18,10 @@
 //! has it). Neither is inherited. Opacity 0 skips the element; a gradient or
 //! clip index the document does not have is no paint and no clip.
 
-use super::svg::{PathCommand, SvgDocument, SvgFillRule, SvgLineCap, SvgLineJoin, SvgNode, SvgPaint, SvgPath, SvgStyle, SvgTextAnchor, SvgUnit};
+use super::svg::{
+    PathCommand, SvgDocument, SvgFillRule, SvgLineCap, SvgLineJoin, SvgNode, SvgPaint, SvgPath,
+    SvgStyle, SvgTextAnchor, SvgUnit,
+};
 use crate::utils::png::PngImage;
 
 /// An affine transform `[a, b, c, d, e, f]` as [`SvgTransform`](super::SvgTransform):
@@ -40,7 +43,10 @@ pub(crate) fn compose(m: &Affine, n: &Affine) -> Affine {
 }
 
 pub(crate) fn apply(m: &Affine, p: [f64; 2]) -> [f64; 2] {
-    [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]]
+    [
+        m[0] * p[0] + m[2] * p[1] + m[4],
+        m[1] * p[0] + m[3] * p[1] + m[5],
+    ]
 }
 
 /// `m`'s inverse, when it has one.
@@ -61,7 +67,11 @@ pub(crate) fn stops(stops: &[super::svg::SvgStop]) -> Vec<super::svg::SvgStop> {
         .iter()
         .map(|s| {
             last = s.offset.clamp(0.0, 1.0).max(last);
-            super::svg::SvgStop { offset: last, color: s.color, opacity: s.opacity.clamp(0.0, 1.0) }
+            super::svg::SvgStop {
+                offset: last,
+                color: s.color,
+                opacity: s.opacity.clamp(0.0, 1.0),
+            }
         })
         .collect()
 }
@@ -210,11 +220,24 @@ fn dash_array(d: &[f64]) -> Vec<f64> {
 pub(crate) enum Item<'a> {
     /// A layer begins: what follows until its [`Item::Pop`] is composited
     /// as one, at `opacity`, inside `clip` (in `ctm`'s coordinates).
-    Push { ctm: Affine, opacity: f64, clip: Option<(Vec<Seg>, SvgFillRule)> },
+    Push {
+        ctm: Affine,
+        opacity: f64,
+        clip: Option<(Vec<Seg>, SvgFillRule)>,
+    },
     Pop,
     /// RGBA pixels over the rectangle at `origin` of `size`, top row first.
-    Image { ctm: Affine, origin: [f64; 2], size: [f64; 2], image: &'a PngImage },
-    Shape { ctm: Affine, style: Resolved, segs: Vec<Seg> },
+    Image {
+        ctm: Affine,
+        origin: [f64; 2],
+        size: [f64; 2],
+        image: &'a PngImage,
+    },
+    Shape {
+        ctm: Affine,
+        style: Resolved,
+        segs: Vec<Seg>,
+    },
     Text {
         ctm: Affine,
         style: Resolved,
@@ -229,7 +252,10 @@ pub(crate) enum Item<'a> {
 
 /// Every shape and text of `doc` in painting order, in user units.
 pub(crate) fn walk<'a>(doc: &'a SvgDocument, f: &mut dyn FnMut(Item<'a>)) {
-    let cx = Context { gradients: doc.gradients.len(), clips: &doc.clip_paths };
+    let cx = Context {
+        gradients: doc.gradients.len(),
+        clips: &doc.clip_paths,
+    };
     let root = Resolved::default();
     let ctm = if doc.y_up {
         // write_svg's wrapper: y' = (top + bottom) - y
@@ -262,7 +288,13 @@ fn node_style(n: &SvgNode) -> &SvgStyle {
     }
 }
 
-fn walk_node<'a>(cx: &Context<'a>, n: &'a SvgNode, ctm: &Affine, inherited: &Resolved, f: &mut dyn FnMut(Item<'a>)) {
+fn walk_node<'a>(
+    cx: &Context<'a>,
+    n: &'a SvgNode,
+    ctm: &Affine,
+    inherited: &Resolved,
+    f: &mut dyn FnMut(Item<'a>),
+) {
     let own = node_style(n);
     let opacity = own.opacity.map_or(1.0, |o| o.clamp(0.0, 1.0));
     if opacity <= 0.0 {
@@ -270,13 +302,22 @@ fn walk_node<'a>(cx: &Context<'a>, n: &'a SvgNode, ctm: &Affine, inherited: &Res
     }
     // a layer's clip is in the element's own user space: a group's transform applies
     let inner = match n {
-        SvgNode::Group { transform: Some(t), .. } => compose(ctm, t),
+        SvgNode::Group {
+            transform: Some(t), ..
+        } => compose(ctm, t),
         _ => *ctm,
     };
-    let clip = own.clip.and_then(|k| cx.clips.get(k)).map(|c| (path_segs(&c.path), c.rule));
+    let clip = own
+        .clip
+        .and_then(|k| cx.clips.get(k))
+        .map(|c| (path_segs(&c.path), c.rule));
     let layer = opacity < 1.0 || clip.is_some();
     if layer {
-        f(Item::Push { ctm: inner, opacity, clip });
+        f(Item::Push {
+            ctm: inner,
+            opacity,
+            clip,
+        });
     }
     walk_content(cx, n, ctm, inherited, f);
     if layer {
@@ -284,9 +325,20 @@ fn walk_node<'a>(cx: &Context<'a>, n: &'a SvgNode, ctm: &Affine, inherited: &Res
     }
 }
 
-fn walk_content<'a>(cx: &Context<'a>, n: &'a SvgNode, ctm: &Affine, inherited: &Resolved, f: &mut dyn FnMut(Item<'a>)) {
+fn walk_content<'a>(
+    cx: &Context<'a>,
+    n: &'a SvgNode,
+    ctm: &Affine,
+    inherited: &Resolved,
+    f: &mut dyn FnMut(Item<'a>),
+) {
     match n {
-        SvgNode::Group { transform, style, children, .. } => {
+        SvgNode::Group {
+            transform,
+            style,
+            children,
+            ..
+        } => {
             let ctm = match transform {
                 Some(t) => compose(ctm, t),
                 None => *ctm,
@@ -296,7 +348,15 @@ fn walk_content<'a>(cx: &Context<'a>, n: &'a SvgNode, ctm: &Affine, inherited: &
                 walk_node(cx, c, &ctm, &style, f);
             }
         }
-        SvgNode::Text { pos, text, size, anchor, rotation, font_family, style } => {
+        SvgNode::Text {
+            pos,
+            text,
+            size,
+            anchor,
+            rotation,
+            font_family,
+            style,
+        } => {
             if *size <= 0.0 || text.is_empty() {
                 return;
             }
@@ -311,15 +371,29 @@ fn walk_content<'a>(cx: &Context<'a>, n: &'a SvgNode, ctm: &Affine, inherited: &
                 font_family: font_family.as_deref(),
             });
         }
-        SvgNode::Image { origin, size, image, .. } => {
+        SvgNode::Image {
+            origin,
+            size,
+            image,
+            ..
+        } => {
             if size[0] > 0.0 && size[1] > 0.0 && image.width > 0 && image.height > 0 {
-                f(Item::Image { ctm: *ctm, origin: *origin, size: *size, image });
+                f(Item::Image {
+                    ctm: *ctm,
+                    origin: *origin,
+                    size: *size,
+                    image,
+                });
             }
         }
         other => {
             let (segs, style) = shape_segs(other);
             if !segs.is_empty() {
-                f(Item::Shape { ctm: *ctm, style: inherited.with(style, cx.gradients), segs });
+                f(Item::Shape {
+                    ctm: *ctm,
+                    style: inherited.with(style, cx.gradients),
+                    segs,
+                });
             }
         }
     }
@@ -332,13 +406,22 @@ fn shape_segs(n: &SvgNode) -> (Vec<Seg>, &SvgStyle) {
     let mut s = Vec::new();
     match n {
         SvgNode::Path { path, style } => (path_segs(path), style),
-        SvgNode::Circle { center, radius, style } => {
+        SvgNode::Circle {
+            center,
+            radius,
+            style,
+        } => {
             if *radius > 0.0 {
                 ellipse(*center, *radius, *radius, &mut s);
             }
             (s, style)
         }
-        SvgNode::Rect { origin, size, corner_radius, style } => {
+        SvgNode::Rect {
+            origin,
+            size,
+            corner_radius,
+            style,
+        } => {
             let x = origin[0].min(origin[0] + size[0]);
             let y = origin[1].min(origin[1] + size[1]);
             let (w, h) = (size[0].abs(), size[1].abs());
@@ -352,7 +435,11 @@ fn shape_segs(n: &SvgNode) -> (Vec<Seg>, &SvgStyle) {
             s.push(Seg::Line(*end));
             (s, style)
         }
-        SvgNode::Polyline { points, closed, style } => {
+        SvgNode::Polyline {
+            points,
+            closed,
+            style,
+        } => {
             if let Some((first, rest)) = points.split_first() {
                 s.push(Seg::Move(*first));
                 s.extend(rest.iter().map(|p| Seg::Line(*p)));
@@ -362,7 +449,9 @@ fn shape_segs(n: &SvgNode) -> (Vec<Seg>, &SvgStyle) {
             }
             (s, style)
         }
-        SvgNode::Group { style, .. } | SvgNode::Text { style, .. } | SvgNode::Image { style, .. } => (s, style),
+        SvgNode::Group { style, .. }
+        | SvgNode::Text { style, .. }
+        | SvgNode::Image { style, .. } => (s, style),
     }
 }
 
@@ -390,13 +479,33 @@ fn path_segs(path: &SvgPath) -> Vec<Seg> {
             }
             PathCommand::QuadTo { c, to } => {
                 let p0 = cur.unwrap_or(start);
-                let c1 = [p0[0] + 2.0 / 3.0 * (c[0] - p0[0]), p0[1] + 2.0 / 3.0 * (c[1] - p0[1])];
-                let c2 = [to[0] + 2.0 / 3.0 * (c[0] - to[0]), to[1] + 2.0 / 3.0 * (c[1] - to[1])];
+                let c1 = [
+                    p0[0] + 2.0 / 3.0 * (c[0] - p0[0]),
+                    p0[1] + 2.0 / 3.0 * (c[1] - p0[1]),
+                ];
+                let c2 = [
+                    to[0] + 2.0 / 3.0 * (c[0] - to[0]),
+                    to[1] + 2.0 / 3.0 * (c[1] - to[1]),
+                ];
                 s.push(Seg::Cubic(c1, c2, to));
                 cur = Some(to);
             }
-            PathCommand::ArcTo { radii, rotation, large_arc, sweep, to } => {
-                arc_to_cubics(cur.unwrap_or(start), radii, rotation, large_arc, sweep, to, &mut s);
+            PathCommand::ArcTo {
+                radii,
+                rotation,
+                large_arc,
+                sweep,
+                to,
+            } => {
+                arc_to_cubics(
+                    cur.unwrap_or(start),
+                    radii,
+                    rotation,
+                    large_arc,
+                    sweep,
+                    to,
+                    &mut s,
+                );
                 cur = Some(to);
             }
             PathCommand::Close => {
@@ -428,7 +537,11 @@ fn ellipse(c: [f64; 2], rx: f64, ry: f64, s: &mut Vec<Seg>) {
 /// edge, corners rounded by `r` clamped to half of each side (`ry` taken
 /// from `rx`, as the writer leaves it out).
 fn rect(x: f64, y: f64, w: f64, h: f64, r: f64, s: &mut Vec<Seg>) {
-    let (rx, ry) = if r > 0.0 { (r.min(w / 2.0), r.min(h / 2.0)) } else { (0.0, 0.0) };
+    let (rx, ry) = if r > 0.0 {
+        (r.min(w / 2.0), r.min(h / 2.0))
+    } else {
+        (0.0, 0.0)
+    };
     if rx == 0.0 {
         s.push(Seg::Move([x, y]));
         s.push(Seg::Line([x + w, y]));
@@ -440,11 +553,23 @@ fn rect(x: f64, y: f64, w: f64, h: f64, r: f64, s: &mut Vec<Seg>) {
     let (kx, ky) = (rx * KAPPA, ry * KAPPA);
     s.push(Seg::Move([x + rx, y]));
     s.push(Seg::Line([x + w - rx, y]));
-    s.push(Seg::Cubic([x + w - rx + kx, y], [x + w, y + ry - ky], [x + w, y + ry]));
+    s.push(Seg::Cubic(
+        [x + w - rx + kx, y],
+        [x + w, y + ry - ky],
+        [x + w, y + ry],
+    ));
     s.push(Seg::Line([x + w, y + h - ry]));
-    s.push(Seg::Cubic([x + w, y + h - ry + ky], [x + w - rx + kx, y + h], [x + w - rx, y + h]));
+    s.push(Seg::Cubic(
+        [x + w, y + h - ry + ky],
+        [x + w - rx + kx, y + h],
+        [x + w - rx, y + h],
+    ));
     s.push(Seg::Line([x + rx, y + h]));
-    s.push(Seg::Cubic([x + rx - kx, y + h], [x, y + h - ry + ky], [x, y + h - ry]));
+    s.push(Seg::Cubic(
+        [x + rx - kx, y + h],
+        [x, y + h - ry + ky],
+        [x, y + h - ry],
+    ));
     s.push(Seg::Line([x, y + ry]));
     s.push(Seg::Cubic([x, y + ry - ky], [x + rx - kx, y], [x + rx, y]));
     s.push(Seg::Close);
@@ -453,7 +578,15 @@ fn rect(x: f64, y: f64, w: f64, h: f64, r: f64, s: &mut Vec<Seg>) {
 /// SVG's elliptical arc from `p0` as cubics, at most a quarter turn each
 /// (SVG 1.1 F.6.5 and F.6.6). Coincident ends draw nothing; a zero radius
 /// draws a line.
-pub(crate) fn arc_to_cubics(p0: [f64; 2], radii: [f64; 2], rotation: f64, large_arc: bool, sweep: bool, p1: [f64; 2], s: &mut Vec<Seg>) {
+pub(crate) fn arc_to_cubics(
+    p0: [f64; 2],
+    radii: [f64; 2],
+    rotation: f64,
+    large_arc: bool,
+    sweep: bool,
+    p1: [f64; 2],
+    s: &mut Vec<Seg>,
+) {
     if p0 == p1 {
         return;
     }
@@ -476,7 +609,11 @@ pub(crate) fn arc_to_cubics(p0: [f64; 2], radii: [f64; 2], rotation: f64, large_
     }
     let num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
     let den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
-    let mut coef = if den > 0.0 { (num / den).max(0.0).sqrt() } else { 0.0 };
+    let mut coef = if den > 0.0 {
+        (num / den).max(0.0).sqrt()
+    } else {
+        0.0
+    };
     if large_arc == sweep {
         coef = -coef;
     }
@@ -498,7 +635,12 @@ pub(crate) fn arc_to_cubics(p0: [f64; 2], radii: [f64; 2], rotation: f64, large_
     let n = (dtheta.abs() / (tau / 4.0) - 1e-9).ceil().max(1.0) as usize;
     let delta = dtheta / n as f64;
     let t = 4.0 / 3.0 * (delta / 4.0).tan();
-    let map = |x: f64, y: f64| [cx + rx * cos * x - ry * sin * y, cy + rx * sin * x + ry * cos * y];
+    let map = |x: f64, y: f64| {
+        [
+            cx + rx * cos * x - ry * sin * y,
+            cy + rx * sin * x + ry * cos * y,
+        ]
+    };
     let mut a1 = theta1;
     for k in 0..n {
         let a2 = a1 + delta;
@@ -558,7 +700,9 @@ mod tests {
         assert_eq!(end(&s), [0.0, -1.0]);
         // the first quarter ends at (0, 1): sweep is the +angle direction
         match s[0] {
-            Seg::Cubic(_, _, p) => assert!((p[0]).abs() < 1e-12 && (p[1] - 1.0).abs() < 1e-12, "{p:?}"),
+            Seg::Cubic(_, _, p) => {
+                assert!((p[0]).abs() < 1e-12 && (p[1] - 1.0).abs() < 1e-12, "{p:?}")
+            }
             _ => unreachable!(),
         }
     }
@@ -570,24 +714,46 @@ mod tests {
         // a half circle of radius 1 about (1, 0)
         assert_eq!(s.len(), 2);
         match s[0] {
-            Seg::Cubic(_, _, p) => assert!((p[0] - 1.0).abs() < 1e-9 && (p[1].abs() - 1.0).abs() < 1e-9, "{p:?}"),
+            Seg::Cubic(_, _, p) => assert!(
+                (p[0] - 1.0).abs() < 1e-9 && (p[1].abs() - 1.0).abs() < 1e-9,
+                "{p:?}"
+            ),
             _ => unreachable!(),
         }
     }
 
     #[test]
     fn styles_inherit_and_none_turns_paint_off() {
-        let group = Resolved::default().with(&SvgStyle::stroke([1, 2, 3], 0.5).with_dash(&[1.0]), 0);
+        let group =
+            Resolved::default().with(&SvgStyle::stroke([1, 2, 3], 0.5).with_dash(&[1.0]), 0);
         assert_eq!(group.fill, None);
         assert_eq!(group.stroke, Some(Paint::Color([1, 2, 3])));
         assert_eq!(group.dash, vec![1.0, 1.0], "an odd dash list is repeated");
-        let child = group.with(&SvgStyle { stroke_width: Some(2.0), ..Default::default() }, 0);
-        assert_eq!((child.stroke, child.stroke_width, child.line_cap), (Some(Paint::Color([1, 2, 3])), 2.0, SvgLineCap::Round));
-        assert!(Resolved::default().with(&SvgStyle::default().with_dash(&[1.0, -1.0]), 0).dash.is_empty());
+        let child = group.with(
+            &SvgStyle {
+                stroke_width: Some(2.0),
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(
+            (child.stroke, child.stroke_width, child.line_cap),
+            (Some(Paint::Color([1, 2, 3])), 2.0, SvgLineCap::Round)
+        );
+        assert!(Resolved::default()
+            .with(&SvgStyle::default().with_dash(&[1.0, -1.0]), 0)
+            .dash
+            .is_empty());
         // a gradient the document does not have paints nothing
-        let missing = SvgStyle { fill: Some(SvgPaint::Gradient(3)), ..Default::default() };
+        let missing = SvgStyle {
+            fill: Some(SvgPaint::Gradient(3)),
+            ..Default::default()
+        };
         assert_eq!(Resolved::default().with(&missing, 3).fill, None);
-        assert_eq!(Resolved::default().with(&missing, 4).fill, Some(Paint::Gradient(3)));
+        assert_eq!(
+            Resolved::default().with(&missing, 4).fill,
+            Some(Paint::Gradient(3))
+        );
     }
 
     #[test]
@@ -607,20 +773,51 @@ mod tests {
     #[test]
     fn opacity_and_clips_make_layers_in_the_elements_own_space() {
         let mut doc = SvgDocument::new(10.0, 10.0, SvgUnit::None);
-        let clip = doc.clip_path(SvgPath::polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], true), SvgFillRule::NonZero);
-        let g = doc.group(None, Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]), SvgStyle { opacity: Some(0.5), clip: Some(clip), ..Default::default() });
-        g.push(SvgNode::Circle { center: [1.0, 1.0], radius: 1.0, style: SvgStyle::default() });
-        doc.circle([1.0, 1.0], 1.0, SvgStyle { opacity: Some(0.0), ..Default::default() });
+        let clip = doc.clip_path(
+            SvgPath::polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], true),
+            SvgFillRule::NonZero,
+        );
+        let g = doc.group(
+            None,
+            Some([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
+            SvgStyle {
+                opacity: Some(0.5),
+                clip: Some(clip),
+                ..Default::default()
+            },
+        );
+        g.push(SvgNode::Circle {
+            center: [1.0, 1.0],
+            radius: 1.0,
+            style: SvgStyle::default(),
+        });
+        doc.circle(
+            [1.0, 1.0],
+            1.0,
+            SvgStyle {
+                opacity: Some(0.0),
+                ..Default::default()
+            },
+        );
         let mut seen = Vec::new();
         walk(&doc, &mut |i| {
             seen.push(match i {
-                Item::Push { ctm, opacity, clip } => format!("push {ctm:?} {opacity} {}", clip.is_some()),
+                Item::Push { ctm, opacity, clip } => {
+                    format!("push {ctm:?} {opacity} {}", clip.is_some())
+                }
                 Item::Pop => "pop".into(),
                 Item::Shape { .. } => "shape".into(),
                 _ => "other".into(),
             })
         });
-        assert_eq!(seen, ["push [2.0, 0.0, 0.0, 2.0, 0.0, 0.0] 0.5 true", "shape", "pop"]);
+        assert_eq!(
+            seen,
+            [
+                "push [2.0, 0.0, 0.0, 2.0, 0.0, 0.0] 0.5 true",
+                "shape",
+                "pop"
+            ]
+        );
     }
 
     #[test]
@@ -638,7 +835,10 @@ mod tests {
     fn view_boxes_fit_and_centre() {
         let mut doc = SvgDocument::new(200.0, 100.0, SvgUnit::None);
         doc.view_box = Some([0.0, 0.0, 10.0, 10.0]);
-        assert_eq!(viewport(&doc, [200.0, 100.0]), Some([10.0, 0.0, 0.0, 10.0, 50.0, 0.0]));
+        assert_eq!(
+            viewport(&doc, [200.0, 100.0]),
+            Some([10.0, 0.0, 0.0, 10.0, 50.0, 0.0])
+        );
         doc.view_box = Some([0.0, 0.0, 0.0, 10.0]);
         assert_eq!(viewport(&doc, [200.0, 100.0]), None);
     }

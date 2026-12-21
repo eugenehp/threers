@@ -62,7 +62,9 @@ impl Curve2 for CurvePath {
                     on += 1;
                 }
                 match lengths.get(on) {
-                    Some(&l) => self.curves[on].get_point(if l > 0.0 { (target - acc) / l } else { 0.0 }),
+                    Some(&l) => {
+                        self.curves[on].get_point(if l > 0.0 { (target - acc) / l } else { 0.0 })
+                    }
                     None => self.curves[self.curves.len() - 1].get_point(1.0),
                 }
             })

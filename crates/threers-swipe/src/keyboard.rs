@@ -32,8 +32,8 @@ use crate::decode::{DecodeConfig, Decoder, Lexicon};
 use crate::geometry::KeyboardGeometry;
 use crate::model::Model;
 use crate::next_word::{self, WordModel};
-use crate::user::{finished_words, UserModel, WithUser};
 use crate::trace::TouchPoint;
+use crate::user::{finished_words, UserModel, WithUser};
 
 /// Words offered for a swipe: the one typed and the bar's.
 const WORDS: usize = 4;

@@ -152,10 +152,7 @@ const fn options(params: &'static [Param]) -> Group {
 }
 
 const SIZE: [Param; 2] = [i("width", 512.0, 0.0), i("height", 512.0, 0.0)];
-const RESOLUTION: [Param; 2] = [
-    i("resolution.x", 256.0, 0.0),
-    i("resolution.y", 256.0, 0.0),
-];
+const RESOLUTION: [Param; 2] = [i("resolution.x", 256.0, 0.0), i("resolution.y", 256.0, 0.0)];
 const CLEAR: [Param; 2] = [f("clearColor", 0.0), f("clearAlpha", 0.0)];
 
 /// Every pass class of the shim.
@@ -201,7 +198,10 @@ pub static PASSES: &[PassSpec] = &[
             f("scale", 1.0),
         ],
     ),
-    pass("HalftonePass", &[i("width", 0.0, 0.0), i("height", 0.0, 0.0)]),
+    pass(
+        "HalftonePass",
+        &[i("width", 0.0, 0.0), i("height", 0.0, 0.0)],
+    ),
     pass("GlitchPass", &[i("dt_size", 64.0, 1.0)]),
     pass("AfterimagePass", &[f("damp", 0.96)]),
     pass("InvertPass", &[f("amount", 1.0)]),
@@ -459,16 +459,20 @@ pub fn build(spec: &PassSpec, a: &[f64]) -> Box<dyn Pass> {
         "RenderTransitionPass" | "TransitionPass" => {
             Box::new(pp::RenderTransitionPass::new(0, 0, 1, 1))
         }
-        "AdaptiveToneMappingPass" => {
-            Box::new(pp::AdaptiveToneMappingPass::new(a(0) != 0.0, u(1)))
-        }
+        "AdaptiveToneMappingPass" => Box::new(pp::AdaptiveToneMappingPass::new(a(0) != 0.0, u(1))),
         other => unreachable!("no pass for the spec of {other}"),
     }
 }
 
 /// `setSize`'s size, at least 1×1, as `Math.max(1, x | 0)`.
 pub fn pass_size(width: f64, height: f64) -> (u32, u32) {
-    let c = |v: f64| if v.is_finite() { v.trunc().max(1.0) as u32 } else { 1 };
+    let c = |v: f64| {
+        if v.is_finite() {
+            v.trunc().max(1.0) as u32
+        } else {
+            1
+        }
+    };
     (c(width), c(height))
 }
 
@@ -596,19 +600,66 @@ mod tests {
     /// destructured options and `??` / `||` fallbacks, extracted with a
     /// node script over the shim's syntax tree.
     const V1_CLASSES: &[&str] = &[
-        "RenderPass", "ShaderPass", "FXAAPass", "TexturePass", "CubeTexturePass", "ClearPass",
-        "MaskPass", "ClearMaskPass", "OutputPass", "UnrealBloomPass", "BloomPass", "FilmPass",
-        "DotScreenPass", "HalftonePass", "GlitchPass", "AfterimagePass", "InvertPass",
-        "SharpenPass", "GrainPass", "MotionBlurPass", "GodRaysPass", "LensFlarePass",
-        "DepthOfFieldPass", "InkEdgesPass", "HalationPass", "HeightFogPass",
-        "ContactShadowsPass", "SSGIPass", "SubsurfacePass", "TemporalAAPass", "OilPaintPass",
-        "PixelSortPass", "AutoExposurePass", "LocalToneMapPass", "DatamoshPass",
-        "FrameInterpolationPass", "PrecipitationPass", "StereoPass", "PencilSketchPass",
-        "TemporalUpscalePass", "StarburstPass", "ScopesPass", "WatercolorPass",
-        "CelShadingPass", "RollingShutterPass", "UnderwaterPass", "LUTPass", "SMAAPass",
-        "BokehPass", "SSAOPass", "SAOPass", "GTAOPass", "SSRPass", "OutlinePass",
-        "SSAARenderPass", "TAARenderPass", "RenderPixelatedPass", "RenderTransitionPass",
-        "TransitionPass", "AdaptiveToneMappingPass",
+        "RenderPass",
+        "ShaderPass",
+        "FXAAPass",
+        "TexturePass",
+        "CubeTexturePass",
+        "ClearPass",
+        "MaskPass",
+        "ClearMaskPass",
+        "OutputPass",
+        "UnrealBloomPass",
+        "BloomPass",
+        "FilmPass",
+        "DotScreenPass",
+        "HalftonePass",
+        "GlitchPass",
+        "AfterimagePass",
+        "InvertPass",
+        "SharpenPass",
+        "GrainPass",
+        "MotionBlurPass",
+        "GodRaysPass",
+        "LensFlarePass",
+        "DepthOfFieldPass",
+        "InkEdgesPass",
+        "HalationPass",
+        "HeightFogPass",
+        "ContactShadowsPass",
+        "SSGIPass",
+        "SubsurfacePass",
+        "TemporalAAPass",
+        "OilPaintPass",
+        "PixelSortPass",
+        "AutoExposurePass",
+        "LocalToneMapPass",
+        "DatamoshPass",
+        "FrameInterpolationPass",
+        "PrecipitationPass",
+        "StereoPass",
+        "PencilSketchPass",
+        "TemporalUpscalePass",
+        "StarburstPass",
+        "ScopesPass",
+        "WatercolorPass",
+        "CelShadingPass",
+        "RollingShutterPass",
+        "UnderwaterPass",
+        "LUTPass",
+        "SMAAPass",
+        "BokehPass",
+        "SSAOPass",
+        "SAOPass",
+        "GTAOPass",
+        "SSRPass",
+        "OutlinePass",
+        "SSAARenderPass",
+        "TAARenderPass",
+        "RenderPixelatedPass",
+        "RenderTransitionPass",
+        "TransitionPass",
+        "AdaptiveToneMappingPass",
     ];
     const V1_DEFAULTS: &[(&str, &str, f64)] = &[
         ("TexturePass", "opacity", 1.0),

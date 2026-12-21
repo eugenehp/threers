@@ -92,7 +92,9 @@ fn legacy(raw: &[u8]) -> Result<Packed<'_>, SplatError> {
     }
     let version = u32_at(raw, 4);
     if !(1..=LATEST_VERSION).contains(&version) {
-        return Err(SplatError::new(format!(".spz version {version} is not supported")));
+        return Err(SplatError::new(format!(
+            ".spz version {version} is not supported"
+        )));
     }
     let n = u32_at(raw, 8) as usize;
     let (sh_degree, fractional_bits, flags) = (raw[12] as u32, raw[13] as u32, raw[14]);
@@ -127,10 +129,14 @@ fn legacy(raw: &[u8]) -> Result<Packed<'_>, SplatError> {
 
 fn check_header(n: usize, sh_degree: u32) -> Result<(), SplatError> {
     if n == 0 || n > i32::MAX as usize {
-        return Err(SplatError::new(format!("{n} splats is not a valid .spz count")));
+        return Err(SplatError::new(format!(
+            "{n} splats is not a valid .spz count"
+        )));
     }
     if sh_degree > 4 {
-        return Err(SplatError::new(format!("spherical-harmonic degree {sh_degree} in an .spz")));
+        return Err(SplatError::new(format!(
+            "spherical-harmonic degree {sh_degree} in an .spz"
+        )));
     }
     Ok(())
 }
@@ -149,17 +155,26 @@ fn from_ngsp(bytes: &[u8]) -> Result<GaussianSplats, SplatError> {
         )));
     }
     let n = u32_at(bytes, 8) as usize;
-    let (sh_degree, fractional_bits, flags, streams) =
-        (bytes[12] as u32, bytes[13] as u32, bytes[14], bytes[15] as usize);
+    let (sh_degree, fractional_bits, flags, streams) = (
+        bytes[12] as u32,
+        bytes[13] as u32,
+        bytes[14],
+        bytes[15] as usize,
+    );
     check_header(n, sh_degree)?;
     // Nothing decompresses past 1024:1; nine bytes a splat is the least.
     if n as u64 > bytes.len() as u64 * 1024 / 9 {
-        return Err(SplatError::new(format!("{n} splats cannot fit in {} bytes", bytes.len())));
+        return Err(SplatError::new(format!(
+            "{n} splats cannot fit in {} bytes",
+            bytes.len()
+        )));
     }
     let toc = u32_at(bytes, 16) as usize;
     let toc_end = toc as u64 + streams as u64 * 16;
     if toc < 32 || toc_end > bytes.len() as u64 {
-        return Err(SplatError::new("the .spz table of contents is outside the file"));
+        return Err(SplatError::new(
+            "the .spz table of contents is outside the file",
+        ));
     }
     let sizes = attribute_sizes(n, sh_degree, false, true);
     // Empty attributes (the harmonics at degree 0) have no stream.
@@ -179,7 +194,9 @@ fn from_ngsp(bytes: &[u8]) -> Result<GaussianSplats, SplatError> {
             return Err(SplatError::new("an .spz stream has the wrong size"));
         }
         if compressed > (bytes.len() - at) as u64 {
-            return Err(SplatError::new("an .spz stream runs past the end of the file"));
+            return Err(SplatError::new(
+                "an .spz stream runs past the end of the file",
+            ));
         }
         let frame = &bytes[at..at + compressed as usize];
         at += compressed as usize;
@@ -189,7 +206,13 @@ fn from_ngsp(bytes: &[u8]) -> Result<GaussianSplats, SplatError> {
         return Err(SplatError::new("the .spz streams do not fill the file"));
     }
     let mut streams = decoded.iter().map(Vec::as_slice);
-    let mut next = |size: u64| if size == 0 { &[][..] } else { streams.next().unwrap() };
+    let mut next = |size: u64| {
+        if size == 0 {
+            &[][..]
+        } else {
+            streams.next().unwrap()
+        }
+    };
     unpack(&Packed {
         n,
         sh_degree,
@@ -235,7 +258,8 @@ fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, SplatError> {
     let flags = bytes[3];
     let mut at = 10;
     if flags & 0x04 != 0 {
-        let extra = u16::from_le_bytes(bytes.get(at..at + 2).ok_or_else(short)?.try_into().unwrap());
+        let extra =
+            u16::from_le_bytes(bytes.get(at..at + 2).ok_or_else(short)?.try_into().unwrap());
         at += 2 + extra as usize;
     }
     // A file name, then a comment, each zero-terminated.
@@ -286,7 +310,11 @@ fn smallest_three(r: &[u8]) -> [f32; 4] {
             continue;
         }
         let magnitude = std::f32::consts::FRAC_1_SQRT_2 * (comp & MASK) as f32 / MASK as f32;
-        q[i] = if (comp >> 9) & 1 == 1 { -magnitude } else { magnitude };
+        q[i] = if (comp >> 9) & 1 == 1 {
+            -magnitude
+        } else {
+            magnitude
+        };
         sum += q[i] * q[i];
         comp >>= 10;
     }

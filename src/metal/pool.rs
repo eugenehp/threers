@@ -76,7 +76,11 @@ impl MetalRenderPoolConfig {
     /// Exactly `threads` workers, with a queue as deep.
     pub fn with_threads(threads: usize) -> Self {
         let threads = threads.max(1);
-        Self { threads, queue_depth: threads, ..Self::for_this_device() }
+        Self {
+            threads,
+            queue_depth: threads,
+            ..Self::for_this_device()
+        }
     }
 }
 
@@ -114,7 +118,9 @@ fn performance_cores() -> usize {
     if ok && n > 0 {
         return n as usize;
     }
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
 }
 
 /// What a job is handed: the worker's renderer, device, and its own state.
@@ -261,7 +267,10 @@ pub struct MetalRenderPool {
 impl MetalRenderPool {
     /// Start `config.threads` workers on `device`.
     pub fn new(device: &MetalDevice, config: MetalRenderPoolConfig) -> Self {
-        let config = MetalRenderPoolConfig { threads: config.threads.max(1), ..config };
+        let config = MetalRenderPoolConfig {
+            threads: config.threads.max(1),
+            ..config
+        };
         let (tx, rx) = mpsc::sync_channel::<Task>(config.queue_depth);
         let rx = Arc::new(Mutex::new(rx));
         let workers = (0..config.threads)
@@ -275,7 +284,11 @@ impl MetalRenderPool {
                     .expect("spawning a render worker")
             })
             .collect();
-        Self { tx: Some(tx), workers, config }
+        Self {
+            tx: Some(tx),
+            workers,
+            config,
+        }
     }
 
     /// The configuration the pool was started with.
@@ -308,7 +321,12 @@ impl MetalRenderPool {
         F: FnOnce(&mut MetalWorker) -> T + Send + 'static,
     {
         let (task, handle) = package(job);
-        match self.tx.as_ref().ok_or(MetalJobError::Closed)?.try_send(task) {
+        match self
+            .tx
+            .as_ref()
+            .ok_or(MetalJobError::Closed)?
+            .try_send(task)
+        {
             Ok(()) => Ok(handle),
             Err(TrySendError::Full(_)) => Err(MetalJobError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(MetalJobError::Closed),
@@ -327,7 +345,9 @@ impl Drop for MetalRenderPool {
 
 impl std::fmt::Debug for MetalRenderPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MetalRenderPool").field("config", &self.config).finish()
+        f.debug_struct("MetalRenderPool")
+            .field("config", &self.config)
+            .finish()
     }
 }
 
@@ -367,7 +387,12 @@ fn worker_main(
         fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
     }
     unsafe { pthread_set_qos_class_self_np(qos.raw(), 0) };
-    let mut worker = MetalWorker { index, device, renderer: None, locals: HashMap::new() };
+    let mut worker = MetalWorker {
+        index,
+        device,
+        renderer: None,
+        locals: HashMap::new(),
+    };
     loop {
         // Hold the lock only to take a job, not to run it.
         let task = match rx.lock() {

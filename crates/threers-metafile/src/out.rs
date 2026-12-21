@@ -10,7 +10,12 @@ fn pdf_font(bold: bool, italic: bool, family: &str) -> usize {
     if f == "symbol" {
         return 12;
     }
-    let base = if f.contains("times") || f.contains("roman") || f.contains("serif") && !f.contains("sans") || f.contains("georgia") || f.contains("cambria") {
+    let base = if f.contains("times")
+        || f.contains("roman")
+        || f.contains("serif") && !f.contains("sans")
+        || f.contains("georgia")
+        || f.contains("cambria")
+    {
         4
     } else if f.contains("courier") || f.contains("mono") || f.contains("consolas") {
         8
@@ -21,9 +26,18 @@ fn pdf_font(bold: bool, italic: bool, family: &str) -> usize {
 }
 
 const FONTS: [&str; 13] = [
-    "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
-    "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
-    "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
+    "Helvetica",
+    "Helvetica-Bold",
+    "Helvetica-Oblique",
+    "Helvetica-BoldOblique",
+    "Times-Roman",
+    "Times-Bold",
+    "Times-Italic",
+    "Times-BoldItalic",
+    "Courier",
+    "Courier-Bold",
+    "Courier-Oblique",
+    "Courier-BoldOblique",
     "Symbol",
 ];
 
@@ -76,7 +90,12 @@ fn pdf_text(s: &str) -> String {
 }
 
 fn rgb(c: Rgba) -> String {
-    format!("{:.3} {:.3} {:.3}", f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0)
+    format!(
+        "{:.3} {:.3} {:.3}",
+        f32::from(c[0]) / 255.0,
+        f32::from(c[1]) / 255.0,
+        f32::from(c[2]) / 255.0
+    )
 }
 
 fn segs_pdf(out: &mut String, segs: &[Seg]) {
@@ -84,7 +103,9 @@ fn segs_pdf(out: &mut String, segs: &[Seg]) {
         let _ = match *s {
             Seg::Move(x, y) => writeln!(out, "{x:.2} {y:.2} m"),
             Seg::Line(x, y) => writeln!(out, "{x:.2} {y:.2} l"),
-            Seg::Cubic(a, b, c, d, e, f) => writeln!(out, "{a:.2} {b:.2} {c:.2} {d:.2} {e:.2} {f:.2} c"),
+            Seg::Cubic(a, b, c, d, e, f) => {
+                writeln!(out, "{a:.2} {b:.2} {c:.2} {d:.2} {e:.2} {f:.2} c")
+            }
             Seg::Close => writeln!(out, "h"),
         };
     }
@@ -102,7 +123,12 @@ fn page_content<'a>(d: &'a Drawing, fonts_used: &mut [bool; 13]) -> (String, Vec
     let mut images: Vec<(u32, u32, &[u8])> = Vec::new();
     for op in &d.ops {
         match op {
-            Op::Path { segs, fill, stroke, even_odd } => {
+            Op::Path {
+                segs,
+                fill,
+                stroke,
+                even_odd,
+            } => {
                 segs_pdf(&mut content, segs);
                 if let Some(f) = fill {
                     let _ = writeln!(content, "{} rg", rgb(*f));
@@ -119,7 +145,18 @@ fn page_content<'a>(d: &'a Drawing, fonts_used: &mut [bool; 13]) -> (String, Vec
                 };
                 let _ = writeln!(content, "{paint}");
             }
-            Op::Text { x, y, text, size, color, bold, italic, family, angle, stretch } => {
+            Op::Text {
+                x,
+                y,
+                text,
+                size,
+                color,
+                bold,
+                italic,
+                family,
+                angle,
+                stretch,
+            } => {
                 let f = pdf_font(*bold, *italic, family);
                 fonts_used[f] = true;
                 let (s, c) = (angle.to_radians().sin(), angle.to_radians().cos());
@@ -136,8 +173,22 @@ fn page_content<'a>(d: &'a Drawing, fonts_used: &mut [bool; 13]) -> (String, Vec
                     if f == 12 { pdf_escape(&crate::symbol::from_unicode(text)) } else { pdf_text(text) }
                 );
             }
-            Op::Image { x, y, w: iw, h: ih, width, height, rgba } => {
-                let _ = writeln!(content, "q {iw:.2} 0 0 {:.2} {x:.2} {:.2} cm /Im{} Do Q", -ih, y + ih, images.len());
+            Op::Image {
+                x,
+                y,
+                w: iw,
+                h: ih,
+                width,
+                height,
+                rgba,
+            } => {
+                let _ = writeln!(
+                    content,
+                    "q {iw:.2} 0 0 {:.2} {x:.2} {:.2} cm /Im{} Do Q",
+                    -ih,
+                    y + ih,
+                    images.len()
+                );
                 images.push((*width, *height, rgba));
             }
         }
@@ -148,7 +199,11 @@ fn page_content<'a>(d: &'a Drawing, fonts_used: &mut [bool; 13]) -> (String, Vec
 /// A stream object's dictionary and bytes, compressed (`/FlateDecode`).
 fn flate_stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let z = miniz_oxide::deflate::compress_to_vec_zlib(data, 6);
-    let mut b = format!("<< {dict} /Filter /FlateDecode /Length {} >>\nstream\n", z.len()).into_bytes();
+    let mut b = format!(
+        "<< {dict} /Filter /FlateDecode /Length {} >>\nstream\n",
+        z.len()
+    )
+    .into_bytes();
     b.extend_from_slice(&z);
     b.extend_from_slice(b"\nendstream");
     b
@@ -157,7 +212,10 @@ fn flate_stream(dict: &str, data: &[u8]) -> Vec<u8> {
 /// Drawings as the pages of one PDF, each page its drawing's size.
 pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
     let mut fonts_used = [false; 13];
-    let contents: Vec<(String, Vec<PageImage>)> = pages.iter().map(|d| page_content(d, &mut fonts_used)).collect();
+    let contents: Vec<(String, Vec<PageImage>)> = pages
+        .iter()
+        .map(|d| page_content(d, &mut fonts_used))
+        .collect();
     let n = pages.len().max(1);
     let mut pdf: Vec<u8> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
@@ -169,11 +227,19 @@ pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
     };
     pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
     // 1 catalog, 2 pages, then each page and its content, the fonts, the images
-    let font_ids: Vec<(usize, usize)> = (0..13).filter(|&f| fonts_used[f]).enumerate().map(|(k, f)| (f, 3 + 2 * n + k)).collect();
+    let font_ids: Vec<(usize, usize)> = (0..13)
+        .filter(|&f| fonts_used[f])
+        .enumerate()
+        .map(|(k, f)| (f, 3 + 2 * n + k))
+        .collect();
     let mut next_image = 3 + 2 * n + font_ids.len();
     obj(&mut pdf, &mut offsets, b"<< /Type /Catalog /Pages 2 0 R >>");
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + 2 * i)).collect();
-    obj(&mut pdf, &mut offsets, format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")).as_bytes());
+    obj(
+        &mut pdf,
+        &mut offsets,
+        format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")).as_bytes(),
+    );
     let mut image_ids = Vec::new();
     for (i, (content, images)) in contents.iter().enumerate() {
         let d = &pages[i];
@@ -191,20 +257,49 @@ pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
         }
         res.push_str(">> >>");
         obj(&mut pdf, &mut offsets, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources {res} /Contents {} 0 R >>", 4 + 2 * i).as_bytes());
-        obj(&mut pdf, &mut offsets, &flate_stream("", content.as_bytes()));
+        obj(
+            &mut pdf,
+            &mut offsets,
+            &flate_stream("", content.as_bytes()),
+        );
     }
     if pages.is_empty() {
-        obj(&mut pdf, &mut offsets, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>");
-        obj(&mut pdf, &mut offsets, b"<< /Length 0 >>\nstream\n\nendstream");
+        obj(
+            &mut pdf,
+            &mut offsets,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        );
+        obj(
+            &mut pdf,
+            &mut offsets,
+            b"<< /Length 0 >>\nstream\n\nendstream",
+        );
     }
     for (f, _) in &font_ids {
         // Symbol keeps its own encoding
-        let enc = if *f == 12 { "" } else { " /Encoding /WinAnsiEncoding" };
-        obj(&mut pdf, &mut offsets, format!("<< /Type /Font /Subtype /Type1 /BaseFont /{}{enc} >>", FONTS[*f]).as_bytes());
+        let enc = if *f == 12 {
+            ""
+        } else {
+            " /Encoding /WinAnsiEncoding"
+        };
+        obj(
+            &mut pdf,
+            &mut offsets,
+            format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{}{enc} >>",
+                FONTS[*f]
+            )
+            .as_bytes(),
+        );
     }
     let first_image = 3 + 2 * n + font_ids.len();
     for (i, (iw, ih, px)) in image_ids.iter().enumerate() {
-        let rgb: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let rgb: Vec<u8> = px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
         let alpha: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
         let dict = format!("/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {} 0 R", first_image + 2 * i + 1);
         obj(&mut pdf, &mut offsets, &flate_stream(&dict, &rgb));
@@ -216,7 +311,11 @@ pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
     for o in &offsets {
         let _ = writeln!(tail, "{o:010} 00000 n ");
     }
-    let _ = write!(tail, "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1);
+    let _ = write!(
+        tail,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        offsets.len() + 1
+    );
     pdf.extend_from_slice(tail.as_bytes());
     pdf
 }
@@ -237,23 +336,50 @@ impl Drawing {
         let hex = |c: Rgba| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
         for op in &self.ops {
             match op {
-                Op::Path { segs, fill, stroke, even_odd } => {
+                Op::Path {
+                    segs,
+                    fill,
+                    stroke,
+                    even_odd,
+                } => {
                     let mut d = String::new();
                     for seg in segs {
                         let _ = match *seg {
                             Seg::Move(x, y) => write!(d, "M{x:.2} {y:.2}"),
                             Seg::Line(x, y) => write!(d, "L{x:.2} {y:.2}"),
-                            Seg::Cubic(a, b, c, e, f, g) => write!(d, "C{a:.2} {b:.2} {c:.2} {e:.2} {f:.2} {g:.2}"),
+                            Seg::Cubic(a, b, c, e, f, g) => {
+                                write!(d, "C{a:.2} {b:.2} {c:.2} {e:.2} {f:.2} {g:.2}")
+                            }
                             Seg::Close => write!(d, "Z"),
                         };
                     }
                     let fill = fill.map_or("none".to_string(), hex);
-                    let stroke = stroke.map_or(String::from("stroke=\"none\""), |(c, w)| format!("stroke=\"{}\" stroke-width=\"{w:.2}\"", hex(c)));
-                    let rule = if *even_odd { " fill-rule=\"evenodd\"" } else { "" };
+                    let stroke = stroke.map_or(String::from("stroke=\"none\""), |(c, w)| {
+                        format!("stroke=\"{}\" stroke-width=\"{w:.2}\"", hex(c))
+                    });
+                    let rule = if *even_odd {
+                        " fill-rule=\"evenodd\""
+                    } else {
+                        ""
+                    };
                     let _ = writeln!(s, "<path d=\"{d}\" fill=\"{fill}\" {stroke}{rule}/>");
                 }
-                Op::Text { x, y, text, size, color, bold, italic, family, angle, stretch } => {
-                    let esc = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                Op::Text {
+                    x,
+                    y,
+                    text,
+                    size,
+                    color,
+                    bold,
+                    italic,
+                    family,
+                    angle,
+                    stretch,
+                } => {
+                    let esc = text
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;");
                     let _ = writeln!(
                         s,
                         "<text x=\"{x:.2}\" y=\"{y:.2}\" font-family=\"{}\" font-size=\"{size:.2}\" fill=\"{}\"{}{} transform=\"translate({x:.2} {y:.2}) rotate({:.2}) scale({stretch:.3} 1) translate({:.2} {:.2})\">{esc}</text>",
@@ -266,7 +392,15 @@ impl Drawing {
                         -y
                     );
                 }
-                Op::Image { x, y, w, h, width, height, rgba } => {
+                Op::Image {
+                    x,
+                    y,
+                    w,
+                    h,
+                    width,
+                    height,
+                    rgba,
+                } => {
                     let _ = writeln!(s, "<image x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" preserveAspectRatio=\"none\" href=\"data:image/bmp;base64,{}\"/>", base64(&bmp(*width, *height, rgba)));
                 }
             }
@@ -300,7 +434,9 @@ fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len() * 4 / 3 + 4);
     for c in data.chunks(3) {
-        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
+        let n = u32::from(c[0]) << 16
+            | u32::from(*c.get(1).unwrap_or(&0)) << 8
+            | u32::from(*c.get(2).unwrap_or(&0));
         for k in 0..4 {
             if k <= c.len() {
                 s.push(T[(n >> (18 - 6 * k) & 63) as usize] as char);

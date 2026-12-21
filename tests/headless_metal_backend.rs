@@ -623,13 +623,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // scene draw with overridden materials (outline), the 8-bit screen.
     use threers::postprocessing::{
         AutoExposurePass, BokehPass, CelShadingPass, ContactShadowsPass, DatamoshPass,
-        DepthOfFieldPass, EffectComposer, FrameInterpolationPass, GodRaysPass, GrainPass,
-        GtaoPass, HalationPass, HeightFogPass, InkEdgesPass, InvertPass, LensFlarePass,
-        LocalToneMapPass, MotionBlurPass, OilPaintPass, OutlinePass, OutputPass, Pass,
-        PencilSketchPass, PixelSortPass, PrecipitationPass, RenderPass, RollingShutterPass,
-        ScopesPass, ShaderKind, ShaderPass, SharpenPass, SmaaPass, SsaoPass, SsgiPass,
-        StarburstPass, StereoPass, SubsurfacePass, TemporalAaPass, TemporalUpscalePass,
-        UnderwaterPass, UnrealBloomPass, WatercolorPass,
+        DepthOfFieldPass, EffectComposer, FrameInterpolationPass, GodRaysPass, GrainPass, GtaoPass,
+        HalationPass, HeightFogPass, InkEdgesPass, InvertPass, LensFlarePass, LocalToneMapPass,
+        MotionBlurPass, OilPaintPass, OutlinePass, OutputPass, Pass, PencilSketchPass,
+        PixelSortPass, PrecipitationPass, RenderPass, RollingShutterPass, ScopesPass, ShaderKind,
+        ShaderPass, SharpenPass, SmaaPass, SsaoPass, SsgiPass, StarburstPass, StereoPass,
+        SubsurfacePass, TemporalAaPass, TemporalUpscalePass, UnderwaterPass, UnrealBloomPass,
+        WatercolorPass,
     };
     type MakePass = fn(threers::core::ObjectId) -> Box<dyn Pass>;
     let chains: [(&str, MakePass); 64] = [
@@ -655,13 +655,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             p.per_object = true;
             Box::new(p)
         }),
-        ("god rays", |id| Box::new(GodRaysPass::from_sources(0, 0, vec![id]))),
+        ("god rays", |id| {
+            Box::new(GodRaysPass::from_sources(0, 0, vec![id]))
+        }),
         ("lens flare", |_| {
             let mut p = LensFlarePass::new();
             p.threshold = 0.6;
             Box::new(p)
         }),
-        ("depth of field", |_| Box::new(DepthOfFieldPass::new(0, 0, 3.0))),
+        ("depth of field", |_| {
+            Box::new(DepthOfFieldPass::new(0, 0, 3.0))
+        }),
         ("ink edges", |_| Box::new(InkEdgesPass::new(0, 0))),
         ("halation", |_| Box::new(HalationPass::new())),
         ("height fog", |_| Box::new(HeightFogPass::new(0, 0))),
@@ -669,7 +673,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             Box::new(ContactShadowsPass::new(0, 0, [0.4, 1.0, 0.3]))
         }),
         ("ssgi", |_| Box::new(SsgiPass::new(0, 0))),
-        ("subsurface", |id| Box::new(SubsurfacePass::new(0, 0, vec![id]))),
+        ("subsurface", |id| {
+            Box::new(SubsurfacePass::new(0, 0, vec![id]))
+        }),
         // In place of the RenderPass before it, it draws the scene itself.
         ("temporal aa", |_| Box::new(TemporalAaPass::new(0, 0))),
         ("oil paint", |_| Box::new(OilPaintPass::new())),
@@ -678,9 +684,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         ("local tone map", |_| Box::new(LocalToneMapPass::new())),
         ("cas", |_| Box::new(ShaderPass::new(ShaderKind::Cas))),
         ("dither", |_| Box::new(ShaderPass::new(ShaderKind::Dither))),
-        ("posterize", |_| Box::new(ShaderPass::new(ShaderKind::Posterize))),
-        ("hatching", |_| Box::new(ShaderPass::new(ShaderKind::Hatching))),
-        ("temporal upscale", |_| Box::new(TemporalUpscalePass::new(0, 0, 0.5))),
+        ("posterize", |_| {
+            Box::new(ShaderPass::new(ShaderKind::Posterize))
+        }),
+        ("hatching", |_| {
+            Box::new(ShaderPass::new(ShaderKind::Hatching))
+        }),
+        ("temporal upscale", |_| {
+            Box::new(TemporalUpscalePass::new(0, 0, 0.5))
+        }),
         ("bokeh shapes", |_| {
             let mut p = DepthOfFieldPass::new(0, 0, 3.0);
             p.blades = 6;
@@ -700,16 +712,28 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }),
         ("watercolor", |_| Box::new(WatercolorPass::new())),
         ("cel shading", |_| Box::new(CelShadingPass::new(0, 0))),
-        ("rolling shutter", |_| Box::new(RollingShutterPass::new(0, 0))),
+        ("rolling shutter", |_| {
+            Box::new(RollingShutterPass::new(0, 0))
+        }),
         ("underwater", |_| Box::new(UnderwaterPass::new(0, 0))),
         ("print", |_| Box::new(ShaderPass::new(ShaderKind::Print))),
         ("vision", |_| Box::new(ShaderPass::new(ShaderKind::Vision))),
         ("vhs", |_| Box::new(ShaderPass::new(ShaderKind::Vhs))),
-        ("zoom blur", |_| Box::new(ShaderPass::new(ShaderKind::ZoomBlur))),
-        ("letterbox", |_| Box::new(ShaderPass::new(ShaderKind::Letterbox))),
-        ("light leak", |_| Box::new(ShaderPass::new(ShaderKind::LightLeak))),
-        ("lens frost", |_| Box::new(ShaderPass::new(ShaderKind::LensFrost))),
-        ("color vision", |_| Box::new(ShaderPass::new(ShaderKind::ColorVision))),
+        ("zoom blur", |_| {
+            Box::new(ShaderPass::new(ShaderKind::ZoomBlur))
+        }),
+        ("letterbox", |_| {
+            Box::new(ShaderPass::new(ShaderKind::Letterbox))
+        }),
+        ("light leak", |_| {
+            Box::new(ShaderPass::new(ShaderKind::LightLeak))
+        }),
+        ("lens frost", |_| {
+            Box::new(ShaderPass::new(ShaderKind::LensFrost))
+        }),
+        ("color vision", |_| {
+            Box::new(ShaderPass::new(ShaderKind::ColorVision))
+        }),
         ("datamosh", |_| Box::new(DatamoshPass::new(0, 0))),
         ("frame interpolation", |_| {
             let mut p = FrameInterpolationPass::new(0, 0);
@@ -720,12 +744,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         ("stereo", |_| Box::new(StereoPass::new(0, 0))),
         ("pencil", |_| Box::new(PencilSketchPass::new())),
         ("panini", |_| Box::new(ShaderPass::new(ShaderKind::Panini))),
-        ("palette", |_| Box::new(ShaderPass::new(ShaderKind::Palette))),
+        ("palette", |_| {
+            Box::new(ShaderPass::new(ShaderKind::Palette))
+        }),
         ("mosaic", |_| Box::new(ShaderPass::new(ShaderKind::Mosaic))),
-        ("selective color", |_| Box::new(ShaderPass::new(ShaderKind::SelectiveColor))),
-        ("chroma key", |_| Box::new(ShaderPass::new(ShaderKind::ChromaKey))),
+        ("selective color", |_| {
+            Box::new(ShaderPass::new(ShaderKind::SelectiveColor))
+        }),
+        ("chroma key", |_| {
+            Box::new(ShaderPass::new(ShaderKind::ChromaKey))
+        }),
         ("ascii", |_| Box::new(ShaderPass::new(ShaderKind::Ascii))),
-        ("lens vignette", |_| Box::new(ShaderPass::new(ShaderKind::LensVignette))),
+        ("lens vignette", |_| {
+            Box::new(ShaderPass::new(ShaderKind::LensVignette))
+        }),
         ("lens drops", |_| {
             let mut p = ShaderPass::new(ShaderKind::LensDrops);
             p.set("amount", threers::postprocessing::ParamValue::Float(0.8));
@@ -734,7 +766,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         ("lens distortion", |_| {
             Box::new(ShaderPass::new(ShaderKind::LensDistortion))
         }),
-        ("kuwahara", |_| Box::new(ShaderPass::new(ShaderKind::Kuwahara))),
+        ("kuwahara", |_| {
+            Box::new(ShaderPass::new(ShaderKind::Kuwahara))
+        }),
         ("crt", |_| Box::new(ShaderPass::new(ShaderKind::Crt))),
         ("heat haze", |_| {
             let mut p = ShaderPass::new(ShaderKind::HeatHaze);

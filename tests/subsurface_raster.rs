@@ -21,15 +21,26 @@ fn scene(subsurface: f32, radius: Vector3, from_behind: bool) -> Scene {
     let mut s = Scene::new();
     s.background = Color::BLACK;
     let mut sun = DirectionalLight::new(Color::WHITE, 3.0);
-    sun.direction = if from_behind { Vector3::new(0.0, 0.0, 1.0) } else { Vector3::new(0.0, 0.0, -1.0) };
+    sun.direction = if from_behind {
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        Vector3::new(0.0, 0.0, -1.0)
+    };
     let mut l = Object3D::light(Light::Directional(sun));
-    l.position = if from_behind { Vector3::new(0.0, 0.0, -5.0) } else { Vector3::new(0.0, 0.0, 5.0) };
+    l.position = if from_behind {
+        Vector3::new(0.0, 0.0, -5.0)
+    } else {
+        Vector3::new(0.0, 0.0, 5.0)
+    };
     s.add(l);
     let m = PhysicalMaterial::new(Color::new(0.9, 0.8, 0.7))
         .with_roughness(0.8)
         .with_metalness(0.0)
         .with_subsurface(subsurface, radius);
-    s.add(Object3D::mesh(Mesh::new(SphereGeometry::new(1.0, 96, 48), Material::Physical(m))));
+    s.add(Object3D::mesh(Mesh::new(
+        SphereGeometry::new(1.0, 96, 48),
+        Material::Physical(m),
+    )));
     s
 }
 
@@ -44,7 +55,11 @@ fn camera() -> PerspectiveCamera {
 fn centre(px: &[u8]) -> Vector3 {
     let lin = |b: u8| {
         let c = b as f32 / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     };
     let (mut s, mut n) = (Vector3::ZERO, 0.0);
     for y in N / 2 - 12..N / 2 + 12 {
@@ -63,16 +78,31 @@ fn check(backend: &str, mut render: impl FnMut(&mut Scene) -> Vec<u8>) {
     let glow = centre(&render(&mut scene(1.0, deep, true)));
     let shallow = centre(&render(&mut scene(1.0, deep * 0.01, true)));
     eprintln!("{backend}: backlit centre: plain {plain:?}, deep {glow:?}, shallow {shallow:?}");
-    assert!(plain.x < 0.01, "{backend}: a plain sphere lit from behind shows light ({plain:?})");
-    assert!(glow.x > 0.05, "{backend}: no light through the sphere ({glow:?})");
-    assert!(glow.x > 1.5 * glow.z, "{backend}: red goes furthest, yet {glow:?}");
-    assert!(shallow.x < 0.2 * glow.x, "{backend}: a short mean free path still lets light through ({shallow:?})");
+    assert!(
+        plain.x < 0.01,
+        "{backend}: a plain sphere lit from behind shows light ({plain:?})"
+    );
+    assert!(
+        glow.x > 0.05,
+        "{backend}: no light through the sphere ({glow:?})"
+    );
+    assert!(
+        glow.x > 1.5 * glow.z,
+        "{backend}: red goes furthest, yet {glow:?}"
+    );
+    assert!(
+        shallow.x < 0.2 * glow.x,
+        "{backend}: a short mean free path still lets light through ({shallow:?})"
+    );
 
     let front_plain = centre(&render(&mut scene(0.0, deep, false)));
     let front_ss = centre(&render(&mut scene(1.0, deep, false)));
     eprintln!("{backend}: front-lit centre: plain {front_plain:?}, subsurface {front_ss:?}");
     let ratio = front_ss.y / front_plain.y;
-    assert!(ratio > 0.6 && ratio < 1.2, "{backend}: front-lit, subsurface keeps {ratio:.2} of the light");
+    assert!(
+        ratio > 0.6 && ratio < 1.2,
+        "{backend}: front-lit, subsurface keeps {ratio:.2} of the light"
+    );
 }
 
 #[test]

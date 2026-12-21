@@ -3,9 +3,9 @@
 //! diff that decides what `_SceneGraph` pushes to the wasm scene at each render.
 
 use crate::three_shim::math::{
-    m4_compose, m4_decompose, m4_extract_rotation, m4_invert, m4_look_at, m4_multiply, quat_conjugate,
-    quat_from_axis_angle, quat_from_m4, quat_multiply, v3_apply_m4, v3_apply_quat, vec_add, vec_mul_scalar,
-    vec_normalize, Mat4, Quat, Vec3,
+    m4_compose, m4_decompose, m4_extract_rotation, m4_invert, m4_look_at, m4_multiply,
+    quat_conjugate, quat_from_axis_angle, quat_from_m4, quat_multiply, v3_apply_m4, v3_apply_quat,
+    vec_add, vec_mul_scalar, vec_normalize, Mat4, Quat, Vec3,
 };
 
 // ---- the subtree pass: updateMatrixWorld / updateWorldMatrix ----
@@ -68,7 +68,8 @@ pub const MATRIX_WRITTEN: u32 = 256;
 fn world_into(a: &[f64], node: &mut [f64]) {
     let a = &a[..16];
     let (a11, a21, a31, a41, a12, a22, a32, a42) = (a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-    let (a13, a23, a33, a43, a14, a24, a34, a44) = (a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+    let (a13, a23, a33, a43, a14, a24, a34, a44) =
+        (a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
     let (b, w) = node[WORLD_MATRIX..].split_at_mut(16);
     let w = &mut w[..16];
     for c in 0..4 {
@@ -128,7 +129,11 @@ pub fn update_world_matrices(buf: &mut [f64], calls: &mut [f64]) -> usize {
     let outer_force = head[1] != 0.0;
     let outer = (head[2] != 0.0).then_some(&head[4..20]);
     let root = head[3] as usize;
-    let own = if world_mode { OVERRIDES_UPDATE_WORLD_MATRIX } else { OVERRIDES_UPDATE_MATRIX_WORLD };
+    let own = if world_mode {
+        OVERRIDES_UPDATE_WORLD_MATRIX
+    } else {
+        OVERRIDES_UPDATE_MATRIX_WORLD
+    };
     let mut called = 0;
     for i in 0..nodes.len() / WORLD_STRIDE {
         let (done, rest) = nodes.split_at_mut(i * WORLD_STRIDE);
@@ -140,9 +145,14 @@ pub fn update_world_matrices(buf: &mut [f64], calls: &mut [f64]) -> usize {
         } else {
             let p = &done[parent as usize * WORLD_STRIDE..];
             let f = p[1] as u32;
-            (Some(&p[WORLD_MATRIX_WORLD..]), f & VISITED != 0, f & FORCE_CHILDREN != 0)
+            (
+                Some(&p[WORLD_MATRIX_WORLD..]),
+                f & VISITED != 0,
+                f & FORCE_CHILDREN != 0,
+            )
         };
-        let mut flags = node[1] as u32 & !(FORCE_CHILDREN | MATRIX_WORLD_WRITTEN | VISITED | MATRIX_WRITTEN);
+        let mut flags =
+            node[1] as u32 & !(FORCE_CHILDREN | MATRIX_WORLD_WRITTEN | VISITED | MATRIX_WRITTEN);
         let reached = i <= root
             || parent_visited && (flags & MATRIX_WORLD_AUTO_UPDATE != 0 || !world_mode && force);
         if reached && i > root && flags & own != 0 {
@@ -197,7 +207,11 @@ pub fn world_ancestors(flags: &[f64]) -> (usize, Option<usize>) {
 /// its own update method for the mode, which the pass calls instead of
 /// visiting, and whose method then walks its own subtree.
 pub fn world_descends(world_mode: bool, flags: u32) -> bool {
-    let own = if world_mode { OVERRIDES_UPDATE_WORLD_MATRIX } else { OVERRIDES_UPDATE_MATRIX_WORLD };
+    let own = if world_mode {
+        OVERRIDES_UPDATE_WORLD_MATRIX
+    } else {
+        OVERRIDES_UPDATE_MATRIX_WORLD
+    };
     flags & own == 0
 }
 
@@ -205,7 +219,15 @@ pub fn world_descends(world_mode: bool, flags: u32) -> bool {
 /// (all below 256): where its loop over a node's children starts, 0 or
 /// infinity (past any list, so none are collected).
 pub fn world_child_starts(world_mode: bool) -> Vec<f64> {
-    (0..256).map(|f| if world_descends(world_mode, f) { 0.0 } else { f64::INFINITY }).collect()
+    (0..256)
+        .map(|f| {
+            if world_descends(world_mode, f) {
+                0.0
+            } else {
+                f64::INFINITY
+            }
+        })
+        .collect()
 }
 
 /// Doubles a buffer for [`update_world_matrices`] over `nodes` nodes takes:
@@ -245,7 +267,11 @@ pub fn apply_matrix4(
     quaternion: Quat,
     scale: Vec3,
 ) -> (Mat4, Vec3, Quat, Vec3) {
-    let local = if matrix_auto_update { update_matrix(position, quaternion, scale) } else { *matrix };
+    let local = if matrix_auto_update {
+        update_matrix(position, quaternion, scale)
+    } else {
+        *matrix
+    };
     let out = m4_multiply(m, &local);
     let (p, q, s) = m4_decompose(&out);
     (out, p, q, s)
@@ -269,7 +295,10 @@ pub fn rotate_on_world_axis(quaternion: Quat, axis: Vec3, angle: f64) -> Quat {
 
 /// `translateOnAxis(axis, distance)` (`translateX`/`Y`/`Z`): the new position.
 pub fn translate_on_axis(position: Vec3, quaternion: Quat, axis: Vec3, distance: f64) -> Vec3 {
-    vec_add(position, vec_mul_scalar(v3_apply_quat(axis, quaternion), distance))
+    vec_add(
+        position,
+        vec_mul_scalar(v3_apply_quat(axis, quaternion), distance),
+    )
 }
 
 /// `localToWorld(v)`, given the up-to-date `matrixWorld`.
@@ -285,9 +314,19 @@ pub fn world_to_local(v: Vec3, matrix_world: &Mat4) -> Vec3 {
 /// `lookAt(target)`: the new quaternion. Cameras and lights (`invert`) turn
 /// their -Z to the target, other objects their +Z; `parent_world` is the
 /// parent's `matrixWorld`, whose rotation is divided out.
-pub fn look_at(matrix_world: &Mat4, target: Vec3, up: Vec3, invert: bool, parent_world: Option<&Mat4>) -> Quat {
+pub fn look_at(
+    matrix_world: &Mat4,
+    target: Vec3,
+    up: Vec3,
+    invert: bool,
+    parent_world: Option<&Mat4>,
+) -> Quat {
     let position = world_position(matrix_world);
-    let m = if invert { m4_look_at(position, target, up) } else { m4_look_at(target, position, up) };
+    let m = if invert {
+        m4_look_at(position, target, up)
+    } else {
+        m4_look_at(target, position, up)
+    };
     let q = quat_from_m4(&m);
     match parent_world {
         Some(pw) => quat_multiply(quat_conjugate(quat_from_m4(&m4_extract_rotation(pw))), q),
@@ -383,7 +422,10 @@ mod transform_tests {
     fn close(what: &str, got: &[f64], want: &[f64]) {
         assert_eq!(got.len(), want.len(), "{what}: length");
         for (i, (g, w)) in got.iter().zip(want).enumerate() {
-            assert!((g - w).abs() <= 1e-12 * w.abs().max(1.0), "{what}[{i}]: {g} vs three.js {w}");
+            assert!(
+                (g - w).abs() <= 1e-12 * w.abs().max(1.0),
+                "{what}[{i}]: {g} vs three.js {w}"
+            );
         }
     }
     fn a<const N: usize>(s: &[f64], at: usize) -> [f64; N] {
@@ -398,12 +440,19 @@ mod transform_tests {
     fn subtree(what: &str, [input, want]: [&[f64]; 2]) {
         let mut buf = input.to_vec();
         let mut calls = vec![0.0; 2 * buf.len() / WORLD_STRIDE];
-        assert_eq!(update_world_matrices(&mut buf, &mut calls), 0, "{what}: nothing to call");
+        assert_eq!(
+            update_world_matrices(&mut buf, &mut calls),
+            0,
+            "{what}: nothing to call"
+        );
         let got: Vec<f64> = buf[WORLD_HEADER..]
             .chunks(WORLD_STRIDE)
             .flat_map(|n| {
                 let needs = (n[1] as u32 & MATRIX_WORLD_NEEDS_UPDATE != 0) as u32 as f64;
-                n[WORLD_MATRIX..WORLD_MATRIX + 32].iter().copied().chain([needs])
+                n[WORLD_MATRIX..WORLD_MATRIX + 32]
+                    .iter()
+                    .copied()
+                    .chain([needs])
             })
             .collect();
         close(what, &got, want);
@@ -441,24 +490,41 @@ mod transform_tests {
             }
             let mut calls = vec![0.0; 2 * nodes.len()];
             let k = update_world_matrices(&mut buf, &mut calls);
-            let visited: Vec<bool> =
-                (0..nodes.len()).map(|i| buf[WORLD_HEADER + i * WORLD_STRIDE + 1] as u32 & VISITED != 0).collect();
+            let visited: Vec<bool> = (0..nodes.len())
+                .map(|i| buf[WORLD_HEADER + i * WORLD_STRIDE + 1] as u32 & VISITED != 0)
+                .collect();
             (calls[..2 * k].to_vec(), visited)
         };
         let (auto, world) = (MATRIX_AUTO_UPDATE, MATRIX_WORLD_AUTO_UPDATE);
         let (umw, uwm) = (OVERRIDES_UPDATE_MATRIX_WORLD, OVERRIDES_UPDATE_WORLD_MATRIX);
         // root; 1 overrides both, without matrixWorldAutoUpdate; 2 plain; 3
         // under 1; 4 overrides both, under 2.
-        let tree = [(-1.0, auto | world), (0.0, auto | umw | uwm), (0.0, auto | world), (1.0, auto | world), (2.0, auto | world | umw | uwm)];
+        let tree = [
+            (-1.0, auto | world),
+            (0.0, auto | umw | uwm),
+            (0.0, auto | world),
+            (1.0, auto | world),
+            (2.0, auto | world | umw | uwm),
+        ];
         // The root recomposes, so it forces its children: 1 is called too.
-        assert_eq!(pass(0.0, 0.0, &tree), (vec![1.0, 1.0, 4.0, 1.0], vec![true, false, true, false, false]));
+        assert_eq!(
+            pass(0.0, 0.0, &tree),
+            (
+                vec![1.0, 1.0, 4.0, 1.0],
+                vec![true, false, true, false, false]
+            )
+        );
         // Mode 1 skips 1 for its matrixWorldAutoUpdate and never forces.
-        assert_eq!(pass(1.0, 0.0, &tree), (vec![4.0, 0.0], vec![true, false, true, false, false]));
+        assert_eq!(
+            pass(1.0, 0.0, &tree),
+            (vec![4.0, 0.0], vec![true, false, true, false, false])
+        );
         // Only the mode's own method counts.
         let only_uwm = [(-1.0, auto | world), (0.0, auto | world | uwm)];
         assert_eq!(pass(0.0, 0.0, &only_uwm), (vec![], vec![true, true]));
 
-        let f = |flags: &[u32]| world_ancestors(&flags.iter().map(|&f| f as f64).collect::<Vec<_>>());
+        let f =
+            |flags: &[u32]| world_ancestors(&flags.iter().map(|&f| f as f64).collect::<Vec<_>>());
         assert_eq!(f(&[world, world]), (2, None));
         assert_eq!(f(&[world, 0, world]), (1, None));
         assert_eq!(f(&[world, world | uwm, world]), (1, Some(1)));
@@ -484,7 +550,11 @@ mod transform_tests {
             let starts = world_child_starts(mode);
             assert_eq!(starts.len(), 256);
             for f in 0..256 {
-                assert_eq!(starts[f as usize] == 0.0, world_descends(mode, f), "mode {mode} flags {f}");
+                assert_eq!(
+                    starts[f as usize] == 0.0,
+                    world_descends(mode, f),
+                    "mode {mode} flags {f}"
+                );
             }
             assert!(starts[(umw | uwm) as usize].is_infinite());
         }
@@ -492,9 +562,10 @@ mod transform_tests {
 
     #[test]
     fn apply_matrix4_recomposes_or_keeps_the_matrix() {
-        for (what, [i, want], auto) in
-            [("auto", APPLY_MATRIX4_AUTO, true), ("manual", APPLY_MATRIX4_MANUAL, false)]
-        {
+        for (what, [i, want], auto) in [
+            ("auto", APPLY_MATRIX4_AUTO, true),
+            ("manual", APPLY_MATRIX4_MANUAL, false),
+        ] {
             let got = apply_matrix4(&a(i, 0), auto, &a(i, 16), a(i, 32), a(i, 35), a(i, 39));
             close(what, &trs(got), want);
         }
@@ -505,13 +576,29 @@ mod transform_tests {
         let [i, want] = APPLY_QUATERNION;
         close("applyQuaternion", &apply_quaternion(a(i, 0), a(i, 4)), want);
         let [i, want] = ROTATE_ON_AXIS;
-        close("rotateOnAxis", &rotate_on_axis(a(i, 0), a(i, 4), i[7]), want);
+        close(
+            "rotateOnAxis",
+            &rotate_on_axis(a(i, 0), a(i, 4), i[7]),
+            want,
+        );
         let [i, want] = ROTATE_ON_WORLD_AXIS;
-        close("rotateOnWorldAxis", &rotate_on_world_axis(a(i, 0), a(i, 4), i[7]), want);
+        close(
+            "rotateOnWorldAxis",
+            &rotate_on_world_axis(a(i, 0), a(i, 4), i[7]),
+            want,
+        );
         let [i, want] = ROTATE_Y;
-        close("rotateY", &rotate_on_axis(a(i, 0), [0.0, 1.0, 0.0], i[4]), want);
+        close(
+            "rotateY",
+            &rotate_on_axis(a(i, 0), [0.0, 1.0, 0.0], i[4]),
+            want,
+        );
         let [i, want] = TRANSLATE_ON_AXIS;
-        close("translateOnAxis", &translate_on_axis(a(i, 0), a(i, 3), a(i, 7), i[10]), want);
+        close(
+            "translateOnAxis",
+            &translate_on_axis(a(i, 0), a(i, 3), a(i, 7), i[10]),
+            want,
+        );
     }
 
     #[test]
@@ -529,9 +616,16 @@ mod transform_tests {
 
     #[test]
     fn look_at_inverts_for_cameras_under_a_rotated_parent() {
-        for (what, [i, want], invert) in [("object", LOOK_AT_OBJECT, false), ("camera", LOOK_AT_CAMERA, true)] {
+        for (what, [i, want], invert) in [
+            ("object", LOOK_AT_OBJECT, false),
+            ("camera", LOOK_AT_CAMERA, true),
+        ] {
             let parent: Mat4 = a(i, 22);
-            close(what, &look_at(&a(i, 0), a(i, 16), a(i, 19), invert, Some(&parent)), want);
+            close(
+                what,
+                &look_at(&a(i, 0), a(i, 16), a(i, 19), invert, Some(&parent)),
+                want,
+            );
         }
     }
 

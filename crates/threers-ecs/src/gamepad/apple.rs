@@ -10,8 +10,7 @@
 use crate::input::{Input, Key, PadAxis, PadButton, PadEvent, PadTracker, Rumble};
 use objc2::rc::Retained;
 use objc2_game_controller::{
-    GCController, GCControllerButtonInput, GCControllerDirectionPad, GCExtendedGamepad,
-    GCKeyboard,
+    GCController, GCControllerButtonInput, GCControllerDirectionPad, GCExtendedGamepad, GCKeyboard,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -81,7 +80,12 @@ impl Gamepads {
             }
             *held = now;
         }
-        let gone: Vec<usize> = self.pads.keys().filter(|i| !seen.contains(*i)).copied().collect();
+        let gone: Vec<usize> = self
+            .pads
+            .keys()
+            .filter(|i| !seen.contains(*i))
+            .copied()
+            .collect();
         for index in gone {
             self.pads.remove(&index);
             self.tracker.update(index, PadEvent::Disconnected);
@@ -151,8 +155,10 @@ fn read(pad: &Retained<GCExtendedGamepad>) -> Held {
         held.axes.insert(PadAxis::LeftY, left.yAxis().value());
         held.axes.insert(PadAxis::RightX, right.xAxis().value());
         held.axes.insert(PadAxis::RightY, right.yAxis().value());
-        held.axes.insert(PadAxis::LeftTrigger, pad.leftTrigger().value());
-        held.axes.insert(PadAxis::RightTrigger, pad.rightTrigger().value());
+        held.axes
+            .insert(PadAxis::LeftTrigger, pad.leftTrigger().value());
+        held.axes
+            .insert(PadAxis::RightTrigger, pad.rightTrigger().value());
     }
     held
 }

@@ -21,18 +21,38 @@ impl MetalRenderer {
         // The size the views draw at: the pass, or the largest of their
         // viewports — three.js sizes the capture to the drawing buffer a view
         // renders into, and a side-by-side eye renders into half of one.
-        let (w, h) = views.iter().fold((0u32, 0u32), |(w, h), v| match v.viewport {
-            Some(vp) => (w.max(vp.width.round() as u32), h.max(vp.height.round() as u32)),
-            None => (w.max(pass.width), h.max(pass.height)),
-        });
-        let (w, h) = (w.clamp(1, pass.width.max(1)), h.clamp(1, pass.height.max(1)));
+        let (w, h) = views
+            .iter()
+            .fold((0u32, 0u32), |(w, h), v| match v.viewport {
+                Some(vp) => (
+                    w.max(vp.width.round() as u32),
+                    h.max(vp.height.round() as u32),
+                ),
+                None => (w.max(pass.width), h.max(pass.height)),
+            });
+        let (w, h) = (
+            w.clamp(1, pass.width.max(1)),
+            h.clamp(1, pass.height.max(1)),
+        );
         let slices = views.len().clamp(1, MAX_VIEWS) as u32;
         if self.transmission.as_ref().map(|c| (c.size, c.slices)) != Some(((w, h), slices)) {
             let levels = 32 - w.max(h).leading_zeros();
             let target = if slices > 1 {
-                crate::metal::MetalRenderTarget::layered(&self.device, w, h, pixel_format::RGBA16_FLOAT, slices)?
+                crate::metal::MetalRenderTarget::layered(
+                    &self.device,
+                    w,
+                    h,
+                    pixel_format::RGBA16_FLOAT,
+                    slices,
+                )?
             } else {
-                crate::metal::MetalRenderTarget::new(&self.device, w, h, pixel_format::RGBA16_FLOAT, 1)?
+                crate::metal::MetalRenderTarget::new(
+                    &self.device,
+                    w,
+                    h,
+                    pixel_format::RGBA16_FLOAT,
+                    1,
+                )?
             };
             let mipped = crate::metal::resources::new_texture_array_levels(
                 &self.device,
@@ -43,9 +63,20 @@ impl MetalRenderer {
                 slices,
                 levels,
             )?;
-            self.transmission = Some(MetalCapture { target, mipped, size: (w, h), levels, slices });
+            self.transmission = Some(MetalCapture {
+                target,
+                mipped,
+                size: (w, h),
+                levels,
+                slices,
+            });
         }
-        let attachments = self.transmission.as_ref().expect("just made").target.attachments();
+        let attachments = self
+            .transmission
+            .as_ref()
+            .expect("just made")
+            .target
+            .attachments();
         // Every view captures the scene from where it stands, into its own
         // slice, over the whole capture — a view drawn into a viewport reads
         // its slice through its own projection, so where its rectangle sits
@@ -77,12 +108,26 @@ impl MetalRenderer {
         // Its depth too, for `ss_depth_tex`.
         let store_depth = self.store_depth;
         self.store_depth |= items.iter().any(|i| i.screen_space);
-        let drawn = unsafe { self.encode(&attachments, &capture_views, &fu, items, scene, slot, stats, None) };
+        let drawn = unsafe {
+            self.encode(
+                &attachments,
+                &capture_views,
+                &fu,
+                items,
+                scene,
+                slot,
+                stats,
+                None,
+            )
+        };
         self.store_depth = store_depth;
         drawn?;
         self.copy_capture()?;
 
-        if items.iter().any(|i| i.transmissive && i.material.side() == 2) {
+        if items
+            .iter()
+            .any(|i| i.transmissive && i.material.side() == 2)
+        {
             for it in items.iter_mut() {
                 let back = it.transmissive && it.material.side() == 2;
                 it.capture_skip = !back;
@@ -92,7 +137,18 @@ impl MetalRenderer {
             self.capture_bound = Some(cap.mipped.id());
             fu.rect_counts[1] = cap.levels;
             let keep = Some((crate::renderer::viewport::ClearMode::None, None));
-            unsafe { self.encode(&attachments, &capture_views, &fu, items, scene, slot, stats, keep) }?;
+            unsafe {
+                self.encode(
+                    &attachments,
+                    &capture_views,
+                    &fu,
+                    items,
+                    scene,
+                    slot,
+                    stats,
+                    keep,
+                )
+            }?;
             self.copy_capture()?;
         }
         for it in items.iter_mut() {
@@ -105,7 +161,9 @@ impl MetalRenderer {
 
     /// The capture target's colour into level 0 of `mipped`, then its mips.
     pub(super) fn copy_capture(&self) -> Result<(), MetalError> {
-        let Some(cap) = &self.transmission else { return Ok(()) };
+        let Some(cap) = &self.transmission else {
+            return Ok(());
+        };
         let _pool = AutoreleasePool::new();
         unsafe {
             let cmd = self.device.command_buffer();

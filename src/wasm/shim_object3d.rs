@@ -18,7 +18,6 @@ fn rd<const N: usize>(o: usize) -> [f64; N] {
 }
 
 fn out(at: usize, v: &[f64]) {
-
     scratch()[at..at + v.len()].copy_from_slice(v);
 }
 
@@ -104,7 +103,14 @@ pub fn object3d_update_world_matrices(nodes: u32) -> u32 {
 /// the same slots.
 #[wasm_bindgen(js_name = object3dApplyMatrix4)]
 pub fn object3d_apply_matrix4(matrix_auto_update: bool) {
-    out_trs(o3d::apply_matrix4(&rd(26), matrix_auto_update, &rd(0), rd(16), rd(19), rd(23)));
+    out_trs(o3d::apply_matrix4(
+        &rd(26),
+        matrix_auto_update,
+        &rd(0),
+        rd(16),
+        rd(19),
+        rd(23),
+    ));
 }
 
 /// `attach`'s re-parenting, then `applyMatrix4` with it: the object as in
@@ -114,7 +120,14 @@ pub fn object3d_apply_matrix4(matrix_auto_update: bool) {
 pub fn object3d_attach(has_old_parent: bool, matrix_auto_update: bool) {
     let old: Mat4 = rd(42);
     let m = o3d::attach_matrix(&rd(26), has_old_parent.then_some(&old));
-    out_trs(o3d::apply_matrix4(&m, matrix_auto_update, &rd(0), rd(16), rd(19), rd(23)));
+    out_trs(o3d::apply_matrix4(
+        &m,
+        matrix_auto_update,
+        &rd(0),
+        rd(16),
+        rd(19),
+        rd(23),
+    ));
 }
 
 /// `applyQuaternion`: quaternion 0, q 4 → quaternion 0.
@@ -158,7 +171,16 @@ pub fn object3d_world_to_local() {
 #[wasm_bindgen(js_name = object3dLookAt)]
 pub fn object3d_look_at(invert: bool, has_parent: bool) {
     let parent: Mat4 = rd(22);
-    out(0, &o3d::look_at(&rd(0), rd(16), rd(19), invert, has_parent.then_some(&parent)));
+    out(
+        0,
+        &o3d::look_at(
+            &rd(0),
+            rd(16),
+            rd(19),
+            invert,
+            has_parent.then_some(&parent),
+        ),
+    );
 }
 
 /// `getWorldQuaternion`: matrixWorld 0 → quaternion 0.
@@ -213,7 +235,10 @@ pub fn layers_is_enabled(mask: f64, channel: f64) -> bool {
 /// in `three_shim::object3d::json::fact` order.
 #[wasm_bindgen(js_name = object3dJsonKeys)]
 pub fn object3d_json_keys(facts: &[f64]) -> Vec<String> {
-    o3d::json::object_keys(facts).into_iter().map(String::from).collect()
+    o3d::json::object_keys(facts)
+        .into_iter()
+        .map(String::from)
+        .collect()
 }
 
 /// `Object3D.toJSON`: the library sections a root call collects into.
@@ -226,7 +251,10 @@ pub fn object3d_json_libraries() -> Vec<String> {
 /// `object3dJsonLibraries` order).
 #[wasm_bindgen(js_name = object3dJsonLibraryKeys)]
 pub fn object3d_json_library_keys(counts: &[f64]) -> Vec<String> {
-    o3d::json::library_keys(counts).into_iter().map(String::from).collect()
+    o3d::json::library_keys(counts)
+        .into_iter()
+        .map(String::from)
+        .collect()
 }
 
 /// `Object3D.toJSON`: the root's `metadata` as `[version, generator]`.
@@ -273,7 +301,10 @@ impl WebSceneMirror {
             g.set(g.get() + 1);
             g.get()
         });
-        WebSceneMirror { m: Mirror::new(root as u64, scene), graph }
+        WebSceneMirror {
+            m: Mirror::new(root as u64, scene),
+            graph,
+        }
     }
 
     /// This graph's number, for `queuePlan`.
@@ -288,8 +319,16 @@ impl WebSceneMirror {
 
     /// Link `children` under `parent` in `w`; returns the ones linked anew.
     #[wasm_bindgen(js_name = setChildren)]
-    pub fn set_children(&mut self, w: &mut WebScene, parent: &WebObjectHandle, children: Vec<f64>) -> Vec<f64> {
-        let fresh = self.m.set_children(super::object_id_to_f64(parent.id) as u64, &node_ids(&children));
+    pub fn set_children(
+        &mut self,
+        w: &mut WebScene,
+        parent: &WebObjectHandle,
+        children: Vec<f64>,
+    ) -> Vec<f64> {
+        let fresh = self.m.set_children(
+            super::object_id_to_f64(parent.id) as u64,
+            &node_ids(&children),
+        );
         w.set_children(parent, children);
         numbers(fresh)
     }
@@ -420,7 +459,13 @@ impl WebSceneMirror {
     /// Push `influences` to `node` when there are some or some were sent;
     /// returns whether the node has influences now.
     #[wasm_bindgen(js_name = pushMorph)]
-    pub fn push_morph(&self, w: &mut WebScene, node: &WebObjectHandle, influences: Vec<f32>, sent: bool) -> bool {
+    pub fn push_morph(
+        &self,
+        w: &mut WebScene,
+        node: &WebObjectHandle,
+        influences: Vec<f32>,
+        sent: bool,
+    ) -> bool {
         if let Some(list) = mirror::morph_push(&influences, sent) {
             w.set_morph_target_influences(node, list.to_vec());
         }
@@ -464,7 +509,9 @@ mod kind_bindings {
     /// A packed list as an Array of `Float64Array`s of `n` each, for the glue
     /// to copy item by item without offsets.
     fn rows(flat: &[f64], n: usize) -> js_sys::Array {
-        flat.chunks_exact(n).map(|r| JsValue::from(js_sys::Float64Array::from(r))).collect()
+        flat.chunks_exact(n)
+            .map(|r| JsValue::from(js_sys::Float64Array::from(r)))
+            .collect()
     }
 
     /// `Skeleton.calculateInverses` / `pose`: each matrix inverted, the
@@ -477,8 +524,15 @@ mod kind_bindings {
     /// `Skeleton.pose`'s local matrices: per bone a `Float64Array` of 26
     /// (matrix 0, position 16, quaternion 19, scale 23).
     #[wasm_bindgen(js_name = shimSkeletonLocals)]
-    pub fn shim_skeleton_locals(worlds: &[f64], parent_worlds: &[f64], has_parent: &[u8]) -> js_sys::Array {
-        rows(&skeleton_locals(worlds, parent_worlds, has_parent), POSED_BONE)
+    pub fn shim_skeleton_locals(
+        worlds: &[f64],
+        parent_worlds: &[f64],
+        has_parent: &[u8],
+    ) -> js_sys::Array {
+        rows(
+            &skeleton_locals(worlds, parent_worlds, has_parent),
+            POSED_BONE,
+        )
     }
 
     /// `Skeleton.update`'s `boneMatrices`.
@@ -499,7 +553,9 @@ mod kind_bindings {
     #[wasm_bindgen(js_name = shimSkinBindInverse)]
     pub fn shim_skin_bind_inverse(mode: &str) -> bool {
         let s = scratch();
-        let Some(inverse) = bind_matrix_inverse(mode, &m4(s, 0), &m4(s, 16)) else { return false };
+        let Some(inverse) = bind_matrix_inverse(mode, &m4(s, 0), &m4(s, 16)) else {
+            return false;
+        };
         s[..16].copy_from_slice(&inverse);
         true
     }
@@ -511,7 +567,15 @@ mod kind_bindings {
     #[wasm_bindgen(js_name = shimSkinApplyBoneTransform)]
     pub fn shim_skin_apply_bone_transform(worlds: &[f64], inverses: &[f64]) {
         let s = scratch();
-        let v = skin_vertex([s[0], s[1], s[2]], &m4(s, 3), &m4(s, 19), [s[35], s[36], s[37], s[38]], [s[39], s[40], s[41], s[42]], worlds, inverses);
+        let v = skin_vertex(
+            [s[0], s[1], s[2]],
+            &m4(s, 3),
+            &m4(s, 19),
+            [s[35], s[36], s[37], s[38]],
+            [s[39], s[40], s[41], s[42]],
+            worlds,
+            inverses,
+        );
         s[..3].copy_from_slice(&v);
     }
 
@@ -532,15 +596,25 @@ mod kind_bindings {
     /// the instances' (min, max) out.
     #[wasm_bindgen(js_name = shimInstancedBoundingBox)]
     pub fn shim_instanced_bounding_box(geometry: &[f64], matrices: &[f32], count: f64) -> Vec<f64> {
-        let g = Box3 { min: [geometry[0], geometry[1], geometry[2]], max: [geometry[3], geometry[4], geometry[5]] };
+        let g = Box3 {
+            min: [geometry[0], geometry[1], geometry[2]],
+            max: [geometry[3], geometry[4], geometry[5]],
+        };
         let b = instanced_bounding_box(&g, matrices, count.max(0.0) as usize);
         [b.min, b.max].concat()
     }
 
     /// `InstancedMesh.computeBoundingSphere`: (center, radius) in and out.
     #[wasm_bindgen(js_name = shimInstancedBoundingSphere)]
-    pub fn shim_instanced_bounding_sphere(geometry: &[f64], matrices: &[f32], count: f64) -> Vec<f64> {
-        let g = Sphere { center: [geometry[0], geometry[1], geometry[2]], radius: geometry[3] };
+    pub fn shim_instanced_bounding_sphere(
+        geometry: &[f64],
+        matrices: &[f32],
+        count: f64,
+    ) -> Vec<f64> {
+        let g = Sphere {
+            center: [geometry[0], geometry[1], geometry[2]],
+            radius: geometry[3],
+        };
         let s = instanced_bounding_sphere(&g, matrices, count.max(0.0) as usize);
         vec![s.center[0], s.center[1], s.center[2], s.radius]
     }
@@ -566,16 +640,28 @@ mod kind_bindings {
 
     /// `LOD.getObjectForDistance`: the level's index, −1 with no levels.
     #[wasm_bindgen(js_name = shimLodLevelForDistance)]
-    pub fn shim_lod_level_for_distance(distances: &[f64], hysteresis: &[f64], visible: &[u8], distance: f64) -> i32 {
+    pub fn shim_lod_level_for_distance(
+        distances: &[f64],
+        hysteresis: &[f64],
+        visible: &[u8],
+        distance: f64,
+    ) -> i32 {
         lod_level_for_distance(distances, hysteresis, visible, distance).map_or(-1, |i| i as i32)
     }
 
     /// `LOD.update`: [current level, each level's visible as 0 / 1], or empty
     /// when three.js changes nothing.
     #[wasm_bindgen(js_name = shimLodUpdate)]
-    pub fn shim_lod_update(distances: &[f64], hysteresis: &[f64], visible: &[u8], distance: f64) -> Vec<f64> {
+    pub fn shim_lod_update(
+        distances: &[f64],
+        hysteresis: &[f64],
+        visible: &[u8],
+        distance: f64,
+    ) -> Vec<f64> {
         lod_update(distances, hysteresis, visible, distance).map_or(vec![], |(shown, current)| {
-            std::iter::once(current as f64).chain(shown.into_iter().map(|v| v as u8 as f64)).collect()
+            std::iter::once(current as f64)
+                .chain(shown.into_iter().map(|v| v as u8 as f64))
+                .collect()
         })
     }
 
@@ -598,7 +684,10 @@ mod kind_bindings {
     /// what the node shows, its JS value now and whether that is unsent.
     #[wasm_bindgen(js_name = shimLodReadBack)]
     pub fn shim_lod_read_back(shown: &[u8], visible: &[u8], pending: &[u8]) -> js_sys::Array {
-        lod_read_back(shown, visible, pending).into_iter().map(JsValue::from_bool).collect()
+        lod_read_back(shown, visible, pending)
+            .into_iter()
+            .map(JsValue::from_bool)
+            .collect()
     }
 
     /// A `Particles` preset: `[constructor name, ...arguments]`, or undefined
@@ -627,7 +716,9 @@ mod kind_bindings {
             count,
             wind: [0, 1, 2].map(|i| wind.get(i).copied().unwrap_or(0.0)),
         };
-        let Some((name, args)) = particle_preset(preset, &o) else { return JsValue::UNDEFINED };
+        let Some((name, args)) = particle_preset(preset, &o) else {
+            return JsValue::UNDEFINED;
+        };
         let out = js_sys::Array::of1(&JsValue::from_str(name));
         args.into_iter().for_each(|a| {
             out.push(&JsValue::from_f64(a));
@@ -639,7 +730,8 @@ mod kind_bindings {
     /// `[x, y, z]` Array, for the weight and phase callbacks.
     #[wasm_bindgen(js_name = shimSoftBodyEdges)]
     pub fn shim_soft_body_edges(edges: &[f32]) -> js_sys::Array {
-        let v3 = |v: [f64; 3]| -> js_sys::Array { v.iter().map(|&x| JsValue::from_f64(x)).collect() };
+        let v3 =
+            |v: [f64; 3]| -> js_sys::Array { v.iter().map(|&x| JsValue::from_f64(x)).collect() };
         soft_body_edges(edges)
             .into_iter()
             .map(|(mid, dir)| JsValue::from(js_sys::Array::of2(&v3(mid), &v3(dir))))

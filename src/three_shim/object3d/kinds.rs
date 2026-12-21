@@ -10,7 +10,9 @@ use crate::three_shim::math::{
     vec_distance_to, Mat4, Vec3, Vec4,
 };
 
-pub const IDENTITY: Mat4 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+pub const IDENTITY: Mat4 = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
 
 /// Matrix `i` of a packed list.
 fn mat_at(a: &[f64], i: usize) -> Mat4 {
@@ -23,7 +25,13 @@ fn mat_at(a: &[f64], i: usize) -> Mat4 {
 /// inverted, or the identity where `present[i]` is 0 (a missing bone).
 pub fn invert_all(matrices: &[f64], present: &[u8]) -> Vec<f64> {
     (0..matrices.len() / 16)
-        .flat_map(|i| if present.get(i).copied().unwrap_or(0) != 0 { m4_invert(&mat_at(matrices, i)) } else { IDENTITY })
+        .flat_map(|i| {
+            if present.get(i).copied().unwrap_or(0) != 0 {
+                m4_invert(&mat_at(matrices, i))
+            } else {
+                IDENTITY
+            }
+        })
         .collect()
 }
 
@@ -55,7 +63,9 @@ pub fn skeleton_locals(worlds: &[f64], parent_worlds: &[f64], has_parent: &[u8])
 /// `Skeleton.update`'s `boneMatrices`: each bone's world matrix (the identity
 /// for a missing bone, as the caller packs it) times its inverse.
 pub fn bone_matrices(worlds: &[f64], inverses: &[f64]) -> Vec<f64> {
-    (0..worlds.len() / 16).flat_map(|i| m4_multiply(&mat_at(worlds, i), &mat_at(inverses, i))).collect()
+    (0..worlds.len() / 16)
+        .flat_map(|i| m4_multiply(&mat_at(worlds, i), &mat_at(inverses, i)))
+        .collect()
 }
 
 /// `SkinnedMesh.normalizeSkinWeights` over a skinWeight array of `count`
@@ -76,7 +86,13 @@ pub fn normalize_skin_weights(array: &mut [f64], item_size: usize, count: usize)
 
 /// `SkinnedMesh.applyBoneTransform`: `v` skinned by up to four bones (world
 /// matrix, inverse) weighted by `weights`; a zero weight's bone is not read.
-pub fn apply_bone_transform(v: Vec3, bind: &Mat4, bind_inverse: &Mat4, weights: Vec4, bones: &[(Mat4, Mat4); 4]) -> Vec3 {
+pub fn apply_bone_transform(
+    v: Vec3,
+    bind: &Mat4,
+    bind_inverse: &Mat4,
+    weights: Vec4,
+    bones: &[(Mat4, Mat4); 4],
+) -> Vec3 {
     let base = v3_apply_m4(v, bind);
     let mut out = [0.0; 3];
     for (w, (world, inverse)) in weights.into_iter().zip(bones) {
@@ -91,7 +107,15 @@ pub fn apply_bone_transform(v: Vec3, bind: &Mat4, bind_inverse: &Mat4, weights: 
 /// `indices` into `worlds` and `inverses` (packed), a zero weight's bone not
 /// read.
 #[allow(clippy::too_many_arguments)]
-pub fn skin_vertex(v: Vec3, bind: &Mat4, bind_inverse: &Mat4, weights: Vec4, indices: Vec4, worlds: &[f64], inverses: &[f64]) -> Vec3 {
+pub fn skin_vertex(
+    v: Vec3,
+    bind: &Mat4,
+    bind_inverse: &Mat4,
+    weights: Vec4,
+    indices: Vec4,
+    worlds: &[f64],
+    inverses: &[f64],
+) -> Vec3 {
     let bones = std::array::from_fn(|k| {
         let b = indices[k] as usize;
         if weights[k] == 0.0 {
@@ -118,7 +142,12 @@ pub fn bind_matrix_inverse(mode: &str, world: &Mat4, bind: &Mat4) -> Option<Mat4
 
 /// `count` identity matrices, as a new InstancedMesh's `instanceMatrix`.
 pub fn instance_identities(count: usize) -> Vec<f32> {
-    IDENTITY.iter().map(|&x| x as f32).cycle().take(count * 16).collect()
+    IDENTITY
+        .iter()
+        .map(|&x| x as f32)
+        .cycle()
+        .take(count * 16)
+        .collect()
 }
 
 /// Instances drawn: `count`, no more than the matrices there are.
@@ -194,7 +223,13 @@ pub fn line_segment_distances(positions: &[f64], count: usize) -> Vec<f32> {
 /// `distances`, kept sorted — after any level at the same distance.
 pub fn lod_insert(distances: &[f64], distance: f64) -> (f64, usize) {
     let distance = distance.abs();
-    (distance, distances.iter().position(|&d| distance < d).unwrap_or(distances.len()))
+    (
+        distance,
+        distances
+            .iter()
+            .position(|&d| distance < d)
+            .unwrap_or(distances.len()),
+    )
 }
 
 /// Level `i`'s switching distance: pulled in by its hysteresis while it shows.
@@ -208,7 +243,12 @@ fn lod_level_distance(distance: f64, hysteresis: f64, visible: bool) -> f64 {
 
 /// `LOD.getObjectForDistance`: the index of the level shown at `distance`, or
 /// None with no levels.
-pub fn lod_level_for_distance(distances: &[f64], hysteresis: &[f64], visible: &[u8], distance: f64) -> Option<usize> {
+pub fn lod_level_for_distance(
+    distances: &[f64],
+    hysteresis: &[f64],
+    visible: &[u8],
+    distance: f64,
+) -> Option<usize> {
     if distances.is_empty() {
         return None;
     }
@@ -224,7 +264,12 @@ pub fn lod_level_for_distance(distances: &[f64], hysteresis: &[f64], visible: &[
 
 /// `LOD.update` at `distance`: each level's `visible` after it, and the
 /// current level. With fewer than two levels three.js changes nothing (None).
-pub fn lod_update(distances: &[f64], hysteresis: &[f64], visible: &[u8], distance: f64) -> Option<(Vec<bool>, usize)> {
+pub fn lod_update(
+    distances: &[f64],
+    hysteresis: &[f64],
+    visible: &[u8],
+    distance: f64,
+) -> Option<(Vec<bool>, usize)> {
     let l = distances.len();
     if l <= 1 {
         return None;
@@ -256,7 +301,9 @@ pub fn lod_camera_distance(camera_world: &Mat4, lod_world: &Mat4, zoom: f64) -> 
 /// The levels an LOD sends its node: those whose object is still its child
 /// (`is_child[i]` non-zero; three.js keeps a level whose object was removed).
 pub fn lod_sent_levels(is_child: &[u8]) -> Vec<u32> {
-    (0..is_child.len() as u32).filter(|&i| is_child[i as usize] != 0).collect()
+    (0..is_child.len() as u32)
+        .filter(|&i| is_child[i as usize] != 0)
+        .collect()
 }
 
 /// After a draw, each sent level's `visible`: what the node shows
@@ -302,7 +349,21 @@ pub fn particle_preset(preset: &str, o: &PresetOptions) -> Option<(&'static str,
         "sparks" => ("sparks", vec![0.0, 0.0, 0.0]),
         "embers" => ("embers", vec![0.0, 0.0, 0.0, r(0.25)]),
         "heatHaze" => ("heatHaze", vec![0.0, 0.0, 0.0, r(0.25)]),
-        "rain" => ("rain", vec![0.0, 0.0, 0.0, sx, sz, o.height.unwrap_or(6.0), o.rate.unwrap_or(4000.0), wx, wy, wz]),
+        "rain" => (
+            "rain",
+            vec![
+                0.0,
+                0.0,
+                0.0,
+                sx,
+                sz,
+                o.height.unwrap_or(6.0),
+                o.rate.unwrap_or(4000.0),
+                wx,
+                wy,
+                wz,
+            ],
+        ),
         "snowfall" => (
             "snowfall",
             vec![
@@ -319,7 +380,16 @@ pub fn particle_preset(preset: &str, o: &PresetOptions) -> Option<(&'static str,
                 wz,
             ],
         ),
-        "sandStream" => ("sandStream", vec![0.0, 0.0, 0.0, o.rate.unwrap_or(4000.0), o.flow.unwrap_or(0.001)]),
+        "sandStream" => (
+            "sandStream",
+            vec![
+                0.0,
+                0.0,
+                0.0,
+                o.rate.unwrap_or(4000.0),
+                o.flow.unwrap_or(0.001),
+            ],
+        ),
         "dust" => ("dust", vec![0.0, 0.0, 0.0, o.count.unwrap_or(120.0)]),
         "fountain" => ("fountain", vec![0.0, 0.0, 0.0, o.height.unwrap_or(1.5)]),
         _ => return None,
@@ -332,7 +402,12 @@ pub fn particle_preset(preset: &str, o: &PresetOptions) -> Option<(&'static str,
 pub fn soft_body_edges(edges: &[f32]) -> Vec<(Vec3, Vec3)> {
     edges
         .chunks_exact(6)
-        .map(|e| ([e[0] as f64, e[1] as f64, e[2] as f64], [e[3] as f64, e[4] as f64, e[5] as f64]))
+        .map(|e| {
+            (
+                [e[0] as f64, e[1] as f64, e[2] as f64],
+                [e[3] as f64, e[4] as f64, e[5] as f64],
+            )
+        })
         .collect()
 }
 

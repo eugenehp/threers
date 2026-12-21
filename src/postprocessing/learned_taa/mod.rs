@@ -75,19 +75,43 @@ fn manifest() -> Option<Manifest> {
     let features = slot("inputs", "features");
     // Frame pixels a feature: the features' height against the frame's.
     let input_height = |name: &str| -> Option<u32> {
-        v.get("inputs")?.as_array()?.iter().find(|s| s.get("name").and_then(|n| n.as_str()) == Some(name))?.get("shape")?.as_array()?.get(2)?.as_u64().map(|h| h as u32)
+        v.get("inputs")?
+            .as_array()?
+            .iter()
+            .find(|s| s.get("name").and_then(|n| n.as_str()) == Some(name))?
+            .get("shape")?
+            .as_array()?
+            .get(2)?
+            .as_u64()
+            .map(|h| h as u32)
     };
     let full = match slot("inputs", "color") {
-        Some(c) => Some([c, slot("inputs", "history")?, slot("inputs", "no_history")?, slot("inputs", "cues")?]),
+        Some(c) => Some([
+            c,
+            slot("inputs", "history")?,
+            slot("inputs", "no_history")?,
+            slot("inputs", "cues")?,
+        ]),
         None => None,
     };
     features.or(full.map(|f| f[0]))?;
     // A full-resolution filter branch: its header says the feature scale.
     let branch = (NET_COMPOSE.len() >= 12 && &NET_COMPOSE[..4] == b"RTC1").then(|| {
-        let u = |i: usize| u32::from_le_bytes([NET_COMPOSE[i], NET_COMPOSE[i + 1], NET_COMPOSE[i + 2], NET_COMPOSE[i + 3]]);
+        let u = |i: usize| {
+            u32::from_le_bytes([
+                NET_COMPOSE[i],
+                NET_COMPOSE[i + 1],
+                NET_COMPOSE[i + 2],
+                NET_COMPOSE[i + 3],
+            ])
+        };
         (u(4), u(8))
     });
-    let frame_h = match (full.is_some(), input_height("color"), input_height("features")) {
+    let frame_h = match (
+        full.is_some(),
+        input_height("color"),
+        input_height("features"),
+    ) {
         (false, _, Some(fh)) if branch.is_some() => fh * branch.map_or(2, |b| b.0),
         (true, Some(h), _) => h,
         // Only the half-resolution lite network exports features alone (a
@@ -98,14 +122,30 @@ fn manifest() -> Option<Manifest> {
     let feature_scale = input_height("features").map_or(1, |fh| frame_h / fh.max(1));
     let input_scale = if full.is_some() { 1 } else { feature_scale };
     let outputs = v.get("outputs")?.as_array()?;
-    let height = |k: usize| -> Option<u32> { outputs.get(k)?.get("shape")?.as_array()?.get(2)?.as_u64().map(|v| v as u32) };
-    let head_scale = [frame_h / height(0)?.max(1), height(2).map_or(1, |k| frame_h / k.max(1))];
+    let height = |k: usize| -> Option<u32> {
+        outputs
+            .get(k)?
+            .get("shape")?
+            .as_array()?
+            .get(2)?
+            .as_u64()
+            .map(|v| v as u32)
+    };
+    let head_scale = [
+        frame_h / height(0)?.max(1),
+        height(2).map_or(1, |k| frame_h / k.max(1)),
+    ];
     Some(Manifest {
         passes: v
             .get("passes")?
             .as_array()?
             .iter()
-            .map(|p| Some((p.get("entry")?.as_str()?.to_string(), p.get("invocations")?.as_u64()? as u32)))
+            .map(|p| {
+                Some((
+                    p.get("entry")?.as_str()?.to_string(),
+                    p.get("invocations")?.as_u64()? as u32,
+                ))
+            })
             .collect::<Option<_>>()?,
         arena_len: v.get("arena_len")?.as_u64()? as usize,
         max: [max.first()?.as_u64()? as u32, max.get(1)?.as_u64()? as u32],
@@ -120,11 +160,17 @@ fn manifest() -> Option<Manifest> {
         // `rlx_taa::Net::heads`'s order: alpha, gamma, then the kernel.
         outputs: {
             let list = v.get("outputs")?.as_array()?;
-            let at = |k: usize| list.get(k).and_then(|o| o.get("offset")?.as_u64()).map(|o| o as u32);
+            let at = |k: usize| {
+                list.get(k)
+                    .and_then(|o| o.get("offset")?.as_u64())
+                    .map(|o| o as u32)
+            };
             [
                 slot("outputs", "alpha").or_else(|| at(0))?,
                 slot("outputs", "gamma").or_else(|| at(1))?,
-                slot("outputs", "kernel").or_else(|| at(2)).unwrap_or(u32::MAX),
+                slot("outputs", "kernel")
+                    .or_else(|| at(2))
+                    .unwrap_or(u32::MAX),
             ]
         },
     })
@@ -392,7 +438,11 @@ impl std::fmt::Debug for LearnedTaa {
     }
 }
 
-fn storage(binding: u32, read_only: bool, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+fn storage(
+    binding: u32,
+    read_only: bool,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
@@ -447,7 +497,11 @@ impl LearnedTaa {
         let compute = wgpu::ShaderStages::COMPUTE;
         let net_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers learned taa net"),
-            entries: &[storage(0, true, compute), storage(1, false, compute), uniform(2, compute)],
+            entries: &[
+                storage(0, true, compute),
+                storage(1, false, compute),
+                uniform(2, compute),
+            ],
         });
         let net_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("threers learned taa net"),
@@ -497,14 +551,28 @@ impl LearnedTaa {
             label: Some("threers learned taa net"),
             layout: &net_bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: weights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: arena.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: size.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: weights.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: arena.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: size.as_entire_binding(),
+                },
             ],
         });
         let pack_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers learned taa pack"),
-            entries: &[texture(0, compute), texture(1, compute), storage(2, false, compute), uniform(3, compute)],
+            entries: &[
+                texture(0, compute),
+                texture(1, compute),
+                storage(2, false, compute),
+                uniform(3, compute),
+            ],
         });
         let pack_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers learned taa pack"),
@@ -515,21 +583,24 @@ impl LearnedTaa {
             bind_group_layouts: &[Some(&pack_bgl)],
             immediate_size: 0,
         });
-        let pack = [("pack_lite", m.features.is_some(), true), ("pack_full", m.full.is_some(), false)]
-            .into_iter()
-            .filter(|&(_, present, _)| present)
-            .map(|(entry, _, half)| {
-                let p = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(&pack_layout),
-                    module: &pack_module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: None,
-                });
-                (p, half)
-            })
-            .collect();
+        let pack = [
+            ("pack_lite", m.features.is_some(), true),
+            ("pack_full", m.full.is_some(), false),
+        ]
+        .into_iter()
+        .filter(|&(_, present, _)| present)
+        .map(|(entry, _, half)| {
+            let p = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pack_layout),
+                module: &pack_module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            (p, half)
+        })
+        .collect();
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let compose_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers learned taa compose"),
@@ -572,7 +643,11 @@ impl LearnedTaa {
             compose: Vec::new(),
             branch: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("threers learned taa branch"),
-                contents: if NET_COMPOSE.len() > 12 { &NET_COMPOSE[12..] } else { &[0; 16] },
+                contents: if NET_COMPOSE.len() > 12 {
+                    &NET_COMPOSE[12..]
+                } else {
+                    &[0; 16]
+                },
                 usage: wgpu::BufferUsages::STORAGE,
             }),
             every: 1,
@@ -599,7 +674,11 @@ impl LearnedTaa {
         w <= mw && h <= mh && w.is_multiple_of(4) && h.is_multiple_of(4)
     }
 
-    fn compose_pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    fn compose_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
         if let Some((_, p)) = self.compose.iter().find(|(f, _)| *f == format) {
             return p.clone();
         }
@@ -615,7 +694,11 @@ impl LearnedTaa {
             fragment: Some(wgpu::FragmentState {
                 module: &self.compose_module,
                 entry_point: Some("fs"),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -655,7 +738,11 @@ impl LearnedTaa {
         self.last = (w, h);
         let scale = self.scale();
         let (nw, nh) = (w / scale, h / scale);
-        queue.write_buffer(&self.size, 0, &[nw.to_le_bytes(), nh.to_le_bytes(), [0; 4], [0; 4]].concat());
+        queue.write_buffer(
+            &self.size,
+            0,
+            &[nw.to_le_bytes(), nh.to_le_bytes(), [0; 4], [0; 4]].concat(),
+        );
         let m = &self.m;
         let full = m.full.unwrap_or([0; 4]);
         let words: [u32; 16] = [
@@ -681,24 +768,42 @@ impl LearnedTaa {
         queue.write_buffer(&self.glue, 0, &glue);
         let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
         let (frame_view, gather_view) = (view(frame), view(gather));
-        let tex = |b, v| wgpu::BindGroupEntry { binding: b, resource: wgpu::BindingResource::TextureView(v) };
+        let tex = |b, v| wgpu::BindGroupEntry {
+            binding: b,
+            resource: wgpu::BindingResource::TextureView(v),
+        };
         let pack_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("threers learned taa pack"),
             layout: &self.pack_bgl,
             entries: &[
                 tex(0, &frame_view),
                 tex(1, &gather_view),
-                wgpu::BindGroupEntry { binding: 2, resource: self.arena.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: self.glue.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.arena.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.glue.as_entire_binding(),
+                },
             ],
         });
         let compose_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("threers learned taa compose"),
             layout: &self.compose_bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.arena.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.glue.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: self.branch.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.arena.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.glue.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.branch.as_entire_binding(),
+                },
                 tex(2, &frame_view),
                 tex(3, &gather_view),
             ],
@@ -707,7 +812,8 @@ impl LearnedTaa {
         // the input's size or a power-of-two fraction of it, and both the
         // export's largest size and this one divide by every pooling.
         let area = |inv: u32| -> u32 {
-            let scaled = inv as u64 * (nw as u64 * nh as u64) / (m.max[0] as u64 * m.max[1] as u64).max(1);
+            let scaled =
+                inv as u64 * (nw as u64 * nh as u64) / (m.max[0] as u64 * m.max[1] as u64).max(1);
             (scaled.max(1) as u32).min(inv.max(1))
         };
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -720,7 +826,11 @@ impl LearnedTaa {
             });
             cp.set_bind_group(0, &pack_bg, &[]);
             for (pipeline, half) in self.pack.iter().filter(|_| run_net) {
-                let (pw, ph) = if *half { (w / m.feature_scale, h / m.feature_scale) } else { (w, h) };
+                let (pw, ph) = if *half {
+                    (w / m.feature_scale, h / m.feature_scale)
+                } else {
+                    (w, h)
+                };
                 cp.set_pipeline(pipeline);
                 cp.dispatch_workgroups(pw.div_ceil(8), ph.div_ceil(8), 1);
             }
@@ -741,7 +851,10 @@ impl LearnedTaa {
                     view: &out_view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,

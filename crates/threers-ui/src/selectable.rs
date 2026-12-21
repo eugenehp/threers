@@ -52,7 +52,12 @@ pub trait Glyphs {
     /// at its ends (on one line); text over several lines says its own.
     fn rects(&self, from: usize, to: usize) -> Vec<Rect> {
         let (a, b) = (self.caret_at(from), self.caret_at(to));
-        vec![Rect { x: a.x, y: a.y.min(b.y), width: (b.x - a.x).max(1.0), height: a.height.max(b.height) }]
+        vec![Rect {
+            x: a.x,
+            y: a.y.min(b.y),
+            width: (b.x - a.x).max(1.0),
+            height: a.height.max(b.height),
+        }]
     }
 }
 
@@ -81,8 +86,18 @@ pub struct Selectable {
 
 impl Selectable {
     pub fn new(text: impl Into<String>) -> Self {
-        let config = TouchConfig { drag_caret: false, hold_caret: false, hold_selects_word: true, firm_press_selects: true, ..TouchConfig::default() };
-        Selectable { field: TextField::new(text), touch: TouchSelection::with_config(config).into_read_only(), mouse: None }
+        let config = TouchConfig {
+            drag_caret: false,
+            hold_caret: false,
+            hold_selects_word: true,
+            firm_press_selects: true,
+            ..TouchConfig::default()
+        };
+        Selectable {
+            field: TextField::new(text),
+            touch: TouchSelection::with_config(config).into_read_only(),
+            mouse: None,
+        }
     }
 
     /// Taps left to the app (two zoom a page, say): only a finger held, or
@@ -133,7 +148,8 @@ impl Selectable {
         let mut at = |x: f32, y: f32| g.index_at(x, y);
         let mut caret = |i: usize| g.caret_at(i);
         let engaged = self.touch.engaged();
-        self.touch.touch(&mut self.field, phase, x, y, time, &mut at, &mut caret);
+        self.touch
+            .touch(&mut self.field, phase, x, y, time, &mut at, &mut caret);
         engaged || self.touch.engaged()
     }
 
@@ -161,8 +177,15 @@ impl Selectable {
             let (lo, hi) = self.field.selection();
             let i = g.index_at(x, y);
             // the end nearer the press moves; the other's held
-            let held = if i.abs_diff(lo) <= i.abs_diff(hi) { hi } else { lo };
-            self.mouse = Some(Mouse { from: (held, held), words: false });
+            let held = if i.abs_diff(lo) <= i.abs_diff(hi) {
+                hi
+            } else {
+                lo
+            };
+            self.mouse = Some(Mouse {
+                from: (held, held),
+                words: false,
+            });
             return;
         }
         let i = g.index_at(x, y);
@@ -174,7 +197,10 @@ impl Selectable {
             _ => (0, chars.len()),
         };
         (self.field.anchor, self.field.caret) = from;
-        self.mouse = Some(Mouse { from, words: clicks == 2 });
+        self.mouse = Some(Mouse {
+            from,
+            words: clicks == 2,
+        });
         self.touch.dismiss();
     }
 
@@ -186,7 +212,11 @@ impl Selectable {
         let (a, b) = m.from;
         let (anchor, caret) = if m.words && !chars.is_empty() {
             let (c, d) = word_at(&chars, i.min(chars.len() - 1));
-            if i < a { (b, c) } else { (a, d.max(b)) }
+            if i < a {
+                (b, c)
+            } else {
+                (a, d.max(b))
+            }
         } else if i < a {
             (b, i)
         } else {
@@ -207,9 +237,14 @@ impl Selectable {
 
     /// What to draw.
     pub fn marks(&self, g: &dyn Glyphs) -> Marks {
-        let Some((a, b)) = self.range() else { return Marks::default() };
+        let Some((a, b)) = self.range() else {
+            return Marks::default();
+        };
         let mut caret = |i: usize| g.caret_at(i);
-        Marks { boxes: g.rects(a, b), handles: self.touch.handles(&self.field, &mut caret) }
+        Marks {
+            boxes: g.rects(a, b),
+            handles: self.touch.handles(&self.field, &mut caret),
+        }
     }
 
     /// The edit menu's choices, while it's up (touch): Copy, Select All,
@@ -236,7 +271,12 @@ mod tests {
             ((x / 10.0).round().max(0.0) as usize).min(self.0)
         }
         fn caret_at(&self, i: usize) -> Rect {
-            Rect { x: i as f32 * 10.0, y: 0.0, width: 1.0, height: 20.0 }
+            Rect {
+                x: i as f32 * 10.0,
+                y: 0.0,
+                width: 1.0,
+                height: 20.0,
+            }
         }
     }
 
@@ -244,7 +284,10 @@ mod tests {
     fn held_a_word_is_selected_and_its_handles_pull_its_ends() {
         let g = Line(13);
         let mut s = Selectable::new("one two three");
-        assert!(!s.touch(TouchPhase::Start, 45.0, 10.0, 0.0, &g), "not yet the selection's");
+        assert!(
+            !s.touch(TouchPhase::Start, 45.0, 10.0, 0.0, &g),
+            "not yet the selection's"
+        );
         s.tick(0.6, &g);
         assert!(s.touch(TouchPhase::End, 45.0, 10.0, 0.7, &g));
         assert_eq!(s.selected().as_deref(), Some("two"));
@@ -264,7 +307,10 @@ mod tests {
         let g = Line(13);
         let mut s = Selectable::new("one two three");
         s.touch(TouchPhase::Start, 45.0, 10.0, 0.0, &g);
-        assert!(!s.touch(TouchPhase::Move, 45.0, 60.0, 0.1, &g), "a scroll's");
+        assert!(
+            !s.touch(TouchPhase::Move, 45.0, 60.0, 0.1, &g),
+            "a scroll's"
+        );
         s.tick(0.8, &g);
         s.touch(TouchPhase::End, 45.0, 60.0, 0.9, &g);
         assert_eq!(s.selected(), None, "moved first: nothing selected");

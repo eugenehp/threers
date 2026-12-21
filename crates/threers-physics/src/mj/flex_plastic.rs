@@ -16,7 +16,11 @@ pub fn mode(f: &Flex) -> u8 {
     }
     let y = f.exact.stressyield;
     if f.order > 0 && !f.shell {
-        return if y[0] > 0.0 && f.edge_equality != 3 { 2 } else { 0 };
+        return if y[0] > 0.0 && f.edge_equality != 3 {
+            2
+        } else {
+            0
+        };
     }
     let stretches = if f.shell {
         f.stiffness.chunks_exact(21).any(|k| k[0] != 0.0)
@@ -39,7 +43,11 @@ pub fn mode(f: &Flex) -> u8 {
 /// How many numbers a flex keeps in `mjData.plastic` (`mj_resetPlastic`).
 pub fn state_size(f: &Flex) -> usize {
     if f.order > 0 && !f.shell {
-        return if f.plastic_mode & 2 != 0 { 6 * f.cellnum.iter().product::<usize>() } else { 0 };
+        return if f.plastic_mode & 2 != 0 {
+            6 * f.cellnum.iter().product::<usize>()
+        } else {
+            0
+        };
     }
     if f.dim == 1 && !f.shell {
         return super::rod::state_size(f);
@@ -97,7 +105,11 @@ pub fn advance(m: &Model, d: &mut Data, qvel: &[f64]) {
                 x.iter().zip(&v).map(|(x, v)| add_scl(*x, *v, h)).collect()
             } else {
                 let v = gather(m, d, fi, qvel);
-                d.flexvert_xpos[fi].iter().zip(&v).map(|(x, v)| add_scl(*x, *v, h)).collect()
+                d.flexvert_xpos[fi]
+                    .iter()
+                    .zip(&v)
+                    .map(|(x, v)| add_scl(*x, *v, h))
+                    .collect()
             };
             let (stretch, bend) = state.split_at_mut(stretch_size(f));
             if !stretch.is_empty() {
@@ -121,7 +133,11 @@ fn cells(m: &Model, d: &Data, fi: usize, qvel: &[f64], plastic: &mut [f64]) {
     let npe = (order + 1).pow(3);
     let x = node_xpos(m, d, fi);
     let v = node_gather(m, d, fi, &x, qvel);
-    let xpos_g: Vec<V3> = x.iter().zip(&v).map(|(x, v)| add_scl(*x, *v, m.opt.timestep)).collect();
+    let xpos_g: Vec<V3> = x
+        .iter()
+        .zip(&v)
+        .map(|(x, v)| add_scl(*x, *v, m.opt.timestep))
+        .collect();
     let yld = f64::max(0.0, f.exact.stressyield[0]);
     for (fe, k) in f.cell_stiffness.iter().enumerate() {
         if k[0] == 0.0 {
@@ -132,14 +148,19 @@ fn cells(m: &Model, d: &Data, fi: usize, qvel: &[f64], plastic: &mut [f64]) {
         for li in 0..=order {
             for lj in 0..=order {
                 for lk in 0..=order {
-                    gidx.push((ci * order + li) * ny * nz + (cj * order + lj) * nz + ck * order + lk);
+                    gidx.push(
+                        (ci * order + li) * ny * nz + (cj * order + lj) * nz + ck * order + lk,
+                    );
                 }
             }
         }
         let xc: Vec<V3> = gidx.iter().map(|&g| xpos_g[g]).collect();
         let quat = cell_rotation(order, &xc, cell_dref(f, ci, cj, ck));
-        let displ: Vec<V3> =
-            xc.iter().zip(&gidx).map(|(x, &g)| sub(rot_vec_quat(*x, quat), f.node0[g])).collect();
+        let displ: Vec<V3> = xc
+            .iter()
+            .zip(&gidx)
+            .map(|(x, &g)| sub(rot_vec_quat(*x, quat), f.node0[g]))
+            .collect();
         let [dx, dy, dz] = sub(f.node0[gidx[npe - 1]], f.node0[gidx[0]]);
         if dx <= MINVAL || dy <= MINVAL || dz <= MINVAL {
             continue;
@@ -158,7 +179,10 @@ fn cells(m: &Model, d: &Data, fi: usize, qvel: &[f64], plastic: &mut [f64]) {
         let dev = [e[0] - mean, e[1] - mean, e[2] - mean, e[3], e[4], e[5]];
         // (the shears are engineering strains)
         let square = |s: &[f64]| {
-            s[0] * s[0] + s[1] * s[1] + s[2] * s[2] + (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]) / 2.0
+            s[0] * s[0]
+                + s[1] * s[1]
+                + s[2] * s[2]
+                + (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]) / 2.0
         };
         let eps = ((2.0 * square(&dev)) / 3.0).sqrt();
         if eps > yld {
@@ -346,8 +370,15 @@ fn hinges(f: &Flex, xpos: &[V3], plastic: &mut [f64]) {
         if flaps[e][1] == -1 {
             continue;
         }
-        let v = [edges[e][0], edges[e][1], flaps[e][0] as usize, flaps[e][1] as usize];
-        let Some((theta, _)) = dihedral_angle_grad(xpos[v[0]], xpos[v[1]], xpos[v[2]], xpos[v[3]], true) else {
+        let v = [
+            edges[e][0],
+            edges[e][1],
+            flaps[e][0] as usize,
+            flaps[e][1] as usize,
+        ];
+        let Some((theta, _)) =
+            dihedral_angle_grad(xpos[v[0]], xpos[v[1]], xpos[v[2]], xpos[v[3]], true)
+        else {
             continue;
         };
         let ed = [1, 2, 3].map(|k| sub(xpos[v[k]], xpos[v[0]]));

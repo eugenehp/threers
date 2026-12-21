@@ -352,7 +352,6 @@ vertex {vertex} {prefix}vs_blur(uint vid [[vertex_id]]{vertex_u}) {{
     }
 }
 
-
 /// Whether the uniform block has a `texel_size`, for the vertex stages.
 fn has_texel_size(items: &[Item], uniforms: &str) -> bool {
     items.iter().any(|it| {
@@ -527,13 +526,19 @@ mod tests {
         };
         let (wgsl, msl) = (f.wgsl().unwrap(), f.msl().unwrap());
         assert!(wgsl.contains("kernel_") && wgsl.contains("half_"), "{wgsl}");
-        assert!(msl.contains("kernel_") && !msl.contains(" kernel "), "{msl}");
+        assert!(
+            msl.contains("kernel_") && !msl.contains(" kernel "),
+            "{msl}"
+        );
         let p = crate::passes! {
             struct P { sample: f32, a: f32, b: f32, c: f32, }
             fn gain(i: Frag) -> vec4f { let uniform = u.sample; return tex_a(i.uv) * uniform; }
         };
         let w = p.wgsl("P").unwrap();
-        assert!(w.contains("sample_") && w.contains("uniform_") && !w.contains("u.sample "), "{w}");
+        assert!(
+            w.contains("sample_") && w.contains("uniform_") && !w.contains("u.sample "),
+            "{w}"
+        );
         // A function's name is an interface: refused, not renamed.
         let p = crate::passes! {
             struct P { gain: f32, a: f32, b: f32, c: f32, }
@@ -550,7 +555,10 @@ mod tests {
         };
         let (wgsl, msl) = (f.wgsl().unwrap(), f.msl().unwrap());
         for src in [&wgsl, &msl] {
-            assert!(src.contains("++") && src.contains("--") && !src.contains("+ +"), "{src}");
+            assert!(
+                src.contains("++") && src.contains("--") && !src.contains("+ +"),
+                "{src}"
+            );
         }
     }
 

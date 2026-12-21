@@ -48,7 +48,12 @@ impl Lut {
         let sixteen = match *kind {
             b"mft1" => false,
             b"mft2" => true,
-            other => return Err(format!("unsupported table type {:?}", String::from_utf8_lossy(other))),
+            other => {
+                return Err(format!(
+                    "unsupported table type {:?}",
+                    String::from_utf8_lossy(other)
+                ))
+            }
         };
         let inputs = *d.get(8).ok_or("short table")? as usize;
         let outputs = d[9] as usize;
@@ -74,10 +79,21 @@ impl Lut {
             }
             Ok(v)
         };
-        let in_curves = (0..inputs).map(|_| read(in_entries)).collect::<Result<Vec<_>, _>>()?;
+        let in_curves = (0..inputs)
+            .map(|_| read(in_entries))
+            .collect::<Result<Vec<_>, _>>()?;
         let clut = read(grid.pow(inputs as u32) * outputs)?;
-        let out_curves = (0..outputs).map(|_| read(out_entries)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { inputs, outputs, grid, in_curves, clut, out_curves })
+        let out_curves = (0..outputs)
+            .map(|_| read(out_entries))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            inputs,
+            outputs,
+            grid,
+            in_curves,
+            clut,
+            out_curves,
+        })
     }
 
     fn curve(c: &[f32], x: f32) -> f32 {
@@ -115,16 +131,23 @@ impl Lut {
                 *v += w * self.clut[index * self.outputs + o];
             }
         }
-        out.iter().enumerate().map(|(o, &v)| Self::curve(&self.out_curves[o], v)).collect()
+        out.iter()
+            .enumerate()
+            .map(|(o, &v)| Self::curve(&self.out_curves[o], v))
+            .collect()
     }
 }
 
 fn be16(d: &[u8], at: usize) -> Result<u16, String> {
-    d.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]])).ok_or_else(|| "short profile".into())
+    d.get(at..at + 2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+        .ok_or_else(|| "short profile".into())
 }
 
 fn be32(d: &[u8], at: usize) -> Result<u32, String> {
-    d.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok_or_else(|| "short profile".into())
+    d.get(at..at + 4)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        .ok_or_else(|| "short profile".into())
 }
 
 /// An output (press) profile with Lab as its connection space.
@@ -161,7 +184,9 @@ impl IccProfile {
             let e = 132 + i * 12;
             let sig = d.get(e..e + 4).ok_or("short tag table")?;
             let (off, size) = (be32(d, e + 4)? as usize, be32(d, e + 8)? as usize);
-            let body = d.get(off..off.saturating_add(size)).ok_or("tag past the end")?;
+            let body = d
+                .get(off..off.saturating_add(size))
+                .ok_or("tag past the end")?;
             let slot = |s: &[u8]| match s {
                 b"A2B0" | b"B2A0" => Some(0),
                 b"A2B1" | b"B2A1" => Some(1),
@@ -178,7 +203,12 @@ impl IccProfile {
         if a2b[0].is_none() || b2a[0].is_none() {
             return Err("the profile has no A2B0 / B2A0 tables".into());
         }
-        Ok(Self { channels, a2b, b2a, gamut })
+        Ok(Self {
+            channels,
+            a2b,
+            b2a,
+            gamut,
+        })
     }
 
     fn table(tables: &[Option<Lut>; 3], intent: Intent) -> &Lut {
@@ -187,7 +217,10 @@ impl IccProfile {
             Intent::RelativeColorimetric => 1,
             Intent::Saturation => 2,
         };
-        tables[i].as_ref().or(tables[0].as_ref()).expect("A2B0 and B2A0 are checked at parse")
+        tables[i]
+            .as_ref()
+            .or(tables[0].as_ref())
+            .expect("A2B0 and B2A0 are checked at parse")
     }
 
     /// The device values (CMYK, 0..1) that print linear sRGB colour `rgb`.
@@ -229,7 +262,11 @@ impl IccProfile {
     /// warning overlay.
     pub fn proof_frame(&self, rgba: &mut [f32], intent: Intent, warn: Option<[f32; 3]>) {
         for p in rgba.chunks_mut(4) {
-            let c = [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0), p[2].clamp(0.0, 1.0)];
+            let c = [
+                p[0].clamp(0.0, 1.0),
+                p[1].clamp(0.0, 1.0),
+                p[2].clamp(0.0, 1.0),
+            ];
             let out = match warn {
                 Some(w) if !self.in_gamut(c) => w,
                 _ => self.soft_proof(c, intent),
@@ -247,7 +284,13 @@ pub fn lab_from_linear_srgb(c: [f32; 3]) -> [f32; 3] {
     let x = 0.436_074_7 * c[0] + 0.385_064_9 * c[1] + 0.143_080_4 * c[2];
     let y = 0.222_504_5 * c[0] + 0.716_878_6 * c[1] + 0.060_616_9 * c[2];
     let z = 0.013_932_2 * c[0] + 0.097_104_5 * c[1] + 0.714_173_3 * c[2];
-    let f = |t: f32| if t > 216.0 / 24389.0 { t.cbrt() } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
+    let f = |t: f32| {
+        if t > 216.0 / 24389.0 {
+            t.cbrt()
+        } else {
+            (24389.0 / 27.0 * t + 16.0) / 116.0
+        }
+    };
     let (fx, fy, fz) = (f(x / D50[0]), f(y / D50[1]), f(z / D50[2]));
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
@@ -256,7 +299,13 @@ pub fn lab_from_linear_srgb(c: [f32; 3]) -> [f32; 3] {
 pub fn linear_srgb_from_lab(lab: [f32; 3]) -> [f32; 3] {
     let fy = (lab[0] + 16.0) / 116.0;
     let (fx, fz) = (fy + lab[1] / 500.0, fy - lab[2] / 200.0);
-    let inv = |t: f32| if t * t * t > 216.0 / 24389.0 { t * t * t } else { (116.0 * t - 16.0) / (24389.0 / 27.0) };
+    let inv = |t: f32| {
+        if t * t * t > 216.0 / 24389.0 {
+            t * t * t
+        } else {
+            (116.0 * t - 16.0) / (24389.0 / 27.0)
+        }
+    };
     let (x, y, z) = (inv(fx) * D50[0], inv(fy) * D50[1], inv(fz) * D50[2]);
     [
         3.133_856 * x - 1.616_866_7 * y - 0.490_614_6 * z,
@@ -268,7 +317,12 @@ pub fn linear_srgb_from_lab(lab: [f32; 3]) -> [f32; 3] {
 /// Lab to ICC version 2's 0..1 table encoding: L over 100, a and b offset
 /// by 128 over 255.
 fn lab_encode(lab: [f32; 3]) -> [f32; 3] {
-    [lab[0] / 100.0, (lab[1] + 128.0) / 255.0, (lab[2] + 128.0) / 255.0].map(|v| v.clamp(0.0, 1.0))
+    [
+        lab[0] / 100.0,
+        (lab[1] + 128.0) / 255.0,
+        (lab[2] + 128.0) / 255.0,
+    ]
+    .map(|v| v.clamp(0.0, 1.0))
 }
 
 fn lab_decode(v: &[f32]) -> [f32; 3] {
@@ -291,7 +345,10 @@ mod tests {
         }
         // sRGB white is D50 white under Bradford.
         let w = lab_from_linear_srgb([1.0; 3]);
-        assert!((w[0] - 100.0).abs() < 0.01 && w[1].abs() < 0.05 && w[2].abs() < 0.05, "{w:?}");
+        assert!(
+            (w[0] - 100.0).abs() < 0.01 && w[1].abs() < 0.05 && w[2].abs() < 0.05,
+            "{w:?}"
+        );
     }
 
     /// macOS's colour engine (`sips`, perceptual intent) on the same
@@ -303,16 +360,52 @@ mod tests {
             return;
         };
         let p = IccProfile::parse(&bytes).expect("profile");
-        let srgb: [[u8; 3]; 8] = [[64, 32, 13], [230, 20, 20], [20, 180, 40], [0, 0, 255], [128, 128, 128], [250, 220, 30], [90, 40, 160], [200, 150, 130]];
-        let cmyk: [[u8; 4]; 8] = [[94, 189, 221, 163], [2, 227, 245, 7], [174, 1, 244, 3], [225, 173, 0, 0], [131, 109, 100, 5], [4, 17, 238, 3], [212, 219, 0, 1], [43, 103, 106, 2]];
-        let back: [[u8; 3]; 8] = [[65, 38, 26], [213, 63, 46], [81, 174, 76], [46, 85, 149], [127, 128, 129], [249, 222, 51], [69, 62, 132], [198, 151, 131]];
+        let srgb: [[u8; 3]; 8] = [
+            [64, 32, 13],
+            [230, 20, 20],
+            [20, 180, 40],
+            [0, 0, 255],
+            [128, 128, 128],
+            [250, 220, 30],
+            [90, 40, 160],
+            [200, 150, 130],
+        ];
+        let cmyk: [[u8; 4]; 8] = [
+            [94, 189, 221, 163],
+            [2, 227, 245, 7],
+            [174, 1, 244, 3],
+            [225, 173, 0, 0],
+            [131, 109, 100, 5],
+            [4, 17, 238, 3],
+            [212, 219, 0, 1],
+            [43, 103, 106, 2],
+        ];
+        let back: [[u8; 3]; 8] = [
+            [65, 38, 26],
+            [213, 63, 46],
+            [81, 174, 76],
+            [46, 85, 149],
+            [127, 128, 129],
+            [249, 222, 51],
+            [69, 62, 132],
+            [198, 151, 131],
+        ];
         let lin = |v: u8| {
             let v = v as f32 / 255.0;
-            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
         };
         let enc = |v: f32| {
             let v = v.clamp(0.0, 1.0);
-            ((if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }) * 255.0).round()
+            ((if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }) * 255.0)
+                .round()
         };
         let (mut worst_device, mut worst_back) = (0.0f32, 0.0f32);
         for k in 0..8 {
@@ -327,8 +420,13 @@ mod tests {
                 worst_back = worst_back.max((out[c] - back[k][c] as f32).abs());
             }
         }
-        eprintln!("worst against ColorSync: CMYK {worst_device} levels, back to sRGB {worst_back} levels");
-        assert!(worst_device <= 6.0 && worst_back <= 6.0, "CMYK off by {worst_device}, sRGB by {worst_back}");
+        eprintln!(
+            "worst against ColorSync: CMYK {worst_device} levels, back to sRGB {worst_back} levels"
+        );
+        assert!(
+            worst_device <= 6.0 && worst_back <= 6.0,
+            "CMYK off by {worst_device}, sRGB by {worst_back}"
+        );
     }
 
     #[test]
@@ -342,14 +440,20 @@ mod tests {
         // A muted brown is well inside any press gamut; the proof keeps it.
         let brown = [0.25f32, 0.12, 0.05];
         let back = p.soft_proof(brown, Intent::RelativeColorimetric);
-        let de = crate::extras::studio::delta_e_2000(lab_from_linear_srgb(brown), lab_from_linear_srgb(back));
+        let de = crate::extras::studio::delta_e_2000(
+            lab_from_linear_srgb(brown),
+            lab_from_linear_srgb(back),
+        );
         assert!(de < 3.0, "brown moved {de}");
         assert!(p.in_gamut(brown));
         // Screen-saturated blue is not: the press cannot make it.
         let blue = [0.0f32, 0.0, 1.0];
         assert!(!p.in_gamut(blue));
         let back = p.soft_proof(blue, Intent::RelativeColorimetric);
-        let de = crate::extras::studio::delta_e_2000(lab_from_linear_srgb(blue), lab_from_linear_srgb(back));
+        let de = crate::extras::studio::delta_e_2000(
+            lab_from_linear_srgb(blue),
+            lab_from_linear_srgb(back),
+        );
         assert!(de > 10.0, "blue should lose saturation in print: {de}");
     }
 }

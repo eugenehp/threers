@@ -432,20 +432,44 @@ pub enum SketchEvent {
     /// A key pressed (or repeating): its DOM name (`"ArrowLeft"`,
     /// `"Backspace"`, `"Enter"`) or, for a character key, the character as
     /// typed (`"a"`, `"A"`), with the text it types if it types any.
-    Key { key: String, text: Option<String>, modifiers: Modifiers, repeat: bool },
+    Key {
+        key: String,
+        text: Option<String>,
+        modifiers: Modifiers,
+        repeat: bool,
+    },
     /// The left button (or a finger) down; `clicks` counts a double or
     /// triple click (each within 400 ms and a few pixels of the last).
-    Press { x: f32, y: f32, clicks: u32, modifiers: Modifiers },
+    Press {
+        x: f32,
+        y: f32,
+        clicks: u32,
+        modifiers: Modifiers,
+    },
     /// The pointer moved.
-    Move { x: f32, y: f32 },
-    Release { x: f32, y: f32 },
+    Move {
+        x: f32,
+        y: f32,
+    },
+    Release {
+        x: f32,
+        y: f32,
+    },
     /// The wheel or a trackpad, in physical pixels; positive `dy` scrolls
     /// the content up (as DOM `deltaY`: down the page).
-    Wheel { dx: f32, dy: f32, x: f32, y: f32 },
+    Wheel {
+        dx: f32,
+        dy: f32,
+        x: f32,
+        y: f32,
+    },
     /// Text an input method is composing, not yet typed (with
     /// [`SketchOptions::ime`]): shown in place, replaced by the next. Empty:
     /// none any more. `cursor` is the byte range selected in it.
-    Compose { text: String, cursor: Option<(usize, usize)> },
+    Compose {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
     /// Text an input method has finished composing: typed.
     Commit(String),
     /// The window came to the front (`true`) or went behind another.
@@ -454,11 +478,19 @@ pub enum SketchEvent {
     Appearance(bool),
     /// A menu asked for at a point: the right button, or the left with ⌃
     /// (a Mac's).
-    ContextMenu { x: f32, y: f32 },
+    ContextMenu {
+        x: f32,
+        y: f32,
+    },
     /// Two fingers pinching on a trackpad, at the pointer: `scale` the
     /// zoom this step asks (above 1 spreads, zooming in); `ended` once the
     /// fingers lift (its `scale` then 1).
-    Pinch { scale: f32, x: f32, y: f32, ended: bool },
+    Pinch {
+        scale: f32,
+        x: f32,
+        y: f32,
+        ended: bool,
+    },
     /// The window asked to close (with [`SketchOptions::ask_to_close`]).
     Close,
     /// A file dragged from the system and dropped on the window (one event
@@ -626,7 +658,9 @@ where
     S: FnOnce(&mut Setup) -> D,
     D: FnMut(&mut Frame) + 'static,
 {
-    use winit::event::{ElementState, Event, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
+    use winit::event::{
+        ElementState, Event, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
+    };
     use winit::event_loop::ControlFlow;
     use winit::keyboard::{Key, NamedKey};
 
@@ -714,7 +748,9 @@ where
                 win.request_redraw();
             }
             match event {
-                WindowEvent::Ime(Ime::Preedit(text, cursor)) => events.push(SketchEvent::Compose { text, cursor }),
+                WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
+                    events.push(SketchEvent::Compose { text, cursor })
+                }
                 WindowEvent::Ime(Ime::Commit(text)) => events.push(SketchEvent::Commit(text)),
                 WindowEvent::Focused(on) => {
                     if !on {
@@ -727,7 +763,9 @@ where
                     dark_appearance = t == winit::window::Theme::Dark;
                     events.push(SketchEvent::Appearance(dark_appearance));
                 }
-                WindowEvent::CloseRequested if options.ask_to_close => events.push(SketchEvent::Close),
+                WindowEvent::CloseRequested if options.ask_to_close => {
+                    events.push(SketchEvent::Close)
+                }
                 WindowEvent::CloseRequested => target.exit(),
                 WindowEvent::Resized(s) => {
                     view.resize(s.width, s.height);
@@ -751,12 +789,16 @@ where
                         meta: st.super_key(),
                     };
                 }
-                WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Released => {
+                WindowEvent::KeyboardInput { event: key, .. }
+                    if key.state == ElementState::Released =>
+                {
                     if let Some(name) = held_name(&key.logical_key) {
                         keys_held.remove(&name);
                     }
                 }
-                WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
+                WindowEvent::KeyboardInput { event: key, .. }
+                    if key.state == ElementState::Pressed =>
+                {
                     if let Some(name) = held_name(&key.logical_key) {
                         keys_held.insert(name);
                     }
@@ -768,12 +810,17 @@ where
                     };
                     if let Some(name) = name {
                         // text is what a key types: not with ⌘ or ⌃ held
-                        let text = key
-                            .text
-                            .as_ref()
-                            .map(|t| t.to_string())
-                            .filter(|t| !t.chars().all(char::is_control) && !modifiers.meta && !modifiers.control);
-                        events.push(SketchEvent::Key { key: name, text, modifiers, repeat: key.repeat });
+                        let text = key.text.as_ref().map(|t| t.to_string()).filter(|t| {
+                            !t.chars().all(char::is_control)
+                                && !modifiers.meta
+                                && !modifiers.control
+                        });
+                        events.push(SketchEvent::Key {
+                            key: name,
+                            text,
+                            modifiers,
+                            repeat: key.repeat,
+                        });
                     }
                 }
                 WindowEvent::CursorMoved { position, .. } => {
@@ -781,7 +828,10 @@ where
                     // already over the window when it opens; a move proves it.
                     pointer_inside = true;
                     pointer = Vector2::new(position.x as f32, position.y as f32);
-                    events.push(SketchEvent::Move { x: pointer.x, y: pointer.y });
+                    events.push(SketchEvent::Move {
+                        x: pointer.x,
+                        y: pointer.y,
+                    });
                     if let (Some(ctl), Some(quad)) = (quad_controls.as_mut(), quad_view.as_mut()) {
                         let s = win.scale_factor() as f32;
                         ctl.pointer_move(quad, &mut camera, pointer.x / s, pointer.y / s);
@@ -790,22 +840,41 @@ where
                 WindowEvent::MouseInput { state, button, .. } => {
                     // the right button, or ⌃ and the left: a menu
                     let menu = state == ElementState::Pressed
-                        && (button == MouseButton::Right || (button == MouseButton::Left && modifiers.control));
+                        && (button == MouseButton::Right
+                            || (button == MouseButton::Left && modifiers.control));
                     if menu {
-                        events.push(SketchEvent::ContextMenu { x: pointer.x, y: pointer.y });
-                    } else if button == MouseButton::Left && !(modifiers.control && state == ElementState::Released && !pointer_down) {
+                        events.push(SketchEvent::ContextMenu {
+                            x: pointer.x,
+                            y: pointer.y,
+                        });
+                    } else if button == MouseButton::Left
+                        && !(modifiers.control && state == ElementState::Released && !pointer_down)
+                    {
                         pointer_down = state == ElementState::Pressed;
                         if pointer_down {
                             let now = Instant::now();
                             let s = win.scale_factor() as f32;
                             let clicks = match press_run {
-                                Some((t, at, n)) if now.duration_since(t).as_millis() < 400 && (at - pointer).length() < 6.0 * s => n + 1,
+                                Some((t, at, n))
+                                    if now.duration_since(t).as_millis() < 400
+                                        && (at - pointer).length() < 6.0 * s =>
+                                {
+                                    n + 1
+                                }
                                 _ => 1,
                             };
                             press_run = Some((now, pointer, clicks));
-                            events.push(SketchEvent::Press { x: pointer.x, y: pointer.y, clicks, modifiers });
+                            events.push(SketchEvent::Press {
+                                x: pointer.x,
+                                y: pointer.y,
+                                clicks,
+                                modifiers,
+                            });
                         } else {
-                            events.push(SketchEvent::Release { x: pointer.x, y: pointer.y });
+                            events.push(SketchEvent::Release {
+                                x: pointer.x,
+                                y: pointer.y,
+                            });
                         }
                     }
                     if let (Some(ctl), Some(quad)) = (quad_controls.as_mut(), quad_view.as_mut()) {
@@ -842,9 +911,21 @@ where
                     }
                 }
                 WindowEvent::PinchGesture { delta, phase, .. } => {
-                    let ended = matches!(phase, winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled);
-                    let scale = if ended { 1.0 } else { (1.0 + delta as f32).max(0.05) };
-                    events.push(SketchEvent::Pinch { scale, x: pointer.x, y: pointer.y, ended });
+                    let ended = matches!(
+                        phase,
+                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                    );
+                    let scale = if ended {
+                        1.0
+                    } else {
+                        (1.0 + delta as f32).max(0.05)
+                    };
+                    events.push(SketchEvent::Pinch {
+                        scale,
+                        x: pointer.x,
+                        y: pointer.y,
+                        ended,
+                    });
                 }
                 WindowEvent::MouseWheel { delta, .. } => {
                     let s = win.scale_factor() as f32;
@@ -852,7 +933,12 @@ where
                         MouseScrollDelta::LineDelta(x, y) => (-x * 40.0 * s, -y * 40.0 * s),
                         MouseScrollDelta::PixelDelta(p) => (-(p.x as f32), -(p.y as f32)),
                     };
-                    events.push(SketchEvent::Wheel { dx, dy, x: pointer.x, y: pointer.y });
+                    events.push(SketchEvent::Wheel {
+                        dx,
+                        dy,
+                        x: pointer.x,
+                        y: pointer.y,
+                    });
                     if let (Some(ctl), Some(quad)) = (quad_controls.as_mut(), quad_view.as_mut()) {
                         let s = win.scale_factor() as f32;
                         ctl.set_size(view.size().0 as f32 / s, view.size().1 as f32 / s);
@@ -934,7 +1020,10 @@ where
                     if f.ime_area != ime_area {
                         ime_area = f.ime_area;
                         if let Some([x, y, w, h]) = ime_area {
-                            win.set_ime_cursor_area(winit::dpi::PhysicalPosition::new(x, y), winit::dpi::PhysicalSize::new(w, h));
+                            win.set_ime_cursor_area(
+                                winit::dpi::PhysicalPosition::new(x, y),
+                                winit::dpi::PhysicalSize::new(w, h),
+                            );
                         }
                     }
                     if f.cursor_visible != cursor_visible {
@@ -947,7 +1036,8 @@ where
                     let refresh = f_refresh.unwrap_or(60.0).max(1.0);
                     // Refining a still picture: a jittered sample more in
                     // the running mean, until there are enough of them.
-                    let refining = options.refine > 1 && still && refined > 0 && refined < options.refine;
+                    let refining =
+                        options.refine > 1 && still && refined > 0 && refined < options.refine;
                     if options.refine > 1
                         && let Some(r) = view.renderer()
                     {
@@ -962,7 +1052,12 @@ where
                             r.set_taa(false);
                         }
                     }
-                    presented = view.render_frame(&mut scene, &camera, quad_view.as_mut(), Some(&mut overlay));
+                    presented = view.render_frame(
+                        &mut scene,
+                        &camera,
+                        quad_view.as_mut(),
+                        Some(&mut overlay),
+                    );
                     if options.refine > 1 {
                         refined = if still { refined.saturating_add(1) } else { 1 };
                         if refined < options.refine && view.renderer().is_some() {
@@ -977,9 +1072,12 @@ where
                     } else {
                         match redraw_after {
                             // nothing shown (hidden): a refresh's wait, not a race
-                            Some(s) if s <= 0.0 && !presented => target.set_control_flow(ControlFlow::WaitUntil(
-                                Instant::now() + std::time::Duration::from_secs_f32(1.0 / refresh),
-                            )),
+                            Some(s) if s <= 0.0 && !presented => {
+                                target.set_control_flow(ControlFlow::WaitUntil(
+                                    Instant::now()
+                                        + std::time::Duration::from_secs_f32(1.0 / refresh),
+                                ))
+                            }
                             Some(s) if s <= 0.0 => win.request_redraw(),
                             Some(s) => target.set_control_flow(ControlFlow::WaitUntil(
                                 Instant::now() + std::time::Duration::from_secs_f32(s),

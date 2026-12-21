@@ -56,7 +56,13 @@ impl Volume {
         if voxel_size.is_nan() || voxel_size <= 0.0 || !voxel_size.is_finite() {
             return Err(format!("voxel size {voxel_size}"));
         }
-        Ok(Volume { origin, voxel_size, kind: GridKind::Density, background: 0.0, blocks: HashMap::new() })
+        Ok(Volume {
+            origin,
+            voxel_size,
+            kind: GridKind::Density,
+            background: 0.0,
+            blocks: HashMap::new(),
+        })
     }
 
     /// An empty signed-distance grid, distances clamped to ± `band`.
@@ -78,7 +84,12 @@ impl Volume {
 
     /// Voxels `(i, j, k)` over `min`…`max` (world), each from `f` at its
     /// centre, only the non-zero ones stored.
-    pub fn from_fn(min: Vector3, max: Vector3, voxel_size: f32, f: impl Fn(Vector3) -> f32) -> Result<Volume, String> {
+    pub fn from_fn(
+        min: Vector3,
+        max: Vector3,
+        voxel_size: f32,
+        f: impl Fn(Vector3) -> f32,
+    ) -> Result<Volume, String> {
         let mut v = Volume::new(Vector3::ZERO, voxel_size)?;
         let (lo, hi) = v.index_range(min, max)?;
         for k in lo[2]..=hi[2] {
@@ -99,9 +110,14 @@ impl Volume {
     pub fn index_range(&self, min: Vector3, max: Vector3) -> Result<([i64; 3], [i64; 3]), String> {
         let lo = self.index_of(min);
         let hi = self.index_of(max);
-        let n = (0..3).map(|a| (hi[a] - lo[a] + 1).max(0) as u128).product::<u128>();
+        let n = (0..3)
+            .map(|a| (hi[a] - lo[a] + 1).max(0) as u128)
+            .product::<u128>();
         if n > MAX_VOXELS as u128 {
-            return Err(format!("{n} voxels at size {}; at most {MAX_VOXELS}", self.voxel_size));
+            return Err(format!(
+                "{n} voxels at size {}; at most {MAX_VOXELS}",
+                self.voxel_size
+            ));
         }
         Ok((lo, hi))
     }
@@ -146,16 +162,29 @@ impl Volume {
     pub fn active(&self) -> impl Iterator<Item = ([i64; 3], f32)> + '_ {
         let bg = self.background;
         self.blocks.iter().flat_map(move |(b, data)| {
-            data.iter().enumerate().filter(move |(_, d)| **d != bg).map(move |(at, d)| {
-                let (li, lj, lk) = (at % 8, (at / 8) % 8, at / 64);
-                ([b[0] * LEAF + li as i64, b[1] * LEAF + lj as i64, b[2] * LEAF + lk as i64], *d)
-            })
+            data.iter()
+                .enumerate()
+                .filter(move |(_, d)| **d != bg)
+                .map(move |(at, d)| {
+                    let (li, lj, lk) = (at % 8, (at / 8) % 8, at / 64);
+                    (
+                        [
+                            b[0] * LEAF + li as i64,
+                            b[1] * LEAF + lj as i64,
+                            b[2] * LEAF + lk as i64,
+                        ],
+                        *d,
+                    )
+                })
         })
     }
 
     /// How many voxels are not the background.
     pub fn active_count(&self) -> usize {
-        self.blocks.values().map(|b| b.iter().filter(|d| **d != self.background).count()).sum()
+        self.blocks
+            .values()
+            .map(|b| b.iter().filter(|d| **d != self.background).count())
+            .sum()
     }
 
     /// Blocks left all background by later writes dropped.
@@ -199,7 +228,10 @@ impl Volume {
     pub fn bounds(&self) -> (Vector3, Vector3) {
         match self.active_index_bounds() {
             Some((lo, hi)) => {
-                let corner = |i: [i64; 3]| self.origin + Vector3::new(i[0] as f32, i[1] as f32, i[2] as f32) * self.voxel_size;
+                let corner = |i: [i64; 3]| {
+                    self.origin
+                        + Vector3::new(i[0] as f32, i[1] as f32, i[2] as f32) * self.voxel_size
+                };
                 (corner(lo), corner([hi[0] + 1, hi[1] + 1, hi[2] + 1]))
             }
             None => (self.origin, self.origin),
@@ -230,7 +262,11 @@ impl Volume {
             }
             return Ok(out);
         }
-        let (fine, coarse) = if self.voxel_size <= other.voxel_size { (self, other) } else { (other, self) };
+        let (fine, coarse) = if self.voxel_size <= other.voxel_size {
+            (self, other)
+        } else {
+            (other, self)
+        };
         let mut out = fine.clone();
         let (lo, hi) = coarse.bounds();
         let (a, b) = out.index_range(lo, hi)?;
@@ -255,7 +291,11 @@ impl Volume {
         let mut min = Vector3::new(f32::MAX, f32::MAX, f32::MAX);
         let mut max = -min;
         for c in 0..8 {
-            let p = Vector3::new(if c & 1 == 0 { lo.x } else { hi.x }, if c & 2 == 0 { lo.y } else { hi.y }, if c & 4 == 0 { lo.z } else { hi.z });
+            let p = Vector3::new(
+                if c & 1 == 0 { lo.x } else { hi.x },
+                if c & 2 == 0 { lo.y } else { hi.y },
+                if c & 4 == 0 { lo.z } else { hi.z },
+            );
             let p = p.apply_matrix4(m);
             min = min.min(p);
             max = max.max(p);
@@ -273,13 +313,22 @@ impl Volume {
         }
         // A band's worth of margin, so a distance grid's outside layer
         // comes too.
-        let pad = Vector3::ONE * if self.kind == GridKind::Sdf { out.background } else { 0.0 };
+        let pad = Vector3::ONE
+            * if self.kind == GridKind::Sdf {
+                out.background
+            } else {
+                0.0
+            };
         let (lo, hi) = out.index_range(min - pad, max + pad)?;
         for k in lo[2]..=hi[2] {
             for j in lo[1]..=hi[1] {
                 for i in lo[0]..=hi[0] {
                     let d = self.sample(out.centre(i, j, k).apply_matrix4(&inverse));
-                    let d = if self.kind == GridKind::Sdf { d * scale } else { d };
+                    let d = if self.kind == GridKind::Sdf {
+                        d * scale
+                    } else {
+                        d
+                    };
                     if d != out.background {
                         out.set(i, j, k, d);
                     }
@@ -295,7 +344,12 @@ impl Volume {
     pub fn to_dense(&self, max_side: usize) -> Option<(Vec<f32>, [usize; 3], Vector3, Vector3)> {
         let (lo, hi) = self.active_index_bounds()?;
         let span = [0, 1, 2].map(|a| (hi[a] - lo[a] + 1) as usize);
-        let stride = span.iter().map(|&s| s.div_ceil(max_side.max(1))).max().unwrap_or(1).max(1);
+        let stride = span
+            .iter()
+            .map(|&s| s.div_ceil(max_side.max(1)))
+            .max()
+            .unwrap_or(1)
+            .max(1);
         let dims = span.map(|s| s.div_ceil(stride));
         let mut out = vec![0.0f32; dims[0] * dims[1] * dims[2]];
         for (v, d) in self.active() {
@@ -309,7 +363,9 @@ impl Volume {
             // Coarser cells keep the mean of the voxels in them.
             out[at] += d / (stride * stride * stride) as f32;
         }
-        let corner = |i: [i64; 3]| self.origin + Vector3::new(i[0] as f32, i[1] as f32, i[2] as f32) * self.voxel_size;
+        let corner = |i: [i64; 3]| {
+            self.origin + Vector3::new(i[0] as f32, i[1] as f32, i[2] as f32) * self.voxel_size
+        };
         let top = [0, 1, 2].map(|a| lo[a] + (dims[a] * stride) as i64);
         Some((out, dims, corner(lo), corner(top)))
     }
@@ -318,14 +374,22 @@ impl Volume {
 /// Volume Cube: `density` (a field of position) on the voxels over
 /// `min`…`max`, `resolution` voxels along the longest side; only the
 /// non-zero voxels kept.
-pub fn volume_cube(density: &Field, min: Vector3, max: Vector3, resolution: u32) -> Result<Geometry, String> {
+pub fn volume_cube(
+    density: &Field,
+    min: Vector3,
+    max: Vector3,
+    resolution: u32,
+) -> Result<Geometry, String> {
     let size = max - min;
     let voxel = size.x.max(size.y).max(size.z).max(1e-6) / resolution.max(1) as f32;
     let mut v = Volume::new(min, voxel)?;
     let dims = [size.x, size.y, size.z].map(|s| (s.max(0.0) / voxel).ceil().max(1.0) as i64);
     // In u128: a huge `resolution` overflows i64 here (10⁷ cubed).
     if dims.iter().map(|d| *d as u128).product::<u128>() > MAX_VOXELS as u128 {
-        return Err(format!("{}×{}×{} voxels; at most {MAX_VOXELS}", dims[0], dims[1], dims[2]));
+        return Err(format!(
+            "{}×{}×{} voxels; at most {MAX_VOXELS}",
+            dims[0], dims[1], dims[2]
+        ));
     }
     let mut index = Vec::new();
     for k in 0..dims[2] {
@@ -335,37 +399,64 @@ pub fn volume_cube(density: &Field, min: Vector3, max: Vector3, resolution: u32)
             }
         }
     }
-    let cloud = PointCloud { positions: index.iter().map(|c| v.centre(c[0], c[1], c[2])).collect(), ..Default::default() };
+    let cloud = PointCloud {
+        positions: index.iter().map(|c| v.centre(c[0], c[1], c[2])).collect(),
+        ..Default::default()
+    };
     for (c, d) in index.iter().zip(density.evaluate(&PointContext(&cloud))) {
         let d = d.as_float();
         if d != 0.0 {
             v.set(c[0], c[1], c[2], d);
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }
 
 /// Points to Volume: density 1 within each point's radius, falling to 0
 /// over the last voxel; only the voxels near points are visited.
-pub fn points_to_volume(geometry: &Geometry, voxel_size: f32, radius: &Field) -> Result<Geometry, String> {
+pub fn points_to_volume(
+    geometry: &Geometry,
+    voxel_size: f32,
+    radius: &Field,
+) -> Result<Geometry, String> {
     let pts = super::sample::all_positions(geometry);
     if pts.is_empty() {
         return Ok(Geometry::default());
     }
-    let only_cloud = geometry.points.is_some() && geometry.mesh.is_none() && geometry.curves.is_none();
+    let only_cloud =
+        geometry.points.is_some() && geometry.mesh.is_none() && geometry.curves.is_none();
     let cloud = PointCloud {
         positions: pts.clone().into(),
-        attributes: if only_cloud { geometry.points.as_ref().map(|p| p.attributes.clone()).unwrap_or_default() } else { Default::default() },
+        attributes: if only_cloud {
+            geometry
+                .points
+                .as_ref()
+                .map(|p| p.attributes.clone())
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        },
     };
-    let radii: Vec<f32> = radius.evaluate(&PointContext(&cloud)).iter().map(|v| v.as_float().max(0.0)).collect();
+    let radii: Vec<f32> = radius
+        .evaluate(&PointContext(&cloud))
+        .iter()
+        .map(|v| v.as_float().max(0.0))
+        .collect();
     let mut v = Volume::new(Vector3::ZERO, voxel_size)?;
     let mut visited = 0usize;
     for (p, r) in pts.iter().zip(&radii) {
         let reach = Vector3::ONE * (r + voxel_size);
         let (a, b) = v.index_range(*p - reach, *p + reach)?;
-        visited += (0..3).map(|x| (b[x] - a[x] + 1) as usize).product::<usize>();
+        visited += (0..3)
+            .map(|x| (b[x] - a[x] + 1) as usize)
+            .product::<usize>();
         if visited > MAX_VOXELS {
-            return Err(format!("more than {MAX_VOXELS} voxels at size {voxel_size}"));
+            return Err(format!(
+                "more than {MAX_VOXELS} voxels at size {voxel_size}"
+            ));
         }
         for k in a[2]..=b[2] {
             for j in a[1]..=b[1] {
@@ -379,7 +470,10 @@ pub fn points_to_volume(geometry: &Geometry, voxel_size: f32, radius: &Field) ->
             }
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }
 
 /// Mesh to Volume: density 1 inside a closed mesh — each row of voxels
@@ -396,13 +490,20 @@ pub fn mesh_to_volume(geometry: &Geometry, voxel_size: f32) -> Result<Geometry, 
     let lo = m.positions.iter().fold(m.positions[0], |a, p| a.min(*p));
     let hi = m.positions.iter().fold(m.positions[0], |a, p| a.max(*p));
     let (a, b) = v.index_range(lo, hi)?;
-    let tris: Vec<[Vector3; 3]> = m.triangle_corners().iter().map(|t| t.map(|c| m.positions[m.corner_verts[c] as usize])).collect();
+    let tris: Vec<[Vector3; 3]> = m
+        .triangle_corners()
+        .iter()
+        .map(|t| t.map(|c| m.positions[m.corner_verts[c] as usize]))
+        .collect();
     // Triangles bucketed by the rows their YZ bounds touch.
     let mut rows: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     for (n, t) in tris.iter().enumerate() {
         let tlo = t[0].min(t[1]).min(t[2]);
         let thi = t[0].max(t[1]).max(t[2]);
-        let (r0, r1) = (v.index_of(tlo - Vector3::ONE * (0.5 * voxel_size)), v.index_of(thi + Vector3::ONE * (0.5 * voxel_size)));
+        let (r0, r1) = (
+            v.index_of(tlo - Vector3::ONE * (0.5 * voxel_size)),
+            v.index_of(thi + Vector3::ONE * (0.5 * voxel_size)),
+        );
         for k in r0[2].max(a[2])..=r1[2].min(b[2]) {
             for j in r0[1].max(a[1])..=r1[1].min(b[1]) {
                 rows.entry((j, k)).or_default().push(n);
@@ -429,7 +530,10 @@ pub fn mesh_to_volume(geometry: &Geometry, voxel_size: f32) -> Result<Geometry, 
         xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
         for pair in xs.chunks(2) {
             if let [x0, x1] = *pair {
-                let (i0, i1) = (v.index_of(Vector3::new(x0, py, pz))[0], v.index_of(Vector3::new(x1, py, pz))[0]);
+                let (i0, i1) = (
+                    v.index_of(Vector3::new(x0, py, pz))[0],
+                    v.index_of(Vector3::new(x1, py, pz))[0],
+                );
                 for i in i0..=i1 {
                     let px = v.centre(i, j, k).x;
                     if px >= x0 && px <= x1 {
@@ -439,7 +543,10 @@ pub fn mesh_to_volume(geometry: &Geometry, voxel_size: f32) -> Result<Geometry, 
             }
         }
     }
-    Ok(Geometry { volume: Some(v), ..Default::default() })
+    Ok(Geometry {
+        volume: Some(v),
+        ..Default::default()
+    })
 }
 
 /// Volume to Mesh: the surface where the density (or distance) crosses
@@ -453,7 +560,11 @@ pub fn volume_to_mesh(geometry: &Geometry, threshold: f32) -> Geometry {
         return Geometry::default();
     };
     let inside = |c: [i64; 3]| v.inside(v.at(c[0], c[1], c[2]), threshold);
-    let dense: Vec<[i64; 3]> = v.active().filter(|(_, d)| v.inside(*d, threshold)).map(|(c, _)| c).collect();
+    let dense: Vec<[i64; 3]> = v
+        .active()
+        .filter(|(_, d)| v.inside(*d, threshold))
+        .map(|(c, _)| c)
+        .collect();
     // Every voxel edge with one end above the threshold and one not: from
     // each dense voxel to its six neighbours.
     let mut edges: HashSet<([i64; 3], usize)> = HashSet::new();
@@ -478,16 +589,35 @@ pub fn volume_to_mesh(geometry: &Geometry, threshold: f32) -> Geometry {
             let corner = |n: i64| [c[0] + (n & 1), c[1] + ((n >> 1) & 1), c[2] + ((n >> 2) & 1)];
             let mut sum = Vector3::ZERO;
             let mut count = 0.0;
-            for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+            for (a, b) in [
+                (0, 1),
+                (2, 3),
+                (4, 5),
+                (6, 7),
+                (0, 2),
+                (1, 3),
+                (4, 6),
+                (5, 7),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ] {
                 let (pa, pb) = (corner(a), corner(b));
                 let (da, db) = (v.at(pa[0], pa[1], pa[2]), v.at(pb[0], pb[1], pb[2]));
                 if v.inside(da, threshold) != v.inside(db, threshold) {
                     let t = ((threshold - da) / (db - da)).clamp(0.0, 1.0);
-                    sum = sum + v.centre(pa[0], pa[1], pa[2]).lerp(v.centre(pb[0], pb[1], pb[2]), t);
+                    sum = sum
+                        + v.centre(pa[0], pa[1], pa[2])
+                            .lerp(v.centre(pb[0], pb[1], pb[2]), t);
                     count += 1.0;
                 }
             }
-            positions.push(if count > 0.0 { sum * (1.0 / count) } else { v.centre(c[0], c[1], c[2]) + Vector3::ONE * (0.5 * v.voxel_size) });
+            positions.push(if count > 0.0 {
+                sum * (1.0 / count)
+            } else {
+                v.centre(c[0], c[1], c[2]) + Vector3::ONE * (0.5 * v.voxel_size)
+            });
             (positions.len() - 1) as u32
         })
     };
@@ -502,7 +632,10 @@ pub fn volume_to_mesh(geometry: &Geometry, threshold: f32) -> Geometry {
             1 => [[x - 1, y, z - 1], [x - 1, y, z], [x, y, z], [x, y, z - 1]],
             _ => [[x - 1, y - 1, z], [x, y - 1, z], [x, y, z], [x - 1, y, z]],
         };
-        let mut quad: Vec<u32> = around.iter().map(|&c| point_of(c, &mut positions)).collect();
+        let mut quad: Vec<u32> = around
+            .iter()
+            .map(|&c| point_of(c, &mut positions))
+            .collect();
         let p: Vec<Vector3> = quad.iter().map(|&i| positions[i as usize]).collect();
         let n = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
         let mut dir = Vector3::ZERO;
@@ -524,7 +657,12 @@ pub fn volume_to_mesh(geometry: &Geometry, threshold: f32) -> Geometry {
 /// Distribute Points in Volume: random points in the voxels whose density
 /// exceeds `threshold`, about `density` per unit volume times the voxel's
 /// density (capped at 1).
-pub fn distribute_points_in_volume(geometry: &Geometry, density: f32, seed: u32, threshold: f32) -> Geometry {
+pub fn distribute_points_in_volume(
+    geometry: &Geometry,
+    density: f32,
+    seed: u32,
+    threshold: f32,
+) -> Geometry {
     let Some(v) = &geometry.volume else {
         return Geometry::default();
     };
@@ -538,7 +676,9 @@ pub fn distribute_points_in_volume(geometry: &Geometry, density: f32, seed: u32,
     voxels.sort_by_key(|a| a.0);
     let mut positions = Vec::new();
     for (c, d) in voxels {
-        let id = (c[0] as u32).wrapping_mul(73_856_093) ^ (c[1] as u32).wrapping_mul(19_349_663) ^ (c[2] as u32).wrapping_mul(83_492_791);
+        let id = (c[0] as u32).wrapping_mul(73_856_093)
+            ^ (c[1] as u32).wrapping_mul(19_349_663)
+            ^ (c[2] as u32).wrapping_mul(83_492_791);
         let expected = density * cell * d.min(1.0);
         let mut count = expected.floor() as u32;
         if super::field::hash01(id, seed, 99) < expected.fract() {
@@ -553,21 +693,34 @@ pub fn distribute_points_in_volume(geometry: &Geometry, density: f32, seed: u32,
     let n = positions.len();
     let mut attributes = super::geometry::Attributes::new();
     attributes.insert("radius".into(), Column::Float(vec![0.05; n].into()));
-    Geometry::from_points(PointCloud { positions: positions.into(), attributes })
+    Geometry::from_points(PointCloud {
+        positions: positions.into(),
+        attributes,
+    })
 }
 
 /// Building a Sample Volume field.
 impl Field {
     pub fn sample_volume(geometry: &Geometry, position: Field) -> Field {
-        Field::SampleVolume { geometry: std::sync::Arc::new(geometry.clone()), position: std::sync::Arc::new(position) }
+        Field::SampleVolume {
+            geometry: std::sync::Arc::new(geometry.clone()),
+            position: std::sync::Arc::new(position),
+        }
     }
 }
 
 /// The density at each position of a field context, from a volume.
-pub(super) fn sample_volume(geometry: &Geometry, position: &Field, ctx: &dyn FieldContext) -> Vec<super::geometry::Value> {
+pub(super) fn sample_volume(
+    geometry: &Geometry,
+    position: &Field,
+    ctx: &dyn FieldContext,
+) -> Vec<super::geometry::Value> {
     let p = position.evaluate(ctx);
     match &geometry.volume {
-        Some(v) => p.iter().map(|q| super::geometry::Value::Float(v.sample(q.as_vector()))).collect(),
+        Some(v) => p
+            .iter()
+            .map(|q| super::geometry::Value::Float(v.sample(q.as_vector())))
+            .collect(),
         None => vec![super::geometry::Value::Float(0.0); p.len()],
     }
 }

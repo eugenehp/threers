@@ -119,10 +119,21 @@ fn hash_value(v: &Value, h: &mut DefaultHasher) {
 }
 
 /// Node types that call a group: their signature includes the groups'.
-const CALLS_GROUP: [&str; 5] = ["Group", "Repeat", "Simulation", "ForEachElement", "Partition"];
+const CALLS_GROUP: [&str; 5] = [
+    "Group",
+    "Repeat",
+    "Simulation",
+    "ForEachElement",
+    "Partition",
+];
 /// Node types that read the scene or the material names: their signature
 /// includes those.
-const READS_SCENE: [&str; 4] = ["ObjectInfo", "CollectionInfo", "SetMaterial", "MaterialSelection"];
+const READS_SCENE: [&str; 4] = [
+    "ObjectInfo",
+    "CollectionInfo",
+    "SetMaterial",
+    "MaterialSelection",
+];
 
 /// What a group input given as a socket hashes as: geometry by its arrays,
 /// a value by itself, anything else as nothing seen before.
@@ -142,7 +153,13 @@ fn hash_socket(s: &Socket, h: &mut DefaultHasher) {
 fn scene_signature(tree: &NodeTree) -> u64 {
     let mut h = DefaultHasher::new();
     let object = |o: &super::SceneObject, h: &mut DefaultHasher| {
-        (&o.name, o.geometry.fingerprint().unwrap_or_else(unique), o.world.elements.map(f32::to_bits), o.relative.elements.map(f32::to_bits)).hash(h);
+        (
+            &o.name,
+            o.geometry.fingerprint().unwrap_or_else(unique),
+            o.world.elements.map(f32::to_bits),
+            o.relative.elements.map(f32::to_bits),
+        )
+            .hash(h);
     };
     for (name, o) in &tree.objects {
         name.hash(&mut h);
@@ -231,7 +248,11 @@ impl NodeTree {
 
     /// [`evaluate_with`](Self::evaluate_with), reusing what `cache` kept
     /// (see [`evaluate_cached`](Self::evaluate_cached)).
-    pub fn evaluate_with_cached(&self, geometry: &[(String, Geometry)], cache: &mut EvalCache) -> Result<Geometry, String> {
+    pub fn evaluate_with_cached(
+        &self,
+        geometry: &[(String, Geometry)],
+        cache: &mut EvalCache,
+    ) -> Result<Geometry, String> {
         self.evaluate_given_cached(&std::collections::BTreeMap::new(), geometry, cache)
     }
 
@@ -239,18 +260,35 @@ impl NodeTree {
     /// `given` as sockets — the object's own geometry as `"Geometry"`, as
     /// Blender's Group Input gives it, and values for the rest — reusing
     /// what `cache` kept (see [`evaluate_cached`](Self::evaluate_cached)).
-    pub fn evaluate_given_cached(&self, given: &std::collections::BTreeMap<String, Socket>, geometry: &[(String, Geometry)], cache: &mut EvalCache) -> Result<Geometry, String> {
+    pub fn evaluate_given_cached(
+        &self,
+        given: &std::collections::BTreeMap<String, Socket>,
+        geometry: &[(String, Geometry)],
+        cache: &mut EvalCache,
+    ) -> Result<Geometry, String> {
         let (node, socket) = self.output.clone().ok_or("the tree has no output")?;
         let mut run: HashMap<String, Outputs> = HashMap::new();
         let mut sigs: HashMap<String, u64> = HashMap::new();
         for (id, g) in &self.bakes {
-            run.insert(id.clone(), vec![("Geometry".to_string(), Socket::Geometry(Box::new((**g).clone())))]);
+            run.insert(
+                id.clone(),
+                vec![(
+                    "Geometry".to_string(),
+                    Socket::Geometry(Box::new((**g).clone())),
+                )],
+            );
             let mut h = DefaultHasher::new();
             ("bake", Arc::as_ptr(g) as usize).hash(&mut h);
             sigs.insert(id.clone(), h.finish());
         }
         for (id, g) in geometry {
-            run.insert(id.clone(), vec![("Geometry".to_string(), Socket::Geometry(Box::new(g.clone())))]);
+            run.insert(
+                id.clone(),
+                vec![(
+                    "Geometry".to_string(),
+                    Socket::Geometry(Box::new(g.clone())),
+                )],
+            );
             sigs.insert(id.clone(), g.fingerprint().unwrap_or_else(unique));
         }
         let groups = {
@@ -261,20 +299,44 @@ impl NodeTree {
             h.finish()
         };
         let report = RefCell::new(Report::default());
-        let eval = Eval { tree: self, groups: &self.groups, given, depth: 0, sim: None, root: self, path: String::new(), report: Some(&report) };
+        let eval = Eval {
+            tree: self,
+            groups: &self.groups,
+            given,
+            depth: 0,
+            sim: None,
+            root: self,
+            path: String::new(),
+            report: Some(&report),
+        };
         let order = eval.order(&node, &run)?;
         // Signed in order, each after the nodes it links from; those whose
         // signature is unchanged give what they gave last time.
         let scene = scene_signature(self);
         let mut reused = Vec::new();
         for n in &order {
-            let sig = signature(self, n, &Context { sigs: &sigs, given, groups, scene });
+            let sig = signature(
+                self,
+                n,
+                &Context {
+                    sigs: &sigs,
+                    given,
+                    groups,
+                    scene,
+                },
+            );
             sigs.insert(n.id.clone(), sig);
             if let Some((old, outputs)) = cache.entries.get(&n.id)
-                && *old == sig {
-                    run.insert(n.id.clone(), outputs.clone());
-                    reused.push(NodeStats { id: n.id.clone(), kind: n.kind.clone(), seconds: 0.0, reused: true });
-                }
+                && *old == sig
+            {
+                run.insert(n.id.clone(), outputs.clone());
+                reused.push(NodeStats {
+                    id: n.id.clone(),
+                    kind: n.kind.clone(),
+                    seconds: 0.0,
+                    reused: true,
+                });
+            }
         }
         let result = eval.socket(&node, socket.as_deref(), &mut run);
         let Report { stats, failed } = report.into_inner();
@@ -292,9 +354,20 @@ impl NodeTree {
             Socket::Geometry(g) => Some((**g).clone()),
             _ => None,
         }));
-        cache.held.extend(self.objects.values().map(|o| o.geometry.clone()));
-        cache.held.extend(self.collections.values().flatten().map(|o| o.geometry.clone()));
-        let place: HashMap<&str, usize> = order.iter().enumerate().map(|(k, n)| (n.id.as_str(), k)).collect();
+        cache
+            .held
+            .extend(self.objects.values().map(|o| o.geometry.clone()));
+        cache.held.extend(
+            self.collections
+                .values()
+                .flatten()
+                .map(|o| o.geometry.clone()),
+        );
+        let place: HashMap<&str, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(k, n)| (n.id.as_str(), k))
+            .collect();
         let mut all = reused;
         all.extend(stats);
         all.sort_by_key(|s| place.get(s.id.as_str()).copied().unwrap_or(usize::MAX));
@@ -325,12 +398,19 @@ mod tests {
             ], "output": {"node": "store"}}"#,
         )
         .unwrap();
-        t.group_inputs.insert("Height".into(), Value::Vector(crate::math::Vector3::new(0.0, 1.0, 0.0)));
+        t.group_inputs.insert(
+            "Height".into(),
+            Value::Vector(crate::math::Vector3::new(0.0, 1.0, 0.0)),
+        );
         t
     }
 
     fn ran(c: &EvalCache) -> Vec<&str> {
-        c.stats().iter().filter(|s| !s.reused).map(|s| s.id.as_str()).collect()
+        c.stats()
+            .iter()
+            .filter(|s| !s.reused)
+            .map(|s| s.id.as_str())
+            .collect()
     }
 
     #[test]
@@ -339,7 +419,11 @@ mod tests {
         let mut c = EvalCache::new();
         let first = t.evaluate_cached(&mut c).unwrap();
         assert_eq!(first, t.evaluate().unwrap());
-        assert!(ran(&c).contains(&"grid") && ran(&c).contains(&"store"), "{:?}", ran(&c));
+        assert!(
+            ran(&c).contains(&"grid") && ran(&c).contains(&"store"),
+            "{:?}",
+            ran(&c)
+        );
         let again = t.evaluate_cached(&mut c).unwrap();
         assert_eq!(again, first);
         assert!(ran(&c).is_empty(), "ran {:?}", ran(&c));
@@ -351,14 +435,22 @@ mod tests {
         let mut c = EvalCache::new();
         t.evaluate_cached(&mut c).unwrap();
         // The noise's scale: the noise and everything after it.
-        t.nodes.iter_mut().find(|n| n.id == "n").unwrap().inputs.insert("Scale".into(), Input::Value(Value::Float(4.0)));
+        t.nodes
+            .iter_mut()
+            .find(|n| n.id == "n")
+            .unwrap()
+            .inputs
+            .insert("Scale".into(), Input::Value(Value::Float(4.0)));
         let g = t.evaluate_cached(&mut c).unwrap();
         assert_eq!(g, t.evaluate().unwrap());
         let mut r = ran(&c);
         r.sort();
         assert_eq!(r, ["lift", "move", "n", "off", "store"]);
         // A group input: only the node reading it and those after.
-        t.group_inputs.insert("Height".into(), Value::Vector(crate::math::Vector3::new(0.0, 2.0, 0.0)));
+        t.group_inputs.insert(
+            "Height".into(),
+            Value::Vector(crate::math::Vector3::new(0.0, 2.0, 0.0)),
+        );
         let g = t.evaluate_cached(&mut c).unwrap();
         assert_eq!(g, t.evaluate().unwrap());
         let mut r = ran(&c);
@@ -377,13 +469,17 @@ mod tests {
         .unwrap();
         let mut c = EvalCache::new();
         let mut ground = nodes::mesh_grid(1.0, 1.0, 4, 4);
-        t.evaluate_with_cached(&[("ground".into(), ground.clone())], &mut c).unwrap();
+        t.evaluate_with_cached(&[("ground".into(), ground.clone())], &mut c)
+            .unwrap();
         // A clone shares the arrays: nothing runs.
-        t.evaluate_with_cached(&[("ground".into(), ground.clone())], &mut c).unwrap();
+        t.evaluate_with_cached(&[("ground".into(), ground.clone())], &mut c)
+            .unwrap();
         assert!(ran(&c).is_empty(), "ran {:?}", ran(&c));
         // Written, it is other geometry.
         ground.mesh.as_mut().unwrap().positions[0].y = 5.0;
-        let g = t.evaluate_with_cached(&[("ground".into(), ground.clone())], &mut c).unwrap();
+        let g = t
+            .evaluate_with_cached(&[("ground".into(), ground.clone())], &mut c)
+            .unwrap();
         assert_eq!(ran(&c), ["up"]);
         assert_eq!(g.mesh.unwrap().positions[0].y, 6.0);
     }
@@ -391,13 +487,35 @@ mod tests {
     #[test]
     fn a_failure_names_its_node_and_keeps_the_rest() {
         let mut t = tree();
-        t.nodes.iter_mut().find(|n| n.id == "move").unwrap().inputs.insert("Geometry".into(), Input::Link { node: "lift".into(), socket: Some("Nope".into()) });
+        t.nodes
+            .iter_mut()
+            .find(|n| n.id == "move")
+            .unwrap()
+            .inputs
+            .insert(
+                "Geometry".into(),
+                Input::Link {
+                    node: "lift".into(),
+                    socket: Some("Nope".into()),
+                },
+            );
         let mut c = EvalCache::new();
         assert!(t.evaluate_cached(&mut c).is_err());
         assert_eq!(c.failed(), Some("move"));
         // What ran before the failure is kept: fixing it runs from there.
         assert!(c.output("lift", None).is_some());
-        t.nodes.iter_mut().find(|n| n.id == "move").unwrap().inputs.insert("Geometry".into(), Input::Link { node: "lift".into(), socket: None });
+        t.nodes
+            .iter_mut()
+            .find(|n| n.id == "move")
+            .unwrap()
+            .inputs
+            .insert(
+                "Geometry".into(),
+                Input::Link {
+                    node: "lift".into(),
+                    socket: None,
+                },
+            );
         t.evaluate_cached(&mut c).unwrap();
         assert_eq!(c.failed(), None);
         let mut r = ran(&c);

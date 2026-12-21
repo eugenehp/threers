@@ -48,7 +48,10 @@ pub fn switch<S: 'static>(
         style! { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 24px; },
     );
     let track = ui.add_box(row, style! { position: relative; width: 34px; height: 20px; border-radius: 10px; flex-shrink: 0; });
-    let knob = ui.add_box(track, style! { position: absolute; top: 2px; width: 16px; height: 16px; border-radius: 8px; });
+    let knob = ui.add_box(
+        track,
+        style! { position: absolute; top: 2px; width: 16px; height: 16px; border-radius: 8px; },
+    );
     ui.add_text(row, label);
     ui.set_semantics(
         row,
@@ -104,7 +107,13 @@ pub fn dropdown<S: 'static>(
         parent,
         style! { display: flex; align-items: center; gap: 6px; padding: 6px 10px 6px 12px; border-radius: 8px; min-height: 32px; cursor: pointer; flex-shrink: 0; },
     );
-    ui.token_style(field, &[("background", Token::Separator), ("color", Token::AccentText)]);
+    ui.token_style(
+        field,
+        &[
+            ("background", Token::Separator),
+            ("color", Token::AccentText),
+        ],
+    );
     ui.hover_style(field, "opacity: 0.85");
     ui.active_style(field, "opacity: 0.7");
     ui.focus_visible_style(field, "box-shadow: 0 0 0 2px var(--focus)");
@@ -127,7 +136,10 @@ pub fn dropdown<S: 'static>(
             ui.set_text(text, value.clone());
             ui.set_semantics(
                 field,
-                Semantics::new(Role::ComboBox).label(label.clone()).value(value).expanded(false),
+                Semantics::new(Role::ComboBox)
+                    .label(label.clone())
+                    .value(value)
+                    .expanded(false),
             );
         }
     };
@@ -141,7 +153,9 @@ pub fn dropdown<S: 'static>(
             let now = current.get(s);
             c.iter()
                 .enumerate()
-                .map(|(i, choice)| crate::menu::MenuItem::action(i.to_string(), choice.clone()).checked(i == now))
+                .map(|(i, choice)| {
+                    crate::menu::MenuItem::action(i.to_string(), choice.clone()).checked(i == now)
+                })
                 .collect()
         },
         {
@@ -450,10 +464,15 @@ pub fn badge(ui: &mut Ui, parent: NodeId, text: &str, color: [f32; 4]) -> NodeId
         parent,
         style! { padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: bold; },
     );
-    let ratio = |c: [f32; 4]| crate::contrast_ratio([c[0], c[1], c[2]], [color[0], color[1], color[2]]);
+    let ratio =
+        |c: [f32; 4]| crate::contrast_ratio([c[0], c[1], c[2]], [color[0], color[1], color[2]]);
     let (light, dark) = ([0.99, 0.99, 0.99, 1.0], [0.07, 0.08, 0.1, 1.0]);
     ui.style_mut(b).background = Some(color);
-    ui.style_mut(b).color = if ratio(light) >= ratio(dark) { light } else { dark };
+    ui.style_mut(b).color = if ratio(light) >= ratio(dark) {
+        light
+    } else {
+        dark
+    };
     ui.add_text(b, text);
     b
 }
@@ -841,7 +860,9 @@ pub fn switch_row(ui: &mut Ui, parent: NodeId, label: &str, description: &str, o
     let (fill, dot) = switch_colors(on);
     ui.token_style(track, &[("background", fill)]);
     if on {
-        ui.update_style(track, |s| s.justify_content = crate::JustifyContent::FlexEnd);
+        ui.update_style(track, |s| {
+            s.justify_content = crate::JustifyContent::FlexEnd
+        });
     }
     let knob = ui.add_box(
         track,
@@ -935,18 +956,42 @@ mod dropdown_tests {
         let mut state = State { notch: 2 };
         let root = ui.root();
         ui.set_environment(root, crate::menu::MenuSize::Touch);
-        let d = dropdown(&mut ui, &mut input, &state, root, "Notch", &["Off", "50 Hz", "60 Hz"], crate::binding!(|s: State| s.notch));
+        let d = dropdown(
+            &mut ui,
+            &mut input,
+            &state,
+            root,
+            "Notch",
+            &["Off", "50 Hz", "60 Hz"],
+            crate::binding!(|s: State| s.notch),
+        );
         ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
         let sem = ui.semantics(d).unwrap();
-        assert_eq!((sem.role, sem.value.as_deref()), (Role::ComboBox, Some("60 Hz")));
+        assert_eq!(
+            (sem.role, sem.value.as_deref()),
+            (Role::ComboBox, Some("60 Hz"))
+        );
         // opened: its choices, the current one ticked, finger-sized
         let (x, y) = center(&ui, d);
         input.click(&mut ui, &mut state, x, y);
         input.tick(&mut ui, &mut state, 0.1);
         ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
-        let items: Vec<_> = ui.accessibility_tree().into_iter().filter(|a| a.role == Role::MenuItem).collect();
-        assert_eq!(items.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Off", "50 Hz", "60 Hz"]);
-        assert_eq!(items.iter().map(|a| ui.semantics(a.id).unwrap().checked).collect::<Vec<_>>(), [Some(false), Some(false), Some(true)]);
+        let items: Vec<_> = ui
+            .accessibility_tree()
+            .into_iter()
+            .filter(|a| a.role == Role::MenuItem)
+            .collect();
+        assert_eq!(
+            items.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["Off", "50 Hz", "60 Hz"]
+        );
+        assert_eq!(
+            items
+                .iter()
+                .map(|a| ui.semantics(a.id).unwrap().checked)
+                .collect::<Vec<_>>(),
+            [Some(false), Some(false), Some(true)]
+        );
         assert!(ui.rect(items[0].id).height >= 44.0, "a finger's row");
         // picked: written, shown, closed
         let (x, y) = center(&ui, items[1].id);
@@ -955,7 +1000,12 @@ mod dropdown_tests {
         ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
         assert_eq!(state.notch, 1);
         assert_eq!(ui.semantics(d).unwrap().value.as_deref(), Some("50 Hz"));
-        assert!(!ui.accessibility_tree().iter().any(|a| a.role == Role::MenuItem), "closed");
+        assert!(
+            !ui.accessibility_tree()
+                .iter()
+                .any(|a| a.role == Role::MenuItem),
+            "closed"
+        );
         // the state changed elsewhere: shown
         state.notch = 0;
         input.tick(&mut ui, &mut state, 0.3);

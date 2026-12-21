@@ -66,7 +66,15 @@ fn catalogue() -> Vec<Entry> {
                     .filter_map(|i| i.get("name").and_then(|s| s.as_str()).map(str::to_string))
                     .collect()
             };
-            Entry { kind: n.get("type").and_then(|t| t.as_str()).expect("a type").to_string(), values: names("value"), geometry: names("geometry") }
+            Entry {
+                kind: n
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .expect("a type")
+                    .to_string(),
+                values: names("value"),
+                geometry: names("geometry"),
+            }
         })
         .collect()
 }
@@ -83,15 +91,37 @@ impl Rng {
     }
 }
 
-const AWKWARD: [f32; 12] = [0.0, 1.0, -1.0, 2.0, 0.5, -0.5, 7.0, 64.0, 1e-6, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+const AWKWARD: [f32; 12] = [
+    0.0,
+    1.0,
+    -1.0,
+    2.0,
+    0.5,
+    -0.5,
+    7.0,
+    64.0,
+    1e-6,
+    f32::NAN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+];
 
 fn awkward(rng: &mut Rng) -> Input {
     let x = AWKWARD[rng.below(AWKWARD.len())];
     match rng.below(6) {
-        0 => Input::Value(Value::Vector(Vector3::new(x, AWKWARD[rng.below(AWKWARD.len())], x))),
+        0 => Input::Value(Value::Vector(Vector3::new(
+            x,
+            AWKWARD[rng.below(AWKWARD.len())],
+            x,
+        ))),
         1 => Input::Value(Value::Int(x as i32)),
         2 => Input::Value(Value::Bool(x > 0.5)),
-        3 => Input::Name(["", "Nope", "Face", "Point", "Edge", "Instance", "Curve", "Add"][rng.below(8)].into()),
+        3 => Input::Name(
+            [
+                "", "Nope", "Face", "Point", "Edge", "Instance", "Curve", "Add",
+            ][rng.below(8)]
+            .into(),
+        ),
         _ => Input::Value(Value::Float(x)),
     }
 }
@@ -100,14 +130,43 @@ fn awkward(rng: &mut Rng) -> Input {
 /// curve circle and point cloud, its other inputs `values`.
 fn tree(kind: &str, geometry: &[String], values: Vec<(String, Input)>) -> NodeTree {
     let mut t = NodeTree::new();
-    let grid = t.add("grid", "MeshGrid", &[("Vertices X", Input::Value(Value::Int(5))), ("Vertices Y", Input::Value(Value::Int(4)))]);
-    let circle = t.add("circle", "CurveCircle", &[("Resolution", Input::Value(Value::Int(9)))]);
-    let points = t.add("points", "Points", &[("Count", Input::Value(Value::Int(6)))]);
-    let link = |n: &str| Input::Link { node: n.to_string(), socket: None };
-    t.add("src", "JoinGeometry", &[("Geometry", Input::Links(vec![link(&grid), link(&circle), link(&points)]))]);
-    let mut inputs: Vec<(String, Input)> = geometry.iter().map(|g| (g.clone(), link("src"))).collect();
+    let grid = t.add(
+        "grid",
+        "MeshGrid",
+        &[
+            ("Vertices X", Input::Value(Value::Int(5))),
+            ("Vertices Y", Input::Value(Value::Int(4))),
+        ],
+    );
+    let circle = t.add(
+        "circle",
+        "CurveCircle",
+        &[("Resolution", Input::Value(Value::Int(9)))],
+    );
+    let points = t.add(
+        "points",
+        "Points",
+        &[("Count", Input::Value(Value::Int(6)))],
+    );
+    let link = |n: &str| Input::Link {
+        node: n.to_string(),
+        socket: None,
+    };
+    t.add(
+        "src",
+        "JoinGeometry",
+        &[(
+            "Geometry",
+            Input::Links(vec![link(&grid), link(&circle), link(&points)]),
+        )],
+    );
+    let mut inputs: Vec<(String, Input)> =
+        geometry.iter().map(|g| (g.clone(), link("src"))).collect();
     inputs.extend(values);
-    let refs: Vec<(&str, Input)> = inputs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let refs: Vec<(&str, Input)> = inputs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
     t.add("n", kind, &refs);
     t.set_output("n", None);
     t
@@ -125,7 +184,13 @@ fn trouble(t: &NodeTree) -> Option<String> {
     let r = catch_unwind(AssertUnwindSafe(|| t.evaluate()));
     let took = start.elapsed();
     match r {
-        Err(p) => Some(format!("panicked: {}", p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default())),
+        Err(p) => Some(format!(
+            "panicked: {}",
+            p.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default()
+        )),
         // Long enough for a 4096² image on a busy machine; a hang runs far
         // past it.
         Ok(_) if took > Duration::from_secs(60) => Some(format!("took {took:.1?}")),
@@ -134,7 +199,11 @@ fn trouble(t: &NodeTree) -> Option<String> {
 }
 
 fn describe(values: &[(String, Input)]) -> String {
-    values.iter().map(|(k, v)| format!("{k}={v:?}")).collect::<Vec<_>>().join(", ")
+    values
+        .iter()
+        .map(|(k, v)| format!("{k}={v:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[test]
@@ -161,7 +230,12 @@ fn awkward_inputs_never_panic() {
         }
     }
     std::panic::set_hook(hook);
-    assert!(found.is_empty(), "{} nodes failed:\n{}", found.len(), found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "{} nodes failed:\n{}",
+        found.len(),
+        found.join("\n")
+    );
 }
 
 /// Each input alone at a size no machine has the memory for. A failed
@@ -187,13 +261,27 @@ fn huge_inputs_are_refused() {
                 let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(case) = cases.get(k) else { break };
                 let out = std::process::Command::new(&exe)
-                    .args(["huge_case", "--exact", "--ignored", "--nocapture", "--test-threads", "1"])
+                    .args([
+                        "huge_case",
+                        "--exact",
+                        "--ignored",
+                        "--nocapture",
+                        "--test-threads",
+                        "1",
+                    ])
                     .env("FUZZ_CASE", case)
                     .output()
                     .expect("a child test");
                 if !out.status.success() {
                     let err = String::from_utf8_lossy(&out.stderr);
-                    let why = err.lines().find(|l| l.contains("memory allocation") || l.contains("panicked") || l.contains("took")).unwrap_or("failed");
+                    let why = err
+                        .lines()
+                        .find(|l| {
+                            l.contains("memory allocation")
+                                || l.contains("panicked")
+                                || l.contains("took")
+                        })
+                        .unwrap_or("failed");
                     found.lock().unwrap().push(format!("{case}: {why}"));
                 }
             });
@@ -201,7 +289,13 @@ fn huge_inputs_are_refused() {
     });
     let mut found = found.into_inner().unwrap();
     found.sort();
-    assert!(found.is_empty(), "{} of {} cases failed:\n{}", found.len(), cases.len(), found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "{} of {} cases failed:\n{}",
+        found.len(),
+        cases.len(),
+        found.join("\n")
+    );
 }
 
 /// One case of [`huge_inputs_are_refused`], named by `FUZZ_CASE`
@@ -209,10 +303,19 @@ fn huge_inputs_are_refused() {
 #[test]
 #[ignore = "run by huge_inputs_are_refused, one case per process"]
 fn huge_case() {
-    let Ok(case) = std::env::var("FUZZ_CASE") else { return };
+    let Ok(case) = std::env::var("FUZZ_CASE") else {
+        return;
+    };
     let mut parts = case.splitn(3, '|');
-    let (kind, input, big) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap().parse::<f32>().unwrap());
-    let e = catalogue().into_iter().find(|e| e.kind == kind).expect("a catalogued node");
+    let (kind, input, big) = (
+        parts.next().unwrap(),
+        parts.next().unwrap(),
+        parts.next().unwrap().parse::<f32>().unwrap(),
+    );
+    let e = catalogue()
+        .into_iter()
+        .find(|e| e.kind == kind)
+        .expect("a catalogued node");
     let values = vec![(input.to_string(), Input::Value(Value::Float(big)))];
     if let Some(what) = trouble(&tree(&e.kind, &e.geometry, values)) {
         panic!("{what}");

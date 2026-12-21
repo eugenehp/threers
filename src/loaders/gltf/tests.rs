@@ -747,7 +747,14 @@ fn leaf_material(options: GltfOptions) -> crate::materials::PhysicalMaterial {
     supply_images(&mut parser, &GltfImages::new()).unwrap();
     let mut arena = ObjectArena::new();
     parser.parse(&mut arena).unwrap();
-    assert!(parser.warnings.iter().all(|w| !w.contains("diffuse_transmission")), "{:?}", parser.warnings);
+    assert!(
+        parser
+            .warnings
+            .iter()
+            .all(|w| !w.contains("diffuse_transmission")),
+        "{:?}",
+        parser.warnings
+    );
     let id = parser.objects[find(&parser, "leaf")].id;
     match &arena.get(id).unwrap().kind {
         ObjectKind::Mesh(m) => match &*m.material {
@@ -765,17 +772,32 @@ fn diffuse_transmission_reads_as_translucency() {
     let p = leaf_material(GltfOptions::default());
     assert!((p.diffuse_transmission - 0.6).abs() < 1e-6);
     assert!((p.diffuse_transmission_color.g - 0.37).abs() < 1e-6);
-    let p = leaf_material(GltfOptions { translucency_from_base_color: true, ..Default::default() });
+    let p = leaf_material(GltfOptions {
+        translucency_from_base_color: true,
+        ..Default::default()
+    });
     assert!((p.diffuse_transmission - 0.6).abs() < 1e-6);
     let c = p.diffuse_transmission_color;
-    assert!((c.g - p.color.g).abs() < 1e-6 && (c.r - p.color.r).abs() < 1e-6, "{c:?} vs {:?}", p.color);
+    assert!(
+        (c.g - p.color.g).abs() < 1e-6 && (c.r - p.color.r).abs() < 1e-6,
+        "{c:?} vs {:?}",
+        p.color
+    );
 }
 
 /// Images over `max_texture_size` are halved until they fit, by averaging.
 #[test]
 fn a_texture_cap_halves_big_images() {
     // 4×2, left half black, right half white.
-    let px: Vec<u8> = (0..8).flat_map(|i| if i % 4 < 2 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
+    let px: Vec<u8> = (0..8)
+        .flat_map(|i| {
+            if i % 4 < 2 {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            }
+        })
+        .collect();
     let (w, h, out) = parser::shrink_rgba(4, 2, px.clone(), 2);
     assert_eq!((w, h), (2, 1));
     assert_eq!(&out[..4], &[0, 0, 0, 255]);
@@ -808,17 +830,30 @@ fn specular_glossiness_reads_as_metal_roughness() {
         "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
                      {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}]}"#;
     let doc = Document::from_bytes(SG_GLTF.as_bytes()).unwrap();
-    let mut parser = GltfParser::new(doc, GltfOptions { refuse_unknown_required: true, ..Default::default() })
-        .expect("a required spec-gloss extension is supported");
+    let mut parser = GltfParser::new(
+        doc,
+        GltfOptions {
+            refuse_unknown_required: true,
+            ..Default::default()
+        },
+    )
+    .expect("a required spec-gloss extension is supported");
     let mut images = GltfImages::new();
     images.insert(0, (1, 1, vec![200, 100, 50, 255]));
     supply_images(&mut parser, &images).unwrap();
     let mut arena = ObjectArena::new();
     parser.parse(&mut arena).unwrap();
     let id = parser.objects[find(&parser, "scrubs")].id;
-    let ObjectKind::Mesh(m) = &arena.get(id).unwrap().kind else { panic!("not a mesh") };
-    let Material::Standard(s) = &*m.material else { panic!("expected a standard material") };
-    assert!(s.map.is_some(), "the diffuse texture is the base colour map");
+    let ObjectKind::Mesh(m) = &arena.get(id).unwrap().kind else {
+        panic!("not a mesh")
+    };
+    let Material::Standard(s) = &*m.material else {
+        panic!("expected a standard material")
+    };
+    assert!(
+        s.map.is_some(),
+        "the diffuse texture is the base colour map"
+    );
     assert!((s.color.g - 0.8).abs() < 1e-6, "{:?}", s.color);
     assert!((s.roughness - 0.75).abs() < 1e-6 && s.metalness == 0.0);
 }

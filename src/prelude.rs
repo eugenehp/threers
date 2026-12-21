@@ -152,8 +152,8 @@ pub mod loaders {
     pub use crate::loaders::{
         AlembicArchive, AlembicError, ColladaError, ColladaLoader, DracoError, ExrError, ExrLoader,
         FbxError, FbxLoader, FbxScene, GcodeLoader, GcodeToolpath, GltfError, GltfImages,
-        GltfLoader, GltfScene, HdrError, HdrLoader, Ktx2, Ktx2Error, MeshoptError, ObjLoader, PlyLoader, PolyMesh, StlLoader,
-        TtfError, TtfFont, TtfGlyph,
+        GltfLoader, GltfScene, HdrError, HdrLoader, Ktx2, Ktx2Error, MeshoptError, ObjLoader,
+        PlyLoader, PolyMesh, StlLoader, TtfError, TtfFont, TtfGlyph,
     };
     // Writing, not only reading.
     pub use crate::loaders::{scene_to_glb, scene_to_gltf, GltfExportOptions};

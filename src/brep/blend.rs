@@ -113,7 +113,14 @@ impl Body {
         radius: f64,
         tolerance: f64,
     ) -> Result<Body, BlendDeclined> {
-        blend(self, edges, radius, Kind::Fillet, tolerance, &HashMap::new())
+        blend(
+            self,
+            edges,
+            radius,
+            Kind::Fillet,
+            tolerance,
+            &HashMap::new(),
+        )
     }
 
     /// Bevel the given edges, cutting each face back by `distance` from the
@@ -127,7 +134,14 @@ impl Body {
         distance: f64,
         tolerance: f64,
     ) -> Result<Body, BlendDeclined> {
-        blend(self, edges, distance, Kind::Chamfer, tolerance, &HashMap::new())
+        blend(
+            self,
+            edges,
+            distance,
+            Kind::Chamfer,
+            tolerance,
+            &HashMap::new(),
+        )
     }
 
     /// Bevel each given straight edge back by one distance on one of its
@@ -815,7 +829,10 @@ fn blend_straight(
             if along_k.abs() < 1e-6 {
                 return Err(unsupported);
             }
-            let s0 = v3::add(at, v3::scale(dirs[k], of(shallow).setback_on(face) / along_k));
+            let s0 = v3::add(
+                at,
+                v3::scale(dirs[k], of(shallow).setback_on(face) / along_k),
+            );
             // The deeper bevel's plane on that face: through edge k's new
             // end and where its setback line on the face it shares with the
             // shallower one meets the shallower edge.
@@ -827,7 +844,10 @@ fn blend_straight(
             if reach.abs() < 1e-6 {
                 return Err(unsupported);
             }
-            let q = v3::add(at, v3::scale(dirs[shallow], of(deep).setback_on(shared) / reach));
+            let q = v3::add(
+                at,
+                v3::scale(dirs[shallow], of(deep).setback_on(shared) / reach),
+            );
             let p = parts.vertices[end];
             // Where the two lines cross.
             let (u, w) = (dirs[shallow], v3::sub(q, p));
@@ -1207,14 +1227,12 @@ fn blend_straight(
                     // from the poles and the branch cut as a sphere allows.
                     let mut towards = [0.0; 3];
                     for &face in &corner.faces {
-                        let (_, out) =
-                            plane_normals(body, face).ok_or(unsupported.clone())?;
+                        let (_, out) = plane_normals(body, face).ok_or(unsupported.clone())?;
                         towards = v3::add(towards, v3::scale(out, convex));
                     }
                     let towards = v3::normalize(towards).ok_or(unsupported.clone())?;
                     for &face in &corner.faces {
-                        let (_, out) =
-                            plane_normals(body, face).ok_or(unsupported.clone())?;
+                        let (_, out) = plane_normals(body, face).ok_or(unsupported.clone())?;
                         if v3::dot(towards, out) * convex < 0.2 {
                             return Err(unsupported);
                         }

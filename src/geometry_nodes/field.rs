@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
+use super::eval::map;
+use super::fields_more::CurveSampleOutput;
 use super::geometry::{Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value};
 use super::sample::{self, AccumulateMode, ProximityOutput, ProximityTarget, RaycastOutput};
 use super::texture::{self, InputKind, RotateMode, TextureKind, TextureOutput};
-use super::fields_more::CurveSampleOutput;
-use super::eval::map;
 use crate::math::Vector3;
 
 /// Arithmetic on one input. Vectors act per component where that makes
@@ -108,7 +108,12 @@ pub enum Field {
     /// A random value per element, from its id and `seed`: a float in
     /// `[min, max]`, a vector with each component in `[min, max]`, or (with
     /// `kind` Bool) true with probability `min`.
-    Random { kind: RandomKind, min: f32, max: f32, seed: u32 },
+    Random {
+        kind: RandomKind,
+        min: f32,
+        max: f32,
+        seed: u32,
+    },
     /// Fractal value noise of `position` (a vector field) at `scale`, four
     /// octaves, in [0, 1].
     Noise(Arc<Field>, f32),
@@ -117,56 +122,133 @@ pub enum Field {
     AlignToVector(Arc<Field>),
     /// Sample Index: `value` evaluated on another geometry's `domain`, read
     /// at `index` (out of range gives zero unless `clamp`).
-    SampleIndex { geometry: Arc<Geometry>, domain: Domain, value: Arc<Field>, index: Arc<Field>, clamp: bool },
+    SampleIndex {
+        geometry: Arc<Geometry>,
+        domain: Domain,
+        value: Arc<Field>,
+        index: Arc<Field>,
+        clamp: bool,
+    },
     /// Sample Nearest: `value` of the other geometry's element nearest
     /// `position`.
-    SampleNearest { geometry: Arc<Geometry>, domain: Domain, value: Arc<Field>, position: Arc<Field> },
+    SampleNearest {
+        geometry: Arc<Geometry>,
+        domain: Domain,
+        value: Arc<Field>,
+        position: Arc<Field>,
+    },
     /// Geometry Proximity: the closest point on another geometry's points,
     /// edges or faces, or the distance to it.
-    Proximity { geometry: Arc<Geometry>, target: ProximityTarget, position: Arc<Field>, output: ProximityOutput },
+    Proximity {
+        geometry: Arc<Geometry>,
+        target: ProximityTarget,
+        position: Arc<Field>,
+        output: ProximityOutput,
+    },
     /// Raycast: from `position` along `direction` up to `length` against
     /// another geometry's faces.
-    Raycast { geometry: Arc<Geometry>, position: Arc<Field>, direction: Arc<Field>, length: f32, output: RaycastOutput },
+    Raycast {
+        geometry: Arc<Geometry>,
+        position: Arc<Field>,
+        direction: Arc<Field>,
+        length: f32,
+        output: RaycastOutput,
+    },
     /// Accumulate Field: a running sum of `value` in index order, per
     /// `group`.
-    Accumulate { value: Arc<Field>, group: Option<Arc<Field>>, mode: AccumulateMode },
+    Accumulate {
+        value: Arc<Field>,
+        group: Option<Arc<Field>>,
+        mode: AccumulateMode,
+    },
     /// A procedural texture of a vector field at `scale`: Voronoi (`param`
     /// its randomness), Wave (`param` its distortion) or Gradient.
-    Texture { kind: TextureKind, vector: Arc<Field>, scale: f32, param: f32, output: TextureOutput },
+    Texture {
+        kind: TextureKind,
+        vector: Arc<Field>,
+        scale: f32,
+        param: f32,
+        output: TextureOutput,
+    },
     /// Color Ramp: a factor through colour stops, as a vector (rgb).
     ColorRamp(Arc<Field>, Vec<(f32, [f32; 4])>),
     /// Float Curve: a value through a piecewise-linear curve.
     FloatCurve(Arc<Field>, Vec<(f32, f32)>),
     /// Vector Rotate: about `center`, by `axis` and `angle` or an Euler.
-    VectorRotate { mode: RotateMode, vector: Arc<Field>, center: Arc<Field>, axis: Arc<Field>, angle: Arc<Field> },
+    VectorRotate {
+        mode: RotateMode,
+        vector: Arc<Field>,
+        center: Arc<Field>,
+        axis: Arc<Field>,
+        angle: Arc<Field>,
+    },
     /// UV Unwrap: a UV per face corner — the `selection` faces cut along
     /// the `seam` edges into islands, flattened conformally, packed
     /// `margin` apart (see [`super::uv`]).
-    UvUnwrap { selection: Arc<Field>, seam: Arc<Field>, margin: f32 },
+    UvUnwrap {
+        selection: Arc<Field>,
+        seam: Arc<Field>,
+        margin: f32,
+    },
     /// Pack UV Islands: the islands of `uv` packed into the unit square.
-    PackUvIslands { uv: Arc<Field>, selection: Arc<Field>, margin: f32, rotate: bool },
+    PackUvIslands {
+        uv: Arc<Field>,
+        selection: Arc<Field>,
+        margin: f32,
+        rotate: bool,
+    },
     /// A falloff (C4D's Fields): 0 to 1 by where each element is — inside a
     /// sphere, along a line, in a box, about an axis (see
     /// [`super::deform::FalloffShape`]).
-    Falloff { shape: super::deform::FalloffShape, a: Vector3, b: Vector3, radius: f32, softness: f32, invert: bool },
+    Falloff {
+        shape: super::deform::FalloffShape,
+        a: Vector3,
+        b: Vector3,
+        radius: f32,
+        softness: f32,
+        invert: bool,
+    },
     /// Hash Value: an integer hash of each element's value, from `seed`.
     Hash(Arc<Field>, u32),
     /// Blur Attribute: `value` averaged with its neighbours (along mesh
     /// edges, faces sharing edges, points along a curve) `iterations`
     /// times, `weight` the share each step takes.
-    Blur { value: Arc<Field>, iterations: u32, weight: Arc<Field> },
+    Blur {
+        value: Arc<Field>,
+        iterations: u32,
+        weight: Arc<Field>,
+    },
     /// Evaluate at Index: `value` of the element at `index`, 0 outside.
-    AtIndex { value: Arc<Field>, index: Arc<Field> },
+    AtIndex {
+        value: Arc<Field>,
+        index: Arc<Field>,
+    },
     /// Evaluate on Domain: `value` evaluated on another domain of the same
     /// geometry, then moved to this one.
-    OnDomain { value: Arc<Field>, domain: Domain },
+    OnDomain {
+        value: Arc<Field>,
+        domain: Domain,
+    },
     /// Sample Curve: a curve's position, tangent, normal or `value` at a
     /// factor (or length, with `by_length`) along curve `curve`.
-    SampleCurve { geometry: Arc<Geometry>, at: Arc<Field>, curve: Arc<Field>, by_length: bool, value: Option<Arc<Field>>, output: CurveSampleOutput },
+    SampleCurve {
+        geometry: Arc<Geometry>,
+        at: Arc<Field>,
+        curve: Arc<Field>,
+        by_length: bool,
+        value: Option<Arc<Field>>,
+        output: CurveSampleOutput,
+    },
     /// Image Texture: an image sampled at the element's UV (a vector).
-    Image { image: Arc<crate::compositing::Plate>, uv: Arc<Field> },
+    Image {
+        image: Arc<crate::compositing::Plate>,
+        uv: Arc<Field>,
+    },
     /// Sample Volume: another geometry's volume density at `position`.
-    SampleVolume { geometry: Arc<Geometry>, position: Arc<Field> },
+    SampleVolume {
+        geometry: Arc<Geometry>,
+        position: Arc<Field>,
+    },
     /// What the geometry itself knows per element: spline parameter, face
     /// area, edge length, mesh island, instance rotation and scale.
     Input(InputKind),
@@ -253,16 +335,31 @@ impl Field {
     }
 
     pub fn random_float(min: f32, max: f32, seed: u32) -> Self {
-        Field::Random { kind: RandomKind::Float, min, max, seed }
+        Field::Random {
+            kind: RandomKind::Float,
+            min,
+            max,
+            seed,
+        }
     }
 
     pub fn random_vector(min: f32, max: f32, seed: u32) -> Self {
-        Field::Random { kind: RandomKind::Vector, min, max, seed }
+        Field::Random {
+            kind: RandomKind::Vector,
+            min,
+            max,
+            seed,
+        }
     }
 
     /// True with probability `p`.
     pub fn random_bool(p: f32, seed: u32) -> Self {
-        Field::Random { kind: RandomKind::Bool, min: p, max: 0.0, seed }
+        Field::Random {
+            kind: RandomKind::Bool,
+            min: p,
+            max: 0.0,
+            seed,
+        }
     }
 
     pub fn noise(position: Field, scale: f32) -> Self {
@@ -371,10 +468,16 @@ impl Field {
             }
             Field::Compare(op, a, b) => {
                 let (a, b) = (a.evaluate(ctx), b.evaluate(ctx));
-                map(a.len().min(b.len()), false, |i| Value::Bool(compare(*op, a[i], b[i])))
+                map(a.len().min(b.len()), false, |i| {
+                    Value::Bool(compare(*op, a[i], b[i]))
+                })
             }
             Field::Switch(c, a, b) => {
-                let pick: Vec<usize> = c.evaluate(ctx).iter().map(|v| if v.as_bool() { 0 } else { 1 }).collect();
+                let pick: Vec<usize> = c
+                    .evaluate(ctx)
+                    .iter()
+                    .map(|v| if v.as_bool() { 0 } else { 1 })
+                    .collect();
                 super::eval::select(ctx, &pick, &[a, b], &|_| Value::Float(0.0))
             }
             Field::Mix(t, a, b) => {
@@ -384,7 +487,15 @@ impl Field {
                     match (a[i], b[i]) {
                         // Rotations the shortest way round.
                         (Value::Rotation(x), Value::Rotation(y)) => Value::Rotation(x.slerp(y, k)),
-                        _ => binary(Binary::Add, a[i], binary(Binary::Multiply, binary(Binary::Subtract, b[i], a[i]), Value::Float(k))),
+                        _ => binary(
+                            Binary::Add,
+                            a[i],
+                            binary(
+                                Binary::Multiply,
+                                binary(Binary::Subtract, b[i], a[i]),
+                                Value::Float(k),
+                            ),
+                        ),
                     }
                 })
             }
@@ -397,7 +508,13 @@ impl Field {
             }
             Field::Combine(x, y, z) => {
                 let (x, y, z) = (x.evaluate(ctx), y.evaluate(ctx), z.evaluate(ctx));
-                map(n, false, |i| Value::Vector(Vector3::new(x[i].as_float(), y[i].as_float(), z[i].as_float())))
+                map(n, false, |i| {
+                    Value::Vector(Vector3::new(
+                        x[i].as_float(),
+                        y[i].as_float(),
+                        z[i].as_float(),
+                    ))
+                })
             }
             Field::Separate(v, axis) => v
                 .evaluate(ctx)
@@ -411,7 +528,12 @@ impl Field {
                     })
                 })
                 .collect(),
-            Field::Random { kind, min, max, seed } => {
+            Field::Random {
+                kind,
+                min,
+                max,
+                seed,
+            } => {
                 let ids = Field::Id.evaluate(ctx);
                 map(ids.len(), true, |i| {
                     let id = ids[i].as_int() as u32;
@@ -428,21 +550,55 @@ impl Field {
             }
             Field::Noise(p, scale) => {
                 let p = p.evaluate(ctx);
-                map(p.len(), true, |i| Value::Float(fbm(p[i].as_vector() * *scale)))
+                map(p.len(), true, |i| {
+                    Value::Float(fbm(p[i].as_vector() * *scale))
+                })
             }
             Field::AlignToVector(v) => v
                 .evaluate(ctx)
                 .into_iter()
                 .map(|x| Value::Vector(super::nodes::euler_aligning_y(x.as_vector())))
                 .collect(),
-            Field::SampleIndex { geometry, domain, value, index, clamp } => sample::sample_index(geometry, *domain, value, index, *clamp, ctx),
-            Field::SampleNearest { geometry, domain, value, position } => sample::sample_nearest(geometry, *domain, value, position, ctx),
-            Field::Proximity { geometry, target, position, output } => sample::proximity(geometry, *target, position, *output, ctx),
-            Field::Raycast { geometry, position, direction, length, output } => sample::raycast(geometry, position, direction, *length, *output, ctx),
-            Field::Accumulate { value, group, mode } => sample::accumulate(value, group.as_deref(), *mode, ctx),
-            Field::Texture { kind, vector, scale, param, output } => {
+            Field::SampleIndex {
+                geometry,
+                domain,
+                value,
+                index,
+                clamp,
+            } => sample::sample_index(geometry, *domain, value, index, *clamp, ctx),
+            Field::SampleNearest {
+                geometry,
+                domain,
+                value,
+                position,
+            } => sample::sample_nearest(geometry, *domain, value, position, ctx),
+            Field::Proximity {
+                geometry,
+                target,
+                position,
+                output,
+            } => sample::proximity(geometry, *target, position, *output, ctx),
+            Field::Raycast {
+                geometry,
+                position,
+                direction,
+                length,
+                output,
+            } => sample::raycast(geometry, position, direction, *length, *output, ctx),
+            Field::Accumulate { value, group, mode } => {
+                sample::accumulate(value, group.as_deref(), *mode, ctx)
+            }
+            Field::Texture {
+                kind,
+                vector,
+                scale,
+                param,
+                output,
+            } => {
                 let v = vector.evaluate(ctx);
-                map(v.len(), true, |i| texture::texture(*kind, v[i].as_vector(), *scale, *param, *output))
+                map(v.len(), true, |i| {
+                    texture::texture(*kind, v[i].as_vector(), *scale, *param, *output)
+                })
             }
             Field::ColorRamp(f, stops) => f
                 .evaluate(ctx)
@@ -452,17 +608,49 @@ impl Field {
                     Value::Vector(Vector3::new(c[0], c[1], c[2]))
                 })
                 .collect(),
-            Field::FloatCurve(f, points) => f.evaluate(ctx).into_iter().map(|x| Value::Float(texture::float_curve(points, x.as_float()))).collect(),
-            Field::VectorRotate { mode, vector, center, axis, angle } => {
-                let (v, c, a, t) = (vector.evaluate(ctx), center.evaluate(ctx), axis.evaluate(ctx), angle.evaluate(ctx));
-                map(n, true, |i| Value::Vector(texture::rotate(*mode, v[i].as_vector(), c[i].as_vector(), a[i].as_vector(), t[i].as_float())))
+            Field::FloatCurve(f, points) => f
+                .evaluate(ctx)
+                .into_iter()
+                .map(|x| Value::Float(texture::float_curve(points, x.as_float())))
+                .collect(),
+            Field::VectorRotate {
+                mode,
+                vector,
+                center,
+                axis,
+                angle,
+            } => {
+                let (v, c, a, t) = (
+                    vector.evaluate(ctx),
+                    center.evaluate(ctx),
+                    axis.evaluate(ctx),
+                    angle.evaluate(ctx),
+                );
+                map(n, true, |i| {
+                    Value::Vector(texture::rotate(
+                        *mode,
+                        v[i].as_vector(),
+                        c[i].as_vector(),
+                        a[i].as_vector(),
+                        t[i].as_float(),
+                    ))
+                })
             }
             Field::Input(kind) => texture::input(*kind, ctx),
             Field::Topology(t) => super::topology::evaluate(t, ctx),
             Field::Function(f) => super::functions::evaluate(f, ctx),
-            Field::SampleVolume { geometry, position } => super::volume::sample_volume(geometry, position, ctx),
+            Field::SampleVolume { geometry, position } => {
+                super::volume::sample_volume(geometry, position, ctx)
+            }
             Field::Image { image, uv } => super::image::evaluate_image(image, uv, ctx),
-            Field::Falloff { shape, a, b, radius, softness, invert } => super::deform::evaluate_falloff(*shape, *a, *b, *radius, *softness, *invert, ctx),
+            Field::Falloff {
+                shape,
+                a,
+                b,
+                radius,
+                softness,
+                invert,
+            } => super::deform::evaluate_falloff(*shape, *a, *b, *radius, *softness, *invert, ctx),
             Field::Hash(v, seed) => v
                 .evaluate(ctx)
                 .into_iter()
@@ -470,13 +658,21 @@ impl Field {
                     let bits = match x {
                         Value::Int(i) => i as u32,
                         Value::Bool(b) => b as u32,
-                        Value::Vector(p) => p.x.to_bits() ^ p.y.to_bits().rotate_left(11) ^ p.z.to_bits().rotate_left(22),
+                        Value::Vector(p) => {
+                            p.x.to_bits()
+                                ^ p.y.to_bits().rotate_left(11)
+                                ^ p.z.to_bits().rotate_left(22)
+                        }
                         other => other.as_float().to_bits(),
                     };
                     Value::Int((hash01(bits, *seed, 0) * 2_147_483_647.0) as i32)
                 })
                 .collect(),
-            Field::Blur { value, iterations, weight } => super::fields_more::blur(value, *iterations, weight, ctx),
+            Field::Blur {
+                value,
+                iterations,
+                weight,
+            } => super::fields_more::blur(value, *iterations, weight, ctx),
             Field::AtIndex { value, index } => {
                 let v = value.evaluate(ctx);
                 let zero = v.first().map(|x| match x {
@@ -490,36 +686,88 @@ impl Field {
                     .iter()
                     .map(|i| {
                         let i = i.as_int();
-                        if i >= 0 && (i as usize) < v.len() { v[i as usize] } else { zero.unwrap_or(Value::Float(0.0)) }
+                        if i >= 0 && (i as usize) < v.len() {
+                            v[i as usize]
+                        } else {
+                            zero.unwrap_or(Value::Float(0.0))
+                        }
                     })
                     .collect()
             }
             Field::OnDomain { value, domain } => super::fields_more::on_domain(value, *domain, ctx),
-            Field::SampleCurve { geometry, at, curve, by_length, value, output } => {
-                super::fields_more::sample_curve(geometry, at, curve, *by_length, value.as_deref(), *output, ctx)
-            }
-            Field::UvUnwrap { selection, seam, margin } => match ctx.mesh() {
+            Field::SampleCurve {
+                geometry,
+                at,
+                curve,
+                by_length,
+                value,
+                output,
+            } => super::fields_more::sample_curve(
+                geometry,
+                at,
+                curve,
+                *by_length,
+                value.as_deref(),
+                *output,
+                ctx,
+            ),
+            Field::UvUnwrap {
+                selection,
+                seam,
+                margin,
+            } => match ctx.mesh() {
                 Some((m, d)) => {
-                    let faces: Vec<bool> = selection.evaluate(&MeshContext { mesh: m, domain: Domain::Face }).iter().map(|v| v.as_bool()).collect();
+                    let faces: Vec<bool> = selection
+                        .evaluate(&MeshContext {
+                            mesh: m,
+                            domain: Domain::Face,
+                        })
+                        .iter()
+                        .map(|v| v.as_bool())
+                        .collect();
                     let edges = m.edges();
                     let cut: std::collections::HashSet<[u32; 2]> = seam
-                        .evaluate(&MeshContext { mesh: m, domain: Domain::Edge })
+                        .evaluate(&MeshContext {
+                            mesh: m,
+                            domain: Domain::Edge,
+                        })
                         .iter()
                         .zip(&edges)
                         .filter(|(v, _)| v.as_bool())
                         .map(|(_, e)| *e)
                         .collect();
                     let uv = super::uv::unwrap(m, &faces, &|e| cut.contains(&e), *margin);
-                    m.adapt(&Column::Vector(uv.into()), Domain::Corner, d).values()
+                    m.adapt(&Column::Vector(uv.into()), Domain::Corner, d)
+                        .values()
                 }
                 None => vec![Value::Vector(Vector3::ZERO); n],
             },
-            Field::PackUvIslands { uv, selection, margin, rotate } => match ctx.mesh() {
+            Field::PackUvIslands {
+                uv,
+                selection,
+                margin,
+                rotate,
+            } => match ctx.mesh() {
                 Some((m, d)) => {
-                    let faces: Vec<bool> = selection.evaluate(&MeshContext { mesh: m, domain: Domain::Face }).iter().map(|v| v.as_bool()).collect();
-                    let current: Vec<Vector3> = uv.evaluate(&MeshContext { mesh: m, domain: Domain::Corner }).iter().map(|v| v.as_vector()).collect();
+                    let faces: Vec<bool> = selection
+                        .evaluate(&MeshContext {
+                            mesh: m,
+                            domain: Domain::Face,
+                        })
+                        .iter()
+                        .map(|v| v.as_bool())
+                        .collect();
+                    let current: Vec<Vector3> = uv
+                        .evaluate(&MeshContext {
+                            mesh: m,
+                            domain: Domain::Corner,
+                        })
+                        .iter()
+                        .map(|v| v.as_vector())
+                        .collect();
                     let packed = super::uv::pack_islands(m, &current, &faces, *margin, *rotate);
-                    m.adapt(&Column::Vector(packed.into()), Domain::Corner, d).values()
+                    m.adapt(&Column::Vector(packed.into()), Domain::Corner, d)
+                        .values()
                 }
                 None => vec![Value::Vector(Vector3::ZERO); n],
             },
@@ -557,7 +805,15 @@ fn unary(op: Unary, v: Value) -> Value {
         Unary::Atan => f(f32::atan),
         Unary::Exp => f(f32::exp),
         Unary::Log => f(|x| if x > 0.0 { x.ln() } else { 0.0 }),
-        Unary::Sign => f(|x| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }),
+        Unary::Sign => f(|x| {
+            if x > 0.0 {
+                1.0
+            } else if x < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }
+        }),
     }
 }
 
@@ -581,7 +837,13 @@ fn binary(op: Binary, a: Value, b: Value) -> Value {
         Binary::Power => per(|x, y| x.powf(y)),
         Binary::Minimum => per(f32::min),
         Binary::Maximum => per(f32::max),
-        Binary::Modulo => per(|x, y| if y != 0.0 { x - y * (x / y).floor() } else { 0.0 }),
+        Binary::Modulo => per(|x, y| {
+            if y != 0.0 {
+                x - y * (x / y).floor()
+            } else {
+                0.0
+            }
+        }),
         Binary::Dot => Value::Float(a.as_vector().dot(b.as_vector())),
         Binary::Cross => Value::Vector(a.as_vector().cross(b.as_vector())),
         Binary::Distance => Value::Float(a.as_vector().distance_to(b.as_vector())),
@@ -624,7 +886,9 @@ pub fn hash01(id: u32, seed: u32, channel: u32) -> f32 {
 
 fn lattice(x: i32, y: i32, z: i32) -> f32 {
     hash01(
-        (x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663) ^ (z as u32).wrapping_mul(83_492_791),
+        (x as u32).wrapping_mul(73_856_093)
+            ^ (y as u32).wrapping_mul(19_349_663)
+            ^ (z as u32).wrapping_mul(83_492_791),
         7,
         0,
     )
@@ -639,10 +903,24 @@ fn value_noise(p: Vector3) -> f32 {
     let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
     // Wrapping: a huge position saturates `as i32`, and one more cell
     // past it must not overflow.
-    let c = |dx: i32, dy: i32, dz: i32| lattice(ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz));
+    let c = |dx: i32, dy: i32, dz: i32| {
+        lattice(
+            ix.wrapping_add(dx),
+            iy.wrapping_add(dy),
+            iz.wrapping_add(dz),
+        )
+    };
     l(
-        l(l(c(0, 0, 0), c(1, 0, 0), u), l(c(0, 1, 0), c(1, 1, 0), u), v),
-        l(l(c(0, 0, 1), c(1, 0, 1), u), l(c(0, 1, 1), c(1, 1, 1), u), v),
+        l(
+            l(c(0, 0, 0), c(1, 0, 0), u),
+            l(c(0, 1, 0), c(1, 1, 0), u),
+            v,
+        ),
+        l(
+            l(c(0, 0, 1), c(1, 0, 1), u),
+            l(c(0, 1, 1), c(1, 1, 1), u),
+            v,
+        ),
         w,
     )
 }
@@ -711,7 +989,11 @@ impl FieldContext for MeshContext<'_> {
         match self.domain {
             Domain::Face => self.mesh.face_normals(),
             Domain::Point => self.mesh.point_normals(),
-            d => match self.mesh.adapt(&Column::Vector(self.mesh.face_normals().into()), Domain::Face, d) {
+            d => match self.mesh.adapt(
+                &Column::Vector(self.mesh.face_normals().into()),
+                Domain::Face,
+                d,
+            ) {
                 Column::Vector(v) => v.into_iter().map(|n| n.normalize()).collect(),
                 _ => unreachable!(),
             },
@@ -800,10 +1082,18 @@ impl FieldContext for InstanceContext<'_> {
         self.0.len()
     }
     fn position(&self) -> Vec<Vector3> {
-        self.0.transforms.iter().map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14])).collect()
+        self.0
+            .transforms
+            .iter()
+            .map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14]))
+            .collect()
     }
     fn normal(&self) -> Vec<Vector3> {
-        self.0.transforms.iter().map(|m| Vector3::new(m.elements[8], m.elements[9], m.elements[10]).normalize()).collect()
+        self.0
+            .transforms
+            .iter()
+            .map(|m| Vector3::new(m.elements[8], m.elements[9], m.elements[10]).normalize())
+            .collect()
     }
     fn instances(&self) -> Option<&Instances> {
         Some(self.0)

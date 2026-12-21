@@ -82,7 +82,14 @@ mod tests {
     /// A document cut short is an error, wherever it is cut.
     #[test]
     fn cut_short() {
-        for text in ["<a><b/>", "<a><b>", "<a><!-- b </a>", "<a k='1></a>", "<a><b/></a", ""] {
+        for text in [
+            "<a><b/>",
+            "<a><b>",
+            "<a><!-- b </a>",
+            "<a k='1></a>",
+            "<a><b/></a",
+            "",
+        ] {
             assert!(matches!(parse(text), Err(RobotLoadError::Xml(_))), "{text}");
         }
     }

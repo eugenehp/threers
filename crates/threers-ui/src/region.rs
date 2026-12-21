@@ -59,7 +59,11 @@ const SPILL: f32 = 2.0;
 
 impl<'a> Culled<'a> {
     pub fn new(inner: &'a mut dyn Painter, view: Rect) -> Self {
-        Self { inner, view, turned: 0 }
+        Self {
+            inner,
+            view,
+            turned: 0,
+        }
     }
 
     /// Whether anything drawn in `r` can reach the rectangle.

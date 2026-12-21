@@ -46,8 +46,8 @@ use std::collections::HashMap;
 use super::device::{compile_library, MetalDevice, MetalError};
 use super::enums::*;
 use super::objc::{
-    alloc_init, class, error_message, msg0, msg1, msg2, msg3, nsstring, sel,
-    AutoreleasePool, Id, Owned, NIL, NO,
+    alloc_init, class, error_message, msg0, msg1, msg2, msg3, nsstring, sel, AutoreleasePool, Id,
+    Owned, NIL, NO,
 };
 use super::renderer::{clear_color, MetalRenderer, PassAttachments, RenderView};
 use super::resources::new_texture_2d;
@@ -210,7 +210,13 @@ impl MetalViewportState {
         } else {
             pass.depth_format
         };
-        let key = (r.width, r.height, pass.color_format, depth_format, pass.sample_count);
+        let key = (
+            r.width,
+            r.height,
+            pass.color_format,
+            depth_format,
+            pass.sample_count,
+        );
         if !self.pane_targets.contains_key(&key) {
             if self.pane_targets.len() >= MAX_PANE_TARGETS {
                 self.pane_targets.clear();
@@ -228,11 +234,19 @@ impl MetalViewportState {
                 )
             };
             let target = PaneTarget {
-                color: tex(pass.color_format, texture_usage::RENDER_TARGET, pass.sample_count)?,
+                color: tex(
+                    pass.color_format,
+                    texture_usage::RENDER_TARGET,
+                    pass.sample_count,
+                )?,
                 depth: if depth_format == 0 {
                     None
                 } else {
-                    Some(tex(depth_format, texture_usage::RENDER_TARGET, pass.sample_count)?)
+                    Some(tex(
+                        depth_format,
+                        texture_usage::RENDER_TARGET,
+                        pass.sample_count,
+                    )?)
                 },
                 resolve: tex(
                     pass.color_format,
@@ -296,7 +310,10 @@ impl MetalViewportState {
             if cmd.is_null() {
                 return Err(MetalError::NoCommandQueue);
             }
-            let rpd: Id = msg0(class!("MTLRenderPassDescriptor"), sel!("renderPassDescriptor"));
+            let rpd: Id = msg0(
+                class!("MTLRenderPassDescriptor"),
+                sel!("renderPassDescriptor"),
+            );
             let attachments: Id = msg0(rpd, sel!("colorAttachments"));
             let a: Id = msg1(attachments, sel!("objectAtIndexedSubscript:"), 0usize);
             let _: () = msg1(a, sel!("setTexture:"), c.dest.resolve);
@@ -411,7 +428,11 @@ impl MetalViewportState {
                 samples.max(1) as NSUInteger,
             );
             if depth_format != 0 {
-                let _: () = msg1(desc.id(), sel!("setDepthAttachmentPixelFormat:"), depth_format);
+                let _: () = msg1(
+                    desc.id(),
+                    sel!("setDepthAttachmentPixelFormat:"),
+                    depth_format,
+                );
             }
             let attachments: Id = msg0(desc.id(), sel!("colorAttachments"));
             let color: Id = msg1(attachments, sel!("objectAtIndexedSubscript:"), 0usize);
@@ -489,20 +510,24 @@ pub(crate) unsafe fn encode_fill(encoder: Id, pipeline: Id, rect: PixelRect, col
         color.blue as f32,
         color.alpha as f32,
     ];
-    let _: () = unsafe { msg3(
-        encoder,
-        sel!("setFragmentBytes:length:atIndex:"),
-        c.as_ptr() as *const std::ffi::c_void,
-        std::mem::size_of_val(&c) as NSUInteger,
-        0usize,
-    ) };
-    let _: () = unsafe { msg3(
-        encoder,
-        sel!("drawPrimitives:vertexStart:vertexCount:"),
-        primitive::TRIANGLE,
-        0usize,
-        3usize,
-    ) };
+    let _: () = unsafe {
+        msg3(
+            encoder,
+            sel!("setFragmentBytes:length:atIndex:"),
+            c.as_ptr() as *const std::ffi::c_void,
+            std::mem::size_of_val(&c) as NSUInteger,
+            0usize,
+        )
+    };
+    let _: () = unsafe {
+        msg3(
+            encoder,
+            sel!("drawPrimitives:vertexStart:vertexCount:"),
+            primitive::TRIANGLE,
+            0usize,
+            3usize,
+        )
+    };
 }
 
 impl MetalRenderer {
@@ -629,7 +654,10 @@ impl MetalRenderer {
             _ => (pass.color, pass.resolve, pass.sample_count.max(1)),
         };
         let pipeline = match rect {
-            Some(_) => Some(self.viewport_state.fill_pipeline(pass.color_format, 0, samples)?),
+            Some(_) => Some(
+                self.viewport_state
+                    .fill_pipeline(pass.color_format, 0, samples)?,
+            ),
             None => None,
         };
         unsafe {
@@ -637,7 +665,10 @@ impl MetalRenderer {
             if cmd.is_null() {
                 return Err(MetalError::NoCommandQueue);
             }
-            let rpd: Id = msg0(class!("MTLRenderPassDescriptor"), sel!("renderPassDescriptor"));
+            let rpd: Id = msg0(
+                class!("MTLRenderPassDescriptor"),
+                sel!("renderPassDescriptor"),
+            );
             let attachments: Id = msg0(rpd, sel!("colorAttachments"));
             let c: Id = msg1(attachments, sel!("objectAtIndexedSubscript:"), 0usize);
             let _: () = msg1(c, sel!("setTexture:"), texture);
@@ -655,7 +686,11 @@ impl MetalRenderer {
                 let _: () = msg1(c, sel!("setStoreAction:"), store_action::STORE);
             } else {
                 let _: () = msg1(c, sel!("setResolveTexture:"), resolve);
-                let _: () = msg1(c, sel!("setStoreAction:"), store_action::MULTISAMPLE_RESOLVE);
+                let _: () = msg1(
+                    c,
+                    sel!("setStoreAction:"),
+                    store_action::MULTISAMPLE_RESOLVE,
+                );
             }
             let encoder: Id = msg1(cmd, sel!("renderCommandEncoderWithDescriptor:"), rpd);
             if encoder.is_null() {
@@ -711,9 +746,15 @@ impl MetalRenderer {
     /// pass's size, in its colour format.
     pub unsafe fn copy_frame(&self, pass: &PassAttachments, dst: Id) -> Result<Owned, MetalError> {
         let _pool = AutoreleasePool::new();
-        let src = if pass.resolve.is_null() { pass.color } else { pass.resolve };
+        let src = if pass.resolve.is_null() {
+            pass.color
+        } else {
+            pass.resolve
+        };
         if src.is_null() || dst.is_null() {
-            return Err(MetalError::Unsupported("copy_frame: no frame or no destination".into()));
+            return Err(MetalError::Unsupported(
+                "copy_frame: no frame or no destination".into(),
+            ));
         }
         unsafe {
             let cmd = self.device().command_buffer();

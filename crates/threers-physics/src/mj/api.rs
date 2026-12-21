@@ -460,9 +460,7 @@ pub fn multi_ray(
     cutoff: f64,
 ) -> Vec<f64> {
     dirs.iter()
-        .map(|&v| {
-            super::ray::nearest(m, d, p, v, exclude_body, cutoff).1.0
-        })
+        .map(|&v| super::ray::nearest(m, d, p, v, exclude_body, cutoff).1 .0)
         .collect()
 }
 

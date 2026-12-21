@@ -33,10 +33,22 @@ fn generated(n: usize) -> GaussianSplats {
         // A random direction, then a radius: most on a thin shell, the rest
         // filling the core.
         let (u, v) = (rnd() * 2.0 - 1.0, rnd() * std::f32::consts::TAU);
-        let d = Vector3::new((1.0 - u * u).sqrt() * v.cos(), u, (1.0 - u * u).sqrt() * v.sin());
+        let d = Vector3::new(
+            (1.0 - u * u).sqrt() * v.cos(),
+            u,
+            (1.0 - u * u).sqrt() * v.sin(),
+        );
         let shell = i % 3 != 0;
-        let r = if shell { 1.0 + rnd() * 0.02 } else { rnd().cbrt() * 0.6 };
-        let size = if shell { 0.004 + rnd() * 0.01 } else { 0.01 + rnd() * 0.03 };
+        let r = if shell {
+            1.0 + rnd() * 0.02
+        } else {
+            rnd().cbrt() * 0.6
+        };
+        let size = if shell {
+            0.004 + rnd() * 0.01
+        } else {
+            0.01 + rnd() * 0.03
+        };
         let color = if shell {
             let band = (d.y * 8.0).sin() * 0.5 + 0.5;
             [0.2 + 0.6 * band, 0.3, 0.9 - 0.5 * band]
@@ -63,7 +75,12 @@ fn main() {
             GaussianSplats::from_bytes(&bytes).unwrap_or_else(|e| panic!("{p}: {e}"))
         }
         // `SPLATS_N=<count>` sizes the generated set.
-        None => generated(std::env::var("SPLATS_N").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000_000)),
+        None => generated(
+            std::env::var("SPLATS_N")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1_000_000),
+        ),
     };
     println!(
         "{} splats, SH degree {}, in {:.0} ms",
@@ -96,8 +113,16 @@ fn main() {
             Some((w.parse().ok()?, h.parse().ok()?))
         })
         .unwrap_or((W, H));
-    let mut hr = HeadlessRenderer::builder().size(w, h).build().expect("a GPU adapter");
-    let mut camera = PerspectiveCamera::new(50.0, w as f32 / h as f32, distance * 0.003, distance * 500.0);
+    let mut hr = HeadlessRenderer::builder()
+        .size(w, h)
+        .build()
+        .expect("a GPU adapter");
+    let mut camera = PerspectiveCamera::new(
+        50.0,
+        w as f32 / h as f32,
+        distance * 0.003,
+        distance * 500.0,
+    );
     std::fs::create_dir_all("out").unwrap();
     for k in 0..4 {
         // From the +z side, where a capture's cameras look from (a trainer's
@@ -125,8 +150,15 @@ fn main() {
             if k == 0 { ", and the first upload" } else { "" }
         );
     }
-    if let Some(frames) = std::env::var("SPLATS_BENCH").ok().and_then(|v| v.parse::<usize>().ok()) {
-        let target = if flip { Vector3::new(centre.x, -centre.y, -centre.z) } else { centre };
+    if let Some(frames) = std::env::var("SPLATS_BENCH")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        let target = if flip {
+            Vector3::new(centre.x, -centre.y, -centre.z)
+        } else {
+            centre
+        };
         let stats = |mut v: Vec<f64>| {
             v.sort_by(f64::total_cmp);
             (v[v.len() / 2], v[v.len() * 9 / 10])
@@ -155,9 +187,16 @@ fn main() {
             }
         }
         // The first orbit frame uploads everything; leave it out.
-        let (s, o, st) = (stats(sorts[1..].to_vec()), stats(orbit[1..].to_vec()), stats(still));
+        let (s, o, st) = (
+            stats(sorts[1..].to_vec()),
+            stats(orbit[1..].to_vec()),
+            stats(still),
+        );
         let sub = stats(submits);
-        println!("bench: render() itself {:.2} ms (p90 {:.2}) of each frame", sub.0, sub.1);
+        println!(
+            "bench: render() itself {:.2} ms (p90 {:.2}) of each frame",
+            sub.0, sub.1
+        );
         println!(
             "bench: sort {:.2} ms (p90 {:.2}); frame while orbiting {:.2} ms (p90 {:.2}); still {:.2} ms (p90 {:.2})",
             s.0, s.1, o.0, o.1, st.0, st.1

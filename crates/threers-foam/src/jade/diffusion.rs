@@ -66,7 +66,11 @@ pub fn cell_coef_with(model: DiffusionModel, sigma_t: f64, albedo: f64, g: f64) 
     let sigma_a = sigma_t - sigma_s;
     let sigma_s_reduced = sigma_s * (1.0 - g);
     let d = 1.0 / inv_d(model, sigma_t, albedo, g).0.max(1e-12);
-    CellCoef { sigma_a, sigma_s_reduced, d }
+    CellCoef {
+        sigma_a,
+        sigma_s_reduced,
+        d,
+    }
 }
 
 /// `1/D` and its partial derivatives in σ_t, albedo and g.
@@ -98,7 +102,14 @@ pub fn assemble(j: &Jade, ch: usize) -> System {
     }
     let coef: Vec<CellCoef> = cells
         .iter()
-        .map(|&c| cell_coef_with(j.diffusion_model, j.medium.sigma_t[ch], j.albedo(c)[ch], j.medium.g))
+        .map(|&c| {
+            cell_coef_with(
+                j.diffusion_model,
+                j.medium.sigma_t[ch],
+                j.albedo(c)[ch],
+                j.medium.g,
+            )
+        })
         .collect();
     let mut row_ptr = vec![0u32];
     let mut col = Vec::new();
@@ -139,7 +150,16 @@ pub fn assemble(j: &Jade, ch: usize) -> System {
         .enumerate()
         .map(|(r, &c)| coef[r].sigma_s_reduced * j.geom.volume[c as usize])
         .collect();
-    System { cells, row_of, row_ptr, col, val, diag, wall_g, source_scale }
+    System {
+        cells,
+        row_of,
+        row_ptr,
+        col,
+        val,
+        diag,
+        wall_g,
+        source_scale,
+    }
 }
 
 /// Distance from a boundary cell's site to the surface through wall `w`:
@@ -193,7 +213,13 @@ impl System {
     }
 
     /// [`System::solve`] starting from `x0`.
-    pub fn solve_from(&self, b: &[f64], x0: Option<Vec<f64>>, tol: f64, max_iter: usize) -> (Vec<f64>, usize) {
+    pub fn solve_from(
+        &self,
+        b: &[f64],
+        x0: Option<Vec<f64>>,
+        tol: f64,
+        max_iter: usize,
+    ) -> (Vec<f64>, usize) {
         let n = self.len();
         let bn = b.iter().map(|v| v * v).sum::<f64>().sqrt();
         if bn == 0.0 {
@@ -254,11 +280,19 @@ mod tests {
         let r0 = 1.0;
         let sdf = |p: V3| p.length() - r0;
         let sites = sample_sites(sdf, V3::splat(-1.3), V3::splat(1.3), 12000, 6000, 0.08, 5);
-        let medium = Medium { sigma_t: [10.0; 3], g: 0.0, eta: 1.0 };
+        let medium = Medium {
+            sigma_t: [10.0; 3],
+            g: 0.0,
+            eta: 1.0,
+        };
         let mut j = from_sdf(sdf, &sites, medium);
         j.albedo_override = Some(vec![[0.9; 3]; j.foam.len()]);
         let sys = assemble(&j, 0);
-        let q: Vec<f64> = sys.cells.iter().map(|&c| j.geom.volume[c as usize]).collect();
+        let q: Vec<f64> = sys
+            .cells
+            .iter()
+            .map(|&c| j.geom.volume[c as usize])
+            .collect();
         let (phi, it) = sys.solve(&q, 1e-10, 2000);
         assert!(it < 2000);
         let c = cell_coef(10.0, 0.9, 0.0);

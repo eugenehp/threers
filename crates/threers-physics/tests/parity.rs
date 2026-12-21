@@ -342,10 +342,14 @@ impl Outcome {
     /// the sensors.
     fn past_bound(&self) -> Option<String> {
         let b = self.bound?;
-        [("qpos", self.qpos, b), ("qvel", self.qvel, 1e3 * b), ("sensors", self.sensors, 1e3 * b)]
-            .into_iter()
-            .find(|(_, x, b)| !(x <= b))
-            .map(|(what, x, b)| format!("{} {what}: {x:.3e} > {b:.0e}", self.name))
+        [
+            ("qpos", self.qpos, b),
+            ("qvel", self.qvel, 1e3 * b),
+            ("sensors", self.sensors, 1e3 * b),
+        ]
+        .into_iter()
+        .find(|(_, x, b)| !(x <= b))
+        .map(|(what, x, b)| format!("{} {what}: {x:.3e} > {b:.0e}", self.name))
     }
 
     /// Fold in one frame: qpos error, qvel and sensor differences.
@@ -443,10 +447,18 @@ fn spec_numerics(text: &str, robot: &mut RobotModel) {
             let at = tag.find(&format!("{a}=\""))? + a.len() + 2;
             Some(&tag[at..at + tag[at..].find('"')?])
         };
-        let (Some(name), Some(data)) = (attr("name"), attr("data")) else { continue };
-        let Some(flex) = name.strip_prefix(prefix) else { continue };
+        let (Some(name), Some(data)) = (attr("name"), attr("data")) else {
+            continue;
+        };
+        let Some(flex) = name.strip_prefix(prefix) else {
+            continue;
+        };
         let value: f64 = data.split_whitespace().next().unwrap().parse().unwrap();
-        let f = robot.flexes.iter_mut().find(|f| f.name == flex).expect("no such flex");
+        let f = robot
+            .flexes
+            .iter_mut()
+            .find(|f| f.name == flex)
+            .expect("no such flex");
         f.exact.as_mut().expect("a flexcomp").viscosity = value;
     }
 }
@@ -759,7 +771,10 @@ fn mjb_with_mujoco() {
             o.name, o.bodies.0, o.qpos, o.qvel, o.sensors
         );
         if !(o.bodies.0 <= 1e-4) {
-            failed.push(format!("{} masses: {:.3e} in {}", o.name, o.bodies.0, o.bodies.1));
+            failed.push(format!(
+                "{} masses: {:.3e} in {}",
+                o.name, o.bodies.0, o.bodies.1
+            ));
         }
         failed.extend(o.past_bound());
     }
@@ -803,25 +818,28 @@ fn dump_contacts() {
     let mut state = String::new();
     let set_ctrl = |data: &mut Data| set_ctrl(&model, data);
     let light = std::env::var_os("PARITY_LIGHT").is_some();
-    let replay: Option<Vec<(Vec<f64>, Vec<f64>)>> = std::env::var("PARITY_REPLAY").ok().map(|path| {
-        let text = std::fs::read_to_string(path).unwrap();
-        let mut rows = vec![(Vec::new(), Vec::new()); steps + 1];
-        for line in text.lines() {
-            let mut it = line.split(' ');
-            let (Some(s), Some(name)) = (it.next(), it.next()) else { continue };
-            let s: usize = s.parse().unwrap();
-            if s > steps {
-                continue;
+    let replay: Option<Vec<(Vec<f64>, Vec<f64>)>> =
+        std::env::var("PARITY_REPLAY").ok().map(|path| {
+            let text = std::fs::read_to_string(path).unwrap();
+            let mut rows = vec![(Vec::new(), Vec::new()); steps + 1];
+            for line in text.lines() {
+                let mut it = line.split(' ');
+                let (Some(s), Some(name)) = (it.next(), it.next()) else {
+                    continue;
+                };
+                let s: usize = s.parse().unwrap();
+                if s > steps {
+                    continue;
+                }
+                let vals: Vec<f64> = it.map(|v| v.parse().unwrap()).collect();
+                match name {
+                    "qpos" => rows[s].0 = vals,
+                    "qvel" => rows[s].1 = vals,
+                    _ => {}
+                }
             }
-            let vals: Vec<f64> = it.map(|v| v.parse().unwrap()).collect();
-            match name {
-                "qpos" => rows[s].0 = vals,
-                "qvel" => rows[s].1 = vals,
-                _ => {}
-            }
-        }
-        rows
-    });
+            rows
+        });
     for s in 0..=steps {
         if let Some(rows) = &replay {
             data.qpos.copy_from_slice(&rows[s].0);
@@ -930,15 +948,30 @@ fn dump_contacts() {
 fn skins_with_mujoco() {
     let text = std::fs::read_to_string(parity_dir().join("skins.txt")).unwrap();
     let mut failures = Vec::new();
-    for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
         let f: Vec<&str> = line.split_whitespace().collect();
         let (name, steps): (&str, usize) = (f[0], f[1].parse().unwrap());
-        let golden: Vec<Vec<f32>> = std::fs::read_to_string(parity_dir().join(format!("golden/{name}.skins.txt")))
-            .unwrap()
-            .lines()
-            .map(|l| l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect())
-            .collect();
-        let scene = Scene { name: name.to_string(), steps, every: 1, bound: None, mj_only: true };
+        let golden: Vec<Vec<f32>> =
+            std::fs::read_to_string(parity_dir().join(format!("golden/{name}.skins.txt")))
+                .unwrap()
+                .lines()
+                .map(|l| {
+                    l.split_whitespace()
+                        .skip(1)
+                        .map(|x| x.parse().unwrap())
+                        .collect()
+                })
+                .collect();
+        let scene = Scene {
+            name: name.to_string(),
+            steps,
+            every: 1,
+            bound: None,
+            mj_only: true,
+        };
         let mut models = vec![("mjcf", Model::compile(&load(&scene)).unwrap())];
         let mjb = parity_dir().join("mjb").join(format!("{name}.mjb"));
         if let Ok(bytes) = std::fs::read(&mjb) {
@@ -963,10 +996,17 @@ fn skins_with_mujoco() {
                     ns.extend(n.into_iter().flatten());
                 }
                 vs.extend(ns);
-                assert_eq!(vs.len(), golden[s].len(), "{name} ({how}): skin vertex count");
+                assert_eq!(
+                    vs.len(),
+                    golden[s].len(),
+                    "{name} ({how}): skin vertex count"
+                );
                 off += vs.iter().zip(&golden[s]).filter(|(a, b)| a != b).count();
             }
-            println!("skins {name} ({how}): {} skins, {off} values differ", model.skins.len());
+            println!(
+                "skins {name} ({how}): {} skins, {off} values differ",
+                model.skins.len()
+            );
             if off > 0 {
                 failures.push(format!("{name} ({how}): {off}"));
             }
@@ -981,15 +1021,30 @@ fn skins_with_mujoco() {
 fn lights_with_mujoco() {
     let text = std::fs::read_to_string(parity_dir().join("lights.txt")).unwrap();
     let mut failures = Vec::new();
-    for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
         let f: Vec<&str> = line.split_whitespace().collect();
         let (name, steps): (&str, usize) = (f[0], f[1].parse().unwrap());
-        let golden: Vec<Vec<f64>> = std::fs::read_to_string(parity_dir().join(format!("golden/{name}.lights.txt")))
-            .unwrap()
-            .lines()
-            .map(|l| l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect())
-            .collect();
-        let scene = Scene { name: name.to_string(), steps, every: 1, bound: None, mj_only: true };
+        let golden: Vec<Vec<f64>> =
+            std::fs::read_to_string(parity_dir().join(format!("golden/{name}.lights.txt")))
+                .unwrap()
+                .lines()
+                .map(|l| {
+                    l.split_whitespace()
+                        .skip(1)
+                        .map(|x| x.parse().unwrap())
+                        .collect()
+                })
+                .collect();
+        let scene = Scene {
+            name: name.to_string(),
+            steps,
+            every: 1,
+            bound: None,
+            mj_only: true,
+        };
         // From the MJCF, and from MuJoCo's own compiled model (its MJB).
         let mut models = vec![("mjcf", Model::compile(&load(&scene)).unwrap())];
         let mjb = parity_dir().join("mjb").join(format!("{name}.mjb"));
@@ -1008,13 +1063,22 @@ fn lights_with_mujoco() {
                     data.step(model);
                 }
                 data.forward(model);
-                let mine: Vec<f64> = data.light_xpos.iter().chain(&data.light_xdir).flatten().copied().collect();
+                let mine: Vec<f64> = data
+                    .light_xpos
+                    .iter()
+                    .chain(&data.light_xdir)
+                    .flatten()
+                    .copied()
+                    .collect();
                 assert_eq!(mine.len(), golden[s].len(), "{name} ({how}): light count");
                 for (a, b) in mine.iter().zip(&golden[s]) {
                     worst = worst.max((a - b).abs());
                 }
             }
-            println!("lights {name} ({how}): {} lights, worst {worst:.2e}", model.lights.len());
+            println!(
+                "lights {name} ({how}): {} lights, worst {worst:.2e}",
+                model.lights.len()
+            );
             if !(worst <= 1e-12) {
                 failures.push(format!("{name} ({how}): {worst:e}"));
             }
@@ -1029,15 +1093,33 @@ fn lights_with_mujoco() {
 #[test]
 fn ray_flex_with_mujoco() {
     use threers_physics::mj::ray::{self, FlexParts};
-    const PARTS: [[usize; 5]; 7] =
-        [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 1, 0, 1], [0, 0, 0, 1, 0], [1, 1, 1, 0, 0], [1, 0, 0, 1, 0]];
+    const PARTS: [[usize; 5]; 7] = [
+        [1, 0, 0, 0, 0],
+        [0, 1, 0, 0, 0],
+        [0, 0, 1, 0, 0],
+        [0, 0, 1, 0, 1],
+        [0, 0, 0, 1, 0],
+        [1, 1, 1, 0, 0],
+        [1, 0, 0, 1, 0],
+    ];
     let text = std::fs::read_to_string(parity_dir().join("rayflex.txt")).unwrap();
     let mut failures = Vec::new();
-    for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
         let f: Vec<&str> = line.split_whitespace().collect();
         let (name, steps): (&str, usize) = (f[0], f[1].parse().unwrap());
-        let golden = std::fs::read_to_string(parity_dir().join(format!("golden/{name}.rayflex.txt"))).unwrap();
-        let scene = Scene { name: name.to_string(), steps, every: 1, bound: None, mj_only: true };
+        let golden =
+            std::fs::read_to_string(parity_dir().join(format!("golden/{name}.rayflex.txt")))
+                .unwrap();
+        let scene = Scene {
+            name: name.to_string(),
+            steps,
+            every: 1,
+            bound: None,
+            mj_only: true,
+        };
         let model = Model::compile(&load(&scene)).unwrap();
         let mut data = Data::new(&model);
         if !model.keyframes.is_empty() {
@@ -1074,19 +1156,38 @@ fn ray_flex_with_mujoco() {
             }
             e += model.flexes[fl].radius;
             for (pi, p) in PARTS.iter().enumerate() {
-                let parts = FlexParts { vert: p[0] != 0, edge: p[1] != 0, face: p[2] != 0, skin: p[3] != 0, layer: p[4] };
+                let parts = FlexParts {
+                    vert: p[0] != 0,
+                    edge: p[1] != 0,
+                    face: p[2] != 0,
+                    skin: p[3] != 0,
+                    layer: p[4],
+                };
                 for k in 0..98i64 {
                     let r = k % 49;
                     let a = (r % 7 - 3) as f64 / 3.0 * 0.8;
                     let b = (r / 7 - 3) as f64 / 3.0 * 0.8;
                     let (pnt, vec) = if k < 49 {
-                        ([c[0] + e * a, c[1] + e * b, c[2] + e * 2.0], [0.05 * a, -0.03 * b, -1.0])
+                        (
+                            [c[0] + e * a, c[1] + e * b, c[2] + e * 2.0],
+                            [0.05 * a, -0.03 * b, -1.0],
+                        )
                     } else {
-                        ([c[0] + e * 2.0, c[1] + e * a, c[2] + e * b], [-1.0, 0.02 * b, 0.04 * a])
+                        (
+                            [c[0] + e * 2.0, c[1] + e * a, c[2] + e * b],
+                            [-1.0, 0.02 * b, 0.04 * a],
+                        )
                     };
                     let (dist, nrm, vid) = ray::flex(&model, &data, fl, parts, pnt, vec);
-                    let g: Vec<&str> = lines.next().expect("golden too short").split_whitespace().collect();
-                    assert_eq!((g[0], g[1], g[2]), (&*fl.to_string(), &*pi.to_string(), &*k.to_string()));
+                    let g: Vec<&str> = lines
+                        .next()
+                        .expect("golden too short")
+                        .split_whitespace()
+                        .collect();
+                    assert_eq!(
+                        (g[0], g[1], g[2]),
+                        (&*fl.to_string(), &*pi.to_string(), &*k.to_string())
+                    );
                     let gd: f64 = g[3].parse().unwrap();
                     let gv: i64 = g[4].parse().unwrap();
                     let gn: Vec<f64> = g[5..8].iter().map(|x| x.parse().unwrap()).collect();
@@ -1106,7 +1207,10 @@ fn ray_flex_with_mujoco() {
             failures.push(format!("{name}: {worst:e}, {vert_off} vertices"));
         }
     }
-    assert!(failures.is_empty(), "rays against flexes strayed: {failures:?}");
+    assert!(
+        failures.is_empty(),
+        "rays against flexes strayed: {failures:?}"
+    );
 }
 
 /// Inverse dynamics against MuJoCo: after each step, forward then

@@ -125,7 +125,11 @@ impl Renderer {
 
     /// Draw the frozen recording from `camera`, if it was made for `target`
     /// at the current MSAA count. `false`, drawing nothing, otherwise.
-    pub(crate) fn replay_camera(&mut self, camera: &dyn crate::cameras::Camera, target: &wgpu::TextureView) -> bool {
+    pub(crate) fn replay_camera(
+        &mut self,
+        camera: &dyn crate::cameras::Camera,
+        target: &wgpu::TextureView,
+    ) -> bool {
         let Some(r) = &self.replay else {
             return false;
         };

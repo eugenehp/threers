@@ -55,7 +55,11 @@ impl ConK {
         let mut index = std::collections::HashMap::new();
         let mut i = 0;
         while i < con.len() {
-            let n = if con.get(i + 1).is_some_and(|r| r.cols == con[i].cols) { 2 } else { 1 };
+            let n = if con.get(i + 1).is_some_and(|r| r.cols == con[i].cols) {
+                2
+            } else {
+                1
+            };
             let cols = &con[i].cols[..];
             let g = *index.entry(cols).or_insert_with(|| {
                 groups.push((cols, Vec::new()));
@@ -70,8 +74,10 @@ impl ConK {
                 pattern[c].extend(&cols[..=p]);
             }
         }
-        let mut rows: Vec<Vec<(usize, f64)>> =
-            pattern.into_iter().map(|s| s.into_iter().map(|c| (c, 0.0)).collect()).collect();
+        let mut rows: Vec<Vec<(usize, f64)>> = pattern
+            .into_iter()
+            .map(|s| s.into_iter().map(|c| (c, 0.0)).collect())
+            .collect();
         for (cols, pairs) in groups {
             let n = cols.len();
             let mut add = |p: usize, q: usize, v: f64| {
@@ -86,9 +92,11 @@ impl ConK {
                         match act[..] {
                             [] => {}
                             [a] => sink(p, q, (a.scale * a.val[p]) * a.val[q]),
-                            [a, b, ..] => {
-                                sink(p, q, (a.scale * a.val[p]) * a.val[q] + (b.scale * b.val[p]) * b.val[q])
-                            }
+                            [a, b, ..] => sink(
+                                p,
+                                q,
+                                (a.scale * a.val[p]) * a.val[q] + (b.scale * b.val[p]) * b.val[q],
+                            ),
                         }
                     }
                 }
@@ -109,7 +117,11 @@ impl ConK {
         }
         ConK {
             nnz: rows.iter().map(|r| r.len()).sum(),
-            raw: con.iter().filter(|r| r.scale > 0.0).map(|r| r.cols.len()).sum(),
+            raw: con
+                .iter()
+                .filter(|r| r.scale > 0.0)
+                .map(|r| r.cols.len())
+                .sum(),
             rows,
         }
     }
@@ -239,7 +251,10 @@ pub fn actuator_possible(m: &Model, i: usize) -> bool {
     let a = &m.actuators[i];
     m.opt.actuation
         && (!matches!(a.bias, Bias::None | Bias::User)
-            || matches!(a.gain, Gain::Affine(_) | Gain::So3(_) | Gain::Muscle(_) | Gain::DcMotor(_)))
+            || matches!(
+                a.gain,
+                Gain::Affine(_) | Gain::So3(_) | Gain::Muscle(_) | Gain::DcMotor(_)
+            ))
 }
 /// Whether the discrete integrator can step this model here: MuJoCo's own
 /// refusals (`mj_checkDiscrete`) and what of the metric is not ported.
@@ -290,15 +305,27 @@ pub fn set_const(m: &mut Model) {
     if !is_metric(m) || check(m).is_err() || m.nv == 0 {
         return;
     }
-    let mut e = EfmConst { pattern: efm_flex::pattern(m), ..Default::default() };
+    let mut e = EfmConst {
+        pattern: efm_flex::pattern(m),
+        ..Default::default()
+    };
     e.pairs = m.flexes.iter().map(|f| factor_pairs(m, f)).collect();
     // The factor serves rods and cloths alone (`effCholDimOk`); solids take
     // part in the order, which Newton's Hessian can reuse. So do the points
     // of flexes held by their edges' equality.
     if !m.flexes.iter().any(efm_flex::interp_processed) {
         let mut held: Vec<bool> = e.pattern.rows.rownnz.iter().map(|n| *n > 0).collect();
-        for f in m.flexes.iter().filter(|f| f.edge_equality == 1 && f.order == 0 && !f.rigid && f.dim >= 2) {
-            for b in f.vertbody.iter().map(|&b| &m.bodies[b]).filter(|b| b.dofnum == 3) {
+        for f in m
+            .flexes
+            .iter()
+            .filter(|f| f.edge_equality == 1 && f.order == 0 && !f.rigid && f.dim >= 2)
+        {
+            for b in f
+                .vertbody
+                .iter()
+                .map(|&b| &m.bodies[b])
+                .filter(|b| b.dofnum == 3)
+            {
                 held[b.dofadr..b.dofadr + 3].fill(true);
             }
         }
@@ -355,7 +382,10 @@ fn covered(m: &Model, row: impl Fn(usize) -> bool) -> Vec<usize> {
 /// The scales of a flex's `K`: `h²` and `h`, each while its force is on.
 pub fn scales(m: &Model) -> (f64, f64) {
     let h = m.opt.timestep;
-    (if m.opt.spring { h * h } else { 0.0 }, if m.opt.damper { h } else { 0.0 })
+    (
+        if m.opt.spring { h * h } else { 0.0 },
+        if m.opt.damper { h } else { 0.0 },
+    )
 }
 
 /// `effCholBendFlaps`: whether a cloth bends stiffly enough, next to its
@@ -373,13 +403,19 @@ fn bend_flaps(m: &Model, f: &Flex) -> bool {
     let ne = g.edges.len();
     let m0 = |v: i64| {
         let b = &m.bodies[g.bodies[v as usize]];
-        if b.dofnum == 3 { m.dof_m0[b.dofadr] } else { 0.0 }
+        if b.dofnum == 3 {
+            m.dof_m0[b.dofadr]
+        } else {
+            0.0
+        }
     };
     for t in 0..g.elem.len() / 3 {
         let mt = &f.bending[ne + 6 * t..ne + 6 * t + 6];
         let l: [f64; 3] = std::array::from_fn(|k| g.rest[g.elemedge[3 * t + k]]);
-        let two_a_sq =
-            ((l[0] + l[1] + l[2]) / 4.0) * (-l[0] + l[1] + l[2]) * (l[0] - l[1] + l[2]) * (l[0] + l[1] - l[2]);
+        let two_a_sq = ((l[0] + l[1] + l[2]) / 4.0)
+            * (-l[0] + l[1] + l[2])
+            * (l[0] - l[1] + l[2])
+            * (l[0] + l[1] - l[2]);
         if two_a_sq <= MINVAL * MINVAL {
             continue;
         }
@@ -390,7 +426,11 @@ fn bend_flaps(m: &Model, f: &Flex) -> bool {
             }
             let q = scale * 2.0 * mt[[0, 3, 5][k]].abs() * (l[k] * l[k]) / two_a_sq;
             let (a, b) = (m0(flap[0]), m0(flap[1]));
-            let mmin = if a > 0.0 && b > 0.0 { a.min(b) } else { a.max(b) };
+            let mmin = if a > 0.0 && b > 0.0 {
+                a.min(b)
+            } else {
+                a.max(b)
+            };
             if mmin > 0.0 && q > 0.05 * mmin {
                 return true;
             }
@@ -445,7 +485,8 @@ fn factor_pairs(m: &Model, f: &Flex) -> Vec<[usize; 2]> {
 
 /// The dofs that are awake, when some are not (`sleep_filter`).
 fn awake_dofs(m: &Model, d: &Data) -> Option<Vec<bool>> {
-    super::sleep::filtering(m, d).then(|| (0..m.nv).map(|i| d.tree_awake[m.dof_treeid[i]]).collect())
+    super::sleep::filtering(m, d)
+        .then(|| (0..m.nv).map(|i| d.tree_awake[m.dof_treeid[i]]).collect())
 }
 
 /// Whether a flex is left out of the step, asleep.
@@ -457,13 +498,23 @@ fn asleep(m: &Model, d: &Data, fi: usize) -> bool {
 fn twisted<'a>(m: &'a Model, d: &'a Data) -> impl Iterator<Item = usize> + 'a {
     (0..m.flexes.len()).filter(move |&fi| {
         let f = &m.flexes[fi];
-        (m.opt.spring || m.opt.damper) && couplings(m) && !f.rigid && rod::has_twist(f) && !asleep(m, d, fi)
+        (m.opt.spring || m.opt.damper)
+            && couplings(m)
+            && !f.rigid
+            && rod::has_twist(f)
+            && !asleep(m, d, fi)
     })
 }
 
 /// `effTwistHinge`: the twist dofs of a hinge's two edges, and the scale of
 /// its term `(v₁ − v₀)²`; none without one.
-fn twist_hinge(m: &Model, fi: usize, h: usize, s1: f64, s2: f64) -> Option<(f64, [Option<usize>; 2])> {
+fn twist_hinge(
+    m: &Model,
+    fi: usize,
+    h: usize,
+    s1: f64,
+    s2: f64,
+) -> Option<(f64, [Option<usize>; 2])> {
     let f = &m.flexes[fi];
     let scale = (s1 + s2 * damping(f)) * 2.0 * f.rod[1 + rod::HINGE * h + 8];
     let dofs = [h, h + 1].map(|e| rod::chain_twist_jnt(m, fi, e).map(|j| m.joints[j].dofadr));
@@ -478,15 +529,24 @@ fn twist_chain(m: &Model, fi: usize) -> Option<Chain> {
     if s1 + s2 * damping(f) <= 0.0 || nhinge == 0 {
         return None;
     }
-    let dofs: Vec<Option<usize>> =
-        (0..=nhinge).map(|e| rod::chain_twist_jnt(m, fi, e).map(|j| m.joints[j].dofadr)).collect();
+    let dofs: Vec<Option<usize>> = (0..=nhinge)
+        .map(|e| rod::chain_twist_jnt(m, fi, e).map(|j| m.joints[j].dofadr))
+        .collect();
     let e0 = dofs.iter().position(|x| x.is_some())?;
     let e1 = dofs.iter().rposition(|x| x.is_some())?;
-    let dofs = dofs[e0..=e1].iter().copied().collect::<Option<Vec<usize>>>()?;
-    if dofs.iter().any(|&i| !m.dof_ancestors[i].is_empty() || m.tree_dofnum[m.dof_treeid[i]] != 1) {
+    let dofs = dofs[e0..=e1]
+        .iter()
+        .copied()
+        .collect::<Option<Vec<usize>>>()?;
+    if dofs
+        .iter()
+        .any(|&i| !m.dof_ancestors[i].is_empty() || m.tree_dofnum[m.dof_treeid[i]] != 1)
+    {
         return None;
     }
-    let off = (e0..e1).map(|h| -twist_hinge(m, fi, h, s1, s2).map_or(0.0, |x| x.0)).collect();
+    let off = (e0..e1)
+        .map(|h| -twist_hinge(m, fi, h, s1, s2).map_or(0.0, |x| x.0))
+        .collect();
     Some(Chain { dofs, off })
 }
 
@@ -496,19 +556,24 @@ pub fn build(m: &Model, d: &mut Data) {
     if !is_metric(m) || m.nv == 0 || d.ntree_awake == 0 {
         return;
     }
-    let mut e = Efm { c: vec![0.0; m.nv], ..Default::default() };
+    let mut e = Efm {
+        c: vec![0.0; m.nv],
+        ..Default::default()
+    };
     let any_diag = diag_stiff(m, d, &mut e);
     if couplings(m) {
         e.tendons = (0..m.tendons.len())
             .filter(|&t| {
                 tendon_possible(m, t)
-                    && (!super::sleep::filtering(m, d) || super::sleep::tendon(m, d, t) != super::sleep::State::Asleep)
+                    && (!super::sleep::filtering(m, d)
+                        || super::sleep::tendon(m, d, t) != super::sleep::State::Asleep)
             })
             .map(|t| (t, 0.0))
             .collect();
         let filter = super::sleep::filtering(m, d);
         let any = (0..m.actuators.len()).any(|i| {
-            actuator_possible(m, i) && (!filter || super::sleep::actuator(m, d, i) != super::sleep::State::Asleep)
+            actuator_possible(m, i)
+                && (!filter || super::sleep::actuator(m, d, i) != super::sleep::State::Asleep)
         });
         e.ca = any.then(|| vec![0.0; m.nv]);
     }
@@ -517,16 +582,24 @@ pub fn build(m: &Model, d: &mut Data) {
     for fi in twisted(m, d) {
         any_twist = true;
         for h in 0..m.flexes[fi].rod[0] as usize {
-            let Some((scale, [a, b])) = twist_hinge(m, fi, h, s1, s2) else { continue };
-            let mut entries: Vec<(usize, f64)> =
-                a.map(|i| (i, -1.0)).into_iter().chain(b.map(|i| (i, 1.0))).collect();
+            let Some((scale, [a, b])) = twist_hinge(m, fi, h, s1, s2) else {
+                continue;
+            };
+            let mut entries: Vec<(usize, f64)> = a
+                .map(|i| (i, -1.0))
+                .into_iter()
+                .chain(b.map(|i| (i, 1.0)))
+                .collect();
             entries.sort_by_key(|x| x.0);
             let (cols, val) = entries.into_iter().unzip();
             e.twist.push(Rank1 { cols, val, scale });
         }
         e.chains.extend(twist_chain(m, fi));
     }
-    let any_damp = m.opt.damper && m.dofs.iter().any(|f| f.damping > 0.0 || f.damping_poly != [0.0; 2]);
+    let any_damp = m.opt.damper
+        && m.dofs
+            .iter()
+            .any(|f| f.damping > 0.0 || f.damping_poly != [0.0; 2]);
     let o = &m.opt;
     if (o.spring || o.damper) && (o.viscosity > 0.0 || o.density > 0.0) {
         e.fluid = Some(vec![0.0; m.nv * m.nv]);
@@ -569,10 +642,12 @@ fn build_flexes(m: &Model, d: &Data, ec: &EfmConst, e: &mut Efm) {
         // `effCholApplies`.
         e.cholesky = !e.dofid.is_empty()
             && !ec.perm.is_empty()
-            && (m.flexes.iter().zip(&p.has)).all(|(f, h)| {
-                !efm_flex::interp_processed(f) && (!h || efm_flex::mesh(f).dim < 3)
-            });
-        e.edges = e.cholesky && factor_edges(m, d, ec, &e.dofid).iter().any(|a| !a.is_empty());
+            && (m.flexes.iter().zip(&p.has))
+                .all(|(f, h)| !efm_flex::interp_processed(f) && (!h || efm_flex::mesh(f).dim < 3));
+        e.edges = e.cholesky
+            && factor_edges(m, d, ec, &e.dofid)
+                .iter()
+                .any(|a| !a.is_empty());
     }
     // (Standard flexes and cages first, then the volumes.)
     let (s1, s2) = scales(m);
@@ -583,7 +658,8 @@ fn build_flexes(m: &Model, d: &Data, ec: &EfmConst, e: &mut Efm) {
                 continue;
             }
             let (a, b) = if volume { (-s1, -s2) } else { (s1, s2) };
-            e.ops.extend(efm_flex::operator(m, d, fi, a, b).map(|op| (fi, op)));
+            e.ops
+                .extend(efm_flex::operator(m, d, fi, a, b).map(|op| (fi, op)));
         }
     }
     e.monolithic = m.opt.solver == SolverKind::CG && !m.opt.sleep && e.cholesky;
@@ -617,10 +693,13 @@ fn diag_stiff(m: &Model, d: &Data, e: &mut Efm) -> bool {
     let awake = awake_dofs(m, d);
     let mut any = false;
     for (ji, j) in m.joints.iter().enumerate() {
-        if (j.stiffness == 0.0 && j.stiffness_poly == [0.0; 2]) || awake.as_ref().is_some_and(|a| !a[j.dofadr]) {
+        if (j.stiffness == 0.0 && j.stiffness_poly == [0.0; 2])
+            || awake.as_ref().is_some_and(|a| !a[j.dofadr])
+        {
             continue;
         }
-        let stiff = |x: f64| super::forward::x_poly_force(j.stiffness, j.stiffness_poly, x, false).max(0.0);
+        let stiff =
+            |x: f64| super::forward::x_poly_force(j.stiffness, j.stiffness_poly, x, false).max(0.0);
         let (mut p, mut v) = (j.qposadr, j.dofadr);
         let mut rest = tendon::joint_spring(m, d, ji);
         if matches!(j.ty, JointType::Slide | JointType::Hinge) {
@@ -661,7 +740,9 @@ fn moment_colind(m: &Model, d: &Data, i: usize, out: usize) -> Vec<usize> {
         // (Compressed: the nonzeros.)
         _ => {
             let r = a.outadr + out;
-            (0..m.nv).filter(|&k| d.actuator_moment[r * m.nv + k] != 0.0).collect()
+            (0..m.nv)
+                .filter(|&k| d.actuator_moment[r * m.nv + k] != 0.0)
+                .collect()
         }
     }
 }
@@ -680,7 +761,11 @@ pub fn actuation(m: &Model, d: &mut Data) {
         let cols = super::derivative::tendon_j_colind(m, t);
         if ts != 0.0 && !cols.is_empty() {
             let val = cols.iter().map(|&k| d.ten_j[t * nv + k]).collect();
-            e.rank1.push(Rank1 { cols, val, scale: ts });
+            e.rank1.push(Rank1 {
+                cols,
+                val,
+                scale: ts,
+            });
         }
     }
     let nten = e.rank1.len();
@@ -701,7 +786,10 @@ pub fn actuation(m: &Model, d: &mut Data) {
             for out in 0..a.outnum {
                 let r = a.outadr + out;
                 let cols = moment_colind(m, d, i, out);
-                let val: Vec<f64> = cols.iter().map(|&k| d.actuator_moment[r * nv + k]).collect();
+                let val: Vec<f64> = cols
+                    .iter()
+                    .map(|&k| d.actuator_moment[r * nv + k])
+                    .collect();
                 if gp != 0.0 {
                     let ckv = h * gp * d.actuator_velocity[r];
                     for (&k, v) in cols.iter().zip(&val) {
@@ -717,7 +805,11 @@ pub fn actuation(m: &Model, d: &mut Data) {
     e.ncoupling = e.rank1.len();
     e.rank1.extend(e.twist.iter().cloned());
     if h > 0.0 {
-        e.rank1.extend(e.visc.iter().map(|(c, cols, val)| Rank1 { cols: cols.clone(), val: val.clone(), scale: h * c }));
+        e.rank1.extend(e.visc.iter().map(|(c, cols, val)| Rank1 {
+            cols: cols.clone(),
+            val: val.clone(),
+            scale: h * c,
+        }));
     }
     e.chol = OnceLock::new();
     let nk = !e.k.val.is_empty();
@@ -743,7 +835,13 @@ pub fn actuation(m: &Model, d: &mut Data) {
             }
             e.sdiag = Some(
                 (0..nv)
-                    .map(|i| if awake.as_ref().is_none_or(|a| a[i]) { qh[i * (nv + 1)] - d.m[i * (nv + 1)] } else { 0.0 })
+                    .map(|i| {
+                        if awake.as_ref().is_none_or(|a| a[i]) {
+                            qh[i * (nv + 1)] - d.m[i * (nv + 1)]
+                        } else {
+                            0.0
+                        }
+                    })
                     .collect(),
             );
         }
@@ -752,7 +850,10 @@ pub fn actuation(m: &Model, d: &mut Data) {
             if m.tree_dofnum[m.dof_treeid[i]] == 3 {
                 for r in i..i + 3 {
                     let a = e.k.rowadr[r];
-                    if let Some(p) = e.k.colind[a..a + e.k.rownnz[r]].iter().position(|&c| c == r) {
+                    if let Some(p) = e.k.colind[a..a + e.k.rownnz[r]]
+                        .iter()
+                        .position(|&c| c == r)
+                    {
                         qh[r * (nv + 1)] += e.k.val[a + p];
                     }
                 }
@@ -798,7 +899,11 @@ pub fn skip_smooth(m: &Model, d: &Data) -> Skip {
     }
     let awake = awake_dofs(m, d);
     let Some(isl) = super::island::find(m, d).filter(|_| !e.monolithic) else {
-        return if awake.is_some() { Skip::None } else { Skip::All };
+        return if awake.is_some() {
+            Skip::None
+        } else {
+            Skip::All
+        };
     };
     // The dofs no constraint reaches, though they may be in an island.
     let mut free = awake.unwrap_or_else(|| vec![true; m.nv]);
@@ -812,8 +917,12 @@ pub fn skip_smooth(m: &Model, d: &Data) -> Skip {
     }
     // Only the backbone may act on them (`effSkipUnconstrainedOK`).
     if (0..m.nv).any(|i| free[i] && e.k.rownnz.get(i).is_some_and(|n| *n > 0))
-        || e.ops.iter().any(|(_, op)| op.dof().is_some_and(|i| free[i]))
-        || e.rank1.iter().any(|r| r.cols.len() > 1 && r.cols.iter().any(|&c| free[c]))
+        || e.ops
+            .iter()
+            .any(|(_, op)| op.dof().is_some_and(|i| free[i]))
+        || e.rank1
+            .iter()
+            .any(|r| r.cols.len() > 1 && r.cols.iter().any(|&c| free[c]))
     {
         return Skip::None;
     }
@@ -965,7 +1074,9 @@ fn mul_rank1(e: &Efm, res: &mut [f64], vec: &[f64]) {
         return;
     }
     for (i, row) in e.con_k.rows.iter().enumerate() {
-        let Some((diag, off)) = row.split_last() else { continue };
+        let Some((diag, off)) = row.split_last() else {
+            continue;
+        };
         let x = vec[i];
         let mut acc = diag.1 * x;
         for &(c, v) in off {
@@ -984,11 +1095,17 @@ pub fn shift(m: &Model, d: &mut Data) {
     let h = m.opt.timestep;
     let nv = m.nv;
     let mut c = vec![0.0; nv];
-    if let Some(ec) = m.efm.as_ref().filter(|_| m.opt.spring && !m.flexes.is_empty()) {
+    if let Some(ec) = m
+        .efm
+        .as_ref()
+        .filter(|_| m.opt.spring && !m.flexes.is_empty())
+    {
         shift_flex(m, d, ec, &e, &mut c);
         for fi in twisted(m, d) {
             for hi in 0..m.flexes[fi].rod[0] as usize {
-                let Some((hk, [a, b])) = twist_hinge(m, fi, hi, h, 0.0) else { continue };
+                let Some((hk, [a, b])) = twist_hinge(m, fi, hi, h, 0.0) else {
+                    continue;
+                };
                 let w = |i: Option<usize>| i.map_or(0.0, |i| d.qvel[i]);
                 let ckv = hk * (w(b) - w(a));
                 if let Some(b) = b {
@@ -1023,11 +1140,18 @@ pub fn shift(m: &Model, d: &mut Data) {
         if m.opt.spring && cable.is_none() {
             let x = tendon::stretch(d.ten_length[*t], tendon::length_spring(m, d, *t));
             if x != 0.0 {
-                k = super::forward::x_poly_force(ten.stiffness, ten.stiffness_poly, x, false).max(0.0);
+                k = super::forward::x_poly_force(ten.stiffness, ten.stiffness_poly, x, false)
+                    .max(0.0);
             }
         }
         if m.opt.damper && cable.is_none() {
-            b = super::forward::x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[*t], true).max(0.0);
+            b = super::forward::x_poly_force(
+                ten.damping,
+                ten.damping_poly,
+                d.ten_velocity[*t],
+                true,
+            )
+            .max(0.0);
         }
         *ts = h * h * k + h * b;
         if k != 0.0 {
@@ -1056,13 +1180,17 @@ fn shift_flex(m: &Model, d: &Data, ec: &EfmConst, e: &Efm, c: &mut [f64]) {
     let h = m.opt.timestep;
     let (s1, s2) = scales(m);
     let nf = m.flexes.len();
-    let held: Vec<usize> = (0..nf).filter(|&fi| ec.pattern.has[fi] && !asleep(m, d, fi)).collect();
+    let held: Vec<usize> = (0..nf)
+        .filter(|&fi| ec.pattern.has[fi] && !asleep(m, d, fi))
+        .collect();
     let awake = |fi: usize| !m.flexes[fi].rigid && !asleep(m, d, fi);
     let op = |fi: usize, s: f64| efm_flex::operator(m, d, fi, s, 0.0);
     // Each point's scale, unless a rod is there, whose damping is not a
     // multiple of its stiffness, or a point has two.
     let mut damp: Vec<Option<f64>> = vec![None; m.nv];
-    let uniform = held.windows(2).all(|w| damping(&m.flexes[w[0]]) == damping(&m.flexes[w[1]]));
+    let uniform = held
+        .windows(2)
+        .all(|w| damping(&m.flexes[w[0]]) == damping(&m.flexes[w[1]]));
     let mut csr = !e.dofid.is_empty()
         && !e.general
         && !held.is_empty()
@@ -1080,13 +1208,21 @@ fn shift_flex(m: &Model, d: &Data, ec: &EfmConst, e: &Efm, c: &mut [f64]) {
     }
     if csr {
         for &i in &e.dofid {
-            let df = if uniform { Some(damping(&m.flexes[held[0]])) } else { damp[i] };
+            let df = if uniform {
+                Some(damping(&m.flexes[held[0]]))
+            } else {
+                damp[i]
+            };
             let Some(df) = df else { continue };
             let sc = -h / (s1 + s2 * df);
             triple_mul(&e.k, i, &d.qvel, |r, x| c[r] += sc * x);
         }
         for fi in (0..nf).filter(|&fi| awake(fi) && !ec.pattern.has[fi]) {
-            let s = if efm_flex::interp_processed(&m.flexes[fi]) { h } else { -h };
+            let s = if efm_flex::interp_processed(&m.flexes[fi]) {
+                h
+            } else {
+                -h
+            };
             if let Some(op) = op(fi, s) {
                 op.mul(c, &d.qvel);
             }
@@ -1099,7 +1235,10 @@ fn shift_flex(m: &Model, d: &Data, ec: &EfmConst, e: &Efm, c: &mut [f64]) {
             op.mul(c, &d.qvel);
         }
     }
-    let ops: Vec<Op> = (0..nf).filter(|&fi| awake(fi) && !volume(&fi)).filter_map(|fi| op(fi, -h)).collect();
+    let ops: Vec<Op> = (0..nf)
+        .filter(|&fi| awake(fi) && !volume(&fi))
+        .filter_map(|fi| op(fi, -h))
+        .collect();
     if (0..nf).any(|fi| !m.flexes[fi].rigid && !awake(fi)) {
         ops.iter().for_each(|op| op.mul(c, &d.qvel));
     } else {
@@ -1133,11 +1272,19 @@ pub fn lower(d: &Data, add_m: bool) -> Vec<Vec<(usize, f64)>> {
         let mut diag = e.diag.as_ref().map_or(0.0, |x| x[i]) + d1[i];
         let k: Vec<(usize, f64)> = e.k.rownnz.get(i).map_or(Vec::new(), |&n| {
             let a = e.k.rowadr[i];
-            (a..a + n).map(|p| (e.k.colind[p], e.k.val[p])).take_while(|x| x.0 <= i).collect()
+            (a..a + n)
+                .map(|p| (e.k.colind[p], e.k.val[p]))
+                .take_while(|x| x.0 <= i)
+                .collect()
         });
         // M and the fluid share a pattern.
         let g: Vec<(usize, f64)> = if add_m || e.fluid.is_some() {
-            d.m_rows[i].iter().copied().chain([i]).map(|c| (c, if add_m { d.m[i * nv + c] } else { 0.0 })).collect()
+            d.m_rows[i]
+                .iter()
+                .copied()
+                .chain([i])
+                .map(|c| (c, if add_m { d.m[i * nv + c] } else { 0.0 }))
+                .collect()
         } else {
             Vec::new()
         };
@@ -1235,13 +1382,21 @@ fn gyro_bodies(m: &Model, d: &Data, e: &Efm) -> Vec<usize> {
     let nv = m.nv;
     let mut tied = vec![false; m.tree_dofadr.len()];
     for f in m.flexes.iter().filter(|f| f.possible()) {
-        for &b in if f.order > 0 { &f.nodebody } else { &f.vertbody } {
+        for &b in if f.order > 0 {
+            &f.nodebody
+        } else {
+            &f.vertbody
+        } {
             if let Some(t) = m.body_treeid[b] {
                 tied[t] = true;
             }
         }
     }
-    for r in e.rank1.iter().chain(e.con.iter().filter(|r| r.scale != 0.0)) {
+    for r in e
+        .rank1
+        .iter()
+        .chain(e.con.iter().filter(|r| r.scale != 0.0))
+    {
         for &c in &r.cols {
             tied[m.dof_treeid[c]] = true;
         }
@@ -1329,9 +1484,14 @@ pub struct Prec {
 
 impl Prec {
     pub fn new(m: &Model, d: &Data, newton: bool) -> Prec {
-        let Some(e) = &d.efm else { return Prec::default() };
+        let Some(e) = &d.efm else {
+            return Prec::default();
+        };
         if newton {
-            return Prec { chol: chol(m, d), ..Default::default() };
+            return Prec {
+                chol: chol(m, d),
+                ..Default::default()
+            };
         }
         if e.dofid.is_empty() && e.chains.is_empty() {
             return Prec::default();
@@ -1356,8 +1516,16 @@ impl Prec {
                 l[r] = 1.0 / (diag + e.k_diag(r)).max(MINVAL);
             }
         }
-        let trees = if e.dofid.is_empty() { Vec::new() } else { tree_blocks(m, d, e, &touched) };
-        Prec { fold: Some(l), trees, chol: None }
+        let trees = if e.dofid.is_empty() {
+            Vec::new()
+        } else {
+            tree_blocks(m, d, e, &touched)
+        };
+        Prec {
+            fold: Some(l),
+            trees,
+            chol: None,
+        }
     }
 
     pub fn apply(&self, d: &Data, b: &[f64]) -> Vec<f64> {
@@ -1451,7 +1619,8 @@ fn tree_blocks(m: &Model, d: &Data, e: &Efm, touched: &[bool]) -> Vec<(usize, us
         for r in 0..n {
             let g = i + r;
             for c in d.m_rows[g].iter().copied().chain([g]) {
-                b[r * n + c - i] += d.m[g * nv + c] + e.fluid.as_ref().map_or(0.0, |f| f[g * nv + c]);
+                b[r * n + c - i] +=
+                    d.m[g * nv + c] + e.fluid.as_ref().map_or(0.0, |f| f[g * nv + c]);
             }
             if let Some(diag) = &e.diag {
                 b[r * n + r] += diag[g];
@@ -1470,24 +1639,34 @@ fn tree_blocks(m: &Model, d: &Data, e: &Efm, touched: &[bool]) -> Vec<(usize, us
             }
         }
         for r in 0..n {
-            for &(c, v) in e.con_k.rows.get(i + r).into_iter().flatten().filter(|x| x.0 >= i) {
+            for &(c, v) in e
+                .con_k
+                .rows
+                .get(i + r)
+                .into_iter()
+                .flatten()
+                .filter(|x| x.0 >= i)
+            {
                 b[r * n + c - i] += v;
             }
         }
         out.push((i, n, b));
     }
     // `effAccumRowToBlocks`.
-    let add_row = |out: &mut [(usize, usize, Vec<f64>)], cols: &[usize], val: &[f64], scale: f64| {
-        for (a, &ca) in cols.iter().enumerate() {
-            let Some((i, n, b)) = out.get_mut(blk[ca]) else { continue };
-            let sva = scale * val[a];
-            for (&cb, vb) in cols[..=a].iter().zip(val) {
-                if blk[cb] == blk[ca] {
-                    b[(ca.max(cb) - *i) * *n + ca.min(cb) - *i] += sva * vb;
+    let add_row =
+        |out: &mut [(usize, usize, Vec<f64>)], cols: &[usize], val: &[f64], scale: f64| {
+            for (a, &ca) in cols.iter().enumerate() {
+                let Some((i, n, b)) = out.get_mut(blk[ca]) else {
+                    continue;
+                };
+                let sva = scale * val[a];
+                for (&cb, vb) in cols[..=a].iter().zip(val) {
+                    if blk[cb] == blk[ca] {
+                        b[(ca.max(cb) - *i) * *n + ca.min(cb) - *i] += sva * vb;
+                    }
                 }
             }
-        }
-    };
+        };
     for r in &e.rank1 {
         add_row(&mut out, &r.cols, &r.val, r.scale);
     }
@@ -1515,7 +1694,11 @@ fn tree_blocks(m: &Model, d: &Data, e: &Efm, touched: &[bool]) -> Vec<(usize, us
 impl Efm {
     /// IPC's friction for the rest of the step.
     pub fn set_contacts(&mut self, nv: usize, rows: Vec<Rank1>) {
-        self.con_k = if rows.is_empty() { ConK::default() } else { ConK::new(nv, &rows) };
+        self.con_k = if rows.is_empty() {
+            ConK::default()
+        } else {
+            ConK::new(nv, &rows)
+        };
         self.con = rows;
     }
 
@@ -1559,7 +1742,15 @@ impl Efm {
 /// The step's sparse factor, worked out once (`effCholReady`).
 fn chol(m: &Model, d: &Data) -> Option<Arc<Chol>> {
     let e = d.efm.as_ref()?;
-    e.chol.get_or_init(|| if e.cholesky { Chol::new(m, d, e).map(Arc::new) } else { None }).clone()
+    e.chol
+        .get_or_init(|| {
+            if e.cholesky {
+                Chol::new(m, d, e).map(Arc::new)
+            } else {
+                None
+            }
+        })
+        .clone()
 }
 
 /// Have it ready, if the solver's islands will ask for it.
@@ -1570,7 +1761,9 @@ pub fn ensure_chol(m: &Model, d: &Data) {
 /// `mj_effCGMonolithic` as the solver asks it, when a factor tried for the
 /// smooth acceleration may have failed.
 pub fn monolithic(d: &Data) -> bool {
-    d.efm.as_ref().is_some_and(|e| e.monolithic && (e.skip != Skip::None || e.edges))
+    d.efm
+        .as_ref()
+        .is_some_and(|e| e.monolithic && (e.skip != Skip::None || e.edges))
 }
 
 /// The metric over an island's dofs alone, `local[dof]` their places in it.
@@ -1580,20 +1773,31 @@ pub fn restrict(e: &Efm, dofs: &[usize], local: &[usize]) -> Efm {
         let (a, n) = (e.k.rowadr[i], e.k.rownnz[i]);
         k.rowadr.push(k.val.len());
         k.rownnz.push(n);
-        k.colind.extend(e.k.colind[a..a + n].iter().map(|&c| local[c]));
+        k.colind
+            .extend(e.k.colind[a..a + n].iter().map(|&c| local[c]));
         k.val.extend(&e.k.val[a..a + n]);
     }
     let pick = |v: &Vec<f64>| dofs.iter().map(|&i| v[i]).collect::<Vec<f64>>();
     let nv = e.c.len();
-    let square = |l: &Vec<f64>| dofs.iter().flat_map(|&i| dofs.iter().map(move |&j| l[i * nv + j])).collect::<Vec<f64>>();
+    let square = |l: &Vec<f64>| {
+        dofs.iter()
+            .flat_map(|&i| dofs.iter().map(move |&j| l[i * nv + j]))
+            .collect::<Vec<f64>>()
+    };
     // (A term's trees all share an island, and so do a flex's.)
     let terms = |r: &[Rank1]| -> Vec<Rank1> {
         (r.iter().filter(|r| local[r.cols[0]] != usize::MAX))
-            .map(|r| Rank1 { cols: r.cols.iter().map(|&c| local[c]).collect(), ..r.clone() })
+            .map(|r| Rank1 {
+                cols: r.cols.iter().map(|&c| local[c]).collect(),
+                ..r.clone()
+            })
             .collect()
     };
-    let mut ops: Vec<(usize, Op)> =
-        e.ops.iter().filter_map(|(fi, op)| op.restrict(local).map(|op| (*fi, op))).collect();
+    let mut ops: Vec<(usize, Op)> = e
+        .ops
+        .iter()
+        .filter_map(|(fi, op)| op.restrict(local).map(|op| (*fi, op)))
+        .collect();
     ops.sort_by_key(|x| x.0);
     Efm {
         c: pick(&e.c),
@@ -1612,7 +1816,10 @@ pub fn restrict(e: &Efm, dofs: &[usize], local: &[usize]) -> Efm {
             .map(|(c, cols, val)| (*c, cols.iter().map(|&k| local[k]).collect(), val.clone()))
             .collect(),
         chains: (e.chains.iter().filter(|c| local[c.dofs[0]] != usize::MAX))
-            .map(|c| Chain { dofs: c.dofs.iter().map(|&i| local[i]).collect(), off: c.off.clone() })
+            .map(|c| Chain {
+                dofs: c.dofs.iter().map(|&i| local[i]).collect(),
+                off: c.off.clone(),
+            })
             .collect(),
         fluid: e.fluid.as_ref().map(square),
         qh: e.qh.as_ref().map(|(l, inv)| (square(l), pick(inv))),
@@ -1621,7 +1828,12 @@ pub fn restrict(e: &Efm, dofs: &[usize], local: &[usize]) -> Efm {
         // One island of every dof is multiplied as the whole.
         island: dofs.len() < nv || !e.ops.is_empty(),
         ops,
-        dofid: e.dofid.iter().map(|&i| local[i]).filter(|&i| i != usize::MAX).collect(),
+        dofid: e
+            .dofid
+            .iter()
+            .map(|&i| local[i])
+            .filter(|&i| i != usize::MAX)
+            .collect(),
         cholesky: e.cholesky,
         edges: e.edges,
         chol: e.chol.clone(),
@@ -1638,7 +1850,9 @@ pub fn restrict(e: &Efm, dofs: &[usize], local: &[usize]) -> Efm {
 pub fn solve(m: &Model, d: &Data, b: &[f64]) -> Vec<f64> {
     let nv = m.nv;
     let mut prec = Prec::default();
-    let Some(e) = &d.efm else { return prec.apply(d, b) };
+    let Some(e) = &d.efm else {
+        return prec.apply(d, b);
+    };
     let flexes = (0..m.flexes.len()).any(|fi| m.flexes[fi].possible() && !asleep(m, d, fi));
     if e.tendons.is_empty() && e.nact == 0 && !flexes && e.con.is_empty() && e.visc.is_empty() {
         return prec.apply(d, b);
@@ -1724,7 +1938,8 @@ impl Triple<'_> {
         for j in at {
             let c = self.ci[j];
             for r in 0..3 {
-                s[r] += self.v[r][j] * u[c] + self.v[r][j + 1] * u[c + 1] + self.v[r][j + 2] * u[c + 2];
+                s[r] +=
+                    self.v[r][j] * u[c] + self.v[r][j + 1] * u[c + 1] + self.v[r][j + 2] * u[c + 2];
             }
         }
         s
@@ -1744,7 +1959,11 @@ fn solve_sgs(m: &Model, d: &Data, x: &mut [f64], b: &[f64], bn: f64, tol: f64) -
         || e.general
         || e.dofid.iter().any(|&i| {
             m.tree_dofnum[m.dof_treeid[i]] != 3
-                || (i..i + 3).any(|r| d.m_rows[r].iter().any(|&c| d.m[r * nv + c] != 0.0 || drag(r, c) != 0.0))
+                || (i..i + 3).any(|r| {
+                    d.m_rows[r]
+                        .iter()
+                        .any(|&c| d.m[r * nv + c] != 0.0 || drag(r, c) != 0.0)
+                })
         })
     {
         return false;
@@ -1848,7 +2067,11 @@ fn solve_sgs(m: &Model, d: &Data, x: &mut [f64], b: &[f64], bn: f64, tol: f64) -
             let ti = t[i];
             let mut acc = (d.m[i * nv + i] + diag_of(i) + drag(i, i)) * ti;
             for &c in &d.m_rows[i] {
-                let mv = if e.fluid.is_some() { d.m[i * nv + c] + drag(i, c) } else { d.m[i * nv + c] };
+                let mv = if e.fluid.is_some() {
+                    d.m[i * nv + c] + drag(i, c)
+                } else {
+                    d.m[i * nv + c]
+                };
                 acc += mv * t[c];
                 w[c] += mv * ti;
             }
@@ -1926,7 +2149,11 @@ impl Chol {
         let ec = m.efm.as_ref()?;
         let dofid = &e.dofid;
         let nb = dofid.len();
-        let order: Vec<usize> = ec.perm.iter().filter_map(|i| dofid.binary_search(i).ok()).collect();
+        let order: Vec<usize> = ec
+            .perm
+            .iter()
+            .filter_map(|i| dofid.binary_search(i).ok())
+            .collect();
         if order.len() != nb {
             return None;
         }
@@ -1945,7 +2172,11 @@ impl Chol {
         let mut parent = vec![usize::MAX; nb];
         let mut flag: Vec<usize> = (0..nb).collect();
         for q in (0..nb).rev() {
-            let mut upper: Vec<usize> = allowed[order[q]].iter().map(|&a| perm[a]).filter(|&p| p > q).collect();
+            let mut upper: Vec<usize> = allowed[order[q]]
+                .iter()
+                .map(|&a| perm[a])
+                .filter(|&p| p > q)
+                .collect();
             upper.sort_unstable();
             for mut p in upper {
                 while flag[p] != q {
@@ -1966,7 +2197,10 @@ impl Chol {
         }
         let mut f = Chol {
             perm,
-            val: cols.iter().map(|c| std::array::from_fn(|_| vec![0.0; 3 * c.len()])).collect(),
+            val: cols
+                .iter()
+                .map(|c| std::array::from_fn(|_| vec![0.0; 3 * c.len()]))
+                .collect(),
             cols,
         };
         f.fill(m, d, e);
@@ -2021,7 +2255,12 @@ impl Chol {
                 }
             }
             for a in 0..3 {
-                for c in d.m_rows[i + a].iter().copied().chain([i + a]).filter(|&c| c >= i) {
+                for c in d.m_rows[i + a]
+                    .iter()
+                    .copied()
+                    .chain([i + a])
+                    .filter(|&c| c >= i)
+                {
                     let drag = e.fluid.as_ref().map_or(0.0, |f| f[(i + a) * nv + c]);
                     self.val[p][a][nob + c - i] += d.m[(i + a) * nv + c] + drag;
                 }
@@ -2050,7 +2289,11 @@ impl Chol {
         }
         // IPC's friction between points that are all here, where they share
         // a block.
-        for r in e.con.iter().filter(|r| r.scale > 0.0 && r.cols.iter().all(|&c| blk[c] != usize::MAX)) {
+        for r in e
+            .con
+            .iter()
+            .filter(|r| r.scale > 0.0 && r.cols.iter().all(|&c| blk[c] != usize::MAX))
+        {
             let mut w: Vec<(usize, V3)> = Vec::new();
             for (&c, v) in r.cols.iter().zip(&r.val) {
                 let k = blk[c];
@@ -2070,8 +2313,14 @@ impl Chol {
                 }
                 for &(kv, wv) in &w[..u] {
                     let pv = self.perm[kv];
-                    let (ph, pl, wh, wl) = if pu > pv { (pu, pv, wu, wv) } else { (pv, pu, wv, wu) };
-                    let Ok(j) = self.cols[ph].binary_search(&pl) else { continue };
+                    let (ph, pl, wh, wl) = if pu > pv {
+                        (pu, pv, wu, wv)
+                    } else {
+                        (pv, pu, wv, wu)
+                    };
+                    let Ok(j) = self.cols[ph].binary_search(&pl) else {
+                        continue;
+                    };
                     for a in 0..3 {
                         for b in 0..3 {
                             self.val[ph][a][3 * j + b] += (r.scale * wh[a]) * wl[b];
@@ -2101,7 +2350,8 @@ impl Chol {
             for &q in &below[p] {
                 let (qc, qv) = (&self.cols[q], &self.val[q]);
                 let off = qc.binary_search(&p).unwrap();
-                let l: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| qv[r][3 * off + c]));
+                let l: [[f64; 3]; 3] =
+                    std::array::from_fn(|r| std::array::from_fn(|c| qv[r][3 * off + c]));
                 let mut j = 0;
                 for (o, &col) in qc[..off].iter().enumerate() {
                     while ci[j] != col {
@@ -2116,7 +2366,8 @@ impl Chol {
                 }
                 for a in 0..3 {
                     for b in 0..=a {
-                        own[a][nob + b] -= l[0][a] * l[0][b] + l[1][a] * l[1][b] + l[2][a] * l[2][b];
+                        own[a][nob + b] -=
+                            l[0][a] * l[0][b] + l[1][a] * l[1][b] + l[2][a] * l[2][b];
                     }
                 }
             }

@@ -54,7 +54,11 @@ const RATES: [u32; 7] = [5, 10, 15, 24, 30, 60, 120];
 
 fn step(rate: u32, up: bool) -> u32 {
     let i = RATES.iter().position(|&r| r == rate).unwrap_or(3);
-    RATES[if up { (i + 1).min(RATES.len() - 1) } else { i.saturating_sub(1) }]
+    RATES[if up {
+        (i + 1).min(RATES.len() - 1)
+    } else {
+        i.saturating_sub(1)
+    }]
 }
 
 fn world() -> World {
@@ -95,21 +99,23 @@ fn main() {
         let (mut producer, frames) = ViewProducer::on(&gpu, ViewOptions::default());
         // "ms a frame" is GPU time, in fixed mode as well as adaptive.
         producer.set_gpu_timing(true);
-        let render = RenderThread::spawn(RenderLoop::new(producer, world(), |w: &mut World, view| {
-            let (yaw, pitch) = (w.yaw, w.pitch);
-            w.camera.position = Vector3::new(
-                4.0 * pitch.cos() * yaw.sin(),
-                4.0 * pitch.sin(),
-                4.0 * pitch.cos() * yaw.cos(),
-            );
-            w.camera.look_at(Vector3::new(0.0, 0.0, 0.0));
-            w.camera.set_aspect(view.aspect());
-            if let Some(obj) = w.scene.get_mut(w.knot) {
-                obj.quaternion = Euler::new(view.time * 0.5, view.time * 0.8, 0.0).to_quaternion();
-            }
-            std::thread::sleep(Duration::from_millis(w.stall_ms));
-            view.render(&mut w.scene, &w.camera);
-        }));
+        let render =
+            RenderThread::spawn(RenderLoop::new(producer, world(), |w: &mut World, view| {
+                let (yaw, pitch) = (w.yaw, w.pitch);
+                w.camera.position = Vector3::new(
+                    4.0 * pitch.cos() * yaw.sin(),
+                    4.0 * pitch.sin(),
+                    4.0 * pitch.cos() * yaw.cos(),
+                );
+                w.camera.look_at(Vector3::new(0.0, 0.0, 0.0));
+                w.camera.set_aspect(view.aspect());
+                if let Some(obj) = w.scene.get_mut(w.knot) {
+                    obj.quaternion =
+                        Euler::new(view.time * 0.5, view.time * 0.8, 0.0).to_quaternion();
+                }
+                std::thread::sleep(Duration::from_millis(w.stall_ms));
+                view.render(&mut w.scene, &w.camera);
+            }));
         let (mut fps_3d, mut stall, mut paused, mut adaptive) = (24u32, false, false, false);
         render.set_fps(ViewId::PRIMARY, fps_3d as f32);
 
@@ -125,8 +131,13 @@ fn main() {
             style! { display: flex; flex-direction: column; gap: 8px; padding: 16px; width: 240px; },
         );
         let line = |ui: &mut Ui| ui.add_text(side, "");
-        let (ui_line, view_line, state_line, scale_line, clock_line) =
-            (line(&mut ui), line(&mut ui), line(&mut ui), line(&mut ui), line(&mut ui));
+        let (ui_line, view_line, state_line, scale_line, clock_line) = (
+            line(&mut ui),
+            line(&mut ui),
+            line(&mut ui),
+            line(&mut ui),
+            line(&mut ui),
+        );
         ui.add_text(side, "- / = 3D rate, [ / ] UI rate, h heavy 3D, space pause, a adaptive, o UI on change, drag to orbit");
         let mut surface = SurfaceView::new(
             &mut ui,
@@ -164,16 +175,23 @@ fn main() {
                         }
                         cursor = at;
                     }
-                    WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                    WindowEvent::MouseInput {
+                        state,
+                        button: MouseButton::Left,
+                        ..
+                    } => {
                         // A drag starts on the view and goes on wherever the pointer goes.
                         dragging = state == ElementState::Pressed
                             && surface.point(&ui, cursor.0, cursor.1).is_some();
                     }
-                    WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                    WindowEvent::KeyboardInput { event, .. }
+                        if event.state == ElementState::Pressed =>
+                    {
                         let ui_cap = redraw.max_fps().unwrap_or(60.0).round() as u32;
                         match event.logical_key.as_ref() {
                             Key::Character("-") | Key::Character("=") => {
-                                fps_3d = step(fps_3d, event.logical_key == Key::Character("=".into()));
+                                fps_3d =
+                                    step(fps_3d, event.logical_key == Key::Character("=".into()));
                                 render.set_fps(ViewId::PRIMARY, fps_3d as f32);
                             }
                             Key::Character("[") => redraw.set_max_fps(step(ui_cap, false) as f32),
@@ -222,7 +240,10 @@ fn main() {
                             RedrawMode::OnChange => ", on change",
                         };
                         ui.set_text(ui_line, format!("UI: {ui_fps:.0} fps (cap {cap}{mode})"));
-                        ui.set_text(view_line, format!("3D: {:.0} fps (cap {fps_3d})", stats.fps));
+                        ui.set_text(
+                            view_line,
+                            format!("3D: {:.0} fps (cap {fps_3d})", stats.fps),
+                        );
                         ui.set_text(
                             state_line,
                             match (surface.failure(), paused, stall) {
@@ -244,16 +265,32 @@ fn main() {
                         // A clock that ticks only in continuous mode: on change,
                         // a still UI really is still.
                         if redraw.mode() == RedrawMode::Continuous {
-                            ui.set_text(clock_line, format!("UI clock: {:.2} s", start.elapsed().as_secs_f32()));
+                            ui.set_text(
+                                clock_line,
+                                format!("UI clock: {:.2} s", start.elapsed().as_secs_f32()),
+                            );
                         }
 
                         let scale = window_for_loop.scale_factor() as f32;
                         let (w, h) = view.size();
-                        ui.layout(w as f32 / scale, h as f32 / scale, &mut pass.text_measure(scale));
+                        ui.layout(
+                            w as f32 / scale,
+                            h as f32 / scale,
+                            &mut pass.text_measure(scale),
+                        );
                         surface.update(&ui, &mut pass, scale);
                         let scene = ui.scene();
                         view.present_with(|device, queue, target, size, format| {
-                            pass.draw_retained(device, queue, &scene, scale, target, size, format, [0.07, 0.08, 0.1, 1.0]);
+                            pass.draw_retained(
+                                device,
+                                queue,
+                                &scene,
+                                scale,
+                                target,
+                                size,
+                                format,
+                                [0.07, 0.08, 0.1, 1.0],
+                            );
                         });
                     }
                     _ => {}

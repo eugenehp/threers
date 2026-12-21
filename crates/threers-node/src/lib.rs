@@ -1829,7 +1829,11 @@ impl JsMaterial {
         match &mut self.inner {
             Material::Standard(m) => threers::materials::bake_layers(m, &layers, size),
             Material::Physical(m) => threers::materials::bake_layers(m, &layers, size),
-            _ => return Err(bad(format!("bakeLayers: a {kind} material has no maps to bake into"))),
+            _ => {
+                return Err(bad(format!(
+                    "bakeLayers: a {kind} material has no maps to bake into"
+                )))
+            }
         }
         Ok(())
     }
@@ -2225,7 +2229,11 @@ impl JsMaterial {
             ),
             ("dispersion", o.dispersion.is_some(), &[Physical]),
             ("subsurface", o.subsurface.is_some(), &[Physical]),
-            ("subsurfaceRadius", o.subsurface_radius.is_some(), &[Physical]),
+            (
+                "subsurfaceRadius",
+                o.subsurface_radius.is_some(),
+                &[Physical],
+            ),
         ];
         for (name, set, allowed) in fields {
             if set && !allowed.contains(&kind) {

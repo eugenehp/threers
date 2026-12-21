@@ -245,8 +245,13 @@ impl Page {
     fn new() -> Self {
         let mut ui = Ui::new();
         let root = ui.root();
-        ui.update_style(root, |s| s.flex_direction = threers_ui::FlexDirection::Column);
-        let row = ui.add_box(root, style! { display: flex; flex-direction: row; gap: 20px; height: 20px; });
+        ui.update_style(root, |s| {
+            s.flex_direction = threers_ui::FlexDirection::Column
+        });
+        let row = ui.add_box(
+            root,
+            style! { display: flex; flex-direction: row; gap: 20px; height: 20px; },
+        );
         ui.add_text(row, "Name");
         ui.add_text(row, "Value");
         let b = ui.add_box(root, style! { height: 20px; });
@@ -263,7 +268,15 @@ impl Page {
             .collect();
         let mut input = Input::new();
         let editing = TextEditing::new(&mut ui, &mut input);
-        let mut p = Page { ui, input, state: State::default(), editing, list, lines, t: 0.0 };
+        let mut p = Page {
+            ui,
+            input,
+            state: State::default(),
+            editing,
+            list,
+            lines,
+            t: 0.0,
+        };
         p.frame();
         p
     }
@@ -272,10 +285,12 @@ impl Page {
         self.t += 1.0 / 60.0;
         let m = &mut FixedWidthText(10.0);
         self.input.tick(&mut self.ui, &mut self.state, self.t);
-        self.editing.tick(&mut self.ui, &self.input, &mut self.state, self.t, m);
+        self.editing
+            .tick(&mut self.ui, &self.input, &mut self.state, self.t, m);
         for _ in 0..2 {
             self.ui.layout(400.0, 300.0, m);
-            self.editing.place(&mut self.ui, &mut self.input, &mut self.state, m);
+            self.editing
+                .place(&mut self.ui, &mut self.input, &mut self.state, m);
         }
         self.ui.layout(400.0, 300.0, m);
     }
@@ -288,22 +303,49 @@ impl Page {
 
     fn down(&mut self, (x, y): (f32, f32), shift: bool) {
         let m = &mut FixedWidthText(10.0);
-        self.editing.pointer_down(&mut self.ui, &mut self.input, &mut self.state, x, y, PointerButton::Primary, shift, m);
+        self.editing.pointer_down(
+            &mut self.ui,
+            &mut self.input,
+            &mut self.state,
+            x,
+            y,
+            PointerButton::Primary,
+            shift,
+            m,
+        );
     }
 
     fn drag(&mut self, (x, y): (f32, f32)) {
         let m = &mut FixedWidthText(10.0);
-        self.editing.pointer_move(&mut self.ui, &mut self.input, &mut self.state, x, y, m);
+        self.editing
+            .pointer_move(&mut self.ui, &mut self.input, &mut self.state, x, y, m);
     }
 
     fn up(&mut self, (x, y): (f32, f32)) {
-        self.editing.pointer_up(&mut self.ui, &mut self.input, &mut self.state, x, y, PointerButton::Primary);
+        self.editing.pointer_up(
+            &mut self.ui,
+            &mut self.input,
+            &mut self.state,
+            x,
+            y,
+            PointerButton::Primary,
+        );
     }
 
     fn touch(&mut self, phase: TouchPhase, (x, y): (f32, f32)) {
         let m = &mut FixedWidthText(10.0);
         let t = self.t;
-        self.editing.touch(&mut self.ui, &mut self.input, &mut self.state, 1, phase, x, y, t, m);
+        self.editing.touch(
+            &mut self.ui,
+            &mut self.input,
+            &mut self.state,
+            1,
+            phase,
+            x,
+            y,
+            t,
+            m,
+        );
     }
 
     fn text(&self) -> String {
@@ -333,15 +375,28 @@ fn a_page_selection_runs_from_one_piece_of_text_to_the_next() {
     let e = p.at(1, 4);
     p.drag(e);
     p.up(e);
-    assert_eq!(p.text(), "ne 00\nline", "dragged on after a Shift-click, it shrinks too");
+    assert_eq!(
+        p.text(),
+        "ne 00\nline",
+        "dragged on after a Shift-click, it shrinks too"
+    );
     // outside the list: beside each other a space apart, a button's label left out
     p.down((1.0, 10.0), false);
     p.drag((390.0, 50.0));
     p.up((390.0, 50.0));
     assert_eq!(p.text(), "Name Value\nAfter");
     // Copy has it all
-    assert!(p.editing.key("c", KeyModifiers { meta: true, ..Default::default() }));
-    assert_eq!(p.editing.take_requests(), vec![Request::Copy("Name Value\nAfter".into())]);
+    assert!(p.editing.key(
+        "c",
+        KeyModifiers {
+            meta: true,
+            ..Default::default()
+        }
+    ));
+    assert_eq!(
+        p.editing.take_requests(),
+        vec![Request::Copy("Name Value\nAfter".into())]
+    );
 }
 
 #[test]
@@ -368,7 +423,11 @@ fn a_drag_held_at_the_edge_scrolls_and_selects_on() {
     for _ in 0..200 {
         p.frame();
     }
-    assert!(p.text().lines().count() == 29 && p.text().contains("line 28"), "to the end: {}", p.text());
+    assert!(
+        p.text().lines().count() == 29 && p.text().contains("line 28"),
+        "to the end: {}",
+        p.text()
+    );
     p.up(out);
     let at = p.scrolled();
     p.frame();

@@ -311,14 +311,22 @@ mod to_screen_tests {
         camera.target = Vector3::new(0.0, 0.0, -1.0);
         camera.up = Vector3::new(0.0, 1.0, 0.0);
         // Dead ahead: the middle.
-        let (x, y, depth) = camera.to_screen(Vector3::new(0.0, 0.0, -5.0), 200.0, 100.0).unwrap();
+        let (x, y, depth) = camera
+            .to_screen(Vector3::new(0.0, 0.0, -5.0), 200.0, 100.0)
+            .unwrap();
         assert!((x - 100.0).abs() < 1e-3 && (y - 50.0).abs() < 1e-3 && (depth - 5.0).abs() < 1e-5);
         // 45° up, at a 90° field of view: the top edge.
-        let (_, y, _) = camera.to_screen(Vector3::new(0.0, 5.0, -5.0), 200.0, 100.0).unwrap();
+        let (_, y, _) = camera
+            .to_screen(Vector3::new(0.0, 5.0, -5.0), 200.0, 100.0)
+            .unwrap();
         assert!(y.abs() < 1e-3);
         // Right, at twice as wide: the right edge.
-        let (x, _, _) = camera.to_screen(Vector3::new(10.0, 0.0, -5.0), 200.0, 100.0).unwrap();
+        let (x, _, _) = camera
+            .to_screen(Vector3::new(10.0, 0.0, -5.0), 200.0, 100.0)
+            .unwrap();
         assert!((x - 200.0).abs() < 1e-3);
-        assert!(camera.to_screen(Vector3::new(0.0, 0.0, 5.0), 200.0, 100.0).is_none());
+        assert!(camera
+            .to_screen(Vector3::new(0.0, 0.0, 5.0), 200.0, 100.0)
+            .is_none());
     }
 }

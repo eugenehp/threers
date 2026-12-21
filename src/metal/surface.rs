@@ -100,7 +100,9 @@ impl MetalSurface {
         let _pool = AutoreleasePool::new();
         require_main_thread("MetalSurface::from_ui_view")?;
         if ui_view.is_null() {
-            return Err(MetalError::Unsupported("from_ui_view with a null view".into()));
+            return Err(MetalError::Unsupported(
+                "from_ui_view with a null view".into(),
+            ));
         }
         let layer: Id = unsafe { msg0(ui_view as Id, sel!("layer")) };
         unsafe { Self::from_layer(device, layer.cast(), width, height, sample_count) }
@@ -141,7 +143,8 @@ impl MetalSurface {
                     .into(),
             ));
         }
-        let layer = unsafe { Owned::retain(layer) }.ok_or_else(|| MetalError::Allocation("CAMetalLayer".into()))?;
+        let layer = unsafe { Owned::retain(layer) }
+            .ok_or_else(|| MetalError::Allocation("CAMetalLayer".into()))?;
         unsafe { Self::build(device, layer, width, height, sample_count) }
     }
 

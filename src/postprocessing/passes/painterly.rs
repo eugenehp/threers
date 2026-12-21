@@ -235,10 +235,12 @@ impl Pass for PencilSketchPass {
             );
         }
         let p = &self.props;
-        let fx = Fx::new(kinds::PENCIL)
-            .input(read)
-            .depth(&tensor)
-            .p2([p.f("length"), p.f("density"), p.f("edges"), 0.0]);
+        let fx = Fx::new(kinds::PENCIL).input(read).depth(&tensor).p2([
+            p.f("length"),
+            p.f("density"),
+            p.f("edges"),
+            0.0,
+        ]);
         finish(ctx, &self.state, fx, write);
     }
 }

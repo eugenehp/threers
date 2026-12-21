@@ -47,7 +47,12 @@ impl Profile {
         let d = 1.0 / (3.0 * sigma_t_p);
         let a_bc = optics::diffuse_fresnel_a(eta);
         let z_r = 1.0 / sigma_t_p;
-        Profile { sigma_tr, alpha_p: sigma_s_p / sigma_t_p, z_r, z_v: z_r + 4.0 * a_bc * d }
+        Profile {
+            sigma_tr,
+            alpha_p: sigma_s_p / sigma_t_p,
+            z_r,
+            z_v: z_r + 4.0 * a_bc * d,
+        }
     }
 
     pub fn eval(&self, r: f64) -> f64 {
@@ -86,7 +91,9 @@ pub fn wall_irradiance(j: &Jade, ls: &LightState) -> Vec<[f64; 3]> {
         let ft = 1.0 - optics::fresnel_dielectric(cos, j.medium.eta);
         let (len, trans) = j.path_to(wall.outer, p + n * 1e-6, light.position);
         let len = len.max(0.0);
-        [0, 1, 2].map(|ch| light.intensity[ch] / d2 * cos * ft * trans * (-j.medium.sigma_t[ch] * len).exp())
+        [0, 1, 2].map(|ch| {
+            light.intensity[ch] / d2 * cos * ft * trans * (-j.medium.sigma_t[ch] * len).exp()
+        })
     };
     #[cfg(feature = "parallel")]
     {
@@ -123,7 +130,9 @@ pub fn corner_exitance(j: &Jade, ls: &LightState) -> Vec<[f64; 3]> {
     }
     let h = (8.0 * j.mean_wall_size()).max(1e-6);
     let dims = [0, 1, 2].map(|k| (((hi[k] - lo[k]) / h).floor() as usize + 1).max(1));
-    let cell_of = |p: V3| -> [usize; 3] { [0, 1, 2].map(|k| (((p[k] - lo[k]) / h) as usize).min(dims[k] - 1)) };
+    let cell_of = |p: V3| -> [usize; 3] {
+        [0, 1, 2].map(|k| (((p[k] - lo[k]) / h) as usize).min(dims[k] - 1))
+    };
     let index = |c: [usize; 3]| (c[2] * dims[1] + c[1]) * dims[0] + c[0];
     let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
     for (w, wall) in j.walls.iter().enumerate() {
@@ -154,12 +163,23 @@ pub fn corner_exitance(j: &Jade, ls: &LightState) -> Vec<[f64; 3]> {
                 alb[ch] += al[ch] * a;
             }
         }
-        let c = [bi % dims[0], (bi / dims[0]) % dims[1], bi / (dims[0] * dims[1])];
+        let c = [
+            bi % dims[0],
+            (bi / dims[0]) % dims[1],
+            bi / (dims[0] * dims[1]),
+        ];
         aggs.push(Agg {
             cell: c,
             pos: pos / area,
             power: pw,
-            profile: [0, 1, 2].map(|ch| Profile::new(j.medium.sigma_t[ch], alb[ch] / area, j.medium.g, j.medium.eta)),
+            profile: [0, 1, 2].map(|ch| {
+                Profile::new(
+                    j.medium.sigma_t[ch],
+                    alb[ch] / area,
+                    j.medium.g,
+                    j.medium.eta,
+                )
+            }),
         });
     }
 
@@ -220,7 +240,11 @@ mod tests {
                 sum += p.eval(r + 0.5 * dr) * 2.0 * std::f64::consts::PI * (r + 0.5 * dr) * dr;
                 r += dr;
             }
-            assert!((sum / p.total() - 1.0).abs() < 0.02, "σt {st} a {a}: ∫R_d {sum} vs closed form {}", p.total());
+            assert!(
+                (sum / p.total() - 1.0).abs() < 0.02,
+                "σt {st} a {a}: ∫R_d {sum} vs closed form {}",
+                p.total()
+            );
         }
     }
 }

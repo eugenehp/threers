@@ -92,7 +92,11 @@ impl<'a> Reader<'a> {
         Self::sharing(file, std::rc::Rc::new(file.index()), tolerance)
     }
 
-    fn sharing(file: &'a StepFile, index: std::rc::Rc<HashMap<u64, &'a Entity>>, tolerance: f64) -> Self {
+    fn sharing(
+        file: &'a StepFile,
+        index: std::rc::Rc<HashMap<u64, &'a Entity>>,
+        tolerance: f64,
+    ) -> Self {
         Reader {
             index,
             file,
@@ -960,7 +964,11 @@ impl<'a> Reader<'a> {
         //
         // So an imported face cannot recover that boundary by deriving, however
         // the rings are classified. It has to be given one.
-        (Body::from_parts(surfaces, self.vertices, edges, faces), report, face_ids)
+        (
+            Body::from_parts(surfaces, self.vertices, edges, faces),
+            report,
+            face_ids,
+        )
     }
 }
 
@@ -1285,7 +1293,11 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
     // A style names its colour some levels down (presentation style
     // assignment, surface style usage, side style, fill area, ...); follow
     // references until a colour turns up.
-    fn colour_of<'e>(e: &'e Entity, index: &HashMap<u64, &'e Entity>, depth: u32) -> Option<[f32; 3]> {
+    fn colour_of<'e>(
+        e: &'e Entity,
+        index: &HashMap<u64, &'e Entity>,
+        depth: u32,
+    ) -> Option<[f32; 3]> {
         if let Some(a) = e.part("COLOUR_RGB") {
             let c = |i: usize| a.get(i).and_then(|v| v.as_real()).unwrap_or(0.5) as f32;
             return Some([c(1), c(2), c(3)]);
@@ -1318,12 +1330,23 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
         }
         let mut rs = Vec::new();
         e.args.iter().for_each(|a| refs(a, &mut rs));
-        rs.into_iter().filter_map(|r| index.get(&r)).find_map(|n| colour_of(n, index, depth - 1))
+        rs.into_iter()
+            .filter_map(|r| index.get(&r))
+            .find_map(|n| colour_of(n, index, depth - 1))
     }
     let mut colour: HashMap<u64, [f32; 3]> = HashMap::new();
-    for e in file.data.iter().filter(|e| e.is("STYLED_ITEM") || e.is("OVER_RIDING_STYLED_ITEM")) {
-        let a = e.part("OVER_RIDING_STYLED_ITEM").or_else(|| e.part("STYLED_ITEM")).unwrap_or(&[]);
-        let (Some(styles), Some(item)) = (a.get(1), a.get(2).and_then(|v| v.as_ref())) else { continue };
+    for e in file
+        .data
+        .iter()
+        .filter(|e| e.is("STYLED_ITEM") || e.is("OVER_RIDING_STYLED_ITEM"))
+    {
+        let a = e
+            .part("OVER_RIDING_STYLED_ITEM")
+            .or_else(|| e.part("STYLED_ITEM"))
+            .unwrap_or(&[]);
+        let (Some(styles), Some(item)) = (a.get(1), a.get(2).and_then(|v| v.as_ref())) else {
+            continue;
+        };
         let mut found = None;
         for s in styles.as_list().unwrap_or(&[]) {
             if let Some(se) = get(s) {
@@ -1358,7 +1381,11 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
     // ---- the assembly: representations linked with and without a placement
     fn placement(e: &Entity, index: &HashMap<u64, &Entity>) -> [f64; 12] {
         let a = e.part("AXIS2_PLACEMENT_3D").unwrap_or(&[]);
-        let get = |i: usize| a.get(i).and_then(|v| v.as_ref()).and_then(|r| index.get(&r).copied());
+        let get = |i: usize| {
+            a.get(i)
+                .and_then(|v| v.as_ref())
+                .and_then(|r| index.get(&r).copied())
+        };
         let vec3 = |e: Option<&Entity>, name: &str, d: [f64; 3]| -> [f64; 3] {
             e.and_then(|e| e.part(name))
                 .and_then(|p| p.get(1))
@@ -1367,11 +1394,14 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
                 .unwrap_or(d)
         };
         let o = vec3(get(1), "CARTESIAN_POINT", [0.0; 3]);
-        let z = v3::normalize(vec3(get(2), "DIRECTION", [0.0, 0.0, 1.0])).unwrap_or([0.0, 0.0, 1.0]);
+        let z =
+            v3::normalize(vec3(get(2), "DIRECTION", [0.0, 0.0, 1.0])).unwrap_or([0.0, 0.0, 1.0]);
         let xr = vec3(get(3), "DIRECTION", [1.0, 0.0, 0.0]);
         let x = v3::normalize(v3::sub(xr, v3::scale(z, v3::dot(xr, z)))).unwrap_or([1.0, 0.0, 0.0]);
         let y = v3::cross(z, x);
-        [x[0], y[0], z[0], o[0], x[1], y[1], z[1], o[1], x[2], y[2], z[2], o[2]]
+        [
+            x[0], y[0], z[0], o[0], x[1], y[1], z[1], o[1], x[2], y[2], z[2], o[2],
+        ]
     }
     fn mul(a: &[f64; 12], b: &[f64; 12]) -> [f64; 12] {
         let mut m = [0.0; 12];
@@ -1417,8 +1447,18 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
     // child frame -> (parent frame, child-to-parent)
     let mut links: Vec<(u64, u64, [f64; 12])> = Vec::new();
     for e in &file.data {
-        let Some(rr) = e.part("REPRESENTATION_RELATIONSHIP").or_else(|| e.part("SHAPE_REPRESENTATION_RELATIONSHIP").filter(|a| a.len() >= 4)) else { continue };
-        let (Some(r1), Some(r2)) = (rr.get(2).and_then(|v| v.as_ref()), rr.get(3).and_then(|v| v.as_ref())) else { continue };
+        let Some(rr) = e.part("REPRESENTATION_RELATIONSHIP").or_else(|| {
+            e.part("SHAPE_REPRESENTATION_RELATIONSHIP")
+                .filter(|a| a.len() >= 4)
+        }) else {
+            continue;
+        };
+        let (Some(r1), Some(r2)) = (
+            rr.get(2).and_then(|v| v.as_ref()),
+            rr.get(3).and_then(|v| v.as_ref()),
+        ) else {
+            continue;
+        };
         let t = e
             .part("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
             .and_then(|a| a.first())
@@ -1426,7 +1466,12 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
             .and_then(|t| t.part("ITEM_DEFINED_TRANSFORMATION"));
         match t {
             Some(t) => {
-                let p = |i: usize| t.get(i).and_then(|v| get(v)).map(|e| placement(e, &index)).unwrap_or(IDENTITY);
+                let p = |i: usize| {
+                    t.get(i)
+                        .and_then(|v| get(v))
+                        .map(|e| placement(e, &index))
+                        .unwrap_or(IDENTITY)
+                };
                 // rep_1 is the component, placed so that its item_1 frame
                 // lands on the assembly's item_2
                 links.push((r1, r2, mul(&p(3), &inverse(&p(2)))));
@@ -1439,8 +1484,16 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
             }
         }
     }
-    let links: Vec<(u64, u64, [f64; 12])> = links.into_iter().map(|(c, p, m)| (find(&mut parent, c), find(&mut parent, p), m)).collect();
-    fn instances(f: u64, links: &[(u64, u64, [f64; 12])], memo: &mut HashMap<u64, Vec<[f64; 12]>>, depth: u32) -> Vec<[f64; 12]> {
+    let links: Vec<(u64, u64, [f64; 12])> = links
+        .into_iter()
+        .map(|(c, p, m)| (find(&mut parent, c), find(&mut parent, p), m))
+        .collect();
+    fn instances(
+        f: u64,
+        links: &[(u64, u64, [f64; 12])],
+        memo: &mut HashMap<u64, Vec<[f64; 12]>>,
+        depth: u32,
+    ) -> Vec<[f64; 12]> {
         if let Some(v) = memo.get(&f) {
             return v.clone();
         }
@@ -1465,9 +1518,20 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
     let mut shapes = Vec::new();
     for e in &file.data {
         let (shells, owner): (Vec<u64>, u64) = if let Some(a) = e.part("MANIFOLD_SOLID_BREP") {
-            (a.get(1).and_then(|v| v.as_ref()).into_iter().collect(), e.id)
+            (
+                a.get(1).and_then(|v| v.as_ref()).into_iter().collect(),
+                e.id,
+            )
         } else if let Some(a) = e.part("SHELL_BASED_SURFACE_MODEL") {
-            (a.get(1).and_then(|l| l.as_list()).unwrap_or(&[]).iter().filter_map(|v| v.as_ref()).collect(), e.id)
+            (
+                a.get(1)
+                    .and_then(|l| l.as_list())
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|v| v.as_ref())
+                    .collect(),
+                e.id,
+            )
         } else {
             continue;
         };
@@ -1477,11 +1541,22 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
             None => vec![IDENTITY],
         };
         for s in shells {
-            let Some(shell) = index.get(&s).copied() else { continue };
-            let (body, report, face_ids) = Reader::sharing(&file, index.clone(), tolerance).shell(shell);
+            let Some(shell) = index.get(&s).copied() else {
+                continue;
+            };
+            let (body, report, face_ids) =
+                Reader::sharing(&file, index.clone(), tolerance).shell(shell);
             let solid_colour = colour.get(&owner).or_else(|| colour.get(&s)).copied();
-            let face_colors = face_ids.iter().map(|f| colour.get(f).copied().or(solid_colour)).collect();
-            shapes.push(Shape { body, face_colors, instances: inst.clone(), report });
+            let face_colors = face_ids
+                .iter()
+                .map(|f| colour.get(f).copied().or(solid_colour))
+                .collect();
+            shapes.push(Shape {
+                body,
+                face_colors,
+                instances: inst.clone(),
+                report,
+            });
         }
     }
     if shapes.is_empty() {

@@ -2,7 +2,13 @@ use super::*;
 
 /// What collecting a frame gives: its uniforms, the draws, the counts, the
 /// shadow casters and the textures each view slot binds.
-type Collected = (FrameUniforms, Vec<DrawItem>, MetalRenderStats, Casters, Vec<(usize, Arc<Texture>)>);
+type Collected = (
+    FrameUniforms,
+    Vec<DrawItem>,
+    MetalRenderStats,
+    Casters,
+    Vec<(usize, Arc<Texture>)>,
+);
 
 impl MetalRenderer {
     /// Drop cache entries no frame has touched in [`cache_retention`](Self::set_cache_retention)
@@ -38,7 +44,12 @@ impl MetalRenderer {
             view_matrices[i] = v.view_matrix.elements;
             // w: 1 with reversed depth, as the wgpu frame has it — what a
             // translated `ShaderMaterial` reading `ss_depth_tex` tests.
-            camera_pos[i] = [v.position.x, v.position.y, v.position.z, if pass.reverse_z { 1.0 } else { 0.0 }];
+            camera_pos[i] = [
+                v.position.x,
+                v.position.y,
+                v.position.z,
+                if pass.reverse_z { 1.0 } else { 0.0 },
+            ];
         }
         let mut frame_u = FrameUniforms {
             view_proj,
@@ -70,17 +81,28 @@ impl MetalRenderer {
                 scene.fog.mode as f32,
             ],
             fog_params: [scene.fog.near, scene.fog.far, scene.fog.density, 0.0],
-            medium: scene.medium.filter(|m| m.density > 0.0).map_or([0.0; 4], |m| {
-                [
-                    m.density,
-                    m.anisotropy,
-                    crate::renderer::MEDIUM_STEPS as f32,
-                    m.bounds.is_some() as u32 as f32,
-                ]
-            }),
-            medium_albedo: scene.medium.map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
-            medium_min: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
-            medium_max: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
+            medium: scene
+                .medium
+                .filter(|m| m.density > 0.0)
+                .map_or([0.0; 4], |m| {
+                    [
+                        m.density,
+                        m.anisotropy,
+                        crate::renderer::MEDIUM_STEPS as f32,
+                        m.bounds.is_some() as u32 as f32,
+                    ]
+                }),
+            medium_albedo: scene
+                .medium
+                .map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
+            medium_min: scene
+                .medium
+                .and_then(|m| m.bounds)
+                .map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
+            medium_max: scene
+                .medium
+                .and_then(|m| m.bounds)
+                .map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
             ..Default::default()
         };
         frame_u.rect_counts[2] = self.reflective_transparency as u32;
@@ -512,7 +534,11 @@ impl MetalRenderer {
                 "geometry buffers: {:.2} GB across {} cached ({})",
                 stats.geometry_bytes as f64 / (1u64 << 30) as f64,
                 self.geometries.len(),
-                if slim_lines_enabled() { "slim lines" } else { "full vertices" },
+                if slim_lines_enabled() {
+                    "slim lines"
+                } else {
+                    "full vertices"
+                },
             );
         }
         (frame_u, items, stats, casters, spot_cookies)

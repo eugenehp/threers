@@ -84,7 +84,11 @@ fn mark_reset() {
 fn mark_report() -> String {
     MARKS.with(|m| {
         let mut m = m.borrow_mut();
-        let out = m.1.iter().map(|(n, t, k)| format!("{n} {:.1}", t / *k as f64)).collect::<Vec<_>>().join(", ");
+        let out =
+            m.1.iter()
+                .map(|(n, t, k)| format!("{n} {:.1}", t / *k as f64))
+                .collect::<Vec<_>>()
+                .join(", ");
         m.1.clear();
         out
     })
@@ -291,7 +295,12 @@ impl<A: App> View<A> {
             .iter()
             .cloned()
             .map(|mut c| {
-                c.rect = threers::ui::Rect { x: c.rect.x * z, y: c.rect.y * z, width: c.rect.width * z, height: c.rect.height * z };
+                c.rect = threers::ui::Rect {
+                    x: c.rect.x * z,
+                    y: c.rect.y * z,
+                    width: c.rect.width * z,
+                    height: c.rect.height * z,
+                };
                 c.radius *= z;
                 c
             })
@@ -441,8 +450,15 @@ impl<A: App> View<A> {
         // THREERS_TOUCH_LOG: each finger, pinch and pan as it comes, and
         // where it went (the UI or the view)
         static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *LOG.get_or_init(|| std::env::var_os("THREERS_TOUCH_LOG").is_some()) && (1..=3).contains(&key) {
-            eprintln!("touchlog key {key} a {a:.3} b {b:.1} c {c:.1} on_ui {} zoom {} scale {}", self.on_ui(), self.ui_zoom, self.scale);
+        if *LOG.get_or_init(|| std::env::var_os("THREERS_TOUCH_LOG").is_some())
+            && (1..=3).contains(&key)
+        {
+            eprintln!(
+                "touchlog key {key} a {a:.3} b {b:.1} c {c:.1} on_ui {} zoom {} scale {}",
+                self.on_ui(),
+                self.ui_zoom,
+                self.scale
+            );
         }
         match key {
             k if k == Key::Resize as u32 => {
@@ -479,7 +495,8 @@ impl<A: App> View<A> {
             k if k == Key::Keyboard as u32 && a.is_finite() && a >= 0.0 => {
                 if let Some(name) = key_name(a as u32) {
                     let held = crate::KeyModifiers::from_shell(b, c);
-                    self.key_held.down(&name, held, self.key_clock.elapsed().as_secs_f64());
+                    self.key_held
+                        .down(&name, held, self.key_clock.elapsed().as_secs_f64());
                     self.app.key_with(&name, held);
                 }
             }
@@ -496,19 +513,36 @@ impl<A: App> View<A> {
         w: u32,
         h: u32,
         camera: &threers::cameras::PerspectiveCamera,
-        draw: impl FnOnce(&mut threers::metal::MetalHeadlessRenderer, &mut Scene) -> Result<T, threers::metal::MetalError>,
+        draw: impl FnOnce(
+            &mut threers::metal::MetalHeadlessRenderer,
+            &mut Scene,
+        ) -> Result<T, threers::metal::MetalError>,
     ) -> Result<T, String> {
         let ao = self.app.ambient_occlusion();
         let (tone, exposure) = self.app.tone_mapping();
         let device = self.renderer.device().clone();
-        let slot = if record { &mut self.recorder } else { &mut self.offscreen };
+        let slot = if record {
+            &mut self.recorder
+        } else {
+            &mut self.offscreen
+        };
         let r = match slot {
             Some(r) => r,
             slot => {
                 // the moving frame's: half the samples (seen in motion; its
                 // targets a quarter of a full frame's memory)
-                let samples = if self.making_moving && !record { MOVING_SAMPLES } else { SAMPLES };
-                slot.insert(threers::metal::MetalHeadlessRenderer::builder().size(w, h).msaa(samples).build_on(&device).map_err(|e| format!("{e:?}"))?)
+                let samples = if self.making_moving && !record {
+                    MOVING_SAMPLES
+                } else {
+                    SAMPLES
+                };
+                slot.insert(
+                    threers::metal::MetalHeadlessRenderer::builder()
+                        .size(w, h)
+                        .msaa(samples)
+                        .build_on(&device)
+                        .map_err(|e| format!("{e:?}"))?,
+                )
             }
         };
         r.resize(w, h).map_err(|e| format!("{e:?}"))?;
@@ -531,7 +565,9 @@ impl<A: App> View<A> {
     /// and its writer then fails without a word), as BGRA for the shell's
     /// video writer.
     fn record_frame(&mut self, w: u32, h: u32) {
-        let Ok(mut rec) = crate::RECORDING.lock() else { return };
+        let Ok(mut rec) = crate::RECORDING.lock() else {
+            return;
+        };
         let Some(r) = rec.as_mut() else { return };
         if crate::FRAME.lock().map_or(true, |f| f.is_some()) || r.made >= r.frames {
             return;
@@ -549,8 +585,12 @@ impl<A: App> View<A> {
         let turned = v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c));
         cam.position = t + turned;
         drop(rec);
-        let shot = self.draw_offscreen(true, vw, vh, &cam, |rr, scene| rr.render_to_rgba(scene, &cam));
-        let Ok(mut rec) = crate::RECORDING.lock() else { return };
+        let shot = self.draw_offscreen(true, vw, vh, &cam, |rr, scene| {
+            rr.render_to_rgba(scene, &cam)
+        });
+        let Ok(mut rec) = crate::RECORDING.lock() else {
+            return;
+        };
         let Some(r) = rec.as_mut() else { return };
         match shot {
             Ok(mut px) => {
@@ -590,13 +630,17 @@ impl<A: App> View<A> {
         let (w, h) = self.surface.size();
         let middle = (w as f32 / 2.0 / k, h as f32 / 2.0 / k);
         let app = &mut self.app;
-        self.app_pinch.step(step, (at.0 / k, at.1 / k), middle, |s, x, y, phase| app.pinch(s, x, y, phase))
+        self.app_pinch
+            .step(step, (at.0 / k, at.1 / k), middle, |s, x, y, phase| {
+                app.pinch(s, x, y, phase)
+            })
     }
 
     /// The fingers lifted.
     fn pinch_over(&mut self) {
         let app = &mut self.app;
-        self.app_pinch.over(|s, x, y, phase| app.pinch(s, x, y, phase));
+        self.app_pinch
+            .over(|s, x, y, phase| app.pinch(s, x, y, phase));
     }
 
     /// The finger to the UI, in its points. Whether the UI took it.
@@ -720,9 +764,13 @@ impl<A: App> View<A> {
         let t = self.camera.target;
         let Some(at) = self.pinch_at else { return t };
         let (w, h) = self.surface.size();
-        let ndc = threers::math::Vector2::new(2.0 * at.0 / w as f32 - 1.0, 1.0 - 2.0 * at.1 / h as f32);
+        let ndc =
+            threers::math::Vector2::new(2.0 * at.0 / w as f32 - 1.0, 1.0 - 2.0 * at.1 / h as f32);
         self.scene.update_world();
-        let mut ray = threers::Raycaster { first_hit_only: true, ..Default::default() };
+        let mut ray = threers::Raycaster {
+            first_hit_only: true,
+            ..Default::default()
+        };
         // (the camera's picture is shifted off a docked sidebar: undone for
         // the ray, its offset left out)
         let mut cam = self.camera.clone();
@@ -734,8 +782,13 @@ impl<A: App> View<A> {
         }
         // none: at the target's depth along the ray
         let d = ray.ray.direction;
-        let along = (t - ray.ray.origin).dot(self.camera.target - self.camera.position) / (self.camera.target - self.camera.position).length().max(1e-9);
-        let cos = d.dot((self.camera.target - self.camera.position).normalize()).max(0.2);
+        let along = (t - ray.ray.origin).dot(self.camera.target - self.camera.position)
+            / (self.camera.target - self.camera.position)
+                .length()
+                .max(1e-9);
+        let cos = d
+            .dot((self.camera.target - self.camera.position).normalize())
+            .max(0.2);
         ray.ray.origin + d * (along / cos)
     }
 
@@ -836,7 +889,10 @@ impl<A: App> View<A> {
         if let Some(session) = &self.session {
             let lens = self.app.lens();
             // the picture for the app's own vision, if it asks, with the pose
-            let image = self.app.wants_camera_image().and_then(|step| session.camera_image(step));
+            let image = self
+                .app
+                .wants_camera_image()
+                .and_then(|step| session.camera_image(step));
             let camera = session.camera(self.surface.size(), lens.near, lens.far);
             crate::put_camera_image(image);
             if let Some((world, projection)) = camera {
@@ -905,7 +961,10 @@ impl<A: App> View<A> {
         };
         let (w, h) = self.surface.size();
         // the UI in its pixels, the app's zoom of a point each
-        self.ui_zoom = self.app.ui_zoom(w as f32 / self.scale, h as f32 / self.scale).clamp(0.5, 3.0);
+        self.ui_zoom = self
+            .app
+            .ui_zoom(w as f32 / self.scale, h as f32 / self.scale)
+            .clamp(0.5, 3.0);
         let k = self.scale * self.ui_zoom;
         let surface = Surface {
             place: Place::Screen,
@@ -949,7 +1008,9 @@ impl<A: App> View<A> {
             }
         }
         for (k, text) in typed {
-            let Some((x, y)) = native::find(&self.native, k).map(|c| c.centre()) else { continue };
+            let Some((x, y)) = native::find(&self.native, k).map(|c| c.centre()) else {
+                continue;
+            };
             if self.typing != Some(k) {
                 let button = PointerButton::Primary;
                 self.app
@@ -967,7 +1028,11 @@ impl<A: App> View<A> {
         if !shown {
             self.native.clear();
         } else if changed || self.native.is_empty() {
-            self.native = self.app.ui(&surface).map(|ui| native::controls(ui)).unwrap_or_default();
+            self.native = self
+                .app
+                .ui(&surface)
+                .map(|ui| native::controls(ui))
+                .unwrap_or_default();
         }
         let (tone, exposure) = self.app.tone_mapping();
         self.renderer.set_tone_mapping(tone, exposure);
@@ -983,7 +1048,9 @@ impl<A: App> View<A> {
         // a picture asked for: the view once more, offscreen
         if crate::take_snapshot() && self.mode == Mode::Window {
             let camera = self.camera.clone();
-            match self.draw_offscreen(false, w, h, &camera, |r, scene| r.render_to_rgba(scene, &camera)) {
+            match self.draw_offscreen(false, w, h, &camera, |r, scene| {
+                r.render_to_rgba(scene, &camera)
+            }) {
                 Ok(rgba) => self.app.snapshot(w, h, rgba),
                 Err(e) => eprintln!("threers: snapshot: {e}"),
             }
@@ -1008,7 +1075,11 @@ impl<A: App> View<A> {
             self.moving = None;
             self.last_scene = None;
         }
-        if still && self.mode == Mode::Window && self.app.ambient_occlusion().is_some() && std::env::var_os("THREERS_NO_AO").is_none() {
+        if still
+            && self.mode == Mode::Window
+            && self.app.ambient_occlusion().is_some()
+            && std::env::var_os("THREERS_NO_AO").is_none()
+        {
             let camera = self.camera.clone();
             // moving: the smaller frame (its own renderer, kept, so a
             // gesture's start allocates nothing), filtered up
@@ -1025,8 +1096,17 @@ impl<A: App> View<A> {
                         std::mem::swap(&mut self.offscreen, &mut self.moving);
                     }
                     self.making_moving = moving;
-                    let (dw, dh) = if moving { (((w as f32) * MOVING_SCALE).round() as u32, ((h as f32) * MOVING_SCALE).round() as u32) } else { (w, h) };
-                    let t = self.draw_offscreen(false, dw, dh, &camera, |r, scene| r.render_to_texture(scene, &camera));
+                    let (dw, dh) = if moving {
+                        (
+                            ((w as f32) * MOVING_SCALE).round() as u32,
+                            ((h as f32) * MOVING_SCALE).round() as u32,
+                        )
+                    } else {
+                        (w, h)
+                    };
+                    let t = self.draw_offscreen(false, dw, dh, &camera, |r, scene| {
+                        r.render_to_texture(scene, &camera)
+                    });
                     self.making_moving = false;
                     if moving {
                         std::mem::swap(&mut self.offscreen, &mut self.moving);
@@ -1044,7 +1124,13 @@ impl<A: App> View<A> {
                     t
                 }
             };
-            let copy = |r: &mut threers::metal::MetalRenderer, t, p: &_| if moving { r.draw_texture_scaled(t, p) } else { r.draw_texture(t, p) };
+            let copy = |r: &mut threers::metal::MetalRenderer, t, p: &_| {
+                if moving {
+                    r.draw_texture_scaled(t, p)
+                } else {
+                    r.draw_texture(t, p)
+                }
+            };
             match texture {
                 Ok(t) => {
                     let drawn = if shown {
@@ -1068,9 +1154,7 @@ impl<A: App> View<A> {
                 .render_views(scene, &[view], &pass.without_drawable())
                 .and_then(|_| self.ui.pixels.draw(&mut self.renderer, &pass))
         } else {
-            self.renderer
-                .render_views(scene, &[view], &pass)
-                .map(drop)
+            self.renderer.render_views(scene, &[view], &pass).map(drop)
         };
         if let Err(e) = drawn {
             eprintln!("threers: frame: {e}");
@@ -1105,7 +1189,11 @@ impl<A: App> View<A> {
                     if r > 0.0 {
                         let az = d.x.atan2(d.z) + yaw;
                         let el = ((d.y / r).clamp(-1.0, 1.0).asin() + pitch).clamp(-1.45, 1.45);
-                        self.camera.position = t + threers::math::Vector3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos()) * r;
+                        self.camera.position = t + threers::math::Vector3::new(
+                            el.cos() * az.sin(),
+                            el.sin(),
+                            el.cos() * az.cos(),
+                        ) * r;
                         self.controls.reseed_from_camera(&self.camera);
                     }
                 }
@@ -1117,7 +1205,14 @@ impl<A: App> View<A> {
         let (sw, sh) = self.surface.size();
         let (sw, sh) = (sw as f32, sh.max(1) as f32);
         let left = (self.app.covered_left() * self.scale * self.ui_zoom).clamp(0.0, sw * 0.6);
-        self.camera.view_offset = (left > 0.0).then(|| threers::cameras::ViewOffset { full_width: sw, full_height: sh, x: -left * 0.5, y: 0.0, width: sw, height: sh });
+        self.camera.view_offset = (left > 0.0).then(|| threers::cameras::ViewOffset {
+            full_width: sw,
+            full_height: sh,
+            x: -left * 0.5,
+            y: 0.0,
+            width: sw,
+            height: sh,
+        });
         let aspect = (sw - left) / sh;
         self.app.view_aspect(aspect);
         if !self.framed
@@ -1129,9 +1224,14 @@ impl<A: App> View<A> {
             let distance = radius / (self.camera.fov.min(across) * 0.5).sin() * 1.1;
             // the first time, from the front; after, flown there, seen the
             // way it was (it jumped, turned back to the front)
-            let first = self.camera.position == self.camera.target || self.camera.position.length_sq() == 0.0;
+            let first = self.camera.position == self.camera.target
+                || self.camera.position.length_sq() == 0.0;
             let way = (self.camera.position - self.camera.target).normalize();
-            let way = if first || !way.x.is_finite() { Vector3::new(0.0, 0.0, 1.0) } else { way };
+            let way = if first || !way.x.is_finite() {
+                Vector3::new(0.0, 0.0, 1.0)
+            } else {
+                way
+            };
             let (from, from_target) = (self.camera.position, self.camera.target);
             self.camera.target = centre;
             self.camera.position = centre + way * distance;
@@ -1170,11 +1270,18 @@ impl<A: App> View<A> {
         }
         let per_60th = if self.held > 0.0 { 0.5 } else { 0.12 };
         self.controls.damping = 1.0 - (1.0f32 - per_60th).powf((dt * 60.0).clamp(0.0, 8.0));
-        if std::env::var_os("THREERS_TOUCH_LOG").is_some() && (self.turn != (0.0, 0.0) || self.zoom != 1.0 || self.pan != (0.0, 0.0)) {
+        if std::env::var_os("THREERS_TOUCH_LOG").is_some()
+            && (self.turn != (0.0, 0.0) || self.zoom != 1.0 || self.pan != (0.0, 0.0))
+        {
             eprintln!("touchlog orbit dt {dt:.3} turn {:?} zoom {:.3} pan {:?} touch {} on_ui {} distance {:.4}", self.turn, self.zoom, self.pan, self.touch.is_some(), self.on_ui(), (self.camera.position - self.camera.target).length());
         }
         // what moves the view now (a finger, a pinch, two fingers, a flight)
-        let moving = self.turn != (0.0, 0.0) || self.pan != (0.0, 0.0) || self.zoom != 1.0 || self.flight.is_some() || (self.spin && self.touch.is_none()) || self.app.animating();
+        let moving = self.turn != (0.0, 0.0)
+            || self.pan != (0.0, 0.0)
+            || self.zoom != 1.0
+            || self.flight.is_some()
+            || (self.spin && self.touch.is_none())
+            || self.app.animating();
         self.still_for = if moving { 0.0 } else { self.still_for + dt };
         self.moving_for = if moving { self.moving_for + dt } else { 0.0 };
         // flying to a reframe: eased there, any input ending it
@@ -1212,7 +1319,9 @@ impl<A: App> View<A> {
             let near = (p - anchor).length();
             let k = (1.0 / zoom).clamp(0.2, 5.0);
             // no nearer it than a hair, nor farther than the controls allow
-            let k = k.max(self.controls.min_distance * 0.5 / near.max(1e-9)).min(self.controls.max_distance / (p - t).length().max(1e-9));
+            let k = k
+                .max(self.controls.min_distance * 0.5 / near.max(1e-9))
+                .min(self.controls.max_distance / (p - t).length().max(1e-9));
             self.camera.position = anchor + (p - anchor) * k;
             self.camera.target = anchor + (t - anchor) * k;
             self.controls.reseed_from_camera(&self.camera);

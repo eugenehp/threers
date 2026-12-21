@@ -244,7 +244,11 @@ fn what_people_write_reads_as_it_is_written() {
     let mut ui = ui();
     let root = ui.root();
     let at = |ui: &mut Ui, text: &str| {
-        let b = boxed(ui, root, "direction: auto; width: 200px; display: flex; flex-direction: row");
+        let b = boxed(
+            ui,
+            root,
+            "direction: auto; width: 200px; display: flex; flex-direction: row",
+        );
         let t = ui.add_text(b, text);
         lay(ui);
         let (b, t) = (ui.rect(b), ui.rect(t));
@@ -265,7 +269,11 @@ fn a_row_is_swiped_towards_its_start() {
     use threers_ui::input::Input;
     let mut ui = ui();
     let root = ui.root();
-    let list = boxed(&mut ui, root, "width: 400px; display: flex; flex-direction: column");
+    let list = boxed(
+        &mut ui,
+        root,
+        "width: 400px; display: flex; flex-direction: column",
+    );
     let row = boxed(&mut ui, list, "height: 40px");
     boxed(&mut ui, row, "height: 40px");
     lay(&mut ui);
@@ -275,10 +283,34 @@ fn a_row_is_swiped_towards_its_start() {
         use threers_ui::input::TouchPhase::*;
         input.close_swipe();
         for (phase, x) in [(Start, 200.0), (Move, 200.0 + dx * 0.3), (Move, 200.0 + dx)] {
-            input.dispatch(&mut ui, &mut (), threers_ui::input::Event::Touch { id: 1, phase, x, y: 20.0, time: 0.0 });
+            input.dispatch(
+                &mut ui,
+                &mut (),
+                threers_ui::input::Event::Touch {
+                    id: 1,
+                    phase,
+                    x,
+                    y: 20.0,
+                    time: 0.0,
+                },
+            );
         }
-        assert_eq!(input.swipe(list).is_some_and(|s| s.offset < -50.0), opens, "{dx}");
-        input.dispatch(&mut ui, &mut (), threers_ui::input::Event::Touch { id: 1, phase: Cancel, x: 200.0, y: 20.0, time: 0.1 });
+        assert_eq!(
+            input.swipe(list).is_some_and(|s| s.offset < -50.0),
+            opens,
+            "{dx}"
+        );
+        input.dispatch(
+            &mut ui,
+            &mut (),
+            threers_ui::input::Event::Touch {
+                id: 1,
+                phase: Cancel,
+                x: 200.0,
+                y: 20.0,
+                time: 0.1,
+            },
+        );
     }
 }
 
@@ -296,7 +328,15 @@ fn an_arrow_points_the_way_lines_read() {
         fn fill_rect(&mut self, _: Rect, _: threers_ui::Rgba) {}
         fn fill_rounded_rect(&mut self, _: Rect, _: f32, _: f32, _: threers_ui::Rgba) {}
         fn text(&mut self, _: Rect, _: &str, _: &threers_ui::TextStyle) {}
-        fn path(&mut self, _: Rect, d: &[String], _: [f32; 4], _: Option<f32>, _: bool, _: threers_ui::Rgba) {
+        fn path(
+            &mut self,
+            _: Rect,
+            d: &[String],
+            _: [f32; 4],
+            _: Option<f32>,
+            _: bool,
+            _: threers_ui::Rgba,
+        ) {
             self.0.extend_from_slice(d);
         }
     }
@@ -305,7 +345,13 @@ fn an_arrow_points_the_way_lines_read() {
         ui.set_layout_direction(direction);
         let root = ui.root();
         let b = boxed(&mut ui, root, css);
-        threers_ui::svg::add_icon(&mut ui, b, style! { width: 24px; height: 24px; }, r#"<path d="M9 18l6-6-6-6"/>"#, 2.0);
+        threers_ui::svg::add_icon(
+            &mut ui,
+            b,
+            style! { width: 24px; height: 24px; },
+            r#"<path d="M9 18l6-6-6-6"/>"#,
+            2.0,
+        );
         lay(&mut ui);
         let mut p = Paths::default();
         ui.paint(&mut p);
@@ -323,7 +369,11 @@ fn a_gradient_starts_where_lines_do() {
     let mut ui = ui();
     let root = ui.root();
     for (css, at) in [("width: 100px", 0.0), ("width: 100px; direction: ltr", 1.0)] {
-        let b = boxed(&mut ui, root, &format!("{css}; height: 20px; background: linear-gradient(90deg, #ff0000, #0000ff)"));
+        let b = boxed(
+            &mut ui,
+            root,
+            &format!("{css}; height: 20px; background: linear-gradient(90deg, #ff0000, #0000ff)"),
+        );
         lay(&mut ui);
         #[derive(Default)]
         struct Runs(Vec<(f32, threers_ui::Rgba)>);
@@ -340,12 +390,24 @@ fn a_gradient_starts_where_lines_do() {
                 self.0.push((r.x, c));
             }
             fn text(&mut self, _: Rect, _: &str, _: &threers_ui::TextStyle) {}
-            fn path(&mut self, _: Rect, _: &[String], _: [f32; 4], _: Option<f32>, _: bool, _: threers_ui::Rgba) {}
+            fn path(
+                &mut self,
+                _: Rect,
+                _: &[String],
+                _: [f32; 4],
+                _: Option<f32>,
+                _: bool,
+                _: threers_ui::Rgba,
+            ) {
+            }
         }
         let mut p = Runs::default();
         ui.paint(&mut p);
         let r = ui.rect(b);
-        let left = p.0.iter().filter(|(x, _)| *x >= r.x && *x <= r.x + 100.0).min_by(|a, b| a.0.total_cmp(&b.0));
+        let left =
+            p.0.iter()
+                .filter(|(x, _)| *x >= r.x && *x <= r.x + 100.0)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
         let (_, c) = left.expect("drawn");
         assert!((c[0] - at).abs() < 0.2, "{css}: {c:?}");
         ui.remove(b);

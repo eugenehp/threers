@@ -19,13 +19,24 @@ impl Inputs {
     /// Whether `key` waits for the frame (the rest are the view's size and
     /// the like, taken at once).
     pub(crate) fn waits(key: u32) -> bool {
-        [Key::Touch, Key::Pinch, Key::Pan, Key::Keyboard, Key::Active, Key::KeyUp].iter().any(|&k| k as u32 == key)
+        [
+            Key::Touch,
+            Key::Pinch,
+            Key::Pan,
+            Key::Keyboard,
+            Key::Active,
+            Key::KeyUp,
+        ]
+        .iter()
+        .any(|&k| k as u32 == key)
     }
 
     pub(crate) fn push(&mut self, next: Input) {
         let (key, a, b, c) = next;
         match self.0.last_mut() {
-            Some(last) if key == Key::Pinch as u32 && last.0 == key && is_step(last.1) && is_step(a) => {
+            Some(last)
+                if key == Key::Pinch as u32 && last.0 == key && is_step(last.1) && is_step(a) =>
+            {
                 last.1 *= a;
                 // where the fingers are now, if said
                 if said((b, c)) {
@@ -165,21 +176,47 @@ mod tests {
 
     #[test]
     fn steps_in_one_frame_are_one_where_the_fingers_are_now() {
-        assert_eq!(merged(&[(PINCH, 1.5, 40.0, 50.0), (PINCH, 2.0, 44.0, 52.0)]), [(PINCH, 3.0, 44.0, 52.0)]);
+        assert_eq!(
+            merged(&[(PINCH, 1.5, 40.0, 50.0), (PINCH, 2.0, 44.0, 52.0)]),
+            [(PINCH, 3.0, 44.0, 52.0)]
+        );
         // a place not said leaves the one that was
-        assert_eq!(merged(&[(PINCH, 1.5, 40.0, 50.0), (PINCH, 2.0, 0.0, 0.0)]), [(PINCH, 3.0, 40.0, 50.0)]);
+        assert_eq!(
+            merged(&[(PINCH, 1.5, 40.0, 50.0), (PINCH, 2.0, 0.0, 0.0)]),
+            [(PINCH, 3.0, 40.0, 50.0)]
+        );
     }
 
     #[test]
     fn a_held_key_repeats_till_it_is_let_go() {
         let mut k = KeyHeld::default();
         let none = KeyModifiers::default();
-        let count = |k: &mut KeyHeld, from: f64, frames: usize| (0..frames).filter(|i| k.due(from + *i as f64 / 60.0).is_some()).count();
+        let count = |k: &mut KeyHeld, from: f64, frames: usize| {
+            (0..frames)
+                .filter(|i| k.due(from + *i as f64 / 60.0).is_some())
+                .count()
+        };
         assert_eq!(count(&mut k, 0.0, 60), 0);
-        k.down("ArrowLeft", KeyModifiers { shift: true, ..none }, 0.0);
+        k.down(
+            "ArrowLeft",
+            KeyModifiers {
+                shift: true,
+                ..none
+            },
+            0.0,
+        );
         assert_eq!(count(&mut k, 0.0, 29), 0, "not at once");
         assert!((28..=32).contains(&count(&mut k, 0.51, 60)));
-        assert_eq!(k.due(2.0), Some(("ArrowLeft".into(), KeyModifiers { shift: true, ..none })));
+        assert_eq!(
+            k.due(2.0),
+            Some((
+                "ArrowLeft".into(),
+                KeyModifiers {
+                    shift: true,
+                    ..none
+                }
+            ))
+        );
         // a slow frame's are not made up for
         assert!(k.due(9.0).is_some() && k.due(9.01).is_none() || count(&mut k, 9.01, 2) <= 1);
         // another key takes over; let go, none
@@ -197,13 +234,21 @@ mod tests {
 
     #[test]
     fn a_pinchs_end_is_not_merged_away() {
-        let fast = [(PINCH, 1.5, 40.0, 50.0), (PINCH, 0.0, 0.0, 0.0), (PINCH, 0.5, 60.0, 70.0), (PINCH, 0.0, 0.0, 0.0)];
+        let fast = [
+            (PINCH, 1.5, 40.0, 50.0),
+            (PINCH, 0.0, 0.0, 0.0),
+            (PINCH, 0.5, 60.0, 70.0),
+            (PINCH, 0.0, 0.0, 0.0),
+        ];
         assert_eq!(merged(&fast), fast);
     }
 
     #[test]
     fn a_pan_sums_and_the_rest_keep_their_order() {
-        assert_eq!(merged(&[(PAN, 1.0, 2.0, 0.0), (PAN, 3.0, 4.0, 0.0)]), [(PAN, 4.0, 6.0, 0.0)]);
+        assert_eq!(
+            merged(&[(PAN, 1.0, 2.0, 0.0), (PAN, 3.0, 4.0, 0.0)]),
+            [(PAN, 4.0, 6.0, 0.0)]
+        );
         let mixed = [
             (PINCH, 1.5, 4.0, 5.0),
             (PAN, 1.0, 2.0, 0.0),
@@ -218,7 +263,11 @@ mod tests {
 
     #[test]
     fn a_bad_scale_spoils_no_good_one() {
-        let out = merged(&[(PINCH, 1.5, 4.0, 5.0), (PINCH, f32::NAN, 4.0, 5.0), (PINCH, 2.0, 4.0, 5.0)]);
+        let out = merged(&[
+            (PINCH, 1.5, 4.0, 5.0),
+            (PINCH, f32::NAN, 4.0, 5.0),
+            (PINCH, 2.0, 4.0, 5.0),
+        ]);
         assert_eq!((out[0].1, out[2].1), (1.5, 2.0));
     }
 
@@ -233,7 +282,10 @@ mod tests {
             (PINCH, 0.8, 440.0, 416.0),
         ];
         assert_eq!(
-            told(&[&frame, &[(PINCH, 0.5, 440.0, 416.0), (PINCH, 0.0, 0.0, 0.0)]]),
+            told(&[
+                &frame,
+                &[(PINCH, 0.5, 440.0, 416.0), (PINCH, 0.0, 0.0, 0.0)]
+            ]),
             [
                 (1.5, 442.0, 417.0, Began),
                 (1.5, 442.0, 417.0, Ended),
@@ -248,8 +300,16 @@ mod tests {
     fn a_pinch_not_said_where_is_where_it_was_or_the_middle() {
         use GesturePhase::*;
         assert_eq!(
-            told(&[&[(PINCH, 2.0, 0.0, 0.0)], &[(PINCH, 1.5, 50.0, 60.0)], &[(PINCH, 1.0, 0.0, 0.0)]]),
-            [(2.0, 400.0, 300.0, Began), (3.0, 50.0, 60.0, Changed), (3.0, 50.0, 60.0, Changed)]
+            told(&[
+                &[(PINCH, 2.0, 0.0, 0.0)],
+                &[(PINCH, 1.5, 50.0, 60.0)],
+                &[(PINCH, 1.0, 0.0, 0.0)]
+            ]),
+            [
+                (2.0, 400.0, 300.0, Began),
+                (3.0, 50.0, 60.0, Changed),
+                (3.0, 50.0, 60.0, Changed)
+            ]
         );
     }
 
@@ -258,7 +318,12 @@ mod tests {
         use GesturePhase::*;
         let off = [(PINCH, 2.0, 5.0, 60.0)];
         assert_eq!(
-            told(&[&off, &off, &[(PINCH, 0.0, 0.0, 0.0)], &[(PINCH, 2.0, 50.0, 60.0)]]),
+            told(&[
+                &off,
+                &off,
+                &[(PINCH, 0.0, 0.0, 0.0)],
+                &[(PINCH, 2.0, 50.0, 60.0)]
+            ]),
             [(2.0, 5.0, 60.0, Began), (2.0, 50.0, 60.0, Began)]
         );
     }

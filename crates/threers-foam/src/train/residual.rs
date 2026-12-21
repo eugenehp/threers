@@ -24,7 +24,9 @@ use super::rng::Rng;
 pub const FREQS: usize = 4;
 pub const N_FEATURES: usize = 3 * (1 + 2 * FREQS) + 3 + 3 + 1 + 1 + 9;
 const OUT: usize = 9;
-const NAMES: [&str; 8] = ["r_w1", "r_b1", "r_w2", "r_b2", "r_w3", "r_b3", "r_w4", "r_b4"];
+const NAMES: [&str; 8] = [
+    "r_w1", "r_b1", "r_w2", "r_b2", "r_w3", "r_b3", "r_w4", "r_b4",
+];
 
 /// One ray's inputs to the correction.
 #[derive(Clone, Debug)]
@@ -41,7 +43,15 @@ impl ResidualInput {
     /// Physics terms of a recorded ray, split as the correction sees them:
     /// `S` the surface, `M` single scattering and `D` diffusion, both
     /// already weighted by `1 − s`.
-    pub fn new(j: &Jade, ls: &LightState, rec: &HitRecord, terms: &RayTerms, gain: [f32; 3], center: V3, scale: f64) -> ResidualInput {
+    pub fn new(
+        j: &Jade,
+        ls: &LightState,
+        rec: &HitRecord,
+        terms: &RayTerms,
+        gain: [f32; 3],
+        center: V3,
+        scale: f64,
+    ) -> ResidualInput {
         let s_share = j.diffuse_share;
         let mut f = [0f32; N_FEATURES];
         let q = (rec.point - center) * scale;
@@ -80,7 +90,13 @@ impl ResidualInput {
             f[k + 6 + c] = (d[c] + 1e-4).ln();
         }
         let _ = ls;
-        ResidualInput { features: f, s, m, d, gain }
+        ResidualInput {
+            features: f,
+            s,
+            m,
+            d,
+            gain,
+        }
     }
 
     pub fn physics(&self) -> [f32; 3] {
@@ -133,7 +149,16 @@ impl Residual {
 
     fn shapes(&self) -> [Vec<usize>; 8] {
         let h = self.hidden;
-        [vec![N_FEATURES, h], vec![1, h], vec![h, h], vec![1, h], vec![h, h], vec![1, h], vec![h, OUT], vec![1, OUT]]
+        [
+            vec![N_FEATURES, h],
+            vec![1, h],
+            vec![h, h],
+            vec![1, h],
+            vec![h, h],
+            vec![1, h],
+            vec![h, OUT],
+            vec![1, OUT],
+        ]
     }
 
     /// Prediction graph for a batch of `b`: inputs `features [b,F]`,
@@ -142,7 +167,11 @@ impl Residual {
         let mut g = Graph::new("jade_residual");
         let sh = |d: &[usize]| Shape::new(d, DType::F32);
         let shapes = self.shapes();
-        let params: Vec<NodeId> = NAMES.iter().zip(shapes.iter()).map(|(n, s)| g.param(*n, sh(s))).collect();
+        let params: Vec<NodeId> = NAMES
+            .iter()
+            .zip(shapes.iter())
+            .map(|(n, s)| g.param(*n, sh(s)))
+            .collect();
         let x = g.input("features", sh(&[b, N_FEATURES]));
         let s = g.input("s", sh(&[b, 3]));
         let m = g.input("m", sh(&[b, 3]));
@@ -172,7 +201,15 @@ impl Residual {
     }
 
     /// Fit to `(input, target)` pairs. Returns the loss history.
-    pub fn fit(&mut self, data: &[(ResidualInput, [f32; 3])], steps: usize, batch: usize, lr: f32, seed: u64, log_every: usize) -> Vec<f32> {
+    pub fn fit(
+        &mut self,
+        data: &[(ResidualInput, [f32; 3])],
+        steps: usize,
+        batch: usize,
+        lr: f32,
+        seed: u64,
+        log_every: usize,
+    ) -> Vec<f32> {
         let (mut g, pred, params) = self.graph(batch);
         let target = g.input("target", Shape::new(&[batch, 3], DType::F32));
         let e = g.sub(pred, target);
@@ -237,7 +274,13 @@ impl Residual {
             for (i, inp) in chunk.iter().enumerate() {
                 buf.push(i, inp);
             }
-            let o = c.run(&[("features", &buf.features), ("s", &buf.s), ("m", &buf.m), ("d", &buf.d), ("gain", &buf.gain)]);
+            let o = c.run(&[
+                ("features", &buf.features),
+                ("s", &buf.s),
+                ("m", &buf.m),
+                ("d", &buf.d),
+                ("gain", &buf.gain),
+            ]);
             for i in 0..chunk.len() {
                 out.push([o[0][i * 3], o[0][i * 3 + 1], o[0][i * 3 + 2]]);
             }
@@ -267,7 +310,14 @@ impl Buffers {
         }
     }
     fn clear(&mut self) {
-        for v in [&mut self.features, &mut self.s, &mut self.m, &mut self.d, &mut self.gain, &mut self.target] {
+        for v in [
+            &mut self.features,
+            &mut self.s,
+            &mut self.m,
+            &mut self.d,
+            &mut self.gain,
+            &mut self.target,
+        ] {
             v.iter_mut().for_each(|x| *x = 0.0);
         }
     }

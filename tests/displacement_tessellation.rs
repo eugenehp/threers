@@ -20,7 +20,10 @@ fn height_map() -> Arc<Texture> {
     let s = 128u32;
     let data = (0..s * s)
         .flat_map(|i| {
-            let (u, v) = ((i % s) as f32 / s as f32 - 0.5, (i / s) as f32 / s as f32 - 0.5);
+            let (u, v) = (
+                (i % s) as f32 / s as f32 - 0.5,
+                (i / s) as f32 / s as f32 - 0.5,
+            );
             let x = if (u * u + v * v).sqrt() < R { 255 } else { 0 };
             [x, x, x, 255]
         })
@@ -44,7 +47,13 @@ fn scene() -> Scene {
 fn height_at(rt: &RaytraceScene, x: f32, z: f32) -> Option<f32> {
     let o = Vector3::new(x, 5.0, z);
     rt.bvh
-        .intersect(&rt.tris, o, Vector3::new(0.0, -1.0, 0.0), 1e-4, f32::INFINITY)
+        .intersect(
+            &rt.tris,
+            o,
+            Vector3::new(0.0, -1.0, 0.0),
+            1e-4,
+            f32::INFINITY,
+        )
         .map(|h| 5.0 - h.t)
 }
 
@@ -59,7 +68,11 @@ fn tessellated_displacement_raises_what_the_map_raises() {
         },
     );
     assert_eq!(flat.tris.len(), 2);
-    assert!(dense.tris.len() > 1000, "only {} triangles", dense.tris.len());
+    assert!(
+        dense.tris.len() > 1000,
+        "only {} triangles",
+        dense.tris.len()
+    );
 
     // The plane spans x, z in [-1, 1]; UV (u, v) maps to x = 2u - 1 and,
     // laid flat, z = 1 - 2v. The disc is r < 2R = 0.5 in world units.
@@ -78,7 +91,10 @@ fn tessellated_displacement_raises_what_the_map_raises() {
                 "at ({x:.2}, {z:.2}) the surface is at {got:.3}, the map says {want}"
             );
             let untessellated = height_at(&flat, x, z).unwrap();
-            assert!(untessellated.abs() < 1e-4, "the bare mesh moved ({untessellated})");
+            assert!(
+                untessellated.abs() < 1e-4,
+                "the bare mesh moved ({untessellated})"
+            );
             checked += 1;
         }
     }
@@ -103,7 +119,10 @@ fn the_raster_path_gets_the_same_detail_from_the_same_function() {
         },
     );
     let pos = &dense.get_attribute("position").unwrap().array;
-    assert!(pos.chunks(3).all(|p| p[2].abs() < 1e-6), "tessellation displaced the plane");
+    assert!(
+        pos.chunks(3).all(|p| p[2].abs() < 1e-6),
+        "tessellation displaced the plane"
+    );
     assert!(dense.index.as_ref().unwrap().len() / 3 > 1000);
 }
 
@@ -129,7 +148,10 @@ fn baked_displacement_shades_the_relief_in_the_raster_renderer() {
         })
         .collect();
     let map = Arc::new(Texture::new(s, s, TextureFormat::Rgba8Unorm, ramp));
-    let options = threers::geometries::TessellateOptions { max_edge: 0.05, ..Default::default() };
+    let options = threers::geometries::TessellateOptions {
+        max_edge: 0.05,
+        ..Default::default()
+    };
     let render = |hr: &mut HeadlessRenderer, bake: bool| {
         let mut sc = Scene::new();
         sc.background = Color::BLACK;
@@ -139,7 +161,9 @@ fn baked_displacement_shades_the_relief_in_the_raster_renderer() {
         // From +X, low: the ramp rises towards +X, so it faces away.
         l.position = Vector3::new(5.0, 3.0, 0.0);
         sc.add(l);
-        let mut m = StandardMaterial::new(Color::WHITE).with_roughness(1.0).with_metalness(0.0);
+        let mut m = StandardMaterial::new(Color::WHITE)
+            .with_roughness(1.0)
+            .with_metalness(0.0);
         m.displacement_map = Some(map.clone());
         m.displacement_scale = 0.6;
         let dense = threers::geometries::tessellate_for_displacement(
@@ -176,9 +200,15 @@ fn baked_displacement_shades_the_relief_in_the_raster_renderer() {
         eprintln!("baked {bake}: left {left:.1}, ramp {ramp:.1}, right {right:.1}");
         assert!(left > 20.0, "the plane is not lit");
         if bake {
-            assert!(ramp < 0.5 * left.min(right), "the ramp is not shaded darker");
+            assert!(
+                ramp < 0.5 * left.min(right),
+                "the ramp is not shaded darker"
+            );
         } else {
-            assert!((ramp - left).abs() < 0.1 * left, "flat normals should shade the ramp like the flats");
+            assert!(
+                (ramp - left).abs() < 0.1 * left,
+                "flat normals should shade the ramp like the flats"
+            );
         }
     }
 }
@@ -199,32 +229,65 @@ fn instanced_displacement_is_tessellated_once() {
     m.displacement_map = Some(height_map());
     m.displacement_scale = HEIGHT;
     let mut im = InstancedMesh::new(PlaneGeometry::new(2.0, 2.0), m.into(), 3);
-    let flat = Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), -std::f32::consts::FRAC_PI_2);
+    let flat =
+        Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), -std::f32::consts::FRAC_PI_2);
     for k in 0..3 {
         let sc = scales[k];
-        im.set_matrix_at(k, Matrix4::compose(Vector3::new(centres[k], 0.0, 0.0), flat, Vector3::new(sc, sc, sc)));
+        im.set_matrix_at(
+            k,
+            Matrix4::compose(
+                Vector3::new(centres[k], 0.0, 0.0),
+                flat,
+                Vector3::new(sc, sc, sc),
+            ),
+        );
     }
     s.add(Object3D::instanced_mesh(im));
-    let settings = RaytraceSettings { displacement_edge: 0.02, ..Default::default() };
+    let settings = RaytraceSettings {
+        displacement_edge: 0.02,
+        ..Default::default()
+    };
     let rt = RaytraceScene::build(&mut s, &settings);
-    assert_eq!(rt.instances.len(), 3, "the displaced copies were copied out");
+    assert_eq!(
+        rt.instances.len(),
+        3,
+        "the displaced copies were copied out"
+    );
     assert_eq!(rt.blases.len(), 1);
     let one = RaytraceScene::build(&mut scene(), &settings).tris.len();
     // Once, at the finest copy's (×1.5) need: about 1.5² of the unit plate's.
-    assert!(rt.tris.len() < 4 * one, "{} triangles stored, {one} for one plate", rt.tris.len());
-    assert!(rt.tris.len() > one, "the largest copy is no finer than a unit plate");
+    assert!(
+        rt.tris.len() < 4 * one,
+        "{} triangles stored, {one} for one plate",
+        rt.tris.len()
+    );
+    assert!(
+        rt.tris.len() > one,
+        "the largest copy is no finer than a unit plate"
+    );
 
     let down = |x: f32, z: f32| {
-        rt.intersect(Vector3::new(x, 5.0, z), Vector3::new(0.0, -1.0, 0.0), 1e-4, f32::INFINITY)
-            .map(|h| 5.0 - h.t)
+        rt.intersect(
+            Vector3::new(x, 5.0, z),
+            Vector3::new(0.0, -1.0, 0.0),
+            1e-4,
+            f32::INFINITY,
+        )
+        .map(|h| 5.0 - h.t)
     };
     for k in 0..3 {
         let (c, sc) = (centres[k], scales[k]);
         let top = down(c, 0.0).expect("missed the copy");
         let rim = down(c + 0.9 * sc, 0.0).expect("missed the copy's rim");
         eprintln!("copy ×{sc}: disc top {top:.3}, rim {rim:.3}");
-        assert!((top - HEIGHT * sc).abs() < 0.01 * sc.max(1.0), "copy ×{sc}: the disc stands at {top}");
-        assert!(rim.abs() < 0.01, "copy ×{sc}: the field around the disc is at {rim}");
+        assert!(
+            (top - HEIGHT * sc).abs() < 0.01 * sc.max(1.0),
+            "copy ×{sc}: the disc stands at {top}"
+        );
+        assert!(
+            rim.abs() < 0.01,
+            "copy ×{sc}: the field around the disc is at {rim}"
+        );
     }
 }
 
@@ -234,7 +297,10 @@ fn instanced_displacement_is_tessellated_once() {
 /// camera gets more of them, and moving the camera re-dices.
 #[test]
 fn view_dicing_follows_the_camera() {
-    let settings = RaytraceSettings { dicing_rate: 2.0, ..Default::default() };
+    let settings = RaytraceSettings {
+        dicing_rate: 2.0,
+        ..Default::default()
+    };
     let cam_at = |d: f32| {
         let mut c = PerspectiveCamera::new(40.0, 1.0, 0.01, 100.0);
         c.position = Vector3::new(0.0, 0.6 * d, 1.6 * d);
@@ -243,14 +309,34 @@ fn view_dicing_follows_the_camera() {
     };
     let build = |d: f32| {
         let cam = cam_at(d);
-        RaytraceScene::build_for_view(&mut scene(), &settings, Layers::default(), Some(&cam), Some(256))
+        RaytraceScene::build_for_view(
+            &mut scene(),
+            &settings,
+            Layers::default(),
+            Some(&cam),
+            Some(256),
+        )
     };
     let (near, far) = (build(1.0), build(3.0));
-    eprintln!("diced at 2 px on a 256-px image: {} triangles near, {} far", near.tris.len(), far.tris.len());
-    assert!(near.tris.len() > 2000 && near.tris.len() > 3 * far.tris.len(), "{} near vs {} far", near.tris.len(), far.tris.len());
+    eprintln!(
+        "diced at 2 px on a 256-px image: {} triangles near, {} far",
+        near.tris.len(),
+        far.tris.len()
+    );
+    assert!(
+        near.tris.len() > 2000 && near.tris.len() > 3 * far.tris.len(),
+        "{} near vs {} far",
+        near.tris.len(),
+        far.tris.len()
+    );
 
     // The disc is up where the map says.
-    for (x, z, want) in [(0.0, 0.0, HEIGHT), (0.2, -0.1, HEIGHT), (0.8, 0.8, 0.0), (-0.85, 0.3, 0.0)] {
+    for (x, z, want) in [
+        (0.0, 0.0, HEIGHT),
+        (0.2, -0.1, HEIGHT),
+        (0.8, 0.8, 0.0),
+        (-0.85, 0.3, 0.0),
+    ] {
         let got = height_at(&near, x, z).unwrap();
         assert!((got - want).abs() < 0.01, "at ({x}, {z}): {got}");
     }
@@ -268,12 +354,18 @@ fn view_dicing_follows_the_camera() {
         s / n.max(1) as f32
     };
     let (front, back) = (mean_edge(&near, 0.7, 1.0), mean_edge(&near, -1.0, -0.7));
-    assert!(back > 1.3 * front, "edges {front} near the camera, {back} far from it");
+    assert!(
+        back > 1.3 * front,
+        "edges {front} near the camera, {back} far from it"
+    );
 
     // Rendered: the scene says it depends on the camera, so moving the
     // camera re-dices it.
     let mut r = threers::raytrace::RaytraceRenderer::new(64, 64);
-    r.set_settings(RaytraceSettings { samples_per_pixel: 1, ..settings.clone() });
+    r.set_settings(RaytraceSettings {
+        samples_per_pixel: 1,
+        ..settings.clone()
+    });
     r.render(&mut scene(), &cam_at(1.0)).unwrap();
     let n1 = r.traced_scene().unwrap().tris.len();
     r.render(&mut scene(), &cam_at(3.0)).unwrap();

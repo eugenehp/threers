@@ -214,7 +214,10 @@ fn tokens(s: &str) -> Vec<Result<f64, String>> {
     let mut num = String::new();
     let mut other = String::new();
     for c in s.chars() {
-        let in_num = c.is_ascii_digit() || c == '.' || (c == '-' && num.is_empty()) || (!num.is_empty() && (c == 'e' || (c == '-' && num.ends_with('e'))));
+        let in_num = c.is_ascii_digit()
+            || c == '.'
+            || (c == '-' && num.is_empty())
+            || (!num.is_empty() && (c == 'e' || (c == '-' && num.ends_with('e'))));
         if in_num {
             if !other.is_empty() {
                 out.push(Err(std::mem::take(&mut other)));
@@ -250,11 +253,11 @@ fn same_scene(a: &str, b: &str) -> bool {
 }
 
 fn assert_same(pair: &Pair, frame: usize) {
-    let (plain, cached) = (format!("{:?}", pair.plain.scene()), format!("{:?}", pair.cached.scene()));
-    assert!(
-        same_scene(&plain, &cached),
-        "frame {frame}: scenes differ"
+    let (plain, cached) = (
+        format!("{:?}", pair.plain.scene()),
+        format!("{:?}", pair.cached.scene()),
     );
+    assert!(same_scene(&plain, &cached), "frame {frame}: scenes differ");
     for &n in &pair.nodes {
         if pair.plain.contains(n) {
             let (a, b) = (pair.plain.rect(n), pair.cached.rect(n));
@@ -272,7 +275,9 @@ fn assert_same(pair: &Pair, frame: usize) {
             if pair.plain.style(n).scroll {
                 let (p, c) = (pair.plain.scroll_extent(n), pair.cached.scroll_extent(n));
                 assert!(
-                    [p.0 - c.0, p.1 - c.1, p.2 - c.2].iter().all(|d| d.abs() < 1.0 / 1024.0),
+                    [p.0 - c.0, p.1 - c.1, p.2 - c.2]
+                        .iter()
+                        .all(|d| d.abs() < 1.0 / 1024.0),
                     "frame {frame}: {n:?} scrolls differently: {p:?} and {c:?}"
                 );
             }

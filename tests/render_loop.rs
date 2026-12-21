@@ -41,7 +41,8 @@ fn rgb(hex: u32) -> [u8; 3] {
 
 /// Every pixel of the frame within ±1 of `hex`.
 fn all_near(px: &[u8], hex: u32) -> bool {
-    px.chunks(4).all(|p| (0..3).all(|i| p[i].abs_diff(rgb(hex)[i]) <= 1))
+    px.chunks(4)
+        .all(|p| (0..3).all(|i| p[i].abs_diff(rgb(hex)[i]) <= 1))
 }
 
 #[test]
@@ -50,8 +51,15 @@ fn views_on_one_producer_draw_their_own_scene_at_their_own_size() {
     let (mut producer, mut first) = ViewProducer::on(&gpu, ViewOptions::default());
     let (b, mut second) = producer.add_view();
     let (c, mut third) = producer.add_view();
-    assert_eq!(producer.view_ids().collect::<Vec<_>>(), [ViewId::PRIMARY, b, c]);
-    let views = [(ViewId::PRIMARY, 0xff0000, (40, 30)), (b, 0x00ff00, (24, 56)), (c, 0x2050a0, (64, 16))];
+    assert_eq!(
+        producer.view_ids().collect::<Vec<_>>(),
+        [ViewId::PRIMARY, b, c]
+    );
+    let views = [
+        (ViewId::PRIMARY, 0xff0000, (40, 30)),
+        (b, 0x00ff00, (24, 56)),
+        (c, 0x2050a0, (64, 16)),
+    ];
     first.set_size(40, 30);
     second.set_size(24, 56);
     third.set_size(64, 16);
@@ -59,18 +67,30 @@ fn views_on_one_producer_draw_their_own_scene_at_their_own_size() {
     // multisampled renderer.
     for round in 0..4 {
         for &(id, hex, _) in &views {
-            assert!(producer.view(id).render(&mut scene(hex), &camera()), "round {round}");
+            assert!(
+                producer.view(id).render(&mut scene(hex), &camera()),
+                "round {round}"
+            );
         }
-        for (frames, &(_, hex, size)) in [&mut first, &mut second, &mut third].into_iter().zip(&views) {
+        for (frames, &(_, hex, size)) in [&mut first, &mut second, &mut third]
+            .into_iter()
+            .zip(&views)
+        {
             let f = frames.latest().expect("a frame");
             assert!(f.new);
             assert_eq!(f.size, size);
-            assert!(all_near(&f.read_rgba(&gpu.device, &gpu.queue), hex), "{hex:06x} in round {round}");
+            assert!(
+                all_near(&f.read_rgba(&gpu.device, &gpu.queue), hex),
+                "{hex:06x} in round {round}"
+            );
         }
     }
     // Dropping a view's frames stops it; the others go on.
     drop(second);
-    assert_eq!(producer.view_ids().collect::<Vec<_>>(), [ViewId::PRIMARY, c]);
+    assert_eq!(
+        producer.view_ids().collect::<Vec<_>>(),
+        [ViewId::PRIMARY, c]
+    );
     assert!(!producer.view(b).render(&mut scene(0), &camera()));
     assert!(!producer.is_closed());
 }
@@ -86,7 +106,10 @@ fn a_ui_that_asks_before_submitting_never_sees_its_frame_drawn_over() {
     for i in 0..40u32 {
         for _ in 0..(i % 3) {
             producer.render_with(|r, view, _| {
-                assert!(!held.iter().any(|t| t == view.texture()), "drawing into a frame the UI holds");
+                assert!(
+                    !held.iter().any(|t| t == view.texture()),
+                    "drawing into a frame the UI holds"
+                );
                 r.render(&mut scene(0x808080), &camera(), view, false);
             });
         }
@@ -168,7 +191,9 @@ fn each_view_keeps_its_own_frame_rate() {
     l.set_fps(slow_id, 20.0);
     let end = Instant::now() + Duration::from_millis(600);
     while Instant::now() < end {
-        let next = l.step(Instant::now()).expect("continuous views are always due again");
+        let next = l
+            .step(Instant::now())
+            .expect("continuous views are always due again");
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
     }
     let (f, s) = (draws(&mut l, ViewId::PRIMARY), draws(&mut l, slow_id));
@@ -190,7 +215,10 @@ fn a_shared_budget_takes_resolution_from_the_least_important_view_first() {
     // Any frame is over this budget.
     l.set_gpu_budget(Some(1e-6));
     let scales = |l: &mut RenderLoop<Vec<u32>>| {
-        (l.producer().view(ViewId::PRIMARY).render_scale(), l.producer().view(side_id).render_scale())
+        (
+            l.producer().view(ViewId::PRIMARY).render_scale(),
+            l.producer().view(side_id).render_scale(),
+        )
     };
     let mut seen = Vec::new();
     for _ in 0..200 {
@@ -201,10 +229,20 @@ fn a_shared_budget_takes_resolution_from_the_least_important_view_first() {
         }
     }
     let (main_s, side_s) = scales(&mut l);
-    assert_eq!((main_s, side_s), (0.25, 0.25), "both at the floor in the end: {seen:?}");
+    assert_eq!(
+        (main_s, side_s),
+        (0.25, 0.25),
+        "both at the floor in the end: {seen:?}"
+    );
     // The side view reached the floor while the main one was still whole.
-    let floor_at = seen.iter().position(|s| s.1 == 0.25).expect("side reached the floor");
-    assert!(seen[..=floor_at].iter().all(|s| s.0 == 1.0), "main gave way early: {seen:?}");
+    let floor_at = seen
+        .iter()
+        .position(|s| s.1 == 0.25)
+        .expect("side reached the floor");
+    assert!(
+        seen[..=floor_at].iter().all(|s| s.0 == 1.0),
+        "main gave way early: {seen:?}"
+    );
 
     // Room to spare: the main view gets its resolution back first.
     l.set_gpu_budget(Some(1e6));
@@ -217,8 +255,14 @@ fn a_shared_budget_takes_resolution_from_the_least_important_view_first() {
         }
     }
     assert_eq!(scales(&mut l), (1.0, 1.0), "{seen:?}");
-    let whole_at = seen.iter().position(|s| s.0 == 1.0).expect("main back to whole");
-    assert!(seen[..=whole_at].iter().all(|s| s.1 == 0.25), "side grew first: {seen:?}");
+    let whole_at = seen
+        .iter()
+        .position(|s| s.0 == 1.0)
+        .expect("main back to whole");
+    assert!(
+        seen[..=whole_at].iter().all(|s| s.1 == 0.25),
+        "side grew first: {seen:?}"
+    );
 }
 
 /// The budget is GPU time, so it times every view while set — and only then:
@@ -226,7 +270,10 @@ fn a_shared_budget_takes_resolution_from_the_least_important_view_first() {
 #[test]
 fn a_shared_budget_times_its_views_while_set() {
     let Some(gpu) = gpu() else { return };
-    let measurable = gpu.device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let measurable = gpu
+        .device
+        .features()
+        .contains(wgpu::Features::TIMESTAMP_QUERY);
     let (mut l, _main) = counting_loop(&gpu);
     let (side_id, _side) = l.add_view();
     let timed = |l: &mut RenderLoop<Vec<u32>>| {
@@ -248,7 +295,11 @@ fn a_render_thread_takes_commands_and_reports_a_panic() {
         explode: bool,
     }
     let (producer, mut frames) = ViewProducer::on(&gpu, ViewOptions::default().msaa(1));
-    let world = World { scene: scene(0xff0000), drawn: 0, explode: false };
+    let world = World {
+        scene: scene(0xff0000),
+        drawn: 0,
+        explode: false,
+    };
     let render = RenderThread::spawn(RenderLoop::new(producer, world, |w: &mut World, view| {
         assert!(!w.explode, "the scene exploded");
         w.drawn += 1;
@@ -275,7 +326,11 @@ fn a_render_thread_takes_commands_and_reports_a_panic() {
     assert!(drawn >= 1);
     // On demand: idle while nothing asks.
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(render.query(|w| w.drawn).recv().unwrap(), drawn, "drew with nothing asked");
+    assert_eq!(
+        render.query(|w| w.drawn).recv().unwrap(),
+        drawn,
+        "drew with nothing asked"
+    );
     assert!(render.is_running());
 
     // A panic in the drawing ends the loop and says why, on both sides.

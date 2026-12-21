@@ -16,7 +16,12 @@ pub struct WebNodeEditor {
 }
 
 fn mods(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Mods {
-    Mods { shift, ctrl, alt, meta }
+    Mods {
+        shift,
+        ctrl,
+        alt,
+        meta,
+    }
 }
 
 #[wasm_bindgen]
@@ -39,8 +44,18 @@ impl WebNodeEditor {
 
     #[wasm_bindgen(js_name = pointerDown)]
     #[allow(clippy::too_many_arguments)]
-    pub fn pointer_down(&mut self, x: f32, y: f32, clicks: u32, shift: bool, ctrl: bool, alt: bool, meta: bool) {
-        self.inner.pointer_down(x, y, clicks, mods(shift, ctrl, alt, meta));
+    pub fn pointer_down(
+        &mut self,
+        x: f32,
+        y: f32,
+        clicks: u32,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+        meta: bool,
+    ) {
+        self.inner
+            .pointer_down(x, y, clicks, mods(shift, ctrl, alt, meta));
     }
 
     #[wasm_bindgen(js_name = pointerMove)]
@@ -56,7 +71,8 @@ impl WebNodeEditor {
     /// A wheel event: panning, or zooming with ⌘ or Ctrl held (a trackpad
     /// pinch arrives as a Ctrl wheel).
     pub fn wheel(&mut self, dx: f32, dy: f32, x: f32, y: f32, ctrl: bool, meta: bool) {
-        self.inner.wheel(dx, dy, x, y, mods(false, ctrl, false, meta));
+        self.inner
+            .wheel(dx, dy, x, y, mods(false, ctrl, false, meta));
     }
 
     pub fn pinch(&mut self, scale: f32, x: f32, y: f32) {
@@ -66,10 +82,23 @@ impl WebNodeEditor {
     /// A key by `KeyboardEvent.key`, with the text it types. Whether the
     /// editor used it (so the page can keep the browser from doing so).
     #[allow(clippy::too_many_arguments)]
-    pub fn key(&mut self, key: &str, text: Option<String>, shift: bool, ctrl: bool, alt: bool, meta: bool) -> bool {
+    pub fn key(
+        &mut self,
+        key: &str,
+        text: Option<String>,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+        meta: bool,
+    ) -> bool {
         let m = mods(shift, ctrl, alt, meta);
         // ⌘S, ⌘R and the like are the page's.
-        if (ctrl || meta) && !matches!(key.to_lowercase().as_str(), "z" | "y" | "c" | "v" | "d" | "j") {
+        if (ctrl || meta)
+            && !matches!(
+                key.to_lowercase().as_str(),
+                "z" | "y" | "c" | "v" | "d" | "j"
+            )
+        {
             return false;
         }
         self.inner.key(key, text.as_deref(), m);
@@ -105,7 +134,11 @@ impl WebNodeEditor {
     /// editor's times and failure come from this evaluation.
     pub fn evaluate(&mut self) -> Result<WebGeometry, JsValue> {
         let g = self.inner.evaluate().map_err(|e| JsValue::from_str(&e))?;
-        Ok(WebGeometry { inner: Arc::new(crate::geometry_nodes::nodes::realize_instances(&g).to_buffer_geometry()) })
+        Ok(WebGeometry {
+            inner: Arc::new(
+                crate::geometry_nodes::nodes::realize_instances(&g).to_buffer_geometry(),
+            ),
+        })
     }
 
     /// The tree as JSON, its node places with it.

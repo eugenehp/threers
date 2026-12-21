@@ -469,7 +469,11 @@ impl Obj<'_> {
                     [0.0, 0.0, z]
                 }
             }
-            GeomType::Box => [sign(l[0]) * size[0], sign(l[1]) * size[1], sign(l[2]) * size[2]],
+            GeomType::Box => [
+                sign(l[0]) * size[0],
+                sign(l[1]) * size[1],
+                sign(l[2]) * size[2],
+            ],
             GeomType::Mesh | GeomType::Sdf => {
                 let mesh = self.mesh.expect("mesh geom without mesh");
                 let verts = &mesh.vert;
@@ -587,11 +591,21 @@ pub struct Config {
 /// `o1` to `o2`, two compact convex shapes — the most `o1`'s support
 /// reaches past `o2`'s over directions, climbed from `o2`'s six axes on the
 /// sphere; positive, `o1` is not inside `o2`.
-pub fn hausdorff(o1: &mut Obj, o2: &mut Obj, nitermax: usize, stepsize: f64, tolerance: f64) -> f64 {
+pub fn hausdorff(
+    o1: &mut Obj,
+    o2: &mut Obj,
+    nitermax: usize,
+    stepsize: f64,
+    tolerance: f64,
+) -> f64 {
     let mut x = [[0.0; 3]; 6];
     for (s, xs) in x.iter_mut().enumerate() {
         let (axis, sgn) = (s / 2, if s % 2 == 1 { -1.0 } else { 1.0 });
-        *xs = [sgn * o2.mat[axis], sgn * o2.mat[3 + axis], sgn * o2.mat[6 + axis]];
+        *xs = [
+            sgn * o2.mat[axis],
+            sgn * o2.mat[3 + axis],
+            sgn * o2.mat[6 + axis],
+        ];
     }
     let mut best_x = x;
     let mut best_grad = [[0.0; 3]; 6];
@@ -1976,7 +1990,11 @@ fn epa(st: &mut Status, pt: &mut Polytope, o1: &mut Obj, o2: &mut Obj) -> Option
     if let Some(fi) = face {
         // `epaWitness`.
         let f = pt.faces[fi];
-        let (a, b, c) = (pt.verts[f.verts[0]], pt.verts[f.verts[1]], pt.verts[f.verts[2]]);
+        let (a, b, c) = (
+            pt.verts[f.verts[0]],
+            pt.verts[f.verts[1]],
+            pt.verts[f.verts[2]],
+        );
         let lambda = tri_affine_coord(a.vert, b.vert, c.vert, f.v);
         let z = [0.0; 3];
         st.x1[0] = lincomb(&lambda, 3, [a.vert1, b.vert1, c.vert1, z]);
@@ -2334,7 +2352,13 @@ fn mesh_edge_normals(dim: usize, obj: &Obj, v: &mut [V3; 3], vi: [i32; 3]) -> (V
     let (v1i, v2i) = (vi[0] as usize, vi[1] as usize);
     let gv = |i: usize| {
         let p = mesh.vert[i];
-        globalcoord(&obj.mat, Some(obj.pos), p[0] as f64, p[1] as f64, p[2] as f64)
+        globalcoord(
+            &obj.mat,
+            Some(obj.pos),
+            p[0] as f64,
+            p[1] as f64,
+            p[2] as f64,
+        )
     };
     v[0] = gv(v1i);
     if dim == 2 {
@@ -2647,7 +2671,13 @@ fn mesh_face(obj: &Obj, idx: usize) -> Vec<V3> {
         .rev()
         .map(|&i| {
             let v = mesh.vert[i];
-            globalcoord(&obj.mat, Some(obj.pos), v[0] as f64, v[1] as f64, v[2] as f64)
+            globalcoord(
+                &obj.mat,
+                Some(obj.pos),
+                v[0] as f64,
+                v[1] as f64,
+                v[2] as f64,
+            )
         })
         .collect()
 }
@@ -2680,12 +2710,7 @@ fn hfield_normals(dim: usize, obj: &Obj, vi: [i32; 3]) -> (Vec<V3>, Vec<usize>) 
     (vec![], vec![])
 }
 
-fn hfield_edge_normals(
-    dim: usize,
-    obj: &Obj,
-    v: &mut [V3; 3],
-    vi: [i32; 3],
-) -> (Vec<V3>, Vec<V3>) {
+fn hfield_edge_normals(dim: usize, obj: &Obj, v: &mut [V3; 3], vi: [i32; 3]) -> (Vec<V3>, Vec<V3>) {
     let v1i = vi[0];
     if !(0..=5).contains(&v1i) {
         return (vec![], vec![]);
@@ -2784,7 +2809,11 @@ fn aligned_face_edge(edge: &[V3], face: &[V3], dir: V3, face_tol: f64) -> Option
 /// How many distinct vertices the simplex has, reordering them if needed.
 fn simplex_dim(vi: &mut [i32; 3], v: &mut [V3; 3]) -> usize {
     if vi[0] != vi[1] {
-        return if vi[2] == vi[0] || vi[2] == vi[1] { 2 } else { 3 };
+        return if vi[2] == vi[0] || vi[2] == vi[1] {
+            2
+        } else {
+            3
+        };
     }
     if vi[0] != vi[2] {
         vi[1] = vi[2];
@@ -3051,9 +3080,13 @@ pub fn multicontact(
             (&face1, face1_pt, &face2)
         };
         if cf2.len() == 2 {
-            edge_clip(cx1, cx2, dist, nconmax, cf1, cf1_pt, cf2, clip_n, wit_dir, margin)
+            edge_clip(
+                cx1, cx2, dist, nconmax, cf1, cf1_pt, cf2, clip_n, wit_dir, margin,
+            )
         } else {
-            polygon_clip(cx1, cx2, dist, nconmax, cf1, cf1_pt, cf2, clip_n, wit_dir, margin)
+            polygon_clip(
+                cx1, cx2, dist, nconmax, cf1, cf1_pt, cf2, clip_n, wit_dir, margin,
+            )
         }
     };
 
@@ -3084,12 +3117,9 @@ pub fn ccd(cfg: &Config, st: &mut Status, o1: &mut Obj, o2: &mut Obj) -> f64 {
 
     // Spheres, capsules and margins: collide the shapes shrunk to their
     // cores, and inflate a shallow contact.
-    let rounded = |o: &Obj| {
-        o.kind != Kind::Flex && matches!(o.ty, GeomType::Sphere | GeomType::Capsule)
-    };
-    if rounded(o1)
-        || rounded(o2)
-        || (o1.shape && o2.shape && (o1.margin > 0.0 || o2.margin > 0.0))
+    let rounded =
+        |o: &Obj| o.kind != Kind::Flex && matches!(o.ty, GeomType::Sphere | GeomType::Capsule);
+    if rounded(o1) || rounded(o2) || (o1.shape && o2.shape && (o1.margin > 0.0 || o2.margin > 0.0))
     {
         let (k1, k2) = (o1.kind, o2.kind);
         let (margin1, margin2) = (o1.margin, o2.margin);
@@ -3122,7 +3152,15 @@ pub fn ccd(cfg: &Config, st: &mut Status, o1: &mut Obj, o2: &mut Obj) -> f64 {
             st.normal = sub(st.x2[0], st.x1[0]);
             normalize(&mut st.normal);
             let normal = st.normal;
-            inflate(st.nx, &mut st.x1, &mut st.x2, &mut st.dist, full1, full2, normal);
+            inflate(
+                st.nx,
+                &mut st.x1,
+                &mut st.x2,
+                &mut st.dist,
+                full1,
+                full2,
+                normal,
+            );
             if st.dist[0] > st.dist_cutoff {
                 st.dist[0] = MAX_LIMIT;
             } else if cfg.max_contacts > 1 && st.dist[0] < 0.0 && o1.nsupp > 0 {

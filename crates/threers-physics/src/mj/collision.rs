@@ -6,10 +6,10 @@
 
 use super::constraint::Contact;
 use super::gjk::{self, Obj};
-use super::nonconvex;
-use super::speculative::Sweep;
 use super::math::*;
 use super::model::*;
+use super::nonconvex;
+use super::speculative::Sweep;
 use super::Data;
 use threers::loaders::robot::{FrictionMix, SoftnessMix};
 
@@ -74,7 +74,13 @@ pub fn collide(m: &Model, d: &mut Data) {
             narrow(m, d, &sweeps, g1, g2, Some(ip));
         }
     };
-    let range = |b: usize| if geomnum[b] == 0 { 0..0 } else { geomadr[b]..geomadr[b] + geomnum[b] };
+    let range = |b: usize| {
+        if geomnum[b] == 0 {
+            0..0
+        } else {
+            geomadr[b]..geomadr[b] + geomnum[b]
+        }
+    };
     let found = super::broadphase::pairs(m, d, &sweeps, &range);
     let mut pairadr = 0;
     for &(b1, b2) in found.iter().filter(|p| p.0 < nb) {
@@ -115,12 +121,16 @@ pub fn collide(m: &Model, d: &mut Data) {
         let geoms: Vec<(usize, usize)> = if tree {
             super::broadphase::tree_pairs(m, d, (b1, range(b1)), (b2, range(b2)))
         } else {
-            range(b1).flat_map(|g1| range(b2).map(move |g2| (g1, g2))).collect()
+            range(b1)
+                .flat_map(|g1| range(b2).map(move |g2| (g1, g2)))
+                .collect()
         };
         let before = d.contacts.len();
         for (g1, g2) in geoms {
             if merged
-                && pairs[start..pairadr].iter().any(|p| (p.1, p.2) == (g1, g2) || (p.1, p.2) == (g2, g1))
+                && pairs[start..pairadr]
+                    .iter()
+                    .any(|p| (p.1, p.2) == (g1, g2) || (p.1, p.2) == (g2, g1))
             {
                 continue;
             }
@@ -194,14 +204,20 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
     let before = d.contacts.len();
     if m.bodies[m.bodies[b].weldid].dofnum == 0 {
         for g in geomadr..geomadr + geomnum {
-            if m.geoms[g].ty == GeomType::Plane && can(m.geoms[g].contype, m.geoms[g].conaffinity) && !ipc(g) {
+            if m.geoms[g].ty == GeomType::Plane
+                && can(m.geoms[g].contype, m.geoms[g].conaffinity)
+                && !ipc(g)
+            {
                 plane_flex(m, d, g, fi);
             }
         }
     }
     // SDF geoms against a cloth (`mj_collideSdfFlex`).
     for g in geomadr..geomadr + geomnum {
-        if m.geoms[g].ty == GeomType::Sdf && can(m.geoms[g].contype, m.geoms[g].conaffinity) && !ipc(g) {
+        if m.geoms[g].ty == GeomType::Sdf
+            && can(m.geoms[g].contype, m.geoms[g].conaffinity)
+            && !ipc(g)
+        {
             sdf_flex(m, d, g, fi);
         }
     }
@@ -212,12 +228,18 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
     // Without the midphase or a hierarchy, every geom against every element,
     // by the geom's bounding sphere alone (`mjc_SubGeomElem`).
     let tree = m.opt.midphase && !bvh1.nodeid.is_empty() && !bvh2.nodeid.is_empty();
-    let reach = |g: usize| assign_margin(m, m.geoms[g].margin + f.exact.margin) + (m.geoms[g].gap + f.exact.gap);
+    let reach = |g: usize| {
+        assign_margin(m, m.geoms[g].margin + f.exact.margin) + (m.geoms[g].gap + f.exact.gap)
+    };
     let mut leaves: Vec<(usize, usize)> = Vec::new();
     if !tree {
         for g in geomadr..geomadr + geomnum {
             for e in (0..f.elem.len() / (f.dim + 1)).filter(|&e| f.elem_active(e)) {
-                if sphere_reaches_box(d.geom_xpos[g], m.geoms[g].rbound + reach(g), &d.flexelem_aabb[fi][e]) {
+                if sphere_reaches_box(
+                    d.geom_xpos[g],
+                    m.geoms[g].rbound + reach(g),
+                    &d.flexelem_aabb[fi][e],
+                ) {
                     leaves.push((g, e));
                 }
             }
@@ -225,7 +247,11 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
     } else {
         let box2 = &d.flex_bvh[fi];
         // The margin between nodes above the leaves (`mid_margin`).
-        let most = |f: fn(&Geom) -> f64| (geomadr..geomadr + geomnum).map(|g| f(&m.geoms[g])).fold(0.0, f64::max);
+        let most = |f: fn(&Geom) -> f64| {
+            (geomadr..geomadr + geomnum)
+                .map(|g| f(&m.geoms[g]))
+                .fold(0.0, f64::max)
+        };
         let mid_margin = if m.opt.override_contacts {
             m.opt.o_margin + most(|g| g.gap) + f.exact.gap
         } else {
@@ -251,8 +277,9 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
                 }
                 continue;
             }
-            let frame = cache
-                .get_or_insert_with(|| super::broadphase::ObbFrame::new((d.xipos[b], &d.ximat[b]), None));
+            let frame = cache.get_or_insert_with(|| {
+                super::broadphase::ObbFrame::new((d.xipos[b], &d.ximat[b]), None)
+            });
             if !frame.overlap(&bvh1.aabb[n1], &box2[n2], mid_margin) {
                 continue;
             }
@@ -300,7 +327,10 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
         let mut ngroup: i64 = 0;
         for (g, e) in leaves {
             let geom = &m.geoms[g];
-            if !can(geom.contype, geom.conaffinity) || matches!(geom.ty, GeomType::Plane | GeomType::Sdf) || ipc(g) {
+            if !can(geom.contype, geom.conaffinity)
+                || matches!(geom.ty, GeomType::Plane | GeomType::Sdf)
+                || ipc(g)
+            {
                 continue;
             }
             if geom.ty == GeomType::HField {
@@ -316,14 +346,28 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
                     }
                     for (prism, con, _) in runs {
                         if !con.is_empty() {
-                            elems.push(ElemPair { grp, g, e, sub: i64::from(prism), con, hf: Some((nc, tol2)) });
+                            elems.push(ElemPair {
+                                grp,
+                                g,
+                                e,
+                                sub: i64::from(prism),
+                                con,
+                                hf: Some((nc, tol2)),
+                            });
                         }
                     }
                 }
             } else {
                 let con = geom_elem(m, d, g, fi, e);
                 if !con.is_empty() {
-                    elems.push(ElemPair { grp: -1, g, e, sub: -1, con, hf: None });
+                    elems.push(ElemPair {
+                        grp: -1,
+                        g,
+                        e,
+                        sub: -1,
+                        con,
+                        hf: None,
+                    });
                 }
             }
         }
@@ -343,12 +387,20 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
             for (k, x) in elems.iter().enumerate() {
                 if x.g == g {
                     for p in &x.con {
-                        run.push(super::collision_flex::ElemPre { e0: x.e, e1: None, sub_g: x.sub, tag: k, pre: *p });
+                        run.push(super::collision_flex::ElemPre {
+                            e0: x.e,
+                            e1: None,
+                            sub_g: x.sub,
+                            tag: k,
+                            pre: *p,
+                        });
                     }
                 }
             }
             super::collision_flex::dedup(m, d, Some(g), fi, None, &mut run);
-            let fix = m.opt.nativeccd && f.dim == 2 && matches!(m.geoms[g].ty, GeomType::Cylinder | GeomType::Ellipsoid);
+            let fix = m.opt.nativeccd
+                && f.dim == 2
+                && matches!(m.geoms[g].ty, GeomType::Cylinder | GeomType::Ellipsoid);
             for x in elems.iter_mut().filter(|x| x.g == g) {
                 x.con.clear();
             }
@@ -365,7 +417,11 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
             // geom's group.
             let mut j = i + 1;
             if elems[i].hf.is_some() {
-                while j < elems.len() && elems[j].hf.is_some() && elems[j].g == elems[i].g && elems[j].e == elems[i].e {
+                while j < elems.len()
+                    && elems[j].hf.is_some()
+                    && elems[j].g == elems[i].g
+                    && elems[j].e == elems[i].e
+                {
                     j += 1;
                 }
             }
@@ -419,7 +475,11 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
             if reducible { c.geom[0] } else { 0 },
             !w,
             if w || reducible { c.geom[0] } else { 0 },
-            if w || !reducible { 0 } else { c.elem[1].unwrap_or(0) },
+            if w || !reducible {
+                0
+            } else {
+                c.elem[1].unwrap_or(0)
+            },
         )
     };
     added.sort_by_key(key);
@@ -544,7 +604,11 @@ impl Side {
             friction: ex.friction,
             // A particle's cohesion: its stress over its cross-section
             // (`flexContactAdhesion`); none for other flexes.
-            adhesion: if f.dim == 0 { ex.adhesion * std::f64::consts::PI * f.radius * f.radius } else { 0.0 },
+            adhesion: if f.dim == 0 {
+                ex.adhesion * std::f64::consts::PI * f.radius * f.radius
+            } else {
+                0.0
+            },
         }
     }
 }
@@ -699,7 +763,11 @@ pub fn ipc_friction(m: &Model, g: Option<usize>, f1: usize, f2: usize) -> f64 {
         Some(g) => contact_param_flex(m, &m.geoms[g], a),
         None => contact_param_sides(m, &Side::flex(a), &Side::flex(b)),
     };
-    if condim >= 3 { friction[0] } else { 0.0 }
+    if condim >= 3 {
+        friction[0]
+    } else {
+        0.0
+    }
 }
 
 /// A contact with a flex on the second side (`mj_setContact`).
@@ -827,7 +895,11 @@ fn push_ff_contact(
 /// cell that carries it.
 pub(super) fn vert_cell_range(f: &super::flex::Flex, v: usize) -> ([i64; 3], [i64; 3]) {
     let coord = f.vert0[v];
-    let cn = [f.cellnum[0] as i64, f.cellnum[1] as i64, f.cellnum[2] as i64];
+    let cn = [
+        f.cellnum[0] as i64,
+        f.cellnum[1] as i64,
+        f.cellnum[2] as i64,
+    ];
     let at = |i: usize, x: f64| (x.floor() as i64).min(cn[i] - 1).max(0);
     if let Some(&cell) = f.vertcell.get(v) {
         let cell = cell as i64;
@@ -860,13 +932,15 @@ fn elem_shared_node(f: &super::flex::Flex, e1: usize, e2: usize) -> bool {
     if let Some(cage) = &f.cage {
         return v1.iter().any(|&a| {
             let n1 = &cage.vertnode[a];
-            v2.iter().any(|&b| n1[..3].iter().any(|i| cage.vertnode[b][..3].contains(i)))
+            v2.iter()
+                .any(|&b| n1[..3].iter().any(|i| cage.vertnode[b][..3].contains(i)))
         });
     }
     let r2: Vec<_> = v2.iter().map(|&v| vert_cell_range(f, v)).collect();
     v1.iter().any(|&v| {
         let (lo1, hi1) = vert_cell_range(f, v);
-        r2.iter().any(|(lo2, hi2)| (0..3).all(|i| lo2[i] - hi1[i] <= 1 && lo1[i] - hi2[i] <= 1))
+        r2.iter()
+            .any(|(lo2, hi2)| (0..3).all(|i| lo2[i] - hi1[i] <= 1 && lo1[i] - hi2[i] <= 1))
     })
 }
 
@@ -925,19 +999,34 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
     let analytic: Result<Vec<Pre>, ()> = match (d1, d2) {
         // Particles are spheres; with an element, the contact is the
         // sphere's, reversed when it comes second.
-        (0, 0) => Ok(sphere_sphere(mg, x1[v1[0]], &IDENT, fa.radius, x2[v2[0]], &IDENT, fb.radius)
-            .into_iter()
-            .collect()),
+        (0, 0) => Ok(sphere_sphere(
+            mg, x1[v1[0]], &IDENT, fa.radius, x2[v2[0]], &IDENT, fb.radius,
+        )
+        .into_iter()
+        .collect()),
         (0, _) | (_, 0) => {
             let flip = d2 == 0;
-            let (fs, s, fo, xo, vo) =
-                if flip { (fb, x2[v2[0]], fa, x1, v1) } else { (fa, x1[v1[0]], fb, x2, v2) };
+            let (fs, s, fo, xo, vo) = if flip {
+                (fb, x2[v2[0]], fa, x1, v1)
+            } else {
+                (fa, x1[v1[0]], fb, x2, v2)
+            };
             let con = match fo.dim {
                 1 => {
                     let (pos, mat, size) = edge_capsule(xo, vo, fo.radius);
-                    Ok(sphere_capsule(mg, s, &IDENT, [fs.radius, 0.0, 0.0], pos, &mat, size))
+                    Ok(sphere_capsule(
+                        mg,
+                        s,
+                        &IDENT,
+                        [fs.radius, 0.0, 0.0],
+                        pos,
+                        &mat,
+                        size,
+                    ))
                 }
-                2 => Ok(sphere_triangle(mg, s, fs.radius, xo[vo[0]], xo[vo[1]], xo[vo[2]], fo.radius)),
+                2 => Ok(sphere_triangle(
+                    mg, s, fs.radius, xo[vo[0]], xo[vo[1]], xo[vo[2]], fo.radius,
+                )),
                 _ => {
                     let v = [xo[vo[0]], xo[vo[1]], xo[vo[2]], xo[vo[3]]];
                     super::collision_flex::capsule_tetrahedron(mg, s, s, fs.radius, &v, fo.radius)
@@ -948,7 +1037,10 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
         (1, 1) => {
             let (p1, m1, s1) = edge_capsule(x1, v1, fa.radius);
             let (p2, m2, s2) = edge_capsule(x2, v2, fb.radius);
-            match (super::rod::box_elem(m, d, f1, e1), super::rod::box_elem(m, d, f2, e2)) {
+            match (
+                super::rod::box_elem(m, d, f1, e1),
+                super::rod::box_elem(m, d, f2, e2),
+            ) {
                 (Some(a), Some(b)) => Ok(box_box(mg, a.0, &a.1, a.2, b.0, &b.1, b.2)),
                 (Some(a), None) => Ok(reversed(capsule_box(mg, p2, &m2, s2, a.0, &a.1, a.2), true)),
                 (None, Some(b)) => Ok(capsule_box(mg, p1, &m1, s1, b.0, &b.1, b.2)),
@@ -959,9 +1051,16 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
         // contact is the capsule's, reversed when it comes second.
         (1, 2) | (2, 1) | (1, 3) | (3, 1) => {
             let flip = d2 == 1;
-            let (fr, xr, vr, ft, xt, vt, et) =
-                if flip { (fb, x2, v2, fa, x1, v1, e1) } else { (fa, x1, v1, fb, x2, v2, e2) };
-            let section = if flip { super::rod::box_elem(m, d, f2, e2) } else { super::rod::box_elem(m, d, f1, e1) };
+            let (fr, xr, vr, ft, xt, vt, et) = if flip {
+                (fb, x2, v2, fa, x1, v1, e1)
+            } else {
+                (fa, x1, v1, fb, x2, v2, e2)
+            };
+            let section = if flip {
+                super::rod::box_elem(m, d, f2, e2)
+            } else {
+                super::rod::box_elem(m, d, f1, e1)
+            };
             if let Some((bp, bm, bs)) = section {
                 if ft.dim == 2 {
                     let (nbr, _, _) = super::collision_flex::tri_neighbors(ft, et, -1, -1);
@@ -980,19 +1079,29 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
             } else if ft.dim == 2 {
                 let (pos, mat, size) = edge_capsule(xr, vr, fr.radius);
                 // (An interpolated flex's vertices have no body.)
-                let body = |v: usize| if fr.order == 0 { fr.vertbody[v] as i64 } else { -1 };
-                let (nbr, own, active) = super::collision_flex::tri_neighbors(ft, et, body(vr[0]), body(vr[1]));
+                let body = |v: usize| {
+                    if fr.order == 0 {
+                        fr.vertbody[v] as i64
+                    } else {
+                        -1
+                    }
+                };
+                let (nbr, own, active) =
+                    super::collision_flex::tri_neighbors(ft, et, body(vr[0]), body(vr[1]));
                 let nbr = nbr.map(|n| n.map(|v| xt[v]));
                 Ok(reversed(
                     super::collision_flex::capsule_triangle(
-                        mg, pos, &mat, size, xt[vt[0]], xt[vt[1]], xt[vt[2]], ft.radius, nbr, own, active,
+                        mg, pos, &mat, size, xt[vt[0]], xt[vt[1]], xt[vt[2]], ft.radius, nbr, own,
+                        active,
                     ),
                     flip,
                 ))
             } else {
                 let v = [xt[vt[0]], xt[vt[1]], xt[vt[2]], xt[vt[3]]];
-                super::collision_flex::capsule_tetrahedron(mg, xr[vr[0]], xr[vr[1]], fr.radius, &v, ft.radius)
-                    .map(|c| reversed(c.into_iter().collect(), flip))
+                super::collision_flex::capsule_tetrahedron(
+                    mg, xr[vr[0]], xr[vr[1]], fr.radius, &v, ft.radius,
+                )
+                .map(|c| reversed(c.into_iter().collect(), flip))
             }
         }
         (2, 2) => super::collision_flex::triangle_triangle(
@@ -1200,7 +1309,11 @@ fn flex_sap(m: &Model, d: &mut Data, fi: usize) {
         _ => (0, 1),
     };
     // A stable sort, as MuJoCo's are.
-    let mut sorted: Vec<(f32, usize)> = aamm.iter().enumerate().map(|(i, a)| (a[axis] as f32, i)).collect();
+    let mut sorted: Vec<(f32, usize)> = aamm
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a[axis] as f32, i))
+        .collect();
     sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut active: Vec<usize> = Vec::new();
     let mut pairs: Vec<(usize, usize)> = Vec::new();
@@ -1328,7 +1441,9 @@ fn flex_flex(m: &Model, d: &mut Data, found: &[(usize, usize)]) {
             added.sort_by_key(|c| c.elem);
             dedup_elem_contacts(m, d, f1, f2, &mut added);
             // One filter group when both flexes are reducible.
-            if (m.flexes[f1].rigid || m.flexes[f1].order > 0) && (m.flexes[f2].rigid || m.flexes[f2].order > 0) {
+            if (m.flexes[f1].rigid || m.flexes[f1].order > 0)
+                && (m.flexes[f2].rigid || m.flexes[f2].order > 0)
+            {
                 filter_flex_contacts(&mut added);
             }
             d.contacts.extend(added);
@@ -1405,7 +1520,8 @@ fn particle_pairs(m: &Model, d: &mut Data, fi: usize) {
     }
     let x = &d.flexvert_xpos[fi];
     let cell = |p: &V3| p.map(|c| (c / cutoff).floor() as i64);
-    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
     for (i, p) in x.iter().enumerate() {
         grid.entry(cell(p)).or_default().push(i);
     }
@@ -1433,7 +1549,10 @@ fn particle_pairs(m: &Model, d: &mut Data, fi: usize) {
 /// those adjacent elements repeat for a shared feature
 /// (`dedupFlexPreContacts` over an element : element run).
 fn dedup_elem_contacts(m: &Model, d: &Data, f1: usize, f2: usize, added: &mut Vec<Contact>) {
-    if added.iter().any(|c| c.elem[0].is_none() || c.elem[1].is_none()) {
+    if added
+        .iter()
+        .any(|c| c.elem[0].is_none() || c.elem[1].is_none())
+    {
         return;
     }
     let mut items: Vec<super::collision_flex::ElemPre> = added
@@ -1444,7 +1563,12 @@ fn dedup_elem_contacts(m: &Model, d: &Data, f1: usize, f2: usize, added: &mut Ve
             e1: c.elem[1],
             sub_g: -1,
             tag: k,
-            pre: Pre { dist: c.dist, pos: c.pos, normal: [c.frame[0], c.frame[1], c.frame[2]], tangent: [0.0; 3] },
+            pre: Pre {
+                dist: c.dist,
+                pos: c.pos,
+                normal: [c.frame[0], c.frame[1], c.frame[2]],
+                tangent: [0.0; 3],
+            },
         })
         .collect();
     super::collision_flex::dedup(m, d, None, f1, Some(f2), &mut items);
@@ -1478,7 +1602,9 @@ fn plane_flex(m: &Model, d: &mut Data, g: usize, fi: usize) {
             if dist > margin + gap + (sa * sa + sb * sb).sqrt() {
                 continue;
             }
-            if let Some((_, em, _)) = super::rod::vert_elem(f, i).and_then(|e| super::rod::box_elem(m, d, fi, e)) {
+            if let Some((_, em, _)) =
+                super::rod::vert_elem(f, i).and_then(|e| super::rod::box_elem(m, d, fi, e))
+            {
                 let (m1, m2) = (col(&em, 0), col(&em, 1));
                 let (n1, n2) = (dot(nrm, m1), dot(nrm, m2));
                 let s1 = if n1 >= 0.0 { -1.0 } else { 1.0 };
@@ -1541,7 +1667,13 @@ struct ElemPair {
 /// (`mjc_SubGeomElem`), the rejected fallbacks resolved
 /// (`resolveRejectedPreContacts`).
 #[allow(clippy::type_complexity)]
-fn geom_elem_hfield(m: &Model, d: &Data, g: usize, fi: usize, e: usize) -> Option<(Vec<(i32, Vec<Pre>, bool)>, usize, f64)> {
+fn geom_elem_hfield(
+    m: &Model,
+    d: &Data,
+    g: usize,
+    fi: usize,
+    e: usize,
+) -> Option<(Vec<(i32, Vec<Pre>, bool)>, usize, f64)> {
     let f = &m.flexes[fi];
     let geom = &m.geoms[g];
     let margin = assign_margin(m, geom.margin + f.exact.margin);
@@ -1580,18 +1712,29 @@ fn geom_elem(m: &Model, d: &Data, g: usize, fi: usize, e: usize) -> Vec<Pre> {
         (0, GeomType::Sphere | GeomType::Capsule | GeomType::Cylinder | GeomType::Box) => {
             let (v, vm, vs) = (x[ev[0]], IDENT, [rt, 0.0, 0.0]);
             let c = match geom.ty {
-                GeomType::Sphere => return sphere_sphere(mg, pos, &mat, size[0], v, &vm, rt).into_iter().collect(),
+                GeomType::Sphere => {
+                    return sphere_sphere(mg, pos, &mat, size[0], v, &vm, rt)
+                        .into_iter()
+                        .collect()
+                }
                 GeomType::Capsule => sphere_capsule(mg, v, &vm, vs, pos, &mat, size),
                 GeomType::Cylinder => sphere_cylinder(mg, v, &vm, vs, pos, &mat, size),
                 _ => sphere_box(mg, v, vs, pos, &mat, size),
             };
-            c.into_iter().map(|c| Pre { normal: scl(c.normal, -1.0), ..c }).collect()
+            c.into_iter()
+                .map(|c| Pre {
+                    normal: scl(c.normal, -1.0),
+                    ..c
+                })
+                .collect()
         }
         (1, GeomType::Sphere | GeomType::Capsule | GeomType::Box) => {
             // A box-section rod's element is a box (`mj_rodBoxElem`).
             if let Some((bp, bm, bs)) = super::rod::box_elem(m, d, fi, e) {
                 return match geom.ty {
-                    GeomType::Sphere => sphere_box(mg, pos, size, bp, &bm, bs).into_iter().collect(),
+                    GeomType::Sphere => {
+                        sphere_box(mg, pos, size, bp, &bm, bs).into_iter().collect()
+                    }
                     GeomType::Capsule => capsule_box(mg, pos, &mat, size, bp, &bm, bs),
                     _ => box_box(mg, pos, &mat, size, bp, &bm, bs),
                 };
@@ -1626,10 +1769,13 @@ fn geom_elem(m: &Model, d: &Data, g: usize, fi: usize, e: usize) -> Vec<Pre> {
         (2, GeomType::Box) => {
             let (nbr, _, _) = super::collision_flex::tri_neighbors(f, e, -1, -1);
             let nbr = nbr.map(|n| n.map(|v| x[v]));
-            super::collision_flex::box_triangle(mg, pos, &mat, size, x[ev[0]], x[ev[1]], x[ev[2]], rt, nbr)
+            super::collision_flex::box_triangle(
+                mg, pos, &mat, size, x[ev[0]], x[ev[1]], x[ev[2]], rt, nbr,
+            )
         }
         (2, GeomType::Capsule) => {
-            let (nbr, own, active) = super::collision_flex::tri_neighbors(f, e, geom.body as i64, -1);
+            let (nbr, own, active) =
+                super::collision_flex::tri_neighbors(f, e, geom.body as i64, -1);
             let nbr = nbr.map(|n| n.map(|v| x[v]));
             super::collision_flex::capsule_triangle(
                 mg, pos, &mat, size, x[ev[0]], x[ev[1]], x[ev[2]], rt, nbr, own, active,
@@ -1646,12 +1792,18 @@ fn geom_elem(m: &Model, d: &Data, g: usize, fi: usize, e: usize) -> Vec<Pre> {
                 let v = [x[ev[0]], x[ev[1]], x[ev[2]], x[ev[3]]];
                 match geom.ty {
                     GeomType::Sphere | GeomType::Capsule => {
-                        let len = if geom.ty == GeomType::Capsule { size[1] } else { 0.0 };
+                        let len = if geom.ty == GeomType::Capsule {
+                            size[1]
+                        } else {
+                            0.0
+                        };
                         let axis = col(&mat, 2);
                         let (p1, p2) = (add_scl(pos, axis, -len), add_scl(pos, axis, len));
                         super::collision_flex::capsule_tetrahedron(mg, p1, p2, size[0], &v, rt)
                     }
-                    GeomType::Box => super::collision_flex::box_tetrahedron(mg, pos, &mat, size, &v, rt),
+                    GeomType::Box => {
+                        super::collision_flex::box_tetrahedron(mg, pos, &mat, size, &v, rt)
+                    }
                     _ => Err(()),
                 }
             } else {
@@ -2013,7 +2165,11 @@ pub fn simplex_weights(p: V3, x: &[V3]) -> Vec<f64> {
         let ab = sub(x[1], x[0]);
         let ap = sub(p, x[0]);
         let len2 = dot(ab, ab);
-        let t = if len2 > 1e-15 { (dot(ap, ab) / len2).min(1.0).max(0.0) } else { 0.0 };
+        let t = if len2 > 1e-15 {
+            (dot(ap, ab) / len2).min(1.0).max(0.0)
+        } else {
+            0.0
+        };
         w[0] = 1.0 - t;
         w[1] = t;
     } else if n == 3 {
@@ -2382,7 +2538,15 @@ fn plane_box(margin: f64, p1: V3, m1: &M3, p2: V3, m2: &M3, s2: V3) -> Vec<Pre> 
 
 /// `sphereSphereDir`: two spheres from their separation `dir = pos2 - pos1`;
 /// the contact is in the frame `p1` is given in.
-fn sphere_sphere_dir(margin: f64, dir: V3, p1: V3, m1: &M3, r1: f64, m2: &M3, r2: f64) -> Option<Pre> {
+fn sphere_sphere_dir(
+    margin: f64,
+    dir: V3,
+    p1: V3,
+    m1: &M3,
+    r1: f64,
+    m2: &M3,
+    r2: f64,
+) -> Option<Pre> {
     let cdist_sqr = dot(dir, dir);
     let min_dist = margin + r1 + r2;
     if cdist_sqr > min_dist * min_dist {
@@ -2623,9 +2787,9 @@ fn segment_box_depth(p: V3, u: V3, l: f64, h: V3) -> (f64, V3) {
             }
         }
         let cp = dot(c, p);
-        let d = (h[0] * c[0]).abs() + (h[1] * c[1]).abs() + (h[2] * c[2]).abs()
-            + l * dot(c, u).abs()
-            - cp.abs();
+        let d =
+            (h[0] * c[0]).abs() + (h[1] * c[1]).abs() + (h[2] * c[2]).abs() + l * dot(c, u).abs()
+                - cp.abs();
         if d < depth {
             depth = d;
             n = scl(c, if cp < 0.0 { -1.0 } else { 1.0 });
@@ -3554,7 +3718,9 @@ fn hfield_resolve(runs: &mut [(i32, Vec<Pre>, bool)]) -> usize {
 fn hfield_dedupe(runs: &mut [(i32, Vec<Pre>, bool)], nc: usize, tol2: f64) -> usize {
     let mut count = 0;
     {
-        let id = |r: i32, c: i32, tri: usize| nonconvex::hfield_prism_id(r as usize, c as usize, tri, nc);
+        let id = |r: i32, c: i32, tri: usize| {
+            nonconvex::hfield_prism_id(r as usize, c as usize, tri, nc)
+        };
         let nci = nc as i32;
         let (mut prev, mut curr) = (0usize, 0usize);
         for k in 0..runs.len() {
@@ -3563,7 +3729,11 @@ fn hfield_dedupe(runs: &mut [(i32, Vec<Pre>, bool)], nc: usize, tol2: f64) -> us
             }
             let (r, c, tri) = nonconvex::hfield_prism_coords(runs[k].0, nc);
             let c_lo = if c > 0 { c - 1 } else { 0 };
-            let c_hi = if c + (tri as i32) < nci { c + tri as i32 } else { nci - 1 };
+            let c_hi = if c + (tri as i32) < nci {
+                c + tri as i32
+            } else {
+                nci - 1
+            };
             let mut prev_max = -1;
             if r > 0 {
                 let prev_min = id(r - 1, c_lo, 0);
@@ -3948,13 +4118,23 @@ pub(super) fn site_obj<'a>(m: &'a Model, d: &Data, s: usize) -> Obj<'a> {
 
 /// `mj_objectDistance`: the smallest distance between two geoms or sites,
 /// and the segment between them.
-pub fn object_distance(m: &Model, d: &Data, o1: DistObj, o2: DistObj, distmax: f64) -> (f64, [f64; 6]) {
+pub fn object_distance(
+    m: &Model,
+    d: &Data,
+    o1: DistObj,
+    o2: DistObj,
+    distmax: f64,
+) -> (f64, [f64; 6]) {
     // A plane against a site: the site's deepest point along the plane's
     // normal (`planeSiteDistance`).
     let plane_site = match (o1, o2) {
         (DistObj::Geom(a), DistObj::Geom(b)) => return geom_distance(m, d, a, b, distmax),
-        (DistObj::Geom(g), DistObj::Site(s)) if m.geoms[g].ty == GeomType::Plane => Some((g, s, false)),
-        (DistObj::Site(s), DistObj::Geom(g)) if m.geoms[g].ty == GeomType::Plane => Some((g, s, true)),
+        (DistObj::Geom(g), DistObj::Site(s)) if m.geoms[g].ty == GeomType::Plane => {
+            Some((g, s, false))
+        }
+        (DistObj::Site(s), DistObj::Geom(g)) if m.geoms[g].ty == GeomType::Plane => {
+            Some((g, s, true))
+        }
         _ => None,
     };
     if let Some((g, s, flip)) = plane_site {

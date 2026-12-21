@@ -22,11 +22,20 @@ pub fn material_preset(name: &str, param: Option<f32>) -> Result<js_sys::Object,
     })?;
     let o = js_sys::Object::new();
     let set = |key: &str, v: JsValue| {
-        js_sys::Reflect::set(&o, &JsValue::from_str(key), &v).expect("setting a field on a plain object");
+        js_sys::Reflect::set(&o, &JsValue::from_str(key), &v)
+            .expect("setting a field on a plain object");
     };
     let num = |key: &str, v: f32| set(key, JsValue::from_f64(v as f64));
     let rgb = |key: &str, c: Color| {
-        set(key, js_sys::Array::of3(&(c.r as f64).into(), &(c.g as f64).into(), &(c.b as f64).into()).into())
+        set(
+            key,
+            js_sys::Array::of3(
+                &(c.r as f64).into(),
+                &(c.g as f64).into(),
+                &(c.b as f64).into(),
+            )
+            .into(),
+        )
     };
     rgb("color", m.color);
     num("metalness", m.metalness);
@@ -42,7 +51,10 @@ pub fn material_preset(name: &str, param: Option<f32>) -> Result<js_sys::Object,
     num("iridescence", m.iridescence);
     num("iridescenceIOR", m.iridescence_ior);
     let [tmin, tmax] = m.iridescence_thickness_range;
-    set("iridescenceThicknessRange", js_sys::Array::of2(&(tmin as f64).into(), &(tmax as f64).into()).into());
+    set(
+        "iridescenceThicknessRange",
+        js_sys::Array::of2(&(tmin as f64).into(), &(tmax as f64).into()).into(),
+    );
     num("anisotropy", m.anisotropy);
     num("anisotropyRotation", m.anisotropy_rotation);
     num("transmission", m.transmission);

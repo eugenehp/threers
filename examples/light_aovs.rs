@@ -31,7 +31,7 @@ use threers::raytrace::{
     encode_exr_layers, BackgroundMode, LightAov, RaytraceRenderer, RaytraceSettings,
 };
 use threers::{
-    encode_png, CylinderGeometry, Color, Material, Mesh, Object3D, PerspectiveCamera,
+    encode_png, Color, CylinderGeometry, Material, Mesh, Object3D, PerspectiveCamera,
     PhysicalMaterial, PlaneGeometry, Scene, SphereGeometry, StandardMaterial, Vector3,
 };
 
@@ -42,7 +42,10 @@ fn scene() -> Scene {
     let mut s = Scene::new();
     s.background = Color::from_hex(0x1a1d22);
 
-    let mut key = Object3D::light(Light::Point(PointLight::new(Color::from_hex(0xfff2e0), 90.0)));
+    let mut key = Object3D::light(Light::Point(PointLight::new(
+        Color::from_hex(0xfff2e0),
+        90.0,
+    )));
     key.position = Vector3::new(-3.0, 5.0, 4.0);
     key.name = "key".into();
     s.add(key);
@@ -59,7 +62,10 @@ fn scene() -> Scene {
 
     let mut can = Object3D::mesh(Mesh::new(
         CylinderGeometry::new(0.55, 0.55, 1.7, 96, 1, false, 0.0, std::f32::consts::TAU),
-        StandardMaterial::new(Color::from_hex(0xd8d8dc)).with_roughness(0.12).with_metalness(1.0).into(),
+        StandardMaterial::new(Color::from_hex(0xd8d8dc))
+            .with_roughness(0.12)
+            .with_metalness(1.0)
+            .into(),
     ));
     can.position = Vector3::new(0.0, 0.85, 0.0);
     can.name = "can".into();
@@ -79,7 +85,10 @@ fn scene() -> Scene {
 
     let mut ball = Object3D::mesh(Mesh::new(
         SphereGeometry::new(0.5, 64, 32),
-        StandardMaterial::new(Color::from_hex(0xb8281e)).with_roughness(0.9).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0xb8281e))
+            .with_roughness(0.9)
+            .with_metalness(0.0)
+            .into(),
     ));
     ball.position = Vector3::new(-1.4, 0.5, 0.6);
     ball.name = "ball".into();
@@ -87,7 +96,10 @@ fn scene() -> Scene {
 
     let mut sweep = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(30.0, 30.0),
-        StandardMaterial::new(Color::from_hex(0x9a9a9a)).with_roughness(0.8).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x9a9a9a))
+            .with_roughness(0.8)
+            .with_metalness(0.0)
+            .into(),
     ));
     sweep.rotate_x(-std::f32::consts::FRAC_PI_2);
     s.add(sweep);
@@ -105,7 +117,11 @@ fn camera() -> PerspectiveCamera {
 fn display(hdr: &[f32]) -> Vec<u8> {
     let enc = |c: f32| {
         let c = (c / (1.0 + c)).clamp(0.0, 1.0);
-        let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        let s = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
         (s * 255.0).round() as u8
     };
     hdr.chunks(4)
@@ -121,7 +137,10 @@ fn main() {
         RaytraceRenderer::new(W, H)
     };
     r.set_settings(RaytraceSettings {
-        samples_per_pixel: std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(256),
+        samples_per_pixel: std::env::var("SPP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(256),
         max_bounces: 8,
         background: BackgroundMode::Color,
         light_aovs: true,
@@ -134,7 +153,11 @@ fn main() {
     let mut s = scene();
     let t = std::time::Instant::now();
     r.render(&mut s, &camera()).expect("render");
-    println!("traced in {:.1} s on the {} backend", t.elapsed().as_secs_f32(), r.backend_name());
+    println!(
+        "traced in {:.1} s on the {} backend",
+        t.elapsed().as_secs_f32(),
+        r.backend_name()
+    );
 
     std::fs::create_dir_all("out").unwrap();
     let beauty = r.resolve_hdr();
@@ -145,10 +168,16 @@ fn main() {
     // The EXR, every pass a layer.
     let mut layers: Vec<(&str, &[f32])> = vec![("", &beauty)];
     layers.extend(passes.iter().map(|(a, hdr)| (a.label(), &hdr[..])));
-    std::fs::write("out/light_aovs.exr", encode_exr_layers(W, H, &layers).unwrap()).unwrap();
+    std::fs::write(
+        "out/light_aovs.exr",
+        encode_exr_layers(W, H, &layers).unwrap(),
+    )
+    .unwrap();
 
     // The contact sheet: four across, two down.
-    let tiles: Vec<&[f32]> = std::iter::once(&beauty[..]).chain(passes.iter().map(|(_, h)| &h[..])).collect();
+    let tiles: Vec<&[f32]> = std::iter::once(&beauty[..])
+        .chain(passes.iter().map(|(_, h)| &h[..]))
+        .collect();
     let (sw, sh) = (W * 4, H * 2);
     let mut sheet = vec![0u8; (sw * sh * 4) as usize];
     for (t, hdr) in tiles.iter().enumerate() {
@@ -179,7 +208,11 @@ fn main() {
     for i in (3..graded.len()).step_by(4) {
         graded[i] = beauty[i];
     }
-    std::fs::write("out/light_aovs_regraded.png", encode_png(W, H, &display(&graded))).unwrap();
+    std::fs::write(
+        "out/light_aovs_regraded.png",
+        encode_png(W, H, &display(&graded)),
+    )
+    .unwrap();
 
     // The light groups side by side, and the three mattes as red, green and
     // blue: the key light alone, the softbox alone, and the cut-outs.
@@ -192,7 +225,10 @@ fn main() {
     let mut row = vec![0u8; (W * 3 * H * 4) as usize];
     for (t, px) in [display(&key), display(&softbox), {
         // Mattes are coverage, not light: shown as they are.
-        matte_rgba.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8).collect()
+        matte_rgba
+            .iter()
+            .map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)
+            .collect()
     }]
     .iter()
     .enumerate()

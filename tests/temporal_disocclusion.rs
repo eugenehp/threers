@@ -20,7 +20,11 @@ fn scene() -> Scene {
     const T: u32 = 64;
     let data: Vec<u8> = (0..T * T)
         .flat_map(|i| {
-            let v = if (i % T / 2 + i / T / 2).is_multiple_of(2) { 240 } else { 15 };
+            let v = if (i % T / 2 + i / T / 2).is_multiple_of(2) {
+                240
+            } else {
+                15
+            };
             [v, v, v, 255]
         })
         .collect();
@@ -28,7 +32,10 @@ fn scene() -> Scene {
     tex.mag_filter = TextureFilter::Nearest;
     let mut wall_m = BasicMaterial::new(Color::WHITE);
     wall_m.map = Some(Arc::new(tex));
-    let mut wall = Object3D::mesh(Mesh::new(PlaneGeometry::new(6.0, 6.0), Material::Basic(wall_m)));
+    let mut wall = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(6.0, 6.0),
+        Material::Basic(wall_m),
+    ));
     wall.position = Vector3::new(0.0, 0.0, -2.0);
     let pole = Object3D::mesh(Mesh::new(
         BoxGeometry::new(0.3, 4.0, 0.3),
@@ -50,14 +57,22 @@ fn camera(k: usize, pan: bool) -> PerspectiveCamera {
 }
 
 fn error(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y) as f64)
+        .sum::<f64>()
+        / a.len() as f64
 }
 
 /// Mean error over the last 12 of 20 frames, against each frame's own
 /// supersampled reference.
 fn run(disocclusion: bool, pan: bool) -> Option<f64> {
     let mut hr = HeadlessRenderer::builder().size(N, N).build().ok()?;
-    let mut truth = HeadlessRenderer::builder().size(N, N).supersample(4).build().ok()?;
+    let mut truth = HeadlessRenderer::builder()
+        .size(N, N)
+        .supersample(4)
+        .build()
+        .ok()?;
     truth.set_msaa(4);
     let mut s = scene();
     let mut st = scene();
@@ -78,8 +93,16 @@ fn run(disocclusion: bool, pan: bool) -> Option<f64> {
                 && let Ok(dir) = std::env::var("DIS_DUMP")
             {
                 let tag = format!("{}-{}", if pan { "pan" } else { "still" }, disocclusion);
-                std::fs::write(format!("{dir}/{tag}.png"), threers::utils::png::encode_png(N, N, &px)).unwrap();
-                std::fs::write(format!("{dir}/{tag}-truth.png"), threers::utils::png::encode_png(N, N, &t)).unwrap();
+                std::fs::write(
+                    format!("{dir}/{tag}.png"),
+                    threers::utils::png::encode_png(N, N, &px),
+                )
+                .unwrap();
+                std::fs::write(
+                    format!("{dir}/{tag}-truth.png"),
+                    threers::utils::png::encode_png(N, N, &t),
+                )
+                .unwrap();
             }
             sum += error(&px, &t) / 12.0;
         }
@@ -92,7 +115,10 @@ fn disocclusion_drops_the_ghost_of_what_moved_away() {
     let Some(off) = run(false, true) else { return };
     let on = run(true, true).unwrap();
     eprintln!("panning: disocclusion off {off:.3}, on {on:.3}");
-    assert!(on < off, "dropping disoccluded history ({on:.3}) beats keeping it ({off:.3})");
+    assert!(
+        on < off,
+        "dropping disoccluded history ({on:.3}) beats keeping it ({off:.3})"
+    );
 }
 
 #[test]
@@ -100,5 +126,8 @@ fn disocclusion_changes_nothing_when_nothing_is_uncovered() {
     let Some(off) = run(false, false) else { return };
     let on = run(true, false).unwrap();
     eprintln!("still: disocclusion off {off:.3}, on {on:.3}");
-    assert!((on - off).abs() < 0.02 * off.max(0.1), "a still view is left alone: {on:.3} against {off:.3}");
+    assert!(
+        (on - off).abs() < 0.02 * off.max(0.1),
+        "a still view is left alone: {on:.3} against {off:.3}"
+    );
 }

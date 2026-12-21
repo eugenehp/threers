@@ -23,7 +23,9 @@ pub fn silverman(values: &[f32]) -> f32 {
     let mut v: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
     let n = v.len();
     if n < 2 {
-        return v.first().map_or(1.0, |x| if *x == 0.0 { 1.0 } else { x.abs() * 0.1 });
+        return v
+            .first()
+            .map_or(1.0, |x| if *x == 0.0 { 1.0 } else { x.abs() * 0.1 });
     }
     v.sort_by(f32::total_cmp);
     let mean = v.iter().sum::<f32>() / n as f32;

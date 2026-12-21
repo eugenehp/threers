@@ -648,10 +648,7 @@ fn mjcf_equalities() {
         .collect();
     assert_eq!(
         poses,
-        [
-            ([0.0; 7], 1.0),
-            ([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 0.5)
-        ]
+        [([0.0; 7], 1.0), ([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 0.5)]
     );
     assert_eq!(m.warnings, Vec::<String>::new());
 }
@@ -686,7 +683,10 @@ fn mjcf_more_sensors() {
         (c.body1.as_deref(), c.subtree2.as_deref(), c.num),
         (Some("b"), Some("t"), 3)
     );
-    assert_eq!(c.data, [true, true, false, true, false, false, false, false, false]);
+    assert_eq!(
+        c.data,
+        [true, true, false, true, false, false, false, false, false]
+    );
     assert_eq!(c.reduce, ContactReduce::MaxForce);
     assert_eq!(
         m.sensors[8].reference,
@@ -1117,6 +1117,8 @@ fn mjcf_frames_replicates_and_vertex_meshes() {
 
 /// A `<general>`'s numbers that need double precision keep it, written out
 /// and read back too.
+// π to ten places is how MJCF files write it, which is the point here.
+#[allow(clippy::approx_constant)]
 #[test]
 fn general_prm_in_double() {
     let doc = r#"<mujoco><worldbody><body><joint name="j"/><geom size=".1"/></body></worldbody><actuator>
@@ -1126,14 +1128,24 @@ fn general_prm_in_double() {
         <general name="s" joint="j" gainprm="2.5"/>
       </actuator></mujoco>"#;
     let a = parse_mjcf(doc, &|_: &str| None).unwrap();
-    let prm = |k: usize| a.actuators[k].prm_exact.as_deref().map(|p| (p[1].clone(), p[2].clone()));
+    let prm = |k: usize| {
+        a.actuators[k]
+            .prm_exact
+            .as_deref()
+            .map(|p| (p[1].clone(), p[2].clone()))
+    };
     assert_eq!(prm(0), Some((vec![50.0], vec![104.71975512, 0.0, -50.0])));
     assert_eq!(prm(1), Some((vec![31.415926536], vec![0.0, -31.415926536])));
     assert_eq!(prm(2), Some((vec![3.1415926536], vec![])));
     assert_eq!(prm(3), None);
     let b = parse_mjcf(&write_mjcf(&a).xml, &|_: &str| None).unwrap();
     for (x, y) in a.actuators.iter().zip(&b.actuators) {
-        assert_eq!((&x.kind, &x.prm_exact), (&y.kind, &y.prm_exact), "{}", x.name);
+        assert_eq!(
+            (&x.kind, &x.prm_exact),
+            (&y.kind, &y.prm_exact),
+            "{}",
+            x.name
+        );
     }
 }
 
@@ -1325,7 +1337,10 @@ fn mjcf_names_what_it_does_not_model() {
     let refused = |doc: String| parse_mjcf(&doc, &NoAssets).unwrap().unsupported;
     assert!(refused(body("", "")).is_empty());
     for (after, word) in [
-        (r#"<actuator><plugin joint="j" plugin="my.motor"/></actuator>"#, "my.motor"),
+        (
+            r#"<actuator><plugin joint="j" plugin="my.motor"/></actuator>"#,
+            "my.motor",
+        ),
         (
             r#"<default><pid kp="1"/></default><actuator><general joint="j"/></actuator>"#,
             "pid",
@@ -1343,9 +1358,17 @@ fn mjcf_names_what_it_does_not_model() {
     // Actuators of the user types are read (a program may compute them).
     assert!(refused(body("", r#"<actuator><general joint="j" dyntype="user" gaintype="user" biastype="user"/></actuator>"#)).is_empty());
     // The enclosed `insidesite` is read.
-    assert!(refused(body("", r#"<sensor><insidesite objtype="body" objname="b" site="s" enclosed="true"/></sensor>"#)).is_empty());
+    assert!(refused(body(
+        "",
+        r#"<sensor><insidesite objtype="body" objname="b" site="s" enclosed="true"/></sensor>"#
+    ))
+    .is_empty());
     // A site's volume is a distance sensor's side.
-    assert!(refused(body("", r#"<sensor><distance site1="s" geom2="h"/></sensor>"#)).is_empty());
+    assert!(refused(body(
+        "",
+        r#"<sensor><distance site1="s" geom2="h"/></sensor>"#
+    ))
+    .is_empty());
 }
 
 /// An actuator of one kind under another kind's default starts from the
@@ -1361,7 +1384,10 @@ fn mjcf_general_under_a_shortcut_default() {
     };
     assert_eq!(
         (g.gain, g.bias),
-        (ActuatorGain::Fixed(3.0), ActuatorBias::Affine([1.0, -3.0, -0.5]))
+        (
+            ActuatorGain::Fixed(3.0),
+            ActuatorBias::Affine([1.0, -3.0, -0.5])
+        )
     );
 }
 
@@ -1371,7 +1397,10 @@ fn mesh_files_of_lines_and_msh() {
     let (v, f) = super::obj_raw("v 0 0 0\nv 1 0 0\nv 2 0 0\nl 1 2 3\n");
     assert_eq!(v.len(), 3);
     assert_eq!(f, vec![[0, 1, 1], [1, 2, 2]]);
-    let mut msh: Vec<u8> = [4i32, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
+    let mut msh: Vec<u8> = [4i32, 0, 0, 1]
+        .iter()
+        .flat_map(|n| n.to_le_bytes())
+        .collect();
     msh.extend((0..12).flat_map(|k| (k as f32).to_le_bytes()));
     msh.extend([0i32, 1, 2].iter().flat_map(|n| n.to_le_bytes()));
     let (v, f) = super::msh_raw("a.msh", &msh).unwrap();
@@ -1408,19 +1437,30 @@ fn attached_deformables_plugins_and_settings() {
     let m = parse_mjcf(&parent("merge"), &files).unwrap();
     let flexes: Vec<&str> = m.flexes.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(flexes, ["rope", "x_f", "y_f"]);
-    let skins: Vec<(&str, &str)> =
-        m.skins.iter().map(|s| (s.name.as_str(), s.bones[0].body.as_str())).collect();
+    let skins: Vec<(&str, &str)> = m
+        .skins
+        .iter()
+        .map(|s| (s.name.as_str(), s.bones[0].body.as_str()))
+        .collect();
     assert_eq!(skins, [("x_s", "x_b"), ("y_s", "y_b")]);
-    assert!(m.actuators.iter().all(|a| a.pid.as_ref().is_some_and(|p| p.kp == 4.0)));
+    assert!(m
+        .actuators
+        .iter()
+        .all(|a| a.pid.as_ref().is_some_and(|p| p.kp == 4.0)));
     assert_eq!(m.gravity, Some(Vector3::new(0.0, 0.0, -5.0)));
     assert!(near(m.options.timestep, 0.002));
-    assert!(near(m.options.o_softness.solref[0], 0.03) && near(m.options.o_softness.solimp[0], 0.8));
+    assert!(
+        near(m.options.o_softness.solref[0], 0.03) && near(m.options.o_softness.solimp[0], 0.8)
+    );
     assert!(m.options.flags.contains(&("contact".into(), false)));
 
     let kept = parse_mjcf(&parent("warning"), &files).unwrap();
     assert_eq!(kept.gravity, None);
     assert!(kept.options.flags.is_empty());
-    assert!(matches!(parse_mjcf(&parent("error"), &files), Err(RobotLoadError::Invalid(_))));
+    assert!(matches!(
+        parse_mjcf(&parent("error"), &files),
+        Err(RobotLoadError::Invalid(_))
+    ));
 }
 
 /// Contact sensors' fields, and what MuJoCo refuses.
@@ -1463,7 +1503,10 @@ fn camera_intrinsics() {
     .unwrap()
     .unwrap();
     assert!(near(i.focal[0], 0.02) && near(i.focal[1], 0.02), "{i:?}");
-    assert!(near(i.principal[0], 0.001) && near(i.principal[1], 0.001), "{i:?}");
+    assert!(
+        near(i.principal[0], 0.001) && near(i.principal[1], 0.001),
+        "{i:?}"
+    );
     assert!(read(r#"focal=".01 .02""#).is_err());
     assert!(read(r#"resolution="0 48" sensorsize=".01 .01""#).is_err());
 }
@@ -1476,11 +1519,19 @@ fn general_near_a_servo() {
             r#"<mujoco><worldbody><body><joint name="j"/><geom size=".1"/></body></worldbody><actuator>
             <general joint="j" gainprm="1000" biastype="affine" biasprm="{bias}"/></actuator></mujoco>"#
         );
-        parse_mjcf(&doc, &NoAssets).unwrap().actuators[0].kind.clone()
+        parse_mjcf(&doc, &NoAssets).unwrap().actuators[0]
+            .kind
+            .clone()
     };
     assert!(matches!(kind("0 -1000 -1"), ActuatorKind::Position { .. }));
-    assert!(!matches!(kind("0 -1000.0005 -1"), ActuatorKind::Position { .. }));
-    assert!(!matches!(kind("0 -1000.00000001 -1"), ActuatorKind::Position { .. }));
+    assert!(!matches!(
+        kind("0 -1000.0005 -1"),
+        ActuatorKind::Position { .. }
+    ));
+    assert!(!matches!(
+        kind("0 -1000.00000001 -1"),
+        ActuatorKind::Position { .. }
+    ));
 }
 
 /// Two numbers of one element that share an `f32` are seen, also when one

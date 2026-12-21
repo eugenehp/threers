@@ -29,7 +29,15 @@ impl Index {
     fn read(r: Reader, at: usize) -> Option<(Index, usize)> {
         let count = r.u16(at).ok()? as usize;
         if count == 0 {
-            return Some((Index { count: 0, off_size: 1, offsets: at + 2, data: at + 2 }, at + 2));
+            return Some((
+                Index {
+                    count: 0,
+                    off_size: 1,
+                    offsets: at + 2,
+                    data: at + 2,
+                },
+                at + 2,
+            ));
         }
         let off_size = r.u8(at + 2).ok()? as usize;
         if !(1..=4).contains(&off_size) {
@@ -37,7 +45,12 @@ impl Index {
         }
         let offsets = at + 3;
         let data = offsets + (count + 1) * off_size - 1;
-        let ix = Index { count, off_size, offsets, data };
+        let ix = Index {
+            count,
+            off_size,
+            offsets,
+            data,
+        };
         let end = data + ix.offset(r, count)?;
         Some((ix, end))
     }
@@ -56,7 +69,10 @@ impl Index {
         if i >= self.count {
             return None;
         }
-        Some((self.data + self.offset(r, i)?, self.data + self.offset(r, i + 1)?))
+        Some((
+            self.data + self.offset(r, i)?,
+            self.data + self.offset(r, i + 1)?,
+        ))
     }
 }
 
@@ -112,11 +128,15 @@ fn dict(r: Reader, start: usize, end: usize) -> Vec<(u16, Vec<f64>)> {
                 i += 1;
             }
             247..=250 => {
-                ops.push(f64::from((i32::from(b) - 247) * 256 + i32::from(r.u8(i + 1).unwrap_or(0)) + 108));
+                ops.push(f64::from(
+                    (i32::from(b) - 247) * 256 + i32::from(r.u8(i + 1).unwrap_or(0)) + 108,
+                ));
                 i += 2;
             }
             251..=254 => {
-                ops.push(f64::from(-(i32::from(b) - 251) * 256 - i32::from(r.u8(i + 1).unwrap_or(0)) - 108));
+                ops.push(f64::from(
+                    -(i32::from(b) - 251) * 256 - i32::from(r.u8(i + 1).unwrap_or(0)) - 108,
+                ));
                 i += 2;
             }
             _ => i += 1,
@@ -126,7 +146,9 @@ fn dict(r: Reader, start: usize, end: usize) -> Vec<(u16, Vec<f64>)> {
 }
 
 fn op(d: &[(u16, Vec<f64>)], code: u16) -> Option<&[f64]> {
-    d.iter().find(|(o, _)| *o == code).map(|(_, v)| v.as_slice())
+    d.iter()
+        .find(|(o, _)| *o == code)
+        .map(|(_, v)| v.as_slice())
 }
 
 /// The subroutine bias for a count of them.
@@ -162,7 +184,10 @@ impl<'a> Cff<'a> {
         let (ts, te) = top.get(r, 0)?;
         let td = dict(r, ts, te);
         let charstrings = Index::read(r, *op(&td, 17)?.first()? as usize)?.0;
-        if op(&td, 1206).and_then(|v| v.first()).is_some_and(|&t| t != 2.0) {
+        if op(&td, 1206)
+            .and_then(|v| v.first())
+            .is_some_and(|&t| t != 2.0)
+        {
             return None;
         }
         let private = |size: f64, at: f64| -> Option<Index> {
@@ -184,9 +209,18 @@ impl<'a> Cff<'a> {
                     .collect();
                 (locals, Some(*fds.first()? as usize))
             }
-            _ => (vec![op(&td, 18).and_then(|p| private(*p.first()?, *p.get(1)?))], None),
+            _ => (
+                vec![op(&td, 18).and_then(|p| private(*p.first()?, *p.get(1)?))],
+                None,
+            ),
         };
-        Some(Cff { r, charstrings, global, locals, fd_select })
+        Some(Cff {
+            r,
+            charstrings,
+            global,
+            locals,
+            fd_select,
+        })
     }
 
     /// The font dict glyph `gid` takes its subroutines from.
@@ -214,7 +248,20 @@ impl<'a> Cff<'a> {
     /// Glyph `gid`'s outline, or `None` where its charstring cannot be read.
     pub(crate) fn path(&self, gid: u16) -> Option<Path> {
         let (s, e) = self.charstrings.get(self.r, gid as usize)?;
-        let mut m = Machine { cff: self, local: self.locals.get(self.fd(gid)).copied().flatten(), stack: Vec::new(), stems: 0, width_done: false, x: 0.0, y: 0.0, path: Path::default(), open: false, transient: [0.0; 32], depth: 0, ended: false };
+        let mut m = Machine {
+            cff: self,
+            local: self.locals.get(self.fd(gid)).copied().flatten(),
+            stack: Vec::new(),
+            stems: 0,
+            width_done: false,
+            x: 0.0,
+            y: 0.0,
+            path: Path::default(),
+            open: false,
+            transient: [0.0; 32],
+            depth: 0,
+            ended: false,
+        };
         m.run(s, e)?;
         m.close();
         Some(m.path)
@@ -267,7 +314,10 @@ impl Machine<'_, '_> {
         let n = self.path.points.len();
         // (the same once in whole units, as FreeType compares them)
         let whole = |p: Point| (whole_unit(p.0), whole_unit(p.1));
-        if n >= first + 2 && whole(self.path.points[n - 1]) == whole(self.path.points[first]) && self.path.tags[n - 1] == 1 {
+        if n >= first + 2
+            && whole(self.path.points[n - 1]) == whole(self.path.points[first])
+            && self.path.tags[n - 1] == 1
+        {
             self.path.points.pop();
             self.path.tags.pop();
         }
@@ -335,11 +385,15 @@ impl Machine<'_, '_> {
                 }
                 32..=246 => self.stack.push(f64::from(i32::from(b) - 139)),
                 247..=250 => {
-                    self.stack.push(f64::from((i32::from(b) - 247) * 256 + i32::from(r.u8(i).ok()?) + 108));
+                    self.stack.push(f64::from(
+                        (i32::from(b) - 247) * 256 + i32::from(r.u8(i).ok()?) + 108,
+                    ));
                     i += 1;
                 }
                 251..=254 => {
-                    self.stack.push(f64::from(-(i32::from(b) - 251) * 256 - i32::from(r.u8(i).ok()?) - 108));
+                    self.stack.push(f64::from(
+                        -(i32::from(b) - 251) * 256 - i32::from(r.u8(i).ok()?) - 108,
+                    ));
                     i += 1;
                 }
                 255 => {
@@ -368,7 +422,11 @@ impl Machine<'_, '_> {
                 22 | 4 => {
                     self.width(false);
                     let d = *self.stack.first()?;
-                    if b == 22 { self.move_to(d, 0.0) } else { self.move_to(0.0, d) }
+                    if b == 22 {
+                        self.move_to(d, 0.0)
+                    } else {
+                        self.move_to(0.0, d)
+                    }
                     self.stack.clear();
                 }
                 5 => {
@@ -381,7 +439,11 @@ impl Machine<'_, '_> {
                     // alternating horizontal and vertical lines
                     let mut horizontal = b == 6;
                     for v in self.stack.clone() {
-                        if horizontal { self.line_to(v, 0.0) } else { self.line_to(0.0, v) }
+                        if horizontal {
+                            self.line_to(v, 0.0)
+                        } else {
+                            self.line_to(0.0, v)
+                        }
                         horizontal = !horizontal;
                     }
                     self.stack.clear();
@@ -463,7 +525,11 @@ impl Machine<'_, '_> {
                 }
                 10 | 29 => {
                     let n = self.stack.pop()? as i64;
-                    let subrs = if b == 10 { self.local? } else { self.cff.global };
+                    let subrs = if b == 10 {
+                        self.local?
+                    } else {
+                        self.cff.global
+                    };
                     let (s, e) = subrs.get(r, (n + bias(subrs.count)) as usize)?;
                     self.run(s, e)?;
                 }
@@ -522,7 +588,11 @@ impl Machine<'_, '_> {
                 if s.len() >= 11 {
                     let dx: f64 = s[0] + s[2] + s[4] + s[6] + s[8];
                     let dy: f64 = s[1] + s[3] + s[5] + s[7] + s[9];
-                    let (d6x, d6y) = if dx.abs() > dy.abs() { (s[10], -dy) } else { (-dx, s[10]) };
+                    let (d6x, d6y) = if dx.abs() > dy.abs() {
+                        (s[10], -dy)
+                    } else {
+                        (-dx, s[10])
+                    };
                     self.curve_to([s[0], s[1], s[2], s[3], s[4], s[5]]);
                     self.curve_to([s[6], s[7], s[8], s[9], d6x, d6y]);
                 }
@@ -603,7 +673,12 @@ impl Machine<'_, '_> {
             29 => {
                 let i = pop(self);
                 let n = self.stack.len();
-                let v = if i < 0.0 { self.stack.last().copied() } else { n.checked_sub(1 + i as usize).and_then(|k| self.stack.get(k).copied()) };
+                let v = if i < 0.0 {
+                    self.stack.last().copied()
+                } else {
+                    n.checked_sub(1 + i as usize)
+                        .and_then(|k| self.stack.get(k).copied())
+                };
                 self.stack.push(v.unwrap_or(0.0));
             }
             30 => {
@@ -668,7 +743,10 @@ impl CffFont {
         let mut charset = vec![0u16; n];
         match op(&td, 15).and_then(|v| v.first()).copied().unwrap_or(0.0) as usize {
             // ISOAdobe: SIDs in order (the expert sets aren't kept)
-            0..=2 => charset.iter_mut().enumerate().for_each(|(g, s)| *s = g.min(228) as u16),
+            0..=2 => charset
+                .iter_mut()
+                .enumerate()
+                .for_each(|(g, s)| *s = g.min(228) as u16),
             at => {
                 let format = r.u8(at).unwrap_or(0);
                 let (mut g, mut i) = (1usize, at + 1);
@@ -680,7 +758,11 @@ impl CffFont {
                         }
                         1 | 2 => {
                             let first = r.u16(i).unwrap_or(0);
-                            let left = if format == 1 { r.u8(i + 2).unwrap_or(0) as usize } else { r.u16(i + 2).unwrap_or(0) as usize };
+                            let left = if format == 1 {
+                                r.u8(i + 2).unwrap_or(0) as usize
+                            } else {
+                                r.u16(i + 2).unwrap_or(0) as usize
+                            };
                             i += if format == 1 { 3 } else { 4 };
                             for k in 0..=left {
                                 if g >= n {
@@ -700,7 +782,8 @@ impl CffFont {
             match op(&td, 16).and_then(|v| v.first()).copied().unwrap_or(0.0) as usize {
                 0 => {
                     for (g, &sid) in charset.iter().enumerate().skip(1) {
-                        if let Some(c) = STANDARD_ENCODING.iter().position(|&s| s == sid && s != 0) {
+                        if let Some(c) = STANDARD_ENCODING.iter().position(|&s| s == sid && s != 0)
+                        {
                             encoding[c] = g as u16;
                         }
                     }
@@ -723,7 +806,10 @@ impl CffFont {
                             let ranges = r.u8(i).unwrap_or(0) as usize;
                             let mut g = 1u16;
                             for k in 0..ranges {
-                                let (first, left) = (r.u8(i + 1 + 2 * k).unwrap_or(0) as usize, r.u8(i + 2 + 2 * k).unwrap_or(0) as usize);
+                                let (first, left) = (
+                                    r.u8(i + 1 + 2 * k).unwrap_or(0) as usize,
+                                    r.u8(i + 2 + 2 * k).unwrap_or(0) as usize,
+                                );
                                 for code in &mut encoding[first..=(first + left).min(255)] {
                                     *code = g;
                                     g += 1;
@@ -736,7 +822,10 @@ impl CffFont {
                     if format & 0x80 != 0 {
                         let sups = r.u8(i).unwrap_or(0) as usize;
                         for k in 0..sups {
-                            let (c, sid) = (r.u8(i + 1 + 3 * k).unwrap_or(0), r.u16(i + 2 + 3 * k).unwrap_or(0));
+                            let (c, sid) = (
+                                r.u8(i + 1 + 3 * k).unwrap_or(0),
+                                r.u16(i + 2 + 3 * k).unwrap_or(0),
+                            );
                             if let Some(g) = charset.iter().position(|&s| s == sid) {
                                 encoding[c as usize] = g as u16;
                             }
@@ -749,7 +838,13 @@ impl CffFont {
             Some(m) if m.len() == 6 => [m[0], m[1], m[2], m[3], m[4], m[5]],
             _ => [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
         };
-        Some(CffFont { data, charset, cid, encoding, matrix })
+        Some(CffFont {
+            data,
+            charset,
+            cid,
+            encoding,
+            matrix,
+        })
     }
 
     pub fn num_glyphs(&self) -> usize {
@@ -765,7 +860,11 @@ impl CffFont {
     /// curve, 2 a control): walked with [`Outline::decompose`](crate::Outline::decompose).
     pub fn outline(&self, gid: u16) -> Option<crate::Outline> {
         let p = Cff::new(&self.data)?.path(gid)?;
-        Some(crate::Outline { points: p.points, tags: p.tags, contours: p.contours })
+        Some(crate::Outline {
+            points: p.points,
+            tags: p.tags,
+            contours: p.contours,
+        })
     }
 
     /// The glyph named `name` (a name-keyed font's).
@@ -784,11 +883,17 @@ impl CffFont {
             Some(s) => s as u16,
             None => {
                 let ix = strings()?;
-                let k = (0..ix.count).find(|&k| ix.get(r, k).and_then(|(s, e)| self.data.get(s..e)) == Some(name.as_bytes()))?;
+                let k = (0..ix.count).find(|&k| {
+                    ix.get(r, k).and_then(|(s, e)| self.data.get(s..e)) == Some(name.as_bytes())
+                })?;
                 (STANDARD_STRINGS.len() + k) as u16
             }
         };
-        self.charset.iter().position(|&s| s == sid).filter(|&g| g > 0 || sid == 0).map(|g| g as u16)
+        self.charset
+            .iter()
+            .position(|&s| s == sid)
+            .filter(|&g| g > 0 || sid == 0)
+            .map(|g| g as u16)
     }
 
     /// Glyph `gid`'s name (a name-keyed font's).
@@ -814,7 +919,10 @@ impl CffFont {
         if !self.cid {
             return cid;
         }
-        self.charset.iter().position(|&c| c == cid).map_or(0, |g| g as u16)
+        self.charset
+            .iter()
+            .position(|&c| c == cid)
+            .map_or(0, |g| g as u16)
     }
 
     /// The built-in encoding's glyph for `code` (0 for none).
@@ -832,9 +940,11 @@ pub const STANDARD_ENCODING: [u16; 256] = {
         c += 1;
     }
     let high: [u16; 95] = [
-        96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 0, 111, 112, 113, 114, 0, 115, 116, 117, 118, 119, 120, 121, 122, 0, 123, 0, 124, 125,
-        126, 127, 128, 129, 130, 131, 0, 132, 133, 0, 134, 135, 136, 137, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 138, 0, 139, 0, 0, 0, 0, 140, 141, 142, 143, 0,
-        0, 0, 0, 0, 144, 0, 0, 0, 145, 0, 0, 146, 147, 148, 149, 0, 0, 0, 0,
+        96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 0, 111, 112, 113,
+        114, 0, 115, 116, 117, 118, 119, 120, 121, 122, 0, 123, 0, 124, 125, 126, 127, 128, 129,
+        130, 131, 0, 132, 133, 0, 134, 135, 136, 137, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 138, 0, 139, 0, 0, 0, 0, 140, 141, 142, 143, 0, 0, 0, 0, 0, 144, 0, 0, 0, 145, 0, 0,
+        146, 147, 148, 149, 0, 0, 0, 0,
     ];
     let mut k = 0;
     while k < 95 {
@@ -846,35 +956,397 @@ pub const STANDARD_ENCODING: [u16; 256] = {
 
 /// CFF's standard strings (SIDs 0–390).
 pub const STANDARD_STRINGS: [&str; 391] = [
-    ".notdef", "space", "exclam", "quotedbl", "numbersign", "dollar", "percent", "ampersand", "quoteright", "parenleft", "parenright", "asterisk", "plus", "comma", "hyphen",
-    "period", "slash", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "colon", "semicolon", "less", "equal", "greater", "question", "at",
-    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "bracketleft", "backslash",
-    "bracketright", "asciicircum", "underscore", "quoteleft", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v",
-    "w", "x", "y", "z", "braceleft", "bar", "braceright", "asciitilde", "exclamdown", "cent", "sterling", "fraction", "yen", "florin", "section", "currency", "quotesingle",
-    "quotedblleft", "guillemotleft", "guilsinglleft", "guilsinglright", "fi", "fl", "endash", "dagger", "daggerdbl", "periodcentered", "paragraph", "bullet",
-    "quotesinglbase", "quotedblbase", "quotedblright", "guillemotright", "ellipsis", "perthousand", "questiondown", "grave", "acute", "circumflex", "tilde", "macron",
-    "breve", "dotaccent", "dieresis", "ring", "cedilla", "hungarumlaut", "ogonek", "caron", "emdash", "AE", "ordfeminine", "Lslash", "Oslash", "OE", "ordmasculine", "ae",
-    "dotlessi", "lslash", "oslash", "oe", "germandbls", "onesuperior", "logicalnot", "mu", "trademark", "Eth", "onehalf", "plusminus", "Thorn", "onequarter", "divide",
-    "brokenbar", "degree", "thorn", "threequarters", "twosuperior", "registered", "minus", "eth", "multiply", "threesuperior", "copyright", "Aacute", "Acircumflex",
-    "Adieresis", "Agrave", "Aring", "Atilde", "Ccedilla", "Eacute", "Ecircumflex", "Edieresis", "Egrave", "Iacute", "Icircumflex", "Idieresis", "Igrave", "Ntilde",
-    "Oacute", "Ocircumflex", "Odieresis", "Ograve", "Otilde", "Scaron", "Uacute", "Ucircumflex", "Udieresis", "Ugrave", "Yacute", "Ydieresis", "Zcaron", "aacute",
-    "acircumflex", "adieresis", "agrave", "aring", "atilde", "ccedilla", "eacute", "ecircumflex", "edieresis", "egrave", "iacute", "icircumflex", "idieresis", "igrave",
-    "ntilde", "oacute", "ocircumflex", "odieresis", "ograve", "otilde", "scaron", "uacute", "ucircumflex", "udieresis", "ugrave", "yacute", "ydieresis", "zcaron",
-    "exclamsmall", "Hungarumlautsmall", "dollaroldstyle", "dollarsuperior", "ampersandsmall", "Acutesmall", "parenleftsuperior", "parenrightsuperior", "twodotenleader",
-    "onedotenleader", "zerooldstyle", "oneoldstyle", "twooldstyle", "threeoldstyle", "fouroldstyle", "fiveoldstyle", "sixoldstyle", "sevenoldstyle", "eightoldstyle",
-    "nineoldstyle", "commasuperior", "threequartersemdash", "periodsuperior", "questionsmall", "asuperior", "bsuperior", "centsuperior", "dsuperior", "esuperior",
-    "isuperior", "lsuperior", "msuperior", "nsuperior", "osuperior", "rsuperior", "ssuperior", "tsuperior", "ff", "ffi", "ffl", "parenleftinferior", "parenrightinferior",
-    "Circumflexsmall", "hyphensuperior", "Gravesmall", "Asmall", "Bsmall", "Csmall", "Dsmall", "Esmall", "Fsmall", "Gsmall", "Hsmall", "Ismall", "Jsmall", "Ksmall",
-    "Lsmall", "Msmall", "Nsmall", "Osmall", "Psmall", "Qsmall", "Rsmall", "Ssmall", "Tsmall", "Usmall", "Vsmall", "Wsmall", "Xsmall", "Ysmall", "Zsmall", "colonmonetary",
-    "onefitted", "rupiah", "Tildesmall", "exclamdownsmall", "centoldstyle", "Lslashsmall", "Scaronsmall", "Zcaronsmall", "Dieresissmall", "Brevesmall", "Caronsmall",
-    "Dotaccentsmall", "Macronsmall", "figuredash", "hypheninferior", "Ogoneksmall", "Ringsmall", "Cedillasmall", "questiondownsmall", "oneeighth", "threeeighths",
-    "fiveeighths", "seveneighths", "onethird", "twothirds", "zerosuperior", "foursuperior", "fivesuperior", "sixsuperior", "sevensuperior", "eightsuperior", "ninesuperior",
-    "zeroinferior", "oneinferior", "twoinferior", "threeinferior", "fourinferior", "fiveinferior", "sixinferior", "seveninferior", "eightinferior", "nineinferior",
-    "centinferior", "dollarinferior", "periodinferior", "commainferior", "Agravesmall", "Aacutesmall", "Acircumflexsmall", "Atildesmall", "Adieresissmall", "Aringsmall",
-    "AEsmall", "Ccedillasmall", "Egravesmall", "Eacutesmall", "Ecircumflexsmall", "Edieresissmall", "Igravesmall", "Iacutesmall", "Icircumflexsmall", "Idieresissmall",
-    "Ethsmall", "Ntildesmall", "Ogravesmall", "Oacutesmall", "Ocircumflexsmall", "Otildesmall", "Odieresissmall", "OEsmall", "Oslashsmall", "Ugravesmall", "Uacutesmall",
-    "Ucircumflexsmall", "Udieresissmall", "Yacutesmall", "Thornsmall", "Ydieresissmall", "001.000", "001.001", "001.002", "001.003", "Black", "Bold", "Book", "Light",
-    "Medium", "Regular", "Roman", "Semibold",
+    ".notdef",
+    "space",
+    "exclam",
+    "quotedbl",
+    "numbersign",
+    "dollar",
+    "percent",
+    "ampersand",
+    "quoteright",
+    "parenleft",
+    "parenright",
+    "asterisk",
+    "plus",
+    "comma",
+    "hyphen",
+    "period",
+    "slash",
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "colon",
+    "semicolon",
+    "less",
+    "equal",
+    "greater",
+    "question",
+    "at",
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "bracketleft",
+    "backslash",
+    "bracketright",
+    "asciicircum",
+    "underscore",
+    "quoteleft",
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "braceleft",
+    "bar",
+    "braceright",
+    "asciitilde",
+    "exclamdown",
+    "cent",
+    "sterling",
+    "fraction",
+    "yen",
+    "florin",
+    "section",
+    "currency",
+    "quotesingle",
+    "quotedblleft",
+    "guillemotleft",
+    "guilsinglleft",
+    "guilsinglright",
+    "fi",
+    "fl",
+    "endash",
+    "dagger",
+    "daggerdbl",
+    "periodcentered",
+    "paragraph",
+    "bullet",
+    "quotesinglbase",
+    "quotedblbase",
+    "quotedblright",
+    "guillemotright",
+    "ellipsis",
+    "perthousand",
+    "questiondown",
+    "grave",
+    "acute",
+    "circumflex",
+    "tilde",
+    "macron",
+    "breve",
+    "dotaccent",
+    "dieresis",
+    "ring",
+    "cedilla",
+    "hungarumlaut",
+    "ogonek",
+    "caron",
+    "emdash",
+    "AE",
+    "ordfeminine",
+    "Lslash",
+    "Oslash",
+    "OE",
+    "ordmasculine",
+    "ae",
+    "dotlessi",
+    "lslash",
+    "oslash",
+    "oe",
+    "germandbls",
+    "onesuperior",
+    "logicalnot",
+    "mu",
+    "trademark",
+    "Eth",
+    "onehalf",
+    "plusminus",
+    "Thorn",
+    "onequarter",
+    "divide",
+    "brokenbar",
+    "degree",
+    "thorn",
+    "threequarters",
+    "twosuperior",
+    "registered",
+    "minus",
+    "eth",
+    "multiply",
+    "threesuperior",
+    "copyright",
+    "Aacute",
+    "Acircumflex",
+    "Adieresis",
+    "Agrave",
+    "Aring",
+    "Atilde",
+    "Ccedilla",
+    "Eacute",
+    "Ecircumflex",
+    "Edieresis",
+    "Egrave",
+    "Iacute",
+    "Icircumflex",
+    "Idieresis",
+    "Igrave",
+    "Ntilde",
+    "Oacute",
+    "Ocircumflex",
+    "Odieresis",
+    "Ograve",
+    "Otilde",
+    "Scaron",
+    "Uacute",
+    "Ucircumflex",
+    "Udieresis",
+    "Ugrave",
+    "Yacute",
+    "Ydieresis",
+    "Zcaron",
+    "aacute",
+    "acircumflex",
+    "adieresis",
+    "agrave",
+    "aring",
+    "atilde",
+    "ccedilla",
+    "eacute",
+    "ecircumflex",
+    "edieresis",
+    "egrave",
+    "iacute",
+    "icircumflex",
+    "idieresis",
+    "igrave",
+    "ntilde",
+    "oacute",
+    "ocircumflex",
+    "odieresis",
+    "ograve",
+    "otilde",
+    "scaron",
+    "uacute",
+    "ucircumflex",
+    "udieresis",
+    "ugrave",
+    "yacute",
+    "ydieresis",
+    "zcaron",
+    "exclamsmall",
+    "Hungarumlautsmall",
+    "dollaroldstyle",
+    "dollarsuperior",
+    "ampersandsmall",
+    "Acutesmall",
+    "parenleftsuperior",
+    "parenrightsuperior",
+    "twodotenleader",
+    "onedotenleader",
+    "zerooldstyle",
+    "oneoldstyle",
+    "twooldstyle",
+    "threeoldstyle",
+    "fouroldstyle",
+    "fiveoldstyle",
+    "sixoldstyle",
+    "sevenoldstyle",
+    "eightoldstyle",
+    "nineoldstyle",
+    "commasuperior",
+    "threequartersemdash",
+    "periodsuperior",
+    "questionsmall",
+    "asuperior",
+    "bsuperior",
+    "centsuperior",
+    "dsuperior",
+    "esuperior",
+    "isuperior",
+    "lsuperior",
+    "msuperior",
+    "nsuperior",
+    "osuperior",
+    "rsuperior",
+    "ssuperior",
+    "tsuperior",
+    "ff",
+    "ffi",
+    "ffl",
+    "parenleftinferior",
+    "parenrightinferior",
+    "Circumflexsmall",
+    "hyphensuperior",
+    "Gravesmall",
+    "Asmall",
+    "Bsmall",
+    "Csmall",
+    "Dsmall",
+    "Esmall",
+    "Fsmall",
+    "Gsmall",
+    "Hsmall",
+    "Ismall",
+    "Jsmall",
+    "Ksmall",
+    "Lsmall",
+    "Msmall",
+    "Nsmall",
+    "Osmall",
+    "Psmall",
+    "Qsmall",
+    "Rsmall",
+    "Ssmall",
+    "Tsmall",
+    "Usmall",
+    "Vsmall",
+    "Wsmall",
+    "Xsmall",
+    "Ysmall",
+    "Zsmall",
+    "colonmonetary",
+    "onefitted",
+    "rupiah",
+    "Tildesmall",
+    "exclamdownsmall",
+    "centoldstyle",
+    "Lslashsmall",
+    "Scaronsmall",
+    "Zcaronsmall",
+    "Dieresissmall",
+    "Brevesmall",
+    "Caronsmall",
+    "Dotaccentsmall",
+    "Macronsmall",
+    "figuredash",
+    "hypheninferior",
+    "Ogoneksmall",
+    "Ringsmall",
+    "Cedillasmall",
+    "questiondownsmall",
+    "oneeighth",
+    "threeeighths",
+    "fiveeighths",
+    "seveneighths",
+    "onethird",
+    "twothirds",
+    "zerosuperior",
+    "foursuperior",
+    "fivesuperior",
+    "sixsuperior",
+    "sevensuperior",
+    "eightsuperior",
+    "ninesuperior",
+    "zeroinferior",
+    "oneinferior",
+    "twoinferior",
+    "threeinferior",
+    "fourinferior",
+    "fiveinferior",
+    "sixinferior",
+    "seveninferior",
+    "eightinferior",
+    "nineinferior",
+    "centinferior",
+    "dollarinferior",
+    "periodinferior",
+    "commainferior",
+    "Agravesmall",
+    "Aacutesmall",
+    "Acircumflexsmall",
+    "Atildesmall",
+    "Adieresissmall",
+    "Aringsmall",
+    "AEsmall",
+    "Ccedillasmall",
+    "Egravesmall",
+    "Eacutesmall",
+    "Ecircumflexsmall",
+    "Edieresissmall",
+    "Igravesmall",
+    "Iacutesmall",
+    "Icircumflexsmall",
+    "Idieresissmall",
+    "Ethsmall",
+    "Ntildesmall",
+    "Ogravesmall",
+    "Oacutesmall",
+    "Ocircumflexsmall",
+    "Otildesmall",
+    "Odieresissmall",
+    "OEsmall",
+    "Oslashsmall",
+    "Ugravesmall",
+    "Uacutesmall",
+    "Ucircumflexsmall",
+    "Udieresissmall",
+    "Yacutesmall",
+    "Thornsmall",
+    "Ydieresissmall",
+    "001.000",
+    "001.001",
+    "001.002",
+    "001.003",
+    "Black",
+    "Bold",
+    "Book",
+    "Light",
+    "Medium",
+    "Regular",
+    "Roman",
+    "Semibold",
 ];
 
 #[cfg(test)]
@@ -884,13 +1356,28 @@ mod bare_tests {
     #[test]
     fn the_standard_strings_are_where_the_spec_has_them() {
         let at = |n: &str| STANDARD_STRINGS.iter().position(|&s| s == n);
-        assert_eq!((at("A"), at("a"), at("zcaron"), at("exclamsmall"), at("001.000")), (Some(34), Some(66), Some(228), Some(229), Some(379)));
+        assert_eq!(
+            (
+                at("A"),
+                at("a"),
+                at("zcaron"),
+                at("exclamsmall"),
+                at("001.000")
+            ),
+            (Some(34), Some(66), Some(228), Some(229), Some(379))
+        );
         // the Standard Encoding: 'A', 'quoteleft' at 96, 'fi' at 174, 'oe' at 250
         assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[65] as usize], "A");
-        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[96] as usize], "quoteleft");
+        assert_eq!(
+            STANDARD_STRINGS[STANDARD_ENCODING[96] as usize],
+            "quoteleft"
+        );
         assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[174] as usize], "fi");
         assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[250] as usize], "oe");
-        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[251] as usize], "germandbls");
+        assert_eq!(
+            STANDARD_STRINGS[STANDARD_ENCODING[251] as usize],
+            "germandbls"
+        );
         assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[208] as usize], "emdash");
         assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[225] as usize], "AE");
     }

@@ -174,7 +174,12 @@ mod tests {
 
     #[test]
     fn by_name_passes_the_argument_on() {
-        assert_eq!(by_name("brushed_aluminum", Some(0.5)).unwrap().anisotropy_rotation, 0.5);
+        assert_eq!(
+            by_name("brushed_aluminum", Some(0.5))
+                .unwrap()
+                .anisotropy_rotation,
+            0.5
+        );
         let t = by_name("anodized_titanium", Some(420.0)).unwrap();
         assert_eq!(t.iridescence_thickness_range[1], 420.0);
         let t = by_name("anodized_titanium", None).unwrap();

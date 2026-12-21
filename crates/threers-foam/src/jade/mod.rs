@@ -46,7 +46,11 @@ pub struct Medium {
 
 impl Default for Medium {
     fn default() -> Self {
-        Medium { sigma_t: [8.0, 12.0, 20.0], g: 0.0, eta: 1.4 }
+        Medium {
+            sigma_t: [8.0, 12.0, 20.0],
+            g: 0.0,
+            eta: 1.4,
+        }
     }
 }
 
@@ -283,7 +287,9 @@ impl Jade {
                 walls_of_corner[c as usize].push(w);
             }
         }
-        let normals: Vec<V3> = (0..self.walls.len() as u32).map(|w| self.smooth_normal(w)).collect();
+        let normals: Vec<V3> = (0..self.walls.len() as u32)
+            .map(|w| self.smooth_normal(w))
+            .collect();
         let mut pos: Vec<V3> = self.walls.iter().map(|w| w.centroid).collect();
         for _ in 0..4 {
             let next: Vec<V3> = (0..self.walls.len())
@@ -299,7 +305,11 @@ impl Jade {
                             }
                         }
                     }
-                    if k > 0.0 { pos[w] + n * (sum / k) } else { pos[w] }
+                    if k > 0.0 {
+                        pos[w] + n * (sum / k)
+                    } else {
+                        pos[w]
+                    }
                 })
                 .collect();
             pos = next;
@@ -378,7 +388,8 @@ impl Jade {
         let wall = &self.walls[w as usize];
         let mut c = [0.0; 3];
         for k in 0..wall.ring_len {
-            let b = self.surface.base_color[self.wall_ring[(wall.ring_start + k) as usize] as usize];
+            let b =
+                self.surface.base_color[self.wall_ring[(wall.ring_start + k) as usize] as usize];
             for ch in 0..3 {
                 c[ch] += b[ch];
             }
@@ -433,7 +444,15 @@ impl Jade {
 /// uniform in the box, `n_surface` within a band of the zero level set
 /// (rejection-sampled), and a sparse shell on the box's faces so cells near
 /// the object are all bounded.
-pub fn sample_sites(sdf: impl Fn(V3) -> f64, lo: V3, hi: V3, n_volume: usize, n_surface: usize, band: f64, seed: u64) -> Vec<V3> {
+pub fn sample_sites(
+    sdf: impl Fn(V3) -> f64,
+    lo: V3,
+    hi: V3,
+    n_volume: usize,
+    n_surface: usize,
+    band: f64,
+    seed: u64,
+) -> Vec<V3> {
     let mut s = seed | 1;
     let mut r = move || {
         s ^= s << 13;
@@ -464,7 +483,14 @@ pub fn sample_sites(sdf: impl Fn(V3) -> f64, lo: V3, hi: V3, n_volume: usize, n_
         for b in 0..=k {
             let u = -1.0 + 2.0 * a as f64 / k as f64;
             let v = -1.0 + 2.0 * b as f64 / k as f64;
-            for (x, y, z) in [(1.0, u, v), (-1.0, u, v), (u, 1.0, v), (u, -1.0, v), (u, v, 1.0), (u, v, -1.0)] {
+            for (x, y, z) in [
+                (1.0, u, v),
+                (-1.0, u, v),
+                (u, 1.0, v),
+                (u, -1.0, v),
+                (u, v, 1.0),
+                (u, v, -1.0),
+            ] {
                 pts.push(c + V3::new(x, y, z).mul_elem(h));
             }
         }

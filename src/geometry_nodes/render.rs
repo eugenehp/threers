@@ -183,14 +183,36 @@ fn prepare(volume: &Volume, look: &VolumeLook) -> Option<Prepared> {
     }
     // Densities to bytes, the largest 255: a filterable 3D texture on
     // every backend.
-    let bytes: Vec<u8> = dense.iter().map(|d| ((d / max_density).clamp(0.0, 1.0) * 255.0).round() as u8).collect();
-    let texture = Arc::new(Data3DTexture::new(dims[0] as u32, dims[1] as u32, dims[2] as u32, VolumeFormat::R8Unorm, bytes));
-    Some(Prepared { texture, dense, dims, lo, hi, max_density })
+    let bytes: Vec<u8> = dense
+        .iter()
+        .map(|d| ((d / max_density).clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect();
+    let texture = Arc::new(Data3DTexture::new(
+        dims[0] as u32,
+        dims[1] as u32,
+        dims[2] as u32,
+        VolumeFormat::R8Unorm,
+        bytes,
+    ));
+    Some(Prepared {
+        texture,
+        dense,
+        dims,
+        lo,
+        hi,
+        max_density,
+    })
 }
 
 /// A box marching `blo`…`bhi` of the volume, its geometry and bounds given
 /// relative to `centre` (where its object will stand).
-fn brick_mesh(p: &Prepared, look: &VolumeLook, blo: Vector3, bhi: Vector3, centre: Vector3) -> Mesh {
+fn brick_mesh(
+    p: &Prepared,
+    look: &VolumeLook,
+    blo: Vector3,
+    bhi: Vector3,
+    centre: Vector3,
+) -> Mesh {
     let mut m = ShaderMaterial::new(SHADER);
     // One texture shared by every brick: uploaded once.
     m.volume_maps = vec![p.texture.clone()];
@@ -199,14 +221,24 @@ fn brick_mesh(p: &Prepared, look: &VolumeLook, blo: Vector3, bhi: Vector3, centr
         [a.x, a.y, a.z, look.steps.max(1) as f32],
         [b.x, b.y, b.z, look.shadow_steps.max(1) as f32],
         [look.color.x, look.color.y, look.color.z, look.density],
-        [look.emission.x, look.emission.y, look.emission.z, p.max_density],
+        [
+            look.emission.x,
+            look.emission.y,
+            look.emission.z,
+            p.max_density,
+        ],
         [tl.x, tl.y, tl.z, 0.0],
         [th.x, th.y, th.z, 0.0],
     ];
     m.transparent = true;
     m.side = 1;
     m.render_state.depth_write = Some(false);
-    let box_ = super::nodes::transform(&super::nodes::mesh_cube(bhi - blo), (blo + bhi) * 0.5 - centre, Vector3::ZERO, Vector3::ONE);
+    let box_ = super::nodes::transform(
+        &super::nodes::mesh_cube(bhi - blo),
+        (blo + bhi) * 0.5 - centre,
+        Vector3::ZERO,
+        Vector3::ONE,
+    );
     Mesh::new(box_.to_buffer_geometry(), Material::Shader(m))
 }
 
@@ -232,7 +264,12 @@ pub fn volume_mesh(volume: &Volume, look: &VolumeLook) -> Option<Mesh> {
 /// the brick behind it, not the whole far side. The error left is within a
 /// brick; more bricks, less of it (and the empty ones cost nothing).
 #[cfg(feature = "render")]
-pub fn volume_objects(volume: &Volume, look: &VolumeLook, bricks: u32, at: Vector3) -> Vec<crate::core::Object3D> {
+pub fn volume_objects(
+    volume: &Volume,
+    look: &VolumeLook,
+    bricks: u32,
+    at: Vector3,
+) -> Vec<crate::core::Object3D> {
     let Some(p) = prepare(volume, look) else {
         return Vec::new();
     };
@@ -269,7 +306,12 @@ pub fn volume_objects(volume: &Volume, look: &VolumeLook, bricks: u32, at: Vecto
                 }
                 let f = |a: usize, c: usize| (c * p.dims[a] / n[a]) as f32 / p.dims[a] as f32;
                 let blo = p.lo + Vector3::new(f(0, i) * size.x, f(1, j) * size.y, f(2, k) * size.z);
-                let bhi = p.lo + Vector3::new(f(0, i + 1) * size.x, f(1, j + 1) * size.y, f(2, k + 1) * size.z);
+                let bhi = p.lo
+                    + Vector3::new(
+                        f(0, i + 1) * size.x,
+                        f(1, j + 1) * size.y,
+                        f(2, k + 1) * size.z,
+                    );
                 let centre = (blo + bhi) * 0.5;
                 let mut o = crate::core::Object3D::mesh(brick_mesh(&p, look, blo, bhi, centre));
                 o.position = at + centre;
@@ -288,8 +330,16 @@ impl Geometry {
 
     /// The volume component as bricks that sort against other transparent
     /// objects — see [`volume_objects`].
-    pub fn volume_objects(&self, look: &VolumeLook, bricks: u32, at: Vector3) -> Vec<crate::core::Object3D> {
-        self.volume.as_ref().map(|v| volume_objects(v, look, bricks, at)).unwrap_or_default()
+    pub fn volume_objects(
+        &self,
+        look: &VolumeLook,
+        bricks: u32,
+        at: Vector3,
+    ) -> Vec<crate::core::Object3D> {
+        self.volume
+            .as_ref()
+            .map(|v| volume_objects(v, look, bricks, at))
+            .unwrap_or_default()
     }
 }
 
@@ -310,9 +360,16 @@ pub fn volume_shadow_casters(volume: &Volume, look: &VolumeLook, shells: u32) ->
     if max <= 0.0 {
         return Vec::new();
     }
-    let geometry = Geometry { volume: Some(volume.clone()), ..Default::default() };
+    let geometry = Geometry {
+        volume: Some(volume.clone()),
+        ..Default::default()
+    };
     // A distance grid is solid inside: its surface is its one shell.
-    let n = if volume.kind == super::volume::GridKind::Sdf { 1 } else { shells.clamp(1, 8) };
+    let n = if volume.kind == super::volume::GridKind::Sdf {
+        1
+    } else {
+        shells.clamp(1, 8)
+    };
     let mut out = Vec::new();
     // Nested shells as an onion: a ray reaching shell k crosses every
     // shell outside it, so its optical depth is the sum over them of the
@@ -354,7 +411,8 @@ pub fn volume_shadow_casters(volume: &Volume, look: &VolumeLook, shells: u32) ->
         if through > 0.995 {
             continue;
         }
-        let mut mat = crate::materials::PhysicalMaterial::new(crate::math::Color::new(1.0, 1.0, 1.0));
+        let mut mat =
+            crate::materials::PhysicalMaterial::new(crate::math::Color::new(1.0, 1.0, 1.0));
         // Thin glass with no reflection: its shadow lets `through` pass.
         mat.transmission = through;
         mat.thickness = 0.0;
@@ -363,7 +421,10 @@ pub fn volume_shadow_casters(volume: &Volume, look: &VolumeLook, shells: u32) ->
         // Shadow only: neither colour nor depth in the frame.
         mat.render_state.color_write = false;
         mat.render_state.depth_write = Some(false);
-        out.push(Mesh::new(shell.to_buffer_geometry(), Material::Physical(mat)));
+        out.push(Mesh::new(
+            shell.to_buffer_geometry(),
+            Material::Physical(mat),
+        ));
     }
     out
 }
@@ -372,6 +433,9 @@ impl Geometry {
     /// The volume component's shadow casters — see
     /// [`volume_shadow_casters`].
     pub fn volume_shadow_casters(&self, look: &VolumeLook, shells: u32) -> Vec<Mesh> {
-        self.volume.as_ref().map(|v| volume_shadow_casters(v, look, shells)).unwrap_or_default()
+        self.volume
+            .as_ref()
+            .map(|v| volume_shadow_casters(v, look, shells))
+            .unwrap_or_default()
     }
 }

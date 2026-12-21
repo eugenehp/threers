@@ -448,13 +448,17 @@ impl Surface {
         };
         let close = 1e-7 * (1.0 + v3::norm(p));
         if let Some(x) = other(u, n.domain_u())
-            && (x - anchor.0).abs() < (u - anchor.0).abs() && v3::dist(n.point(x, v), p) <= close {
-                u = x;
-            }
+            && (x - anchor.0).abs() < (u - anchor.0).abs()
+            && v3::dist(n.point(x, v), p) <= close
+        {
+            u = x;
+        }
         if let Some(x) = other(v, n.domain_v())
-            && (x - anchor.1).abs() < (v - anchor.1).abs() && v3::dist(n.point(u, x), p) <= close {
-                v = x;
-            }
+            && (x - anchor.1).abs() < (v - anchor.1).abs()
+            && v3::dist(n.point(u, x), p) <= close
+        {
+            v = x;
+        }
         (u, v)
     }
 

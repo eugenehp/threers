@@ -63,7 +63,9 @@ impl Cmaa2 {
     /// (WebGL2): four storage buffers and a storage texture a stage.
     pub(crate) fn new(device: &wgpu::Device) -> Option<Self> {
         let limits = device.limits();
-        if limits.max_storage_buffers_per_shader_stage < 4 || limits.max_storage_textures_per_shader_stage < 1 {
+        if limits.max_storage_buffers_per_shader_stage < 4
+            || limits.max_storage_textures_per_shader_stage < 1
+        {
             return None;
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -154,7 +156,11 @@ impl Cmaa2 {
     }
 
     fn ensure(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if self.sized.as_ref().is_some_and(|s| (s.width, s.height) == (width, height)) {
+        if self
+            .sized
+            .as_ref()
+            .is_some_and(|s| (s.width, s.height) == (width, height))
+        {
             return;
         }
         // Intel's sizes (vaCMAA2DX11.cpp, the "99.99% safe" set).
@@ -204,8 +210,16 @@ impl Cmaa2 {
                 mapped_at_creation: false,
             })
         };
-        let edges = buffer("threers cmaa2 edges", (edges_width * height) as u64 * 4, wgpu::BufferUsages::STORAGE);
-        let items = buffer("threers cmaa2 items", items_cap as u64 * 8, wgpu::BufferUsages::STORAGE);
+        let edges = buffer(
+            "threers cmaa2 edges",
+            (edges_width * height) as u64 * 4,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let items = buffer(
+            "threers cmaa2 items",
+            items_cap as u64 * 8,
+            wgpu::BufferUsages::STORAGE,
+        );
         let indirect = buffer(
             "threers cmaa2 indirect",
             16,
@@ -214,7 +228,11 @@ impl Cmaa2 {
         let texture = |label, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -233,7 +251,9 @@ impl Cmaa2 {
         let output = texture(
             "threers cmaa2 output",
             wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
         );
         let input_view = input.create_view(&wgpu::TextureViewDescriptor::default());
         let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
@@ -241,26 +261,61 @@ impl Cmaa2 {
             label: Some("threers cmaa2 group 0"),
             layout: &self.bgl0,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: work.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: edges.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: items.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&input_view) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&output_view) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: work.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: edges.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: items.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&input_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&output_view),
+                },
             ],
         });
         let bg1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("threers cmaa2 group 1"),
             layout: &self.bgl1,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: indirect.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: indirect.as_entire_binding(),
+            }],
         });
-        self.sized = Some(Sized { width, height, _work: work, indirect, input, output, bg0, bg1 });
+        self.sized = Some(Sized {
+            width,
+            height,
+            _work: work,
+            indirect,
+            input,
+            output,
+            bg0,
+            bg1,
+        });
     }
 
     /// Run CMAA2 over `frame` in place. `frame` must be 8-bit RGBA (sRGB or
     /// not — its bytes are read as sRGB-encoded either way) with `COPY_SRC`
     /// and `COPY_DST`; anything else is left alone and `false` returned.
-    pub(crate) fn apply(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &wgpu::Texture) -> bool {
+    pub(crate) fn apply(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &wgpu::Texture,
+    ) -> bool {
         if !matches!(
             frame.format(),
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
@@ -280,7 +335,11 @@ impl Cmaa2 {
         // The output starts as the frame: only the pixels CMAA2 blends are
         // written, as the HLSL writes into the colour it read.
         enc.copy_texture_to_texture(frame.as_image_copy(), s.input.as_image_copy(), frame.size());
-        enc.copy_texture_to_texture(frame.as_image_copy(), s.output.as_image_copy(), frame.size());
+        enc.copy_texture_to_texture(
+            frame.as_image_copy(),
+            s.output.as_image_copy(),
+            frame.size(),
+        );
         // One pass a stage: the sizing passes bind the indirect buffer as
         // storage, and the dispatch it drives must not have it bound so —
         // a new pass starts with no bind groups, where a pipeline change in
@@ -321,7 +380,11 @@ impl Cmaa2 {
             p.set_pipeline(&self.apply);
             p.dispatch_workgroups_indirect(&s.indirect, 0);
         });
-        enc.copy_texture_to_texture(s.output.as_image_copy(), frame.as_image_copy(), frame.size());
+        enc.copy_texture_to_texture(
+            s.output.as_image_copy(),
+            frame.as_image_copy(),
+            frame.size(),
+        );
         queue.submit(Some(enc.finish()));
         true
     }

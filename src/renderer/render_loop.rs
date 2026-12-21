@@ -193,7 +193,8 @@ impl<S> RenderLoop<S> {
 
     fn schedule(&mut self, view: ViewId) -> &mut Schedule {
         if self.schedules.len() <= view.index() {
-            self.schedules.resize_with(view.index() + 1, Schedule::default);
+            self.schedules
+                .resize_with(view.index() + 1, Schedule::default);
         }
         &mut self.schedules[view.index()]
     }
@@ -288,7 +289,9 @@ impl<S> RenderLoop<S> {
                 next = Some(next.map_or(sched.pacer.next(), |n| n.min(sched.pacer.next())));
                 continue;
             }
-            let dt = sched.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+            let dt = sched
+                .last
+                .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
             sched.last = Some(now);
             // Cleared before drawing: a request made while it draws (by the
             // draw itself, or the UI) is a request for the next frame.

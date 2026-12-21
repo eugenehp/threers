@@ -2998,7 +2998,13 @@ impl<'a> Builder<'a> {
         let mut letters = Vec::with_capacity((w * h) as usize);
         let mut emoji = vec![0u8; drawn.len()];
         let mut any = false;
-        for (i, (p, q)) in drawn.as_chunks::<4>().0.iter().zip(again.as_chunks::<4>().0).enumerate() {
+        for (i, (p, q)) in drawn
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(again.as_chunks::<4>().0)
+            .enumerate()
+        {
             let own = p[3] > 0 && p == q;
             letters.push(if own { 0 } else { p[3] });
             if own {
@@ -3021,8 +3027,17 @@ impl<'a> Builder<'a> {
                 None => self.overflowed = true,
             }
         }
-        let none = Slot { x: 0, y: 0, w: 0, h: 0 };
-        let placed = if any { self.images.place(w, h) } else { Some((0, 0)) };
+        let none = Slot {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+        };
+        let placed = if any {
+            self.images.place(w, h)
+        } else {
+            Some((0, 0))
+        };
         match placed {
             Some((x, y)) => {
                 let slot = if any {
@@ -3060,10 +3075,11 @@ impl<'a> Builder<'a> {
             };
             for sub in subpaths {
                 let closed = sub.curve_path.auto_close;
-                let points: Vec<(f32, f32)> = crate::ui::drawn_points(&sub, sx.max(sy), crate::ui::curve_divisions(dev))
-                    .into_iter()
-                    .map(|p| (dev.x + (p.x - vx) * sx, dev.y + (p.y - vy) * sy))
-                    .collect();
+                let points: Vec<(f32, f32)> =
+                    crate::ui::drawn_points(&sub, sx.max(sy), crate::ui::curve_divisions(dev))
+                        .into_iter()
+                        .map(|p| (dev.x + (p.x - vx) * sx, dev.y + (p.y - vy) * sy))
+                        .collect();
                 if points.len() >= 2 {
                     out.push((points, closed));
                 }
@@ -3413,7 +3429,10 @@ impl Painter for Builder<'_> {
             ..style.clone()
         };
         let mode = if self.encoded { 'E' } else { 'T' };
-        let key = format!("{mode}{k:?}|{fx:?}|{fy:?}|{:?}|{text}|{opaque:?}", dev.height);
+        let key = format!(
+            "{mode}{k:?}|{fx:?}|{fy:?}|{:?}|{text}|{opaque:?}",
+            dev.height
+        );
         let kept = self.atlas.slots.contains_key(&key)
             && (!may_have_emoji(text) || self.images.slots.contains_key(&key));
         let size = if kept {
@@ -3456,9 +3475,12 @@ impl Painter for Builder<'_> {
                     last.sprite = [slot.x as f32, slot.y as f32, slot.w as f32, slot.h as f32];
                 }
             }
-        } else if let Some(slot) = self.sprite(key, || size, Some(opaque.color), |p| {
-            p.text(local, text, &opaque)
-        }) {
+        } else if let Some(slot) = self.sprite(
+            key,
+            || size,
+            Some(opaque.color),
+            |p| p.text(local, text, &opaque),
+        ) {
             self.push_sprite(slot, x0, y0, style.color);
         }
     }

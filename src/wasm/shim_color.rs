@@ -39,7 +39,12 @@ fn out_warned((c, warning): k::Parsed) {
 /// `ColorManagement.enabled = on`.
 #[wasm_bindgen(js_name = shimColorManagementSetEnabled)]
 pub fn color_management_set_enabled(on: bool) {
-    CM.with(|c| c.set(Management { enabled: on, ..c.get() }));
+    CM.with(|c| {
+        c.set(Management {
+            enabled: on,
+            ..c.get()
+        })
+    });
 }
 
 /// `ColorManagement.workingColorSpace = name`; throws on anything but the
@@ -58,8 +63,14 @@ pub fn color_space_info(name: &str, transfer: bool) -> Result<String, JsError> {
     if transfer && name.is_empty() {
         return Ok("linear".into());
     }
-    let s = Space::parse(name).ok_or_else(|| JsError::new(&format!("Unknown color space \"{name}\"")))?;
-    Ok(if transfer { s.transfer() } else { s.primaries() }.into())
+    let s = Space::parse(name)
+        .ok_or_else(|| JsError::new(&format!("Unknown color space \"{name}\"")))?;
+    Ok(if transfer {
+        s.transfer()
+    } else {
+        s.primaries()
+    }
+    .into())
 }
 
 /// `ColorManagement.convert` of `(r, g, b)` → slots 0..3.
@@ -72,13 +83,21 @@ pub fn color_convert(r: f64, g: f64, b: f64, source: Option<String>, target: Opt
 #[wasm_bindgen(js_name = shimColorWorking)]
 pub fn color_working(r: f64, g: f64, b: f64, cs: Option<String>, to_working: bool) {
     let m = cm();
-    out(if to_working { m.to_working([r, g, b], space(cs)) } else { m.from_working([r, g, b], space(cs)) });
+    out(if to_working {
+        m.to_working([r, g, b], space(cs))
+    } else {
+        m.from_working([r, g, b], space(cs))
+    });
 }
 
 /// `SRGBToLinear` (`to_linear`) or `LinearToSRGB` per channel → slots 0..3.
 #[wasm_bindgen(js_name = shimColorTransfer)]
 pub fn color_transfer(r: f64, g: f64, b: f64, to_linear: bool) {
-    out([r, g, b].map(if to_linear { k::srgb_to_linear } else { k::linear_to_srgb }));
+    out([r, g, b].map(if to_linear {
+        k::srgb_to_linear
+    } else {
+        k::linear_to_srgb
+    }));
 }
 
 /// `Color.setHex` → slots 0..3.
@@ -163,7 +182,11 @@ pub fn color_combine(r: f64, g: f64, b: f64, r2: f64, g2: f64, b2: f64, op: u32)
 /// `Color.addScalar` (`multiply` false) / `multiplyScalar` → slots 0..3.
 #[wasm_bindgen(js_name = shimColorScalar)]
 pub fn color_scalar(r: f64, g: f64, b: f64, s: f64, multiply: bool) {
-    out(if multiply { k::multiply_scalar([r, g, b], s) } else { k::add_scalar([r, g, b], s) });
+    out(if multiply {
+        k::multiply_scalar([r, g, b], s)
+    } else {
+        k::add_scalar([r, g, b], s)
+    });
 }
 
 /// `Color.applyMatrix3`: the matrix's `elements` in slots 0..9 → slots 0..3.

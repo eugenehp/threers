@@ -22,7 +22,9 @@ pub type Contours = Vec<Vec<(f32, f32)>>;
 /// (a made-up italic), curves cut into segments a quarter pixel or so from
 /// the curve.
 pub fn contours(outline: &Outline, scale: f32, slant: f32) -> Contours {
-    let Some(segments) = outline.decompose() else { return Vec::new() };
+    let Some(segments) = outline.decompose() else {
+        return Vec::new();
+    };
     let pt = |p: (i64, i64)| {
         let (u, v) = (p.0 as f32 * scale, p.1 as f32 * scale);
         (u + v * slant, -v)
@@ -45,27 +47,42 @@ pub fn contours(outline: &Outline, scale: f32, slant: f32) -> Contours {
             }
             Segment::ConicTo(c, p) => {
                 let (c, p) = (pt(c), pt(p));
-                let n = steps((c.0 - at.0).abs() + (c.1 - at.1).abs() + (p.0 - c.0).abs() + (p.1 - c.1).abs());
+                let n = steps(
+                    (c.0 - at.0).abs() + (c.1 - at.1).abs() + (p.0 - c.0).abs() + (p.1 - c.1).abs(),
+                );
                 let c0 = at;
                 if let Some(cur) = out.last_mut() {
                     for i in 1..=n {
                         let t = i as f32 / n as f32;
                         let u = 1.0 - t;
-                        cur.push((u * u * c0.0 + 2.0 * u * t * c.0 + t * t * p.0, u * u * c0.1 + 2.0 * u * t * c.1 + t * t * p.1));
+                        cur.push((
+                            u * u * c0.0 + 2.0 * u * t * c.0 + t * t * p.0,
+                            u * u * c0.1 + 2.0 * u * t * c.1 + t * t * p.1,
+                        ));
                     }
                 }
                 at = p;
             }
             Segment::CubicTo(c1, c2, p) => {
                 let (c1, c2, p) = (pt(c1), pt(c2), pt(p));
-                let n = steps((c1.0 - at.0).abs() + (c1.1 - at.1).abs() + (c2.0 - c1.0).abs() + (c2.1 - c1.1).abs() + (p.0 - c2.0).abs() + (p.1 - c2.1).abs());
+                let n = steps(
+                    (c1.0 - at.0).abs()
+                        + (c1.1 - at.1).abs()
+                        + (c2.0 - c1.0).abs()
+                        + (c2.1 - c1.1).abs()
+                        + (p.0 - c2.0).abs()
+                        + (p.1 - c2.1).abs(),
+                );
                 let c0 = at;
                 if let Some(cur) = out.last_mut() {
                     for i in 1..=n {
                         let t = i as f32 / n as f32;
                         let u = 1.0 - t;
                         let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-                        cur.push((a * c0.0 + b * c1.0 + c * c2.0 + d * p.0, a * c0.1 + b * c1.1 + c * c2.1 + d * p.1));
+                        cur.push((
+                            a * c0.0 + b * c1.0 + c * c2.0 + d * p.0,
+                            a * c0.1 + b * c1.1 + c * c2.1 + d * p.1,
+                        ));
                     }
                 }
                 at = p;
@@ -103,7 +120,10 @@ impl Mask {
         let top = y0.floor() as i32 - 1;
         let width = (x1.ceil() as i32 - left + 2) as usize;
         let height = (y1.ceil() as i32 - top + 1) as usize;
-        let moved: Contours = contours.iter().map(|c| c.iter().map(|&(x, y)| (x + dx, y + dy)).collect()).collect();
+        let moved: Contours = contours
+            .iter()
+            .map(|c| c.iter().map(|&(x, y)| (x + dx, y + dy)).collect())
+            .collect();
         let mut acc = Vec::new();
         accumulate(&moved, left as f32, top as f32, width, height, &mut acc);
         let mut alpha = vec![0u8; width * height];
@@ -114,7 +134,13 @@ impl Mask {
                 *a = (sum.abs().min(1.0) * 255.0).round() as u8;
             }
         }
-        Mask { left, top, width, height, alpha }
+        Mask {
+            left,
+            top,
+            width,
+            height,
+            alpha,
+        }
     }
 }
 
@@ -122,7 +148,14 @@ impl Mask {
 /// `-ox, -oy`), in rows of `w + 2` of `acc`: summed across a row, a pixel's
 /// coverage (its absolute value, at most 1). The fill under any canvas's
 /// paths (see [`Mask::of`]).
-pub fn accumulate(contours: &[Vec<(f32, f32)>], ox: f32, oy: f32, w: usize, h: usize, acc: &mut Vec<f32>) {
+pub fn accumulate(
+    contours: &[Vec<(f32, f32)>],
+    ox: f32,
+    oy: f32,
+    w: usize,
+    h: usize,
+    acc: &mut Vec<f32>,
+) {
     let stride = w + 2;
     acc.clear();
     acc.resize(stride * h + 2, 0.0);
@@ -139,7 +172,11 @@ fn line(acc: &mut [f32], stride: usize, h: usize, x0: f32, y0: f32, x1: f32, y1:
     if (y0 - y1).abs() < f32::EPSILON {
         return;
     }
-    let (dir, x0, y0, x1, y1) = if y0 < y1 { (1.0, x0, y0, x1, y1) } else { (-1.0, x1, y1, x0, y0) };
+    let (dir, x0, y0, x1, y1) = if y0 < y1 {
+        (1.0, x0, y0, x1, y1)
+    } else {
+        (-1.0, x1, y1, x0, y0)
+    };
     let dxdy = (x1 - x0) / (y1 - y0);
     let y0c = y0.max(0.0);
     let y1c = y1.min(h as f32);
@@ -223,8 +260,15 @@ mod tests {
         assert_eq!(at(3, 3), 255);
         assert_eq!(at(10, 10), 0);
         // an edge half across a pixel: half covered
-        let half = Mask::of(&[vec![(0.5, 0.0), (4.0, 0.0), (4.0, 4.0), (0.5, 4.0)]], 0.0, 0.0);
-        assert_eq!(half.alpha[(1 - half.top) as usize * half.width + (0 - half.left) as usize], 128);
+        let half = Mask::of(
+            &[vec![(0.5, 0.0), (4.0, 0.0), (4.0, 4.0), (0.5, 4.0)]],
+            0.0,
+            0.0,
+        );
+        assert_eq!(
+            half.alpha[(1 - half.top) as usize * half.width + (0 - half.left) as usize],
+            128
+        );
     }
 }
 
@@ -246,7 +290,10 @@ mod past_the_edge {
             for col in 0..w {
                 sum += acc[row * (w + 2) + col];
                 let want = if col >= 2 { 1.0 } else { 0.0 };
-                assert!((sum.abs() - want).abs() < 1e-3, "row {row} col {col}: {sum}");
+                assert!(
+                    (sum.abs() - want).abs() < 1e-3,
+                    "row {row} col {col}: {sum}"
+                );
             }
         }
     }
@@ -264,7 +311,12 @@ mod past_the_edge {
             (0..h)
                 .map(|row| {
                     let mut sum = 0.0f32;
-                    (0..w).map(|col| { sum += acc[row * (w + 2) + col]; sum.abs().min(1.0) }).collect::<Vec<_>>()
+                    (0..w)
+                        .map(|col| {
+                            sum += acc[row * (w + 2) + col];
+                            sum.abs().min(1.0)
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>()
         };
@@ -272,7 +324,10 @@ mod past_the_edge {
         for row in 0..h {
             for col in 0..w - cut {
                 let (a, b) = (whole[row][col + cut], part[row][col]);
-                assert!((a - b).abs() < 1e-3, "row {row} col {col}: {a} uncut, {b} cut");
+                assert!(
+                    (a - b).abs() < 1e-3,
+                    "row {row} col {col}: {a} uncut, {b} cut"
+                );
             }
         }
     }

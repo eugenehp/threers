@@ -65,7 +65,8 @@ fn pebble_mask(size: u32) -> Arc<Texture> {
             let (u, v) = (x as f32 / size as f32 - 0.5, y as f32 / size as f32 - 0.5);
             let r = (u * u + v * v).sqrt() * 2.0;
             // Dense just outside the rock, gone a few metres out, patchy.
-            let ring = ((r - 0.2) / 0.06).clamp(0.0, 1.0) * (1.0 - r / 0.65).clamp(0.0, 1.0).powf(1.5);
+            let ring =
+                ((r - 0.2) / 0.06).clamp(0.0, 1.0) * (1.0 - r / 0.65).clamp(0.0, 1.0).powf(1.5);
             let patchy = 0.6 + 0.4 * (u * 23.0).sin() * (v * 19.0).cos();
             let a = (ring * patchy * 255.0).clamp(0.0, 255.0) as u8;
             data.extend([a, a, a, 255]);
@@ -75,7 +76,13 @@ fn pebble_mask(size: u32) -> Arc<Texture> {
 }
 
 /// The moss and pebbles for `seed`, as two instanced meshes.
-fn scatter(scene: &mut Scene, rock: &BufferGeometry, ground: &BufferGeometry, ground_m: Matrix4, seed: u64) -> [threers::core::ObjectId; 2] {
+fn scatter(
+    scene: &mut Scene,
+    rock: &BufferGeometry,
+    ground: &BufferGeometry,
+    ground_m: Matrix4,
+    seed: u64,
+) -> [threers::core::ObjectId; 2] {
     let moss = scatter_instanced_mesh(
         rock,
         Matrix4::identity(),
@@ -123,7 +130,16 @@ fn scatter(scene: &mut Scene, rock: &BufferGeometry, ground: &BufferGeometry, gr
 /// The scene for `seed`: the boulder and ground geometry and placement the
 /// copies scatter over, the copies' ids, and the camera.
 #[allow(clippy::type_complexity)]
-fn build(seed: u64) -> (Scene, BufferGeometry, BufferGeometry, Matrix4, [threers::core::ObjectId; 2], PerspectiveCamera) {
+fn build(
+    seed: u64,
+) -> (
+    Scene,
+    BufferGeometry,
+    BufferGeometry,
+    Matrix4,
+    [threers::core::ObjectId; 2],
+    PerspectiveCamera,
+) {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(0xa9b8c6);
     scene.add_light(AmbientLight::new(Color::from_hex(0xc8d4e0), 0.45));
@@ -155,7 +171,8 @@ fn build(seed: u64) -> (Scene, BufferGeometry, BufferGeometry, Matrix4, [threers
     // the same world placement.
     let ground_geometry = PlaneGeometry::new(14.0, 14.0);
     let ground_rotation = Euler::new(-std::f32::consts::FRAC_PI_2, 0.0, 0.0).to_quaternion();
-    let ground_matrix = Matrix4::compose(Vector3::ZERO, ground_rotation, Vector3::new(1.0, 1.0, 1.0));
+    let ground_matrix =
+        Matrix4::compose(Vector3::ZERO, ground_rotation, Vector3::new(1.0, 1.0, 1.0));
     let mut ground = Object3D::mesh(Mesh::new(
         ground_geometry.clone(),
         StandardMaterial::new(Color::from_hex(0x9c8f78))
@@ -167,12 +184,25 @@ fn build(seed: u64) -> (Scene, BufferGeometry, BufferGeometry, Matrix4, [threers
     ground.receive_shadow = true;
     scene.add(ground);
 
-    let copies = scatter(&mut scene, &rock_geometry, &ground_geometry, ground_matrix, seed);
+    let copies = scatter(
+        &mut scene,
+        &rock_geometry,
+        &ground_geometry,
+        ground_matrix,
+        seed,
+    );
 
     let mut camera = PerspectiveCamera::new(40.0, 960.0 / 640.0, 0.1, 100.0);
     camera.position = Vector3::new(5.5, 3.6, 6.5);
     camera.look_at(Vector3::new(0.0, 0.8, 0.0));
-    (scene, rock_geometry, ground_geometry, ground_matrix, copies, camera)
+    (
+        scene,
+        rock_geometry,
+        ground_geometry,
+        ground_matrix,
+        copies,
+        camera,
+    )
 }
 
 fn main() {
@@ -187,7 +217,10 @@ fn main() {
         let (w, h) = (960, 640);
         let mut r = RaytraceRenderer::new(w, h);
         r.set_settings(RaytraceSettings {
-            samples_per_pixel: std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(64),
+            samples_per_pixel: std::env::var("SPP")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(64),
             ..Default::default()
         });
         let t = std::time::Instant::now();
@@ -209,7 +242,10 @@ fn main() {
     if let Some(path) = std::env::args().skip_while(|a| a != "--snapshot").nth(1) {
         let (mut scene, _, _, _, _, camera) = build(1);
         let (w, h) = (960, 640);
-        let mut hr = threers::HeadlessRenderer::builder().size(w, h).build().expect("a GPU");
+        let mut hr = threers::HeadlessRenderer::builder()
+            .size(w, h)
+            .build()
+            .expect("a GPU");
         let px = hr.render_to_rgba(&mut scene, &camera);
         std::fs::write(&path, threers::prelude::encode_png(w, h, &px)).unwrap();
         println!("wrote {path}");
@@ -227,7 +263,8 @@ async fn run() {
         // `THREERS_BACKEND=metal`.
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
 
-        let (mut scene, rock_geometry, ground_geometry, ground_matrix, mut copies, mut camera) = build(1);
+        let (mut scene, rock_geometry, ground_geometry, ground_matrix, mut copies, mut camera) =
+            build(1);
         let mut seed = 1u64;
 
         let start = std::time::Instant::now();
@@ -253,7 +290,13 @@ async fn run() {
                             scene.arena.remove_subtree(id);
                         }
                         seed += 1;
-                        copies = scatter(&mut scene, &rock_geometry, &ground_geometry, ground_matrix, seed);
+                        copies = scatter(
+                            &mut scene,
+                            &rock_geometry,
+                            &ground_geometry,
+                            ground_matrix,
+                            seed,
+                        );
                     }
                     WindowEvent::RedrawRequested => {
                         // A slow orbit.

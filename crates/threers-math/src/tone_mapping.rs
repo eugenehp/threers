@@ -237,7 +237,9 @@ fn agx_look_cpu(c: [f32; 3], look: AgxLook) -> [f32; 3] {
     }
     if look.grade().is_some() {
         let log = v.map(|x| (x.max(1e-10).log2() - MIN_EV) / BLENDER_SPAN);
-        v = look.grade_log(log).map(|b| (b * BLENDER_SPAN + MIN_EV).exp2());
+        v = look
+            .grade_log(log)
+            .map(|b| (b * BLENDER_SPAN + MIN_EV).exp2());
     }
     for x in v.iter_mut() {
         *x = ((x.max(1e-10).log2() - MIN_EV) / (MAX_EV - MIN_EV)).clamp(0.0, 1.0);
@@ -272,39 +274,62 @@ mod look_tests {
         let cases = [
             ([0.2, 0.5, 0.7], [0.137_546_21, 0.536_546_2, 0.802_546_14]),
             ([0.9, 0.1, 0.3], [1.056_916_2, -0.007_083_595, 0.258_916_4]),
-            ([0.45, 0.45, 0.2], [0.468_736_47, 0.468_736_47, 0.136_236_52]),
+            (
+                [0.45, 0.45, 0.2],
+                [0.468_736_47, 0.468_736_47, 0.136_236_52],
+            ),
             ([1.2, -0.1, 0.5], [1.451_379, -0.277_620_97, 0.520_378_95]),
         ];
         for (input, want) in cases {
             let got = AgxLook::HighContrast.grade_log(input);
             for k in 0..3 {
-                assert!((got[k] - want[k]).abs() < 1e-5, "{input:?}: {got:?} against {want:?}");
+                assert!(
+                    (got[k] - want[k]).abs() < 1e-5,
+                    "{input:?}: {got:?} against {want:?}"
+                );
             }
         }
         // Medium High Contrast, contrast 1.2 alone: (x − 0.4) · 1.2 + 0.4.
         let got = AgxLook::MediumHighContrast.grade_log([0.1, 0.4, 1.0]);
-        assert!((got[0] - 0.04).abs() < 1e-6 && (got[1] - 0.4).abs() < 1e-6 && (got[2] - 1.12).abs() < 1e-6);
+        assert!(
+            (got[0] - 0.04).abs() < 1e-6
+                && (got[1] - 0.4).abs() < 1e-6
+                && (got[2] - 1.12).abs() < 1e-6
+        );
     }
 
     #[test]
     fn looks_pivot_on_middle_grey() {
         let grey = [0.18; 3];
         let base = ToneMapping::AgX.apply(grey);
-        for look in [AgxLook::LowContrast, AgxLook::HighContrast, AgxLook::VeryHighContrast] {
+        for look in [
+            AgxLook::LowContrast,
+            AgxLook::HighContrast,
+            AgxLook::VeryHighContrast,
+        ] {
             let g = ToneMapping::AgX.apply_with_look(grey, look);
-            assert!((g[0] - base[0]).abs() < 2e-3, "{look:?} moved grey: {g:?} against {base:?}");
+            assert!(
+                (g[0] - base[0]).abs() < 2e-3,
+                "{look:?} moved grey: {g:?} against {base:?}"
+            );
         }
         // Contrast spreads what is either side of it.
         let dark = [0.02; 3];
         let lo = ToneMapping::AgX.apply_with_look(dark, AgxLook::LowContrast)[0];
         let hi = ToneMapping::AgX.apply_with_look(dark, AgxLook::HighContrast)[0];
         assert!(hi < ToneMapping::AgX.apply(dark)[0] && lo > ToneMapping::AgX.apply(dark)[0]);
-        assert_eq!(ToneMapping::AgX.apply_with_look(dark, AgxLook::None), ToneMapping::AgX.apply(dark));
+        assert_eq!(
+            ToneMapping::AgX.apply_with_look(dark, AgxLook::None),
+            ToneMapping::AgX.apply(dark)
+        );
     }
 
     #[test]
     fn greyscale_is_grey() {
         let g = ToneMapping::AgX.apply_with_look([0.8, 0.1, 0.05], AgxLook::Greyscale);
-        assert!((g[0] - g[1]).abs() < 1e-4 && (g[1] - g[2]).abs() < 1e-4, "{g:?}");
+        assert!(
+            (g[0] - g[1]).abs() < 1e-4 && (g[1] - g[2]).abs() < 1e-4,
+            "{g:?}"
+        );
     }
 }

@@ -76,58 +76,96 @@ impl Grade {
     /// The grade of one value in channel `c`.
     pub fn apply(&self, c: usize, x: f32) -> f32 {
         let span = self.whitepoint[c] - self.blackpoint[c];
-        let a = self.multiply[c] * (self.gain[c] - self.lift[c]) / if span.abs() > 1e-12 { span } else { 1e-12 };
+        let a = self.multiply[c] * (self.gain[c] - self.lift[c])
+            / if span.abs() > 1e-12 { span } else { 1e-12 };
         let b = self.offset[c] + self.lift[c] - a * self.blackpoint[c];
         let y = a * x + b;
         let g = self.gamma[c];
         // Nuke leaves negatives as they are under a gamma.
-        if g != 1.0 && y > 0.0 { y.powf(1.0 / g) } else { y }
+        if g != 1.0 && y > 0.0 {
+            y.powf(1.0 / g)
+        } else {
+            y
+        }
     }
 }
 
 impl Plate {
     pub fn new(width: u32, height: u32) -> Self {
-        Self { width, height, rgba: vec![0.0; (width * height * 4) as usize] }
+        Self {
+            width,
+            height,
+            rgba: vec![0.0; (width * height * 4) as usize],
+        }
     }
 
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<f32>) -> Self {
-        assert_eq!(rgba.len(), (width * height * 4) as usize, "a plate is width × height × 4");
-        Self { width, height, rgba }
+        assert_eq!(
+            rgba.len(),
+            (width * height * 4) as usize,
+            "a plate is width × height × 4"
+        );
+        Self {
+            width,
+            height,
+            rgba,
+        }
     }
 
     /// Layer `layer` of an EXR (`""` for the plain `R`, `G`, `B`, `A`), at
     /// full precision.
     pub fn from_exr(bytes: &[u8], layer: &str) -> Result<Self, String> {
-        let (w, h, v) = ExrLoader::parse_layer_f32(bytes, layer).map_err(|e| format!("layer {layer:?}: {e:?}"))?;
+        let (w, h, v) = ExrLoader::parse_layer_f32(bytes, layer)
+            .map_err(|e| format!("layer {layer:?}: {e:?}"))?;
         Ok(Self::from_rgba(w, h, v))
     }
 
     fn zip(&self, b: &Plate, f: impl Fn(&[f32], &[f32]) -> [f32; 4]) -> Plate {
-        assert_eq!((self.width, self.height), (b.width, b.height), "plates of different sizes");
-        let rgba = self.rgba.chunks(4).zip(b.rgba.chunks(4)).flat_map(|(x, y)| f(x, y)).collect();
+        assert_eq!(
+            (self.width, self.height),
+            (b.width, b.height),
+            "plates of different sizes"
+        );
+        let rgba = self
+            .rgba
+            .chunks(4)
+            .zip(b.rgba.chunks(4))
+            .flat_map(|(x, y)| f(x, y))
+            .collect();
         Plate::from_rgba(self.width, self.height, rgba)
     }
 
     /// `self + b`, alpha too: summing passes back into a beauty.
     pub fn plus(&self, b: &Plate) -> Plate {
-        self.zip(b, |x, y| [x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]])
+        self.zip(b, |x, y| {
+            [x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]]
+        })
     }
 
     /// `self - b`.
     pub fn minus(&self, b: &Plate) -> Plate {
-        self.zip(b, |x, y| [x[0] - y[0], x[1] - y[1], x[2] - y[2], x[3] - y[3]])
+        self.zip(b, |x, y| {
+            [x[0] - y[0], x[1] - y[1], x[2] - y[2], x[3] - y[3]]
+        })
     }
 
     /// `self × b`, per channel.
     pub fn multiply(&self, b: &Plate) -> Plate {
-        self.zip(b, |x, y| [x[0] * y[0], x[1] * y[1], x[2] * y[2], x[3] * y[3]])
+        self.zip(b, |x, y| {
+            [x[0] * y[0], x[1] * y[1], x[2] * y[2], x[3] * y[3]]
+        })
     }
 
     /// `self` over `b` (premultiplied): `self + b × (1 - self.alpha)`.
     pub fn over(&self, b: &Plate) -> Plate {
         self.zip(b, |x, y| {
             let k = 1.0 - x[3];
-            [x[0] + y[0] * k, x[1] + y[1] * k, x[2] + y[2] * k, x[3] + y[3] * k]
+            [
+                x[0] + y[0] * k,
+                x[1] + y[1] * k,
+                x[2] + y[2] * k,
+                x[3] + y[3] * k,
+            ]
         })
     }
 
@@ -142,12 +180,17 @@ impl Plate {
     /// Nuke's Keymix: `self` where `mask` is 1, `b` where 0, mixed between.
     /// `mask` is one value a pixel.
     pub fn keymix(&self, b: &Plate, mask: &[f32]) -> Plate {
-        assert_eq!(mask.len(), (self.width * self.height) as usize, "a mask is one value a pixel");
+        assert_eq!(
+            mask.len(),
+            (self.width * self.height) as usize,
+            "a mask is one value a pixel"
+        );
         let mut out = b.clone();
         for (i, &m) in mask.iter().enumerate() {
             let m = m.clamp(0.0, 1.0);
             for c in 0..4 {
-                out.rgba[i * 4 + c] = b.rgba[i * 4 + c] + (self.rgba[i * 4 + c] - b.rgba[i * 4 + c]) * m;
+                out.rgba[i * 4 + c] =
+                    b.rgba[i * 4 + c] + (self.rgba[i * 4 + c] - b.rgba[i * 4 + c]) * m;
             }
         }
         out
@@ -205,7 +248,11 @@ impl Plate {
         for y in 0..h {
             for x in 0..w {
                 let i = (y * w + x) as usize;
-                let inv = if z[i].is_finite() && z[i] > 0.0 { 1.0 / z[i] } else { 0.0 };
+                let inv = if z[i].is_finite() && z[i] > 0.0 {
+                    1.0 / z[i]
+                } else {
+                    0.0
+                };
                 let r = (scale * (1.0 / focus.max(1e-6) - inv).abs()).min(max_radius);
                 let ri = r.ceil() as i32;
                 // The disc's pixels inside the frame, for each one's share:
@@ -243,12 +290,23 @@ impl Plate {
     pub fn to_srgb8(&self, exposure: f32) -> Vec<u8> {
         let enc = |c: f32| {
             let c = (c * exposure).clamp(0.0, 1.0);
-            let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+            let s = if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
             (s * 255.0).round() as u8
         };
         self.rgba
             .chunks(4)
-            .flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), (p[3].clamp(0.0, 1.0) * 255.0).round() as u8])
+            .flat_map(|p| {
+                [
+                    enc(p[0]),
+                    enc(p[1]),
+                    enc(p[2]),
+                    (p[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
+            })
             .collect()
     }
 }
@@ -270,26 +328,47 @@ fn disc(dx: i32, dy: i32, r: f32) -> f32 {
 impl Plate {
     /// Per channel, the smaller.
     pub fn min(&self, b: &Plate) -> Plate {
-        self.zip(b, |x, y| [x[0].min(y[0]), x[1].min(y[1]), x[2].min(y[2]), x[3].min(y[3])])
+        self.zip(b, |x, y| {
+            [
+                x[0].min(y[0]),
+                x[1].min(y[1]),
+                x[2].min(y[2]),
+                x[3].min(y[3]),
+            ]
+        })
     }
 
     /// Per channel, the larger.
     pub fn max(&self, b: &Plate) -> Plate {
-        self.zip(b, |x, y| [x[0].max(y[0]), x[1].max(y[1]), x[2].max(y[2]), x[3].max(y[3])])
+        self.zip(b, |x, y| {
+            [
+                x[0].max(y[0]),
+                x[1].max(y[1]),
+                x[2].max(y[2]),
+                x[3].max(y[3]),
+            ]
+        })
     }
 
     /// `|self − b|`, alpha `self + b − self·b`: what changed between two
     /// renders.
     pub fn difference(&self, b: &Plate) -> Plate {
         self.zip(b, |x, y| {
-            [(x[0] - y[0]).abs(), (x[1] - y[1]).abs(), (x[2] - y[2]).abs(), x[3] + y[3] - x[3] * y[3]]
+            [
+                (x[0] - y[0]).abs(),
+                (x[1] - y[1]).abs(),
+                (x[2] - y[2]).abs(),
+                x[3] + y[3] - x[3] * y[3],
+            ]
         })
     }
 
     /// `self / b`, 0 where `b` is not positive (Nuke's divide).
     pub fn divide(&self, b: &Plate) -> Plate {
         let d = |a: f32, c: f32| if c > 0.0 { a / c } else { 0.0 };
-        self.zip(b, |x, y| [d(x[0], y[0]), d(x[1], y[1]), d(x[2], y[2]), d(x[3], y[3])])
+        self.zip(b, |x, y| {
+            [d(x[0], y[0]), d(x[1], y[1]), d(x[2], y[2]), d(x[3], y[3])]
+        })
     }
 
     /// Overlay, `self` the top: multiply where `b` is under 0.5, screen
@@ -302,7 +381,14 @@ impl Plate {
                 1.0 - 2.0 * (1.0 - a) * (1.0 - c)
             }
         };
-        self.zip(b, |x, y| [o(x[0], y[0]), o(x[1], y[1]), o(x[2], y[2]), x[3] + y[3] - x[3] * y[3]])
+        self.zip(b, |x, y| {
+            [
+                o(x[0], y[0]),
+                o(x[1], y[1]),
+                o(x[2], y[2]),
+                x[3] + y[3] - x[3] * y[3],
+            ]
+        })
     }
 
     /// Soft light, `self` the top (the W3C formula): a gentle overlay.
@@ -319,12 +405,21 @@ impl Plate {
                 c + (2.0 * a - 1.0) * (d - c)
             }
         };
-        self.zip(b, |x, y| [s(x[0], y[0]), s(x[1], y[1]), s(x[2], y[2]), x[3] + y[3] - x[3] * y[3]])
+        self.zip(b, |x, y| {
+            [
+                s(x[0], y[0]),
+                s(x[1], y[1]),
+                s(x[2], y[2]),
+                x[3] + y[3] - x[3] * y[3],
+            ]
+        })
     }
 
     /// Porter–Duff in: `self` where `b` is, `self × b.alpha`.
     pub fn inside(&self, b: &Plate) -> Plate {
-        self.zip(b, |x, y| [x[0] * y[3], x[1] * y[3], x[2] * y[3], x[3] * y[3]])
+        self.zip(b, |x, y| {
+            [x[0] * y[3], x[1] * y[3], x[2] * y[3], x[3] * y[3]]
+        })
     }
 
     /// Porter–Duff out: `self` where `b` is not, `self × (1 − b.alpha)`.
@@ -339,7 +434,12 @@ impl Plate {
     pub fn atop(&self, b: &Plate) -> Plate {
         self.zip(b, |x, y| {
             let k = 1.0 - x[3];
-            [x[0] * y[3] + y[0] * k, x[1] * y[3] + y[1] * k, x[2] * y[3] + y[2] * k, y[3]]
+            [
+                x[0] * y[3] + y[0] * k,
+                x[1] * y[3] + y[1] * k,
+                x[2] * y[3] + y[2] * k,
+                y[3],
+            ]
         })
     }
 
@@ -376,7 +476,9 @@ impl Plate {
             return self.clone();
         }
         let r = (sigma * 3.0).ceil() as i32;
-        let taps: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+        let taps: Vec<f32> = (-r..=r)
+            .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
+            .collect();
         let total: f32 = taps.iter().sum();
         let taps: Vec<f32> = taps.iter().map(|t| t / total).collect();
         let (w, h) = (self.width as i32, self.height as i32);
@@ -413,14 +515,25 @@ impl Plate {
         let mut bright = self.clone();
         for p in bright.rgba.chunks_mut(4) {
             let l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-            let k = if l > threshold { (l - threshold) / l.max(1e-6) } else { 0.0 };
+            let k = if l > threshold {
+                (l - threshold) / l.max(1e-6)
+            } else {
+                0.0
+            };
             for v in &mut p[..3] {
                 *v *= k;
             }
             p[3] = 0.0;
         }
         let halo = bright.blur(sigma);
-        self.zip(&halo, |x, y| [x[0] + y[0] * gain, x[1] + y[1] * gain, x[2] + y[2] * gain, x[3]])
+        self.zip(&halo, |x, y| {
+            [
+                x[0] + y[0] * gain,
+                x[1] + y[1] * gain,
+                x[2] + y[2] * gain,
+                x[3],
+            ]
+        })
     }
 }
 
@@ -435,8 +548,19 @@ pub fn dilate(mask: &[f32], width: u32, height: u32, radius: f32) -> Vec<f32> {
     morph(mask, width, height, radius, f32::max, f32::NEG_INFINITY)
 }
 
-fn morph(mask: &[f32], width: u32, height: u32, radius: f32, pick: fn(f32, f32) -> f32, start: f32) -> Vec<f32> {
-    assert_eq!(mask.len(), (width * height) as usize, "a matte is one value a pixel");
+fn morph(
+    mask: &[f32],
+    width: u32,
+    height: u32,
+    radius: f32,
+    pick: fn(f32, f32) -> f32,
+    start: f32,
+) -> Vec<f32> {
+    assert_eq!(
+        mask.len(),
+        (width * height) as usize,
+        "a matte is one value a pixel"
+    );
     let (w, h) = (width as i32, height as i32);
     let r = radius.max(0.0);
     let ri = r.ceil() as i32;
@@ -492,7 +616,9 @@ impl Psf {
     /// A Gaussian of `sigma` pixels, out to three sigma.
     pub fn gaussian(sigma: f32) -> Self {
         let s = sigma.max(1e-3);
-        Self::from_fn((s * 3.0).ceil() as u32, |x, y| (-(x * x + y * y) / (2.0 * s * s)).exp())
+        Self::from_fn((s * 3.0).ceil() as u32, |x, y| {
+            (-(x * x + y * y) / (2.0 * s * s)).exp()
+        })
     }
 
     /// A lens aperture `radius` pixels across: a disc, or with `blades` of 3
@@ -565,7 +691,10 @@ impl FftConvolver {
         let cols = (width as usize + radius * 2).next_power_of_two();
         let graph = |channels: usize, inverse: bool| {
             let mut g = ::rlx::Graph::new(if inverse { "ifft2" } else { "fft2" });
-            let x = g.input("x", ::rlx::Shape::new(&[channels, rows, cols], ::rlx::DType::C64));
+            let x = g.input(
+                "x",
+                ::rlx::Shape::new(&[channels, rows, cols], ::rlx::DType::C64),
+            );
             let y = g.fftn(x, &[1, 2], inverse);
             g.set_outputs(vec![y]);
             g
@@ -597,7 +726,11 @@ impl FftConvolver {
 
     /// `plate` convolved, all four channels.
     pub fn apply(&mut self, plate: &Plate) -> Plate {
-        assert_eq!((plate.width, plate.height), (self.width, self.height), "a convolver is for one size");
+        assert_eq!(
+            (plate.width, plate.height),
+            (self.width, self.height),
+            "a convolver is for one size"
+        );
         let (rows, cols, r) = (self.rows, self.cols, self.radius);
         let plane = rows * cols;
         // Four complex planes, the plate placed `radius` in so its blur has
@@ -653,14 +786,25 @@ impl Plate {
         let mut bright = self.clone();
         for p in bright.rgba.chunks_mut(4) {
             let l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-            let k = if l > threshold { (l - threshold) / l.max(1e-6) } else { 0.0 };
+            let k = if l > threshold {
+                (l - threshold) / l.max(1e-6)
+            } else {
+                0.0
+            };
             for v in &mut p[..3] {
                 *v *= k;
             }
             p[3] = 0.0;
         }
         let halo = bright.convolve(psf);
-        self.zip(&halo, |x, y| [x[0] + y[0] * gain, x[1] + y[1] * gain, x[2] + y[2] * gain, x[3]])
+        self.zip(&halo, |x, y| {
+            [
+                x[0] + y[0] * gain,
+                x[1] + y[1] * gain,
+                x[2] + y[2] * gain,
+                x[3],
+            ]
+        })
     }
 
     /// Defocus by depth in `layers` bands, as Nuke's ZDefocus does in its
@@ -671,10 +815,35 @@ impl Plate {
     /// from the back. A blurred foreground spreads over what is behind it
     /// and the background never bleeds onto a sharp subject — where
     /// [`defocus`](Self::defocus), a scatter, costs a disc per pixel.
-    pub fn zdefocus(&self, z: &[f32], focus: f32, scale: f32, max_radius: f32, layers: u32, blades: u32) -> Plate {
-        assert_eq!(z.len(), (self.width * self.height) as usize, "a depth a pixel");
-        let inv: Vec<f32> = z.iter().map(|&d| if d.is_finite() && d > 0.0 { 1.0 / d } else { 0.0 }).collect();
-        let (lo, hi) = inv.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+    pub fn zdefocus(
+        &self,
+        z: &[f32],
+        focus: f32,
+        scale: f32,
+        max_radius: f32,
+        layers: u32,
+        blades: u32,
+    ) -> Plate {
+        assert_eq!(
+            z.len(),
+            (self.width * self.height) as usize,
+            "a depth a pixel"
+        );
+        let inv: Vec<f32> = z
+            .iter()
+            .map(|&d| {
+                if d.is_finite() && d > 0.0 {
+                    1.0 / d
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let (lo, hi) = inv
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| {
+                (a.min(v), b.max(v))
+            });
         let n = layers.max(1) as usize;
         let span = (hi - lo).max(1e-9);
         let band_of = |v: f32| (((v - lo) / span) * n as f32).floor().min(n as f32 - 1.0) as usize;
@@ -701,7 +870,13 @@ impl Plate {
             let blurred = if r < 0.5 {
                 layer
             } else {
-                FftConvolver::new(self.width, self.height, &Psf::aperture(r, blades, 0.0), device).apply(&layer)
+                FftConvolver::new(
+                    self.width,
+                    self.height,
+                    &Psf::aperture(r, blades, 0.0),
+                    device,
+                )
+                .apply(&layer)
             };
             out = blurred.over(&out);
         }
@@ -717,7 +892,9 @@ pub fn cryptomatte_matte(bytes: &[u8], prefix: &str, id: f32) -> Result<Vec<f32>
     let mut matte: Option<Vec<f32>> = None;
     for layer in 0.. {
         let name = format!("{prefix}{layer:02}");
-        let Ok((w, h, v)) = ExrLoader::parse_layer_f32(bytes, &name) else { break };
+        let Ok((w, h, v)) = ExrLoader::parse_layer_f32(bytes, &name) else {
+            break;
+        };
         let m = matte.get_or_insert_with(|| vec![0.0; (w * h) as usize]);
         for (i, p) in v.chunks(4).enumerate() {
             for (rank_id, cov) in [(p[0], p[1]), (p[2], p[3])] {
@@ -742,14 +919,24 @@ mod tests {
     fn a_default_grade_changes_nothing_and_gain_scales_whites() {
         let p = flat(2, 2, [0.2, 0.5, 2.0, 1.0]);
         assert_eq!(p.grade(&Grade::default()), p);
-        let g = Grade { gain: [2.0, 1.0, 0.5], ..Default::default() };
+        let g = Grade {
+            gain: [2.0, 1.0, 0.5],
+            ..Default::default()
+        };
         let out = p.grade(&g);
         assert_eq!(&out.rgba[..4], &[0.4, 0.5, 1.0, 1.0]);
         // Lift raises black and leaves white.
-        let l = Grade { lift: [0.1; 3], ..Default::default() };
+        let l = Grade {
+            lift: [0.1; 3],
+            ..Default::default()
+        };
         assert!((l.apply(0, 0.0) - 0.1).abs() < 1e-6 && (l.apply(0, 1.0) - 1.0).abs() < 1e-6);
         // Blackpoint and whitepoint map to 0 and 1.
-        let bw = Grade { blackpoint: [0.2; 3], whitepoint: [0.6; 3], ..Default::default() };
+        let bw = Grade {
+            blackpoint: [0.2; 3],
+            whitepoint: [0.6; 3],
+            ..Default::default()
+        };
         assert!(bw.apply(1, 0.2).abs() < 1e-6 && (bw.apply(1, 0.6) - 1.0).abs() < 1e-6);
     }
 
@@ -778,7 +965,12 @@ mod tests {
         let soft = p.defocus(&vec![10.0; (w * h) as usize], 5.0, 100.0, 20.0);
         assert!((total(&soft) - 1.0).abs() < 1e-4, "light {}", total(&soft));
         let at = |x: u32, y: u32| soft.rgba[((y * w + x) * 4) as usize];
-        assert!(at(20 + 9, 20) > 0.0 && at(20 + 12, 20) == 0.0, "radius wrong: {} {}", at(29, 20), at(32, 20));
+        assert!(
+            at(20 + 9, 20) > 0.0 && at(20 + 12, 20) == 0.0,
+            "radius wrong: {} {}",
+            at(29, 20),
+            at(32, 20)
+        );
         assert!((at(20, 20) - at(20, 25)).abs() < 1e-6, "not an even disc");
     }
 
@@ -817,8 +1009,15 @@ mod tests {
         p.rgba[centre..centre + 4].copy_from_slice(&[4.0, 4.0, 4.0, 1.0]);
         let total = |q: &Plate| q.rgba.iter().step_by(4).sum::<f32>();
         let b = p.blur(2.0);
-        assert!((total(&b) - 4.0).abs() < 1e-3, "blur lost light: {}", total(&b));
-        assert!(b.rgba[centre] < 1.0 && b.rgba[centre + 8] > 0.0, "blur did not spread");
+        assert!(
+            (total(&b) - 4.0).abs() < 1e-3,
+            "blur lost light: {}",
+            total(&b)
+        );
+        assert!(
+            b.rgba[centre] < 1.0 && b.rgba[centre + 8] > 0.0,
+            "blur did not spread"
+        );
         let gl = p.glow(1.0, 2.0, 1.0);
         assert!(gl.rgba[centre + 8] > 0.0, "no glow beside the hot pixel");
         let dim = flat(3, 3, [0.5, 0.5, 0.5, 1.0]);
@@ -830,16 +1029,27 @@ mod tests {
             }
         }
         let e = erode(&m, w, h, 2.0);
-        assert!(e[(10 * w + 6) as usize] == 0.0 && e[(10 * w + 7) as usize] == 1.0, "erode by 2");
+        assert!(
+            e[(10 * w + 6) as usize] == 0.0 && e[(10 * w + 7) as usize] == 1.0,
+            "erode by 2"
+        );
         let d = dilate(&m, w, h, 2.0);
-        assert!(d[(10 * w + 3) as usize] == 1.0 && d[(10 * w + 2) as usize] == 0.0, "dilate by 2");
+        assert!(
+            d[(10 * w + 3) as usize] == 1.0 && d[(10 * w + 2) as usize] == 0.0,
+            "dilate by 2"
+        );
     }
 
     /// Point-spread functions keep light and take their shape: an aperture
     /// of six blades is narrower across its flats than across its corners.
     #[test]
     fn psfs_sum_to_one_and_take_their_shape() {
-        for psf in [Psf::gaussian(2.0), Psf::aperture(6.0, 0, 0.0), Psf::aperture(6.0, 6, 0.0), Psf::bloom(16, 6, 1.0)] {
+        for psf in [
+            Psf::gaussian(2.0),
+            Psf::aperture(6.0, 0, 0.0),
+            Psf::aperture(6.0, 6, 0.0),
+            Psf::bloom(16, 6, 1.0),
+        ] {
             let s: f32 = psf.weights.iter().sum();
             assert!((s - 1.0).abs() < 1e-4, "a PSF sums to {s}");
             assert_eq!(psf.size % 2, 1);
@@ -849,7 +1059,12 @@ mod tests {
         let at = |x: i32, y: i32| hex.weights[((c + y) * hex.size as i32 + c + x) as usize];
         // Corners on the x axis (rotation 0): reach 8 along x, cos 30° × 8
         // ≈ 6.9 along y.
-        assert!(at(8, 0) > 0.0 && at(0, 8) == 0.0, "the hexagon's corners: {} {}", at(8, 0), at(0, 8));
+        assert!(
+            at(8, 0) > 0.0 && at(0, 8) == 0.0,
+            "the hexagon's corners: {} {}",
+            at(8, 0),
+            at(0, 8)
+        );
     }
 
     /// The FFT convolution on rlx matches a direct convolution of the same
@@ -906,15 +1121,27 @@ mod tests {
         }
         let out = p.zdefocus(&z, 5.0, 100.0, 12.0, 8, 0);
         let at = |x: u32, y: u32| out.rgba[((y * w + x) * 4) as usize];
-        assert!((at(20, 20) - 1.0).abs() < 1e-3, "the focal plane blurred: {}", at(20, 20));
-        assert!(at(17, 20) < 0.02, "the black background bled onto the sharp bar's edge: {}", at(17, 20));
+        assert!(
+            (at(20, 20) - 1.0).abs() < 1e-3,
+            "the focal plane blurred: {}",
+            at(20, 20)
+        );
+        assert!(
+            at(17, 20) < 0.02,
+            "the black background bled onto the sharp bar's edge: {}",
+            at(17, 20)
+        );
         // Now the bar in front, out of focus: it spreads over the background.
         for v in z.iter_mut().filter(|v| **v == 5.0) {
             *v = 2.0;
         }
         let front = p.zdefocus(&z, 10.0, 100.0, 12.0, 8, 0);
         let f = |x: u32| front.rgba[((20 * w + x) * 4) as usize];
-        assert!(f(12) > 0.05, "the blurred foreground did not spread: {}", f(12));
+        assert!(
+            f(12) > 0.05,
+            "the blurred foreground did not spread: {}",
+            f(12)
+        );
     }
 }
 
@@ -923,19 +1150,35 @@ mod tests {
 /// pull) crosses `threshold`, as closed contours in pixel coordinates, the
 /// edge placed to a fraction of a pixel by interpolating the matte. Holes
 /// come out as contours of their own, wound the other way.
-pub fn matte_contours(matte: &[f32], width: u32, height: u32, threshold: f32) -> Vec<Vec<[f32; 2]>> {
+pub fn matte_contours(
+    matte: &[f32],
+    width: u32,
+    height: u32,
+    threshold: f32,
+) -> Vec<Vec<[f32; 2]>> {
     let (w, h) = (width as i64, height as i64);
     // Outside the frame is clear, so every contour closes.
-    let at = |x: i64, y: i64| if x < 0 || y < 0 || x >= w || y >= h { 0.0 } else { matte[(y * w + x) as usize] };
+    let at = |x: i64, y: i64| {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            0.0
+        } else {
+            matte[(y * w + x) as usize]
+        }
+    };
     // Each cell between four pixel centres gives up to two segments, from
     // edge to edge, oriented with the inside on their left.
-    let mut next: std::collections::HashMap<(i64, i64, u8), (i64, i64, u8)> = std::collections::HashMap::new();
-    let mut points: std::collections::HashMap<(i64, i64, u8), [f32; 2]> = std::collections::HashMap::new();
+    let mut next: std::collections::HashMap<(i64, i64, u8), (i64, i64, u8)> =
+        std::collections::HashMap::new();
+    let mut points: std::collections::HashMap<(i64, i64, u8), [f32; 2]> =
+        std::collections::HashMap::new();
     for y in -1..h {
         for x in -1..w {
             let v = [at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
             let inside = v.map(|a| a >= threshold);
-            let case = inside.iter().enumerate().fold(0u8, |c, (i, &b)| c | ((b as u8) << i));
+            let case = inside
+                .iter()
+                .enumerate()
+                .fold(0u8, |c, (i, &b)| c | ((b as u8) << i));
             if case == 0 || case == 15 {
                 continue;
             }
@@ -953,7 +1196,10 @@ pub fn matte_contours(matte: &[f32], width: u32, height: u32, threshold: f32) ->
                 let t = ((threshold - v[a]) / (v[b] - v[a])).clamp(0.0, 1.0);
                 let corner = |i: usize| [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]][i];
                 let (pa, pb) = (corner(a), corner(b));
-                [x as f32 + 0.5 + pa[0] + (pb[0] - pa[0]) * t, y as f32 + 0.5 + pa[1] + (pb[1] - pa[1]) * t]
+                [
+                    x as f32 + 0.5 + pa[0] + (pb[0] - pa[0]) * t,
+                    y as f32 + 0.5 + pa[1] + (pb[1] - pa[1]) * t,
+                ]
             };
             // Segments as (from edge, to edge), inside on the left.
             let segs: &[(u8, u8)] = match case {
@@ -977,12 +1223,19 @@ pub fn matte_contours(matte: &[f32], width: u32, height: u32, threshold: f32) ->
                 // nearest the segment must be on its left (y down, so a
                 // positive cross product).
                 let (pa, pb) = (pos(a), pos(b));
-                let corner = |i: usize| [x as f32 + 0.5 + [0.0, 1.0, 1.0, 0.0][i], y as f32 + 0.5 + [0.0, 0.0, 1.0, 1.0][i]];
+                let corner = |i: usize| {
+                    [
+                        x as f32 + 0.5 + [0.0, 1.0, 1.0, 0.0][i],
+                        y as f32 + 0.5 + [0.0, 0.0, 1.0, 1.0][i],
+                    ]
+                };
                 let mid = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
                 let c = (0..4)
                     .filter(|&i| inside[i])
                     .min_by(|&i, &j| {
-                        let d = |k: usize| (corner(k)[0] - mid[0]).powi(2) + (corner(k)[1] - mid[1]).powi(2);
+                        let d = |k: usize| {
+                            (corner(k)[0] - mid[0]).powi(2) + (corner(k)[1] - mid[1]).powi(2)
+                        };
                         d(i).partial_cmp(&d(j)).unwrap_or(std::cmp::Ordering::Equal)
                     })
                     .map(corner)
@@ -1043,7 +1296,9 @@ pub fn simplify_contour(points: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
     // Split the loop at its two most distant points so neither half is closed.
     let far = (1..points.len())
         .max_by(|&i, &j| {
-            let d = |k: usize| (points[k][0] - points[0][0]).powi(2) + (points[k][1] - points[0][1]).powi(2);
+            let d = |k: usize| {
+                (points[k][0] - points[0][0]).powi(2) + (points[k][1] - points[0][1]).powi(2)
+            };
             d(i).partial_cmp(&d(j)).unwrap_or(std::cmp::Ordering::Equal)
         })
         .unwrap_or(1);
@@ -1057,13 +1312,23 @@ pub fn simplify_contour(points: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
     dp(&ring, tolerance, &mut keep, far, ring.len() - 1);
     ring.pop();
     keep.pop();
-    ring.into_iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p).collect()
+    ring.into_iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| p)
+        .collect()
 }
 
 /// [`matte_contours`], simplified to `tolerance` pixels, as one SVG path
 /// (`d`, nonzero fill) — the vector clipping path a retouching team asks for
 /// beside the render. Wrap it with [`clipping_path_svg`] for a file.
-pub fn clipping_path(matte: &[f32], width: u32, height: u32, threshold: f32, tolerance: f32) -> String {
+pub fn clipping_path(
+    matte: &[f32],
+    width: u32,
+    height: u32,
+    threshold: f32,
+    tolerance: f32,
+) -> String {
     let mut d = String::new();
     for contour in matte_contours(matte, width, height, threshold) {
         let c = simplify_contour(&contour, tolerance);
@@ -1071,7 +1336,12 @@ pub fn clipping_path(matte: &[f32], width: u32, height: u32, threshold: f32, tol
             continue;
         }
         for (i, p) in c.iter().enumerate() {
-            d.push_str(&format!("{}{:.2} {:.2} ", if i == 0 { "M" } else { "L" }, p[0], p[1]));
+            d.push_str(&format!(
+                "{}{:.2} {:.2} ",
+                if i == 0 { "M" } else { "L" },
+                p[0],
+                p[1]
+            ));
         }
         d.push_str("Z ");
     }
@@ -1107,7 +1377,11 @@ mod clipping_tests {
             assert!((d - r).abs() < 0.2, "{p:?} is {d} from the centre");
         }
         let simple = simplify_contour(&contours[0], 0.25);
-        assert!(simple.len() < contours[0].len() && simple.len() > 12, "{} points", simple.len());
+        assert!(
+            simple.len() < contours[0].len() && simple.len() > 12,
+            "{} points",
+            simple.len()
+        );
         let path = clipping_path(&matte, w, h, 0.5, 0.25);
         assert!(path.starts_with('M') && path.ends_with('Z'));
     }
@@ -1119,7 +1393,11 @@ mod clipping_tests {
             .map(|i| {
                 let (x, y) = ((i % w) as f32 + 0.5 - 20.0, (i / w) as f32 + 0.5 - 20.0);
                 let d = (x * x + y * y).sqrt();
-                if d < 15.0 && d > 7.0 { 1.0 } else { 0.0 }
+                if d < 15.0 && d > 7.0 {
+                    1.0
+                } else {
+                    0.0
+                }
             })
             .collect();
         assert_eq!(matte_contours(&matte, w, h, 0.5).len(), 2);

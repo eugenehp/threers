@@ -28,7 +28,10 @@ use std::sync::Arc;
 use super::geometry::{Curves, Geometry, Value};
 use super::nodes::{mesh_from_buffer_geometry, realize_instances};
 use super::tree::{EvalCache, Input, NodeStats, NodeTree, SceneObject, Socket};
-use crate::core::{BufferAttribute, BufferGeometry, InstancedMesh, LineSegments, Mesh, Object3D, ObjectId, ObjectKind, Points};
+use crate::core::{
+    BufferAttribute, BufferGeometry, InstancedMesh, LineSegments, Mesh, Object3D, ObjectId,
+    ObjectKind, Points,
+};
 use crate::materials::{LineBasicMaterial, Material, PointsMaterial};
 use crate::math::Matrix4;
 use crate::scene::Scene;
@@ -73,7 +76,16 @@ pub struct GeometryNodesModifier {
 
 impl GeometryNodesModifier {
     pub fn new(tree: NodeTree) -> Self {
-        Self { tree, materials: BTreeMap::new(), frame: 0.0, time: 0.0, cache: EvalCache::new(), base: None, converted: HashMap::new(), applied: None }
+        Self {
+            tree,
+            materials: BTreeMap::new(),
+            frame: 0.0,
+            time: 0.0,
+            cache: EvalCache::new(),
+            base: None,
+            converted: HashMap::new(),
+            applied: None,
+        }
     }
 
     /// Sets a parameter: the group input `name`.
@@ -85,9 +97,20 @@ impl GeometryNodesModifier {
     /// nodes read that have none — `"Geometry"`, `"Frame"` and `"Time"`,
     /// which the modifier gives, left out.
     pub fn inputs(&self) -> Vec<ModifierInput> {
-        let mut out: Vec<ModifierInput> = self.tree.group_inputs.iter().map(|(k, v)| ModifierInput { name: k.clone(), value: Some(*v) }).collect();
+        let mut out: Vec<ModifierInput> = self
+            .tree
+            .group_inputs
+            .iter()
+            .map(|(k, v)| ModifierInput {
+                name: k.clone(),
+                value: Some(*v),
+            })
+            .collect();
         for name in group_reads(&self.tree) {
-            if !self.tree.group_inputs.contains_key(&name) && !["Geometry", "Frame", "Time"].contains(&name.as_str()) && !out.iter().any(|i| i.name == name) {
+            if !self.tree.group_inputs.contains_key(&name)
+                && !["Geometry", "Frame", "Time"].contains(&name.as_str())
+                && !out.iter().any(|i| i.name == name)
+            {
                 out.push(ModifierInput { name, value: None });
             }
         }
@@ -114,9 +137,14 @@ impl GeometryNodesModifier {
     /// an editor previews.
     pub fn evaluate(&mut self) -> Result<Geometry, String> {
         let mut given = BTreeMap::new();
-        let base = self.base.as_ref().map(|b| b.geometry.clone()).unwrap_or_default();
+        let base = self
+            .base
+            .as_ref()
+            .map(|b| b.geometry.clone())
+            .unwrap_or_default();
         given.insert("Geometry".to_string(), Socket::Geometry(Box::new(base)));
-        self.tree.evaluate_given_cached(&given, &[], &mut self.cache)
+        self.tree
+            .evaluate_given_cached(&given, &[], &mut self.cache)
     }
 
     /// Forgets the object's original geometry: the next apply reads it from
@@ -133,24 +161,36 @@ impl GeometryNodesModifier {
         let target_world = target.matrix_world;
         if self.base.is_none() {
             let base = match &target.kind {
-                ObjectKind::Mesh(m) => Base { geometry: self.convert(&m.geometry), material: m.material.clone() },
-                _ => Base { geometry: Geometry::default(), material: Arc::new(Material::Standard(Default::default())) },
+                ObjectKind::Mesh(m) => Base {
+                    geometry: self.convert(&m.geometry),
+                    material: m.material.clone(),
+                },
+                _ => Base {
+                    geometry: Geometry::default(),
+                    material: Arc::new(Material::Standard(Default::default())),
+                },
             };
             self.base = Some(base);
         }
         self.fill_scene(scene, id, &target_world);
         let reads = group_reads(&self.tree);
         let mut given: BTreeMap<String, Socket> = BTreeMap::new();
-        given.insert("Geometry".into(), Socket::Geometry(Box::new(self.base.as_ref().unwrap().geometry.clone())));
+        given.insert(
+            "Geometry".into(),
+            Socket::Geometry(Box::new(self.base.as_ref().unwrap().geometry.clone())),
+        );
         for (name, v) in [("Frame", self.frame), ("Time", self.time)] {
             if reads.contains(name) && !self.tree.group_inputs.contains_key(name) {
                 given.insert(name.into(), Socket::Field(super::Field::from(v)));
             }
         }
-        let out = self.tree.evaluate_given_cached(&given, &[], &mut self.cache)?;
+        let out = self
+            .tree
+            .evaluate_given_cached(&given, &[], &mut self.cache)?;
         let fingerprint = out.fingerprint();
         if let Some(a) = &self.applied
-            && fingerprint.is_some() && a.fingerprint == fingerprint
+            && fingerprint.is_some()
+            && a.fingerprint == fingerprint
         {
             return Ok(false);
         }
@@ -182,9 +222,19 @@ impl GeometryNodesModifier {
                 ObjectKind::Mesh(m) => this.convert(&m.geometry),
                 _ => Geometry::default(),
             };
-            Some(SceneObject { name: o.name.clone(), geometry, world: o.matrix_world, relative: inverse.multiply(&o.matrix_world) })
+            Some(SceneObject {
+                name: o.name.clone(),
+                geometry,
+                world: o.matrix_world,
+                relative: inverse.multiply(&o.matrix_world),
+            })
         };
-        let find = |name: &str| scene.arena.get_object_by_name(scene.root, name).filter(|&o| o != id);
+        let find = |name: &str| {
+            scene
+                .arena
+                .get_object_by_name(scene.root, name)
+                .filter(|&o| o != id)
+        };
         let mut found = BTreeMap::new();
         for name in objects {
             if let Some(o) = find(&name).and_then(|o| take(self, o)) {
@@ -195,7 +245,14 @@ impl GeometryNodesModifier {
         for name in collections {
             if let Some(c) = find(&name) {
                 let children = scene.get(c).map(|o| o.children.clone()).unwrap_or_default();
-                groups.insert(name, children.into_iter().filter(|&o| o != id).filter_map(|o| take(self, o)).collect());
+                groups.insert(
+                    name,
+                    children
+                        .into_iter()
+                        .filter(|&o| o != id)
+                        .filter_map(|o| take(self, o))
+                        .collect(),
+                );
             }
         }
         self.tree.objects = found;
@@ -211,13 +268,36 @@ impl GeometryNodesModifier {
             }
         }
         let material = self.base.as_ref().unwrap().material.clone();
-        let mesh_only = Geometry { mesh: out.mesh.clone(), ..Default::default() };
+        let mesh_only = Geometry {
+            mesh: out.mesh.clone(),
+            ..Default::default()
+        };
         let kind = if out.mesh.as_ref().is_some_and(|m| m.faces_len() > 0) {
             let buffer = Arc::new(mesh_only.to_buffer_geometry());
-            if buffer.groups.len() > 1 || out.mesh.as_ref().is_some_and(|m| m.face_attributes.contains_key("material_index")) {
+            if buffer.groups.len() > 1
+                || out
+                    .mesh
+                    .as_ref()
+                    .is_some_and(|m| m.face_attributes.contains_key("material_index"))
+            {
                 // Each material index its named material, or the object's.
-                let count = buffer.groups.iter().map(|g| g.material_index as usize + 1).max().unwrap_or(1).max(self.tree.materials.len());
-                let list = (0..count).map(|k| self.tree.materials.get(k).and_then(|n| self.materials.get(n)).cloned().unwrap_or_else(|| material.clone())).collect();
+                let count = buffer
+                    .groups
+                    .iter()
+                    .map(|g| g.material_index as usize + 1)
+                    .max()
+                    .unwrap_or(1)
+                    .max(self.tree.materials.len());
+                let list = (0..count)
+                    .map(|k| {
+                        self.tree
+                            .materials
+                            .get(k)
+                            .and_then(|n| self.materials.get(n))
+                            .cloned()
+                            .unwrap_or_else(|| material.clone())
+                    })
+                    .collect();
                 ObjectKind::Mesh(Mesh::with_materials(buffer, list))
             } else {
                 ObjectKind::Mesh(Mesh::from_arc(buffer, material.clone()))
@@ -230,29 +310,57 @@ impl GeometryNodesModifier {
         }
         let mut children = Vec::new();
         for (buffer, transforms) in out.instanced_meshes() {
-            let mut im = InstancedMesh::from_arc(Arc::new(buffer), material.clone(), transforms.len());
+            let mut im =
+                InstancedMesh::from_arc(Arc::new(buffer), material.clone(), transforms.len());
             im.transforms = transforms;
             children.push(scene.add_to(id, Object3D::instanced_mesh(im)));
         }
         // Curves and points, the object's own and its instances'.
-        let real = if out.instances.is_some() { realize_instances(&Geometry { mesh: None, ..out.clone() }) } else { out.clone() };
+        let real = if out.instances.is_some() {
+            realize_instances(&Geometry {
+                mesh: None,
+                ..out.clone()
+            })
+        } else {
+            out.clone()
+        };
         if let Some(c) = real.curves.as_ref().filter(|c| c.positions.len() > 1) {
-            let line = LineSegments::from_arc(Arc::new(curve_segments(c)), Arc::new(Material::Line(LineBasicMaterial::default())));
+            let line = LineSegments::from_arc(
+                Arc::new(curve_segments(c)),
+                Arc::new(Material::Line(LineBasicMaterial::default())),
+            );
             children.push(scene.add_to(id, Object3D::line_segments(line)));
         }
         if let Some(p) = real.points.as_ref().filter(|p| !p.positions.is_empty()) {
             let mut g = BufferGeometry::new();
-            g.set_attribute("position", BufferAttribute::new(p.positions.iter().flat_map(|v| [v.x, v.y, v.z]).collect(), 3));
-            let points = Points { geometry: Arc::new(g), material: Arc::new(Material::Points(PointsMaterial::default())) };
+            g.set_attribute(
+                "position",
+                BufferAttribute::new(
+                    p.positions.iter().flat_map(|v| [v.x, v.y, v.z]).collect(),
+                    3,
+                ),
+            );
+            let points = Points {
+                geometry: Arc::new(g),
+                material: Arc::new(Material::Points(PointsMaterial::default())),
+            };
             children.push(scene.add_to(id, Object3D::points(points)));
         }
         #[cfg(feature = "render")]
         if let Some(v) = &out.volume {
-            for o in super::render::volume_objects(v, &super::render::VolumeLook::default(), 1, crate::math::Vector3::ZERO) {
+            for o in super::render::volume_objects(
+                v,
+                &super::render::VolumeLook::default(),
+                1,
+                crate::math::Vector3::ZERO,
+            ) {
                 children.push(scene.add_to(id, o));
             }
         }
-        self.applied = Some(Applied { fingerprint, children });
+        self.applied = Some(Applied {
+            fingerprint,
+            children,
+        });
     }
 }
 
@@ -263,7 +371,11 @@ fn curve_segments(c: &Curves) -> BufferGeometry {
     for k in 0..c.curves_len() {
         let idx: Vec<usize> = c.points(k).collect();
         let n = idx.len();
-        let pieces = if c.cyclic[k] && n > 2 { n } else { n.saturating_sub(1) };
+        let pieces = if c.cyclic[k] && n > 2 {
+            n
+        } else {
+            n.saturating_sub(1)
+        };
         for j in 0..pieces {
             let (a, b) = (c.positions[idx[j]], c.positions[idx[(j + 1) % n]]);
             pos.extend([a.x, a.y, a.z, b.x, b.y, b.z]);
@@ -355,7 +467,13 @@ mod tests {
                 {"id": "store", "type": "StoreNamedAttribute", "inputs": {"Geometry": {"node": "up"}, "Name": "k", "Value": {"node": "idx"}}}
             ], "output": {"node": "store"}}"#,
         ));
-        assert_eq!(m.inputs(), [ModifierInput { name: "Lift".into(), value: None }]);
+        assert_eq!(
+            m.inputs(),
+            [ModifierInput {
+                name: "Lift".into(),
+                value: None
+            }]
+        );
         m.set_input("Lift", Value::Vector(Vector3::new(0.0, 2.0, 0.0)));
         assert!(m.apply(&mut scene, id).unwrap());
         let after = positions(&scene, id);
@@ -367,12 +485,19 @@ mod tests {
             _ => unreachable!(),
         };
         assert!(!m.apply(&mut scene, id).unwrap());
-        assert!(matches!(&scene.get(id).unwrap().kind, ObjectKind::Mesh(mesh) if Arc::ptr_eq(&mesh.geometry, &buffer)));
+        assert!(
+            matches!(&scene.get(id).unwrap().kind, ObjectKind::Mesh(mesh) if Arc::ptr_eq(&mesh.geometry, &buffer))
+        );
         // A new lift runs the nodes that read it, from the original box.
         m.set_input("Lift", Value::Vector(Vector3::new(0.0, 3.0, 0.0)));
         assert!(m.apply(&mut scene, id).unwrap());
         assert!((min_y(&positions(&scene, id)) - min_y(&before) - 3.0).abs() < 1e-5);
-        let ran: Vec<&str> = m.stats().iter().filter(|s| !s.reused).map(|s| s.id.as_str()).collect();
+        let ran: Vec<&str> = m
+            .stats()
+            .iter()
+            .filter(|s| !s.reused)
+            .map(|s| s.id.as_str())
+            .collect();
         assert_eq!(ran, ["up", "store"]);
     }
 
@@ -426,19 +551,25 @@ mod tests {
         let mean_x = p.chunks(3).map(|v| v[0]).sum::<f32>() / (p.len() / 3) as f32;
         assert!((mean_x - 3.0).abs() < 1e-4, "{mean_x}");
         // The forest's trees as instances where they stand.
-        let mut c = GeometryNodesModifier::new(tree(r#"{"nodes": [{"id": "c", "type": "CollectionInfo", "inputs": {"Collection": "forest"}}], "output": {"node": "c"}}"#));
+        let mut c = GeometryNodesModifier::new(tree(
+            r#"{"nodes": [{"id": "c", "type": "CollectionInfo", "inputs": {"Collection": "forest"}}], "output": {"node": "c"}}"#,
+        ));
         c.apply(&mut scene, id).unwrap();
         let kids = &scene.get(id).unwrap().children;
         let xs: Vec<f32> = kids
             .iter()
             .flat_map(|&k| match &scene.get(k).unwrap().kind {
-                ObjectKind::InstancedMesh(im) => im.transforms.iter().map(|t| t.elements[12]).collect(),
+                ObjectKind::InstancedMesh(im) => {
+                    im.transforms.iter().map(|t| t.elements[12]).collect()
+                }
                 _ => Vec::new(),
             })
             .collect();
         assert_eq!(xs, [5.0, 7.0]);
         // A name the scene does not have is an error, and names the node.
-        let mut bad = GeometryNodesModifier::new(tree(r#"{"nodes": [{"id": "o", "type": "ObjectInfo", "inputs": {"Object": "nope"}}], "output": {"node": "o", "socket": "Geometry"}}"#));
+        let mut bad = GeometryNodesModifier::new(tree(
+            r#"{"nodes": [{"id": "o", "type": "ObjectInfo", "inputs": {"Object": "nope"}}], "output": {"node": "o", "socket": "Geometry"}}"#,
+        ));
         assert!(bad.apply(&mut scene, id).is_err());
         assert_eq!(bad.failed(), Some("o"));
     }
@@ -480,7 +611,12 @@ mod tests {
             ], "output": {"node": "up"}}"#,
         ));
         assert!(m.inputs().is_empty(), "Frame is the modifier's own");
-        let min_y = |s: &Scene| positions(s, id).chunks(3).map(|v| v[1]).fold(f32::MAX, f32::min);
+        let min_y = |s: &Scene| {
+            positions(s, id)
+                .chunks(3)
+                .map(|v| v[1])
+                .fold(f32::MAX, f32::min)
+        };
         m.apply(&mut scene, id).unwrap();
         let at0 = min_y(&scene);
         m.frame = 4.0;

@@ -146,4 +146,3 @@ pub(super) fn offset(sh: &Shape, d: f32, join: Join, arc_tolerance: f64) -> Shap
     let tree = o.execute_tree(f64::from(d) * scale);
     tree_shape(&tree, scale)
 }
-

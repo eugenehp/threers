@@ -802,7 +802,11 @@ fn put_group(out: &mut Vec<u8>, group: &[u8; 16], bits: u32) {
 /// 256) as an `ATTRIBUTES` stream. Vertices that follow their neighbours
 /// closely — sorted by first use, quantized — come out a fraction of their
 /// size; noise comes out about the same.
-pub fn encode_vertex_buffer(data: &[u8], count: usize, stride: usize) -> Result<Vec<u8>, MeshoptError> {
+pub fn encode_vertex_buffer(
+    data: &[u8],
+    count: usize,
+    stride: usize,
+) -> Result<Vec<u8>, MeshoptError> {
     if stride == 0 || stride > 256 || !stride.is_multiple_of(4) || data.len() < count * stride {
         return Err(MeshoptError::BadParameters);
     }
@@ -1093,7 +1097,11 @@ pub fn optimize_vertex_cache(indices: &[u32], vertex_count: usize, cache: usize)
                 continue;
             }
             let age = time - stamp[v];
-            let priority = if age + 2 * live[v] as i64 <= cache { age } else { 0 };
+            let priority = if age + 2 * live[v] as i64 <= cache {
+                age
+            } else {
+                0
+            };
             if best.is_none_or(|(p, _)| priority > p) {
                 best = Some((priority, v));
             }
@@ -1140,7 +1148,13 @@ mod tests {
                     match b % 4 {
                         0 => (v * 3 + b) as u8,
                         1 => (v / 40) as u8,
-                        2 => if v % 7 == 0 { (v * 31) as u8 } else { 0 },
+                        2 => {
+                            if v % 7 == 0 {
+                                (v * 31) as u8
+                            } else {
+                                0
+                            }
+                        }
                         _ => 0x42,
                     }
                 })
@@ -1149,7 +1163,12 @@ mod tests {
             let decoded = decode(count, stride, &encoded, Mode::Attributes, Filter::None).unwrap();
             assert_eq!(decoded, data, "count {count} stride {stride}");
             if count >= 1000 {
-                assert!(encoded.len() * 2 < data.len(), "{} of {}", encoded.len(), data.len());
+                assert!(
+                    encoded.len() * 2 < data.len(),
+                    "{} of {}",
+                    encoded.len(),
+                    data.len()
+                );
             }
         }
     }
@@ -1178,10 +1197,21 @@ mod tests {
         scrambled.extend_from_slice(&[0, 1, 2, 70000, 5, 1_000_000, 3, 2, 1]);
         for list in [grid, scrambled, vec![], vec![0, 0, 0]] {
             let encoded = encode_index_buffer(&list).unwrap();
-            let decoded = indices_of(&decode(list.len(), 4, &encoded, Mode::Triangles, Filter::None).unwrap());
+            let decoded = indices_of(
+                &decode(list.len(), 4, &encoded, Mode::Triangles, Filter::None).unwrap(),
+            );
             assert_eq!(decoded.len(), list.len());
-            for (got, want) in decoded.as_chunks::<3>().0.iter().zip(list.as_chunks::<3>().0) {
-                let rotations = [*want, [want[1], want[2], want[0]], [want[2], want[0], want[1]]];
+            for (got, want) in decoded
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(list.as_chunks::<3>().0)
+            {
+                let rotations = [
+                    *want,
+                    [want[1], want[2], want[0]],
+                    [want[2], want[0], want[1]],
+                ];
                 assert!(rotations.contains(got), "{got:?} for {want:?}");
             }
         }
@@ -1198,7 +1228,12 @@ mod tests {
             }
         }
         let encoded = encode_index_buffer(&grid).unwrap();
-        assert!(encoded.len() < grid.len() / 3 * 2, "{} bytes for {} triangles", encoded.len(), grid.len() / 3);
+        assert!(
+            encoded.len() < grid.len() / 3 * 2,
+            "{} bytes for {} triangles",
+            encoded.len(),
+            grid.len() / 3
+        );
     }
 
     #[test]
@@ -1207,7 +1242,12 @@ mod tests {
         let (words, decoded) = encode_filter_exp(&data, 3, 18);
         let encoded = encode_vertex_buffer(&words, 3, 12).unwrap();
         let back = decode(3, 12, &encoded, Mode::Attributes, Filter::Exponential).unwrap();
-        let back: Vec<f32> = back.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        let back: Vec<f32> = back
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
         assert_eq!(back, decoded);
         for (v, d) in data.iter().zip(&decoded) {
             assert!((v - d).abs() <= 57.9 / (1 << 16) as f32, "{v} -> {d}");
@@ -1260,7 +1300,12 @@ mod tests {
         assert_eq!(a, b, "the same triangles, the same winding");
         let (before, after) = (misses(&grid, 16), misses(&tidy, 16));
         let triangles = (grid.len() / 3) as f32;
-        assert!(after as f32 / triangles < 0.8, "ACMR {} -> {}", before as f32 / triangles, after as f32 / triangles);
+        assert!(
+            after as f32 / triangles < 0.8,
+            "ACMR {} -> {}",
+            before as f32 / triangles,
+            after as f32 / triangles
+        );
         // Out of range: left alone.
         assert_eq!(optimize_vertex_cache(&[0, 1, 9], 3, 16), vec![0, 1, 9]);
     }

@@ -8,8 +8,8 @@
 //!
 //! Skipped when no GPU adapter is available, or it has no `TIMESTAMP_QUERY`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use threers::renderer::{AdaptiveScale, Renderer, RendererOptions, ViewId, ViewProducer};
 use threers::{Color, HeadlessRenderer, PerspectiveCamera, Scene};
@@ -21,7 +21,11 @@ const MANY: usize = 24;
 /// A device with timestamp queries, and a flag its loss sets.
 fn device() -> Option<(HeadlessRenderer, Arc<AtomicBool>)> {
     let h = HeadlessRenderer::new(Default::default()).ok()?;
-    if !h.device().features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+    if !h
+        .device()
+        .features()
+        .contains(wgpu::Features::TIMESTAMP_QUERY)
+    {
         eprintln!("skipping: no TIMESTAMP_QUERY");
         return None;
     }
@@ -44,9 +48,19 @@ fn many_live_renderers_keep_the_device() {
     let Some((h, lost)) = device() else { return };
     let mut live = Vec::new();
     for n in 0..MANY {
-        live.push(Renderer::new_lazy(h.device().clone(), h.queue().clone(), FORMAT, 64, 64));
+        live.push(Renderer::new_lazy(
+            h.device().clone(),
+            h.queue().clone(),
+            FORMAT,
+            64,
+            64,
+        ));
         settle(&h);
-        assert!(!lost.load(Ordering::SeqCst), "device lost at renderer {}", n + 1);
+        assert!(
+            !lost.load(Ordering::SeqCst),
+            "device lost at renderer {}",
+            n + 1
+        );
     }
     assert!(live.iter().all(|r| !r.gpu_timing()));
 }
@@ -64,7 +78,11 @@ fn timing_off_frees_the_query_sets() {
         assert!(r.gpu_timing());
         r.set_gpu_timing(false);
         settle(&h);
-        assert!(!lost.load(Ordering::SeqCst), "device lost at renderer {}", n + 1);
+        assert!(
+            !lost.load(Ordering::SeqCst),
+            "device lost at renderer {}",
+            n + 1
+        );
     }
 }
 
@@ -82,7 +100,11 @@ fn many_views_keep_the_device() {
     for n in 0..MANY {
         frames.push(producer.add_view().1);
         settle(&h);
-        assert!(!lost.load(Ordering::SeqCst), "device lost at view {}", n + 2);
+        assert!(
+            !lost.load(Ordering::SeqCst),
+            "device lost at view {}",
+            n + 2
+        );
     }
     assert!(!producer.gpu_timing());
 }
@@ -107,7 +129,11 @@ fn a_renderer_reports_gpu_time_only_while_timing() {
     let cam = PerspectiveCamera::new(45.0, 1.0, 0.1, 100.0);
 
     assert!(!h.renderer().gpu_timing());
-    assert_eq!(until_timed(&mut h, &mut scene, &cam), 0.0, "timed while off");
+    assert_eq!(
+        until_timed(&mut h, &mut scene, &cam),
+        0.0,
+        "timed while off"
+    );
 
     h.renderer().set_gpu_timing(true);
     assert!(h.renderer().gpu_timing());
@@ -132,13 +158,17 @@ fn views_are_timed_when_the_producer_or_their_adaptive_scale_asks() {
     let (second, _second_frames) = producer.add_view();
     let timed = |p: &mut ViewProducer| {
         let ids: Vec<ViewId> = p.view_ids().collect();
-        ids.into_iter().map(|id| p.view(id).is_gpu_timed()).collect::<Vec<_>>()
+        ids.into_iter()
+            .map(|id| p.view(id).is_gpu_timed())
+            .collect::<Vec<_>>()
     };
     assert_eq!(timed(&mut producer), [false, false]);
 
     // An adaptive scale needs GPU time to judge the frame by, and gets it for
     // its own view only.
-    producer.view(second).set_adaptive_scale(Some(AdaptiveScale::new(8.0)));
+    producer
+        .view(second)
+        .set_adaptive_scale(Some(AdaptiveScale::new(8.0)));
     assert_eq!(timed(&mut producer), [false, true]);
     producer.view(second).set_adaptive_scale(None);
     assert_eq!(timed(&mut producer), [false, false]);
@@ -148,7 +178,9 @@ fn views_are_timed_when_the_producer_or_their_adaptive_scale_asks() {
     let (_third, _third_frames) = producer.add_view();
     assert_eq!(timed(&mut producer), [true, true, true]);
     // Dropping an adaptive scale leaves a view the producer still times.
-    producer.view(second).set_adaptive_scale(Some(AdaptiveScale::new(8.0)));
+    producer
+        .view(second)
+        .set_adaptive_scale(Some(AdaptiveScale::new(8.0)));
     producer.view(second).set_adaptive_scale(None);
     assert_eq!(timed(&mut producer), [true, true, true]);
     producer.set_gpu_timing(false);

@@ -672,6 +672,19 @@ fn rows_of_a_card_are_parted_by_lines() {
         }
         n
     };
-    assert_eq!(lines(|| vec![threers_ui::view::setting_row("A", "", text("x")), threers_ui::view::setting_row("B", "", text("y"))]), 1);
-    assert_eq!(lines(|| vec![text("note"), threers_ui::view::setting_row("A", "", text("x")), text("note")]), 0);
+    assert_eq!(
+        lines(|| vec![
+            threers_ui::view::setting_row("A", "", text("x")),
+            threers_ui::view::setting_row("B", "", text("y"))
+        ]),
+        1
+    );
+    assert_eq!(
+        lines(|| vec![
+            text("note"),
+            threers_ui::view::setting_row("A", "", text("x")),
+            text("note")
+        ]),
+        0
+    );
 }

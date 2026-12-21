@@ -16,7 +16,11 @@ fn points(flat: &[f64]) -> Vec<V3> {
 
 /// `[px, py, pz, tx, ty, tz, fov]` as a pose.
 fn pose(a: &[f64]) -> CamPose {
-    CamPose { position: v3(a), target: v3(&a[3..]), fov: a[6] }
+    CamPose {
+        position: v3(a),
+        target: v3(&a[3..]),
+        fov: a[6],
+    }
 }
 
 /// `Math.min(1, Math.max(0, t))`.
@@ -38,7 +42,12 @@ pub fn shimCamLerp(a: f64, b: f64, t: f64) -> f64 {
 
 /// `speedRamp` for a named ramp (undefined or null: linear).
 #[wasm_bindgen]
-pub fn shimCamSpeedRamp(kind: Option<String>, t: f64, ease_in: Option<f64>, ease_out: Option<f64>) -> f64 {
+pub fn shimCamSpeedRamp(
+    kind: Option<String>,
+    t: f64,
+    ease_in: Option<f64>,
+    ease_out: Option<f64>,
+) -> f64 {
     speed_ramp(kind.as_deref(), t, ease_in, ease_out)
 }
 
@@ -86,14 +95,29 @@ pub fn shimCamPathTarget(
         fixed_target: (fixed.len() >= 3).then(|| v3(fixed)),
         look_ahead,
     };
-    sample_target(&points(flat), CurveKind::from_name(kind.as_deref()), what, total_length, u).to_vec()
+    sample_target(
+        &points(flat),
+        CurveKind::from_name(kind.as_deref()),
+        what,
+        total_length,
+        u,
+    )
+    .to_vec()
 }
 
 /// Two `[pos, target, fov]` poses eased `s` of the way.
 #[wasm_bindgen]
 pub fn shimCamLerpPose(from: &[f64], to: &[f64], s: f64) -> Vec<f64> {
     let p = pose(from).lerp(&pose(to), s);
-    vec![p.position[0], p.position[1], p.position[2], p.target[0], p.target[1], p.target[2], p.fov]
+    vec![
+        p.position[0],
+        p.position[1],
+        p.position[2],
+        p.target[0],
+        p.target[1],
+        p.target[2],
+        p.fov,
+    ]
 }
 
 /// `[elapsed, u]` after one `CameraAnimator.update`.
@@ -104,7 +128,13 @@ pub fn shimCamAnimatorStep(elapsed: f64, duration: f64, dt: f64) -> Vec<f64> {
 }
 
 #[wasm_bindgen]
-pub fn shimCamOrbitBy(eye: &[f64], target: &[f64], azimuth: f64, elevation: f64, radius_delta: f64) -> Vec<f64> {
+pub fn shimCamOrbitBy(
+    eye: &[f64],
+    target: &[f64],
+    azimuth: f64,
+    elevation: f64,
+    radius_delta: f64,
+) -> Vec<f64> {
     orbit_by(v3(eye), v3(target), azimuth, elevation, radius_delta).to_vec()
 }
 
@@ -137,15 +167,31 @@ pub fn shimCamShotProgress(duration: f64, local: f64) -> f64 {
 }
 
 #[wasm_bindgen]
-pub fn shimCamShotBlend(shot_duration: f64, blend_duration: Option<f64>, local: f64) -> Option<f64> {
+pub fn shimCamShotBlend(
+    shot_duration: f64,
+    blend_duration: Option<f64>,
+    local: f64,
+) -> Option<f64> {
     shot_blend(shot_duration, blend_duration, local)
 }
 
 /// `[elapsed, active, u, finished]` after one `Tween.update`.
 #[wasm_bindgen]
-pub fn shimCamTweenStep(elapsed: f64, delay: f64, duration: f64, repeat: f64, yoyo: bool, dt: f64) -> Vec<f64> {
+pub fn shimCamTweenStep(
+    elapsed: f64,
+    delay: f64,
+    duration: f64,
+    repeat: f64,
+    yoyo: bool,
+    dt: f64,
+) -> Vec<f64> {
     let s = tween_step(elapsed, delay, duration, repeat, yoyo, dt);
-    vec![s.elapsed, s.active as u8 as f64, s.u, s.finished as u8 as f64]
+    vec![
+        s.elapsed,
+        s.active as u8 as f64,
+        s.u,
+        s.finished as u8 as f64,
+    ]
 }
 
 #[wasm_bindgen]
@@ -155,7 +201,15 @@ pub fn shimCamSpringSettled(value: &[f64], velocity: &[f64], target: &[f64], res
 
 /// `[value…, velocity…]` after one `Spring.update`.
 #[wasm_bindgen]
-pub fn shimCamSpringStep(value: &[f64], velocity: &[f64], target: &[f64], w: f64, z: f64, rest: f64, dt: f64) -> Vec<f64> {
+pub fn shimCamSpringStep(
+    value: &[f64],
+    velocity: &[f64],
+    target: &[f64],
+    w: f64,
+    z: f64,
+    rest: f64,
+    dt: f64,
+) -> Vec<f64> {
     let (mut x, mut v) = (value.to_vec(), velocity.to_vec());
     spring_step(&mut x, &mut v, target, w, z, rest, dt);
     x.extend(v);
@@ -206,7 +260,12 @@ pub fn shimCamPoseBlendStep(elapsed: f64, duration: f64, dt: f64) -> Vec<f64> {
 
 /// `[width, height]` `QuadView` lays its panes out at.
 #[wasm_bindgen]
-pub fn shimQuadViewSize(rw: Option<f64>, rh: Option<f64>, cw: Option<f64>, ch: Option<f64>) -> Vec<f64> {
+pub fn shimQuadViewSize(
+    rw: Option<f64>,
+    rh: Option<f64>,
+    cw: Option<f64>,
+    ch: Option<f64>,
+) -> Vec<f64> {
     let renderer = rw.zip(rh);
     quad_view_size(renderer, (cw, ch)).to_vec()
 }
@@ -230,7 +289,12 @@ fn int(v: f64) -> i32 {
 /// `_controlViewport`: the element's client size, else the window's, else
 /// 800×600, at least 1×1.
 #[wasm_bindgen(js_name = shimControlViewport)]
-pub fn shimControlViewport(cw: Option<f64>, ch: Option<f64>, iw: Option<f64>, ih: Option<f64>) -> Vec<f64> {
+pub fn shimControlViewport(
+    cw: Option<f64>,
+    ch: Option<f64>,
+    iw: Option<f64>,
+    ih: Option<f64>,
+) -> Vec<f64> {
     control_viewport([cw, ch], [iw, ih]).to_vec()
 }
 
@@ -238,7 +302,14 @@ pub fn shimControlViewport(cw: Option<f64>, ch: Option<f64>, iw: Option<f64>, ih
 impl WebOrbitControls {
     /// The three.js knobs (in `OrbitSettings::from_slice`'s order) and the
     /// element's client size / the window's (`_controlViewport`).
-    pub fn configure(&mut self, settings: &[f64], cw: Option<f64>, ch: Option<f64>, iw: Option<f64>, ih: Option<f64>) {
+    pub fn configure(
+        &mut self,
+        settings: &[f64],
+        cw: Option<f64>,
+        ch: Option<f64>,
+        iw: Option<f64>,
+        ih: Option<f64>,
+    ) {
         self.input.settings = OrbitSettings::from_slice(settings);
         self.input.viewport = control_viewport([cw, ch], [iw, ih]);
         self.input.settings.apply(&mut self.inner);
@@ -253,8 +324,18 @@ impl WebOrbitControls {
     /// One DOM event; returns the flags the shim acts on (preventDefault,
     /// capture, start, update, release, end).
     #[allow(clippy::too_many_arguments)]
-    pub fn input(&mut self, kind: u32, x: f64, y: f64, button: f64, modifiers: u32, delta_y: f64, pointer_id: f64) -> u32 {
-        self.input.input(kind, x, y, int(button), modifiers, delta_y, pointer_id)
+    pub fn input(
+        &mut self,
+        kind: u32,
+        x: f64,
+        y: f64,
+        button: f64,
+        modifiers: u32,
+        delta_y: f64,
+        pointer_id: f64,
+    ) -> u32 {
+        self.input
+            .input(kind, x, y, int(button), modifiers, delta_y, pointer_id)
     }
 
     /// Drop every pointer (dispose); the flags to act on.
@@ -282,13 +363,19 @@ impl WebOrbitControls {
     #[wasm_bindgen(js_name = saveState)]
     #[allow(clippy::too_many_arguments)]
     pub fn save_state(&mut self, px: f64, py: f64, pz: f64, tx: f64, ty: f64, tz: f64, zoom: f64) {
-        self.input.saved = Some(OrbitSaved { position: [px, py, pz], target: [tx, ty, tz], zoom });
+        self.input.saved = Some(OrbitSaved {
+            position: [px, py, pz],
+            target: [tx, ty, tz],
+            zoom,
+        });
     }
 
     /// The saved `[position, target, zoom]` `reset()` returns to.
     #[wasm_bindgen(js_name = savedState)]
     pub fn saved_state(&self) -> Option<Vec<f64>> {
-        self.input.saved.map(|s| [s.position.as_slice(), &s.target, &[s.zoom]].concat())
+        self.input
+            .saved
+            .map(|s| [s.position.as_slice(), &s.target, &[s.zoom]].concat())
     }
 }
 
@@ -317,7 +404,14 @@ impl WebArcballControls {
         let Some(m) = self.input.input(kind, x, y, int(button), delta_y, enabled) else {
             return false;
         };
-        let ev = crate::PointerEvent { dx: 0.0, dy: 0.0, wheel: m.wheel, rotating: m.rotating, panning: false, cursor: (0.0, 0.0) };
+        let ev = crate::PointerEvent {
+            dx: 0.0,
+            dy: 0.0,
+            wheel: m.wheel,
+            rotating: m.rotating,
+            panning: false,
+            cursor: (0.0, 0.0),
+        };
         match &mut camera.inner {
             CameraInner::Perspective(c) => {
                 self.inner.update(m.ndc, ev, c);

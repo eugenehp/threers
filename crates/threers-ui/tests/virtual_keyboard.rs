@@ -1067,7 +1067,11 @@ fn a_secret_is_not_read_predicted_nor_kept() {
         });
         let offered = |r: &Rig| r.names().iter().any(|n| n.starts_with("Suggestion"));
         // An ordinary field is offered words: the hooks work.
-        let a = if r.names().iter().any(|n| n == "a") { "a" } else { "A" };
+        let a = if r.names().iter().any(|n| n == "a") {
+            "a"
+        } else {
+            "A"
+        };
         r.tap(a);
         assert_eq!(!told.borrow().is_empty(), context, "context {context}");
         assert_eq!(offered(&r), context);
@@ -1089,9 +1093,17 @@ fn a_secret_is_not_read_predicted_nor_kept() {
         r.ui.semantics_mut(r.target).secret = false;
         r.field = TextField::new("");
         r.settle();
-        let x = if r.names().iter().any(|n| n == "x") { "x" } else { "X" };
+        let x = if r.names().iter().any(|n| n == "x") {
+            "x"
+        } else {
+            "X"
+        };
         r.tap(x);
-        assert!(told.borrow().iter().all(|t| !t.contains("sec")), "{:?}", told.borrow());
+        assert!(
+            told.borrow().iter().all(|t| !t.contains("sec")),
+            "{:?}",
+            told.borrow()
+        );
         told.borrow_mut().clear();
     }
 }
@@ -1117,5 +1129,8 @@ fn a_secret_is_not_swiped() {
     }
     r.up_at(to);
     assert_eq!(seen.get(), 0);
-    assert_eq!(r.field.text, "p", "the key under the finger, as without swiping");
+    assert_eq!(
+        r.field.text, "p",
+        "the key under the finger, as without swiping"
+    );
 }

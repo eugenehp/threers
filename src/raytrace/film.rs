@@ -246,13 +246,21 @@ impl Pixel {
 
     /// [`Self::is_converged`] with the zero-variance floor given: at least
     /// `zero_floor` samples (and four times `min_samples`).
-    pub fn is_converged_with_floor(&self, threshold: f32, min_samples: u32, zero_floor: u32) -> bool {
+    pub fn is_converged_with_floor(
+        &self,
+        threshold: f32,
+        min_samples: u32,
+        zero_floor: u32,
+    ) -> bool {
         let min = min_samples.max(2);
         if threshold <= 0.0 || self.samples < min {
             return false;
         }
         let err = self.relative_error();
-        if err <= 0.0 && self.depth_samples > 0 && self.samples < zero_floor.max(min.saturating_mul(4)) {
+        if err <= 0.0
+            && self.depth_samples > 0
+            && self.samples < zero_floor.max(min.saturating_mul(4))
+        {
             return false;
         }
         err < threshold
@@ -406,7 +414,11 @@ impl Film {
             let inv = inv_samples(p);
             let e = &self.extra[i * stride + at..][..3];
             let c = [e[0] * inv, e[1] * inv, e[2] * inv];
-            out.extend(if self.layout.spectral { super::bsdf::spectral_correct(c) } else { c });
+            out.extend(if self.layout.spectral {
+                super::bsdf::spectral_correct(c)
+            } else {
+                c
+            });
             out.push((p.alpha * inv).clamp(0.0, 1.0));
         }
         out
@@ -422,7 +434,8 @@ impl Film {
 
     /// Light group `k`'s mean radiance (`RaytraceSettings::light_groups`).
     pub fn resolve_light_group(&self, k: usize) -> Option<Vec<f32>> {
-        (k < self.layout.light_groups).then(|| self.resolve_extra_rgb(self.layout.groups_at() + 3 * k))
+        (k < self.layout.light_groups)
+            .then(|| self.resolve_extra_rgb(self.layout.groups_at() + 3 * k))
     }
 
     /// Matte `k`'s coverage, one float a pixel in 0–1
@@ -456,7 +469,13 @@ impl Film {
             let slots = &self.extra[i * stride + at..i * stride + at + 2 * n];
             let mut ranks: Vec<[f32; 2]> = slots
                 .chunks(2)
-                .map(|s| if s[1] > 0.0 { [s[0], (s[1] * inv_samples(p)).clamp(0.0, 1.0)] } else { [0.0, 0.0] })
+                .map(|s| {
+                    if s[1] > 0.0 {
+                        [s[0], (s[1] * inv_samples(p)).clamp(0.0, 1.0)]
+                    } else {
+                        [0.0, 0.0]
+                    }
+                })
                 .collect();
             ranks.sort_by(|a, b| b[1].total_cmp(&a[1]));
             out.extend(ranks);
@@ -552,7 +571,11 @@ impl Film {
         for p in &self.pixels {
             let inv = inv_samples(p);
             let c = [p.color[0] * inv, p.color[1] * inv, p.color[2] * inv];
-            out.extend(if self.layout.spectral { super::bsdf::spectral_correct(c) } else { c });
+            out.extend(if self.layout.spectral {
+                super::bsdf::spectral_correct(c)
+            } else {
+                c
+            });
             out.push((p.alpha * inv).clamp(0.0, 1.0));
         }
         out
@@ -737,7 +760,9 @@ pub fn encode_frame(hdr: &[f32], width: u32, height: u32, settings: &RaytraceSet
     for px in hdr.as_chunks::<4>().0 {
         let exposed = Vector3::new(px[0], px[1], px[2]) * settings.exposure;
         let c = match settings.view {
-            super::settings::ViewTransform::Curve => tone_map_look(exposed, settings.tone_mapping, settings.look),
+            super::settings::ViewTransform::Curve => {
+                tone_map_look(exposed, settings.tone_mapping, settings.look)
+            }
             super::settings::ViewTransform::Aces1SdrVideo => {
                 let v = crate::math::aces::aces_1_sdr_video([exposed.x, exposed.y, exposed.z]);
                 Vector3::new(v[0], v[1], v[2])

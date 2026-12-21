@@ -116,7 +116,11 @@ pub(crate) fn custom_render_pipeline(
 pub(crate) fn library_function(library: Id, name: &str) -> Result<Owned, MetalError> {
     let _pool = AutoreleasePool::new();
     unsafe {
-        let f: Id = msg1(library, sel!("newFunctionWithName:"), super::objc::nsstring(name));
+        let f: Id = msg1(
+            library,
+            sel!("newFunctionWithName:"),
+            super::objc::nsstring(name),
+        );
         Owned::from_retained(f).ok_or_else(|| MetalError::MissingFunction(name.into()))
     }
 }
@@ -147,7 +151,9 @@ fn build_render_pipeline(
     let encoded_blend = encoded_blend
         && (fs == "fs_mesh" || fs == "fs_point" || (fs == "fs_fx_surface" && !key.additive));
     if encoded_blend && !key.blend && !key.additive {
-        return Err(MetalError::PipelineCreation("no encoded blend without blending".into()));
+        return Err(MetalError::PipelineCreation(
+            "no encoded blend without blending".into(),
+        ));
     }
     let fs = match (encoded_blend, fs) {
         (true, "fs_point") if key.additive => "fs_point_encoded_add",
@@ -218,7 +224,11 @@ fn build_render_pipeline(
                 let _: () = msg1(a, sel!("setAlphaBlendOperation:"), blend_op::ADD);
                 let _: () = msg1(a, sel!("setSourceRGBBlendFactor:"), src);
                 let _: () = msg1(a, sel!("setDestinationRGBBlendFactor:"), dst);
-                let alpha_dst = if index == 0 { blend_factor::ONE } else { blend_factor::ONE_MINUS_SOURCE_ALPHA };
+                let alpha_dst = if index == 0 {
+                    blend_factor::ONE
+                } else {
+                    blend_factor::ONE_MINUS_SOURCE_ALPHA
+                };
                 let _: () = msg1(a, sel!("setSourceAlphaBlendFactor:"), src);
                 let _: () = msg1(a, sel!("setDestinationAlphaBlendFactor:"), alpha_dst);
             }
@@ -226,10 +236,26 @@ fn build_render_pipeline(
             let _: () = msg1(color, sel!("setBlendingEnabled:"), YES);
             let _: () = msg1(color, sel!("setRgbBlendOperation:"), blend_op::ADD);
             let _: () = msg1(color, sel!("setAlphaBlendOperation:"), blend_op::ADD);
-            let _: () = msg1(color, sel!("setSourceRGBBlendFactor:"), blend_factor::SOURCE_ALPHA);
-            let _: () = msg1(color, sel!("setDestinationRGBBlendFactor:"), blend_factor::ONE);
-            let _: () = msg1(color, sel!("setSourceAlphaBlendFactor:"), blend_factor::SOURCE_ALPHA);
-            let _: () = msg1(color, sel!("setDestinationAlphaBlendFactor:"), blend_factor::ONE);
+            let _: () = msg1(
+                color,
+                sel!("setSourceRGBBlendFactor:"),
+                blend_factor::SOURCE_ALPHA,
+            );
+            let _: () = msg1(
+                color,
+                sel!("setDestinationRGBBlendFactor:"),
+                blend_factor::ONE,
+            );
+            let _: () = msg1(
+                color,
+                sel!("setSourceAlphaBlendFactor:"),
+                blend_factor::SOURCE_ALPHA,
+            );
+            let _: () = msg1(
+                color,
+                sel!("setDestinationAlphaBlendFactor:"),
+                blend_factor::ONE,
+            );
         } else if key.blend && !encoded_blend {
             let _: () = msg1(color, sel!("setBlendingEnabled:"), YES);
             let _: () = msg1(color, sel!("setRgbBlendOperation:"), blend_op::ADD);
@@ -290,9 +316,15 @@ pub fn new_texture_3d(
         let _: () = msg1(desc.id(), sel!("setDepth:"), depth.max(1) as NSUInteger);
         let _: () = msg1(desc.id(), sel!("setUsage:"), usage);
         let _: () = msg1(desc.id(), sel!("setStorageMode:"), storage);
-        let tex: Id = msg1(device.device_id(), sel!("newTextureWithDescriptor:"), desc.id());
+        let tex: Id = msg1(
+            device.device_id(),
+            sel!("newTextureWithDescriptor:"),
+            desc.id(),
+        );
         Owned::from_retained(tex).ok_or_else(|| {
-            MetalError::Allocation(format!("{width}x{height}x{depth} 3D texture, format {pixel_format}"))
+            MetalError::Allocation(format!(
+                "{width}x{height}x{depth} 3D texture, format {pixel_format}"
+            ))
         })
     }
 }
@@ -340,7 +372,11 @@ pub fn new_texture_array_levels(
             sel!("setArrayLength:"),
             slices.max(1) as NSUInteger,
         );
-        let _: () = msg1(desc.id(), sel!("setMipmapLevelCount:"), levels.max(1) as NSUInteger);
+        let _: () = msg1(
+            desc.id(),
+            sel!("setMipmapLevelCount:"),
+            levels.max(1) as NSUInteger,
+        );
         let _: () = msg1(desc.id(), sel!("setSampleCount:"), 1usize);
         let _: () = msg1(desc.id(), sel!("setUsage:"), usage);
         let _: () = msg1(desc.id(), sel!("setStorageMode:"), storage_mode::PRIVATE);
@@ -552,7 +588,11 @@ pub fn upload_texture_as(
     let supplied_mips = src.mips.len() as u32;
     let mip_levels = if supplied_mips > 0 {
         supplied_mips + 1
-    } else if bc || src.width <= 1 || src.height <= 1 || (src.stream.is_some() && src.mipmap_filter.is_none()) {
+    } else if bc
+        || src.width <= 1
+        || src.height <= 1
+        || (src.stream.is_some() && src.mipmap_filter.is_none())
+    {
         // A streamed texture with a chain has it rebuilt after each frame
         // (`video.rs`); one without is sampled at level 0 only.
         1
@@ -638,7 +678,6 @@ fn upload_level(
     }
     Ok(())
 }
-
 
 /// Fill levels 1..N on the GPU. Best effort: a device that declines the blit
 /// leaves the texture with only level 0, which samples fine, just without
@@ -795,16 +834,23 @@ pub fn shadow_sampler(device: &MetalDevice) -> Result<Owned, MetalError> {
         let _: () = msg1(desc.id(), sel!("setMinFilter:"), filter::LINEAR);
         // Clamp: a lookup outside the light's frustum must read "lit", and
         // `shadow_factor` returns early for those anyway.
-        let _: () = msg1(desc.id(), sel!("setSAddressMode:"), address_mode::CLAMP_TO_EDGE);
-        let _: () = msg1(desc.id(), sel!("setTAddressMode:"), address_mode::CLAMP_TO_EDGE);
+        let _: () = msg1(
+            desc.id(),
+            sel!("setSAddressMode:"),
+            address_mode::CLAMP_TO_EDGE,
+        );
+        let _: () = msg1(
+            desc.id(),
+            sel!("setTAddressMode:"),
+            address_mode::CLAMP_TO_EDGE,
+        );
         let _: () = msg1(desc.id(), sel!("setCompareFunction:"), compare::LESS_EQUAL);
         let sampler: Id = msg1(
             device.device_id(),
             sel!("newSamplerStateWithDescriptor:"),
             desc.id(),
         );
-        Owned::from_retained(sampler)
-            .ok_or_else(|| MetalError::Allocation("shadow sampler".into()))
+        Owned::from_retained(sampler).ok_or_else(|| MetalError::Allocation("shadow sampler".into()))
     }
 }
 
@@ -856,9 +902,8 @@ fn shadow_pipeline_named(
             desc.id(),
             &mut err as *mut Id,
         );
-        Owned::from_retained(pipeline).ok_or_else(|| {
-            MetalError::PipelineCreation(error_message(err))
-        })
+        Owned::from_retained(pipeline)
+            .ok_or_else(|| MetalError::PipelineCreation(error_message(err)))
     }
 }
 
@@ -918,17 +963,34 @@ pub fn black_texture_array(device: &MetalDevice) -> Result<Owned, MetalError> {
     let tex = unsafe {
         let desc = Owned::from_retained(alloc_init(class!("MTLTextureDescriptor")))
             .ok_or_else(|| MetalError::Allocation("MTLTextureDescriptor".into()))?;
-        let _: () = msg1(desc.id(), sel!("setTextureType:"), texture_type::TYPE_2D_ARRAY);
-        let _: () = msg1(desc.id(), sel!("setPixelFormat:"), pixel_format::RGBA16_FLOAT);
+        let _: () = msg1(
+            desc.id(),
+            sel!("setTextureType:"),
+            texture_type::TYPE_2D_ARRAY,
+        );
+        let _: () = msg1(
+            desc.id(),
+            sel!("setPixelFormat:"),
+            pixel_format::RGBA16_FLOAT,
+        );
         let _: () = msg1(desc.id(), sel!("setWidth:"), 1usize);
         let _: () = msg1(desc.id(), sel!("setHeight:"), 1usize);
         let _: () = msg1(desc.id(), sel!("setDepth:"), 1usize);
         let _: () = msg1(desc.id(), sel!("setArrayLength:"), 1usize);
         let _: () = msg1(desc.id(), sel!("setMipmapLevelCount:"), 1usize);
         let _: () = msg1(desc.id(), sel!("setUsage:"), texture_usage::SHADER_READ);
-        let _: () = msg1(desc.id(), sel!("setStorageMode:"), cpu_writable_storage(device));
-        let tex: Id = msg1(device.device_id(), sel!("newTextureWithDescriptor:"), desc.id());
-        Owned::from_retained(tex).ok_or_else(|| MetalError::Allocation("capture stand-in".into()))?
+        let _: () = msg1(
+            desc.id(),
+            sel!("setStorageMode:"),
+            cpu_writable_storage(device),
+        );
+        let tex: Id = msg1(
+            device.device_id(),
+            sel!("newTextureWithDescriptor:"),
+            desc.id(),
+        );
+        Owned::from_retained(tex)
+            .ok_or_else(|| MetalError::Allocation("capture stand-in".into()))?
     };
     let zero = [0u16; 4];
     unsafe {
@@ -960,17 +1022,42 @@ pub(crate) fn upload_ltc_cookies(
     let tex = unsafe {
         let desc = Owned::from_retained(alloc_init(class!("MTLTextureDescriptor")))
             .ok_or_else(|| MetalError::Allocation("MTLTextureDescriptor".into()))?;
-        let _: () = msg1(desc.id(), sel!("setTextureType:"), texture_type::TYPE_2D_ARRAY);
-        let _: () = msg1(desc.id(), sel!("setPixelFormat:"), pixel_format::RGBA16_FLOAT);
+        let _: () = msg1(
+            desc.id(),
+            sel!("setTextureType:"),
+            texture_type::TYPE_2D_ARRAY,
+        );
+        let _: () = msg1(
+            desc.id(),
+            sel!("setPixelFormat:"),
+            pixel_format::RGBA16_FLOAT,
+        );
         let _: () = msg1(desc.id(), sel!("setWidth:"), size as NSUInteger);
         let _: () = msg1(desc.id(), sel!("setHeight:"), size as NSUInteger);
         let _: () = msg1(desc.id(), sel!("setDepth:"), 1usize);
-        let _: () = msg1(desc.id(), sel!("setArrayLength:"), cookies.layer_count() as NSUInteger);
-        let _: () = msg1(desc.id(), sel!("setMipmapLevelCount:"), cookies.mip_count() as NSUInteger);
+        let _: () = msg1(
+            desc.id(),
+            sel!("setArrayLength:"),
+            cookies.layer_count() as NSUInteger,
+        );
+        let _: () = msg1(
+            desc.id(),
+            sel!("setMipmapLevelCount:"),
+            cookies.mip_count() as NSUInteger,
+        );
         let _: () = msg1(desc.id(), sel!("setUsage:"), texture_usage::SHADER_READ);
-        let _: () = msg1(desc.id(), sel!("setStorageMode:"), cpu_writable_storage(device));
-        let tex: Id = msg1(device.device_id(), sel!("newTextureWithDescriptor:"), desc.id());
-        Owned::from_retained(tex).ok_or_else(|| MetalError::Allocation("LTC table texture".into()))?
+        let _: () = msg1(
+            desc.id(),
+            sel!("setStorageMode:"),
+            cpu_writable_storage(device),
+        );
+        let tex: Id = msg1(
+            device.device_id(),
+            sel!("newTextureWithDescriptor:"),
+            desc.id(),
+        );
+        Owned::from_retained(tex)
+            .ok_or_else(|| MetalError::Allocation("LTC table texture".into()))?
     };
     let write_level = |slice: u32, level: u32, side: u32, half: &[u16]| unsafe {
         let _: () = msg6(
@@ -992,7 +1079,8 @@ pub(crate) fn upload_ltc_cookies(
     for slice in 0..2u32 {
         let mut layer = vec![0u16; (size * size * 4) as usize];
         for row in 0..LTC_SIZE as usize {
-            let src = &tables[slice as usize * table + row * LTC_SIZE as usize * 4..][..LTC_SIZE as usize * 4];
+            let src = &tables[slice as usize * table + row * LTC_SIZE as usize * 4..]
+                [..LTC_SIZE as usize * 4];
             layer[row * size as usize * 4..][..src.len()].copy_from_slice(src);
         }
         write(slice, size, &layer);
@@ -1028,7 +1116,11 @@ fn new_texture_cube(
             mip_levels.max(1) as NSUInteger,
         );
         let _: () = msg1(desc.id(), sel!("setUsage:"), texture_usage::SHADER_READ);
-        let _: () = msg1(desc.id(), sel!("setStorageMode:"), cpu_writable_storage(device));
+        let _: () = msg1(
+            desc.id(),
+            sel!("setStorageMode:"),
+            cpu_writable_storage(device),
+        );
         let tex: Id = msg1(
             device.device_id(),
             sel!("newTextureWithDescriptor:"),
@@ -1083,7 +1175,16 @@ pub fn upload_cube_uv_atlas(
     let storage = cpu_writable_storage(device);
     match &atlas.pixels_f32 {
         Some(f) => {
-            let tex = new_texture_2d(device, atlas.width, atlas.height, pixel_format::RGBA16_FLOAT, usage, storage, 1, 1)?;
+            let tex = new_texture_2d(
+                device,
+                atlas.width,
+                atlas.height,
+                pixel_format::RGBA16_FLOAT,
+                usage,
+                storage,
+                1,
+                1,
+            )?;
             let halves: Vec<u8> = f
                 .iter()
                 .flat_map(|v| crate::renderer::gpu_texture::f32_to_f16_bits(*v).to_le_bytes())
@@ -1092,8 +1193,21 @@ pub fn upload_cube_uv_atlas(
             Ok(tex)
         }
         None => {
-            let format = if srgb { pixel_format::RGBA8_UNORM_SRGB } else { pixel_format::RGBA8_UNORM };
-            let tex = new_texture_2d(device, atlas.width, atlas.height, format, usage, storage, 1, 1)?;
+            let format = if srgb {
+                pixel_format::RGBA8_UNORM_SRGB
+            } else {
+                pixel_format::RGBA8_UNORM
+            };
+            let tex = new_texture_2d(
+                device,
+                atlas.width,
+                atlas.height,
+                format,
+                usage,
+                storage,
+                1,
+                1,
+            )?;
             upload_level(&tex, 0, atlas.width, atlas.height, (1, 1), 4, &atlas.pixels)?;
             Ok(tex)
         }
@@ -1112,7 +1226,8 @@ pub fn upload_cube(
     device: &MetalDevice,
     cube: &crate::textures::CubeTexture,
 ) -> Result<Owned, MetalError> {
-    let (levels, sizes) = crate::renderer::gpu_texture::mip_chain(cube.format, cube.size, &cube.faces);
+    let (levels, sizes) =
+        crate::renderer::gpu_texture::mip_chain(cube.format, cube.size, &cube.faces);
     let format = match cube.format {
         TextureFormat::Rgba8UnormSrgb => pixel_format::RGBA8_UNORM_SRGB,
         _ => pixel_format::RGBA8_UNORM,
@@ -1199,7 +1314,11 @@ pub fn oit_composite_pipeline(
             .ok_or_else(|| MetalError::Allocation("MTLRenderPipelineDescriptor".into()))?;
         let _: () = msg1(desc.id(), sel!("setVertexFunction:"), vertex_fn.id());
         let _: () = msg1(desc.id(), sel!("setFragmentFunction:"), fragment_fn.id());
-        let _: () = msg1(desc.id(), sel!("setRasterSampleCount:"), sample_count.max(1) as NSUInteger);
+        let _: () = msg1(
+            desc.id(),
+            sel!("setRasterSampleCount:"),
+            sample_count.max(1) as NSUInteger,
+        );
         let attachments: Id = msg0(desc.id(), sel!("colorAttachments"));
         let color: Id = msg1(attachments, sel!("objectAtIndexedSubscript:"), 0usize);
         let _: () = msg1(color, sel!("setPixelFormat:"), color_format);
@@ -1207,9 +1326,19 @@ pub fn oit_composite_pipeline(
         let _: () = msg1(color, sel!("setRgbBlendOperation:"), blend_op::ADD);
         let _: () = msg1(color, sel!("setAlphaBlendOperation:"), blend_op::ADD);
         let (rgb_src, rgb_dst, a_src, a_dst) = if light {
-            (blend_factor::ONE, blend_factor::ONE, blend_factor::ONE, blend_factor::ONE_MINUS_SOURCE_ALPHA)
+            (
+                blend_factor::ONE,
+                blend_factor::ONE,
+                blend_factor::ONE,
+                blend_factor::ONE_MINUS_SOURCE_ALPHA,
+            )
         } else {
-            (blend_factor::ZERO, blend_factor::SOURCE_COLOR, blend_factor::ZERO, blend_factor::ONE)
+            (
+                blend_factor::ZERO,
+                blend_factor::SOURCE_COLOR,
+                blend_factor::ZERO,
+                blend_factor::ONE,
+            )
         };
         let _: () = msg1(color, sel!("setSourceRGBBlendFactor:"), rgb_src);
         let _: () = msg1(color, sel!("setDestinationRGBBlendFactor:"), rgb_dst);
@@ -1281,7 +1410,13 @@ mod tests {
         };
         let b = PipelineKey { blend: true, ..a };
         assert_ne!(a, b);
-        assert_ne!(a, PipelineKey { color_write: false, ..a });
+        assert_ne!(
+            a,
+            PipelineKey {
+                color_write: false,
+                ..a
+            }
+        );
         let c = PipelineKey {
             sample_count: 4,
             ..a
@@ -1304,8 +1439,20 @@ mod tests {
         );
         // Slim lines read a different vertex struct, so they cannot share a
         // pipeline with the mesh path.
-        assert_ne!(a, PipelineKey { slim_lines: true, ..a });
-        assert_ne!(a, PipelineKey { wide_lines: true, ..a });
+        assert_ne!(
+            a,
+            PipelineKey {
+                slim_lines: true,
+                ..a
+            }
+        );
+        assert_ne!(
+            a,
+            PipelineKey {
+                wide_lines: true,
+                ..a
+            }
+        );
         assert_eq!(topology_class::of(primitive::POINT), topology_class::POINT);
         assert_eq!(topology_class::of(primitive::LINE), topology_class::LINE);
         assert_eq!(
@@ -1326,4 +1473,3 @@ mod tests {
         assert!(k.mipmapped);
     }
 }
-

@@ -681,7 +681,12 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 ///
 /// Panics if `rgba.len() != width * height * 4`.
 pub fn encode_png_with_dpi(width: u32, height: u32, rgba: &[u8], dpi: f64) -> Vec<u8> {
-    encode(width, height, rgba, Some((dpi / 0.0254).round().max(1.0) as u32))
+    encode(
+        width,
+        height,
+        rgba,
+        Some((dpi / 0.0254).round().max(1.0) as u32),
+    )
 }
 
 /// Encode 16-bit RGBA pixels as a PNG: 16 bits a channel (grey, grey and
@@ -690,7 +695,11 @@ pub fn encode_png_with_dpi(width: u32, height: u32, rgba: &[u8], dpi: f64) -> Ve
 ///
 /// Panics if `rgba.len() != width * height * 4`.
 pub fn encode_png16(width: u32, height: u32, rgba: &[u16]) -> Vec<u8> {
-    assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4, "rgba size mismatch");
+    assert_eq!(
+        rgba.len(),
+        (width as usize) * (height as usize) * 4,
+        "rgba size mismatch"
+    );
     if rgba.iter().all(|&v| v % 257 == 0) {
         let narrow: Vec<u8> = rgba.iter().map(|&v| (v / 257) as u8).collect();
         return encode(width, height, &narrow, None);
@@ -706,9 +715,25 @@ pub fn encode_png16(width: u32, height: u32, rgba: &[u16]) -> Vec<u8> {
     };
     let w = width as usize;
     let rows: Vec<Vec<u8>> = (0..height as usize)
-        .map(|y| px[y * w..(y + 1) * w].iter().flat_map(|p| take.iter().flat_map(move |&c| p[c].to_be_bytes())).collect())
+        .map(|y| {
+            px[y * w..(y + 1) * w]
+                .iter()
+                .flat_map(|p| take.iter().flat_map(move |&c| p[c].to_be_bytes()))
+                .collect()
+        })
         .collect();
-    write_png(width, height, 16, colour, &[], &[], &rows, take.len() * 2, true, None)
+    write_png(
+        width,
+        height,
+        16,
+        colour,
+        &[],
+        &[],
+        &rows,
+        take.len() * 2,
+        true,
+        None,
+    )
 }
 
 /// The 8-bit layout [`encode_png`] picks for an image, and its rows packed.
@@ -727,7 +752,11 @@ fn layout(width: u32, height: u32, rgba: &[u8], allow_palette: bool) -> Layout {
     let px = rgba.as_chunks::<4>().0;
     let grey = px.iter().all(|p| p[0] == p[1] && p[1] == p[2]);
     let opaque = px.iter().all(|p| p[3] == 255);
-    let rows_of = |f: &dyn Fn(&[[u8; 4]]) -> Vec<u8>| (0..height as usize).map(|y| f(&px[y * w..(y + 1) * w])).collect::<Vec<_>>();
+    let rows_of = |f: &dyn Fn(&[[u8; 4]]) -> Vec<u8>| {
+        (0..height as usize)
+            .map(|y| f(&px[y * w..(y + 1) * w]))
+            .collect::<Vec<_>>()
+    };
     if grey && opaque {
         // the smallest depth whose levels hit every grey exactly
         let depth = [1u8, 2, 4].into_iter().find(|&d| {
@@ -738,13 +767,31 @@ fn layout(width: u32, height: u32, rgba: &[u8], allow_palette: bool) -> Layout {
             Some(d) => {
                 let step = 255 / ((1u16 << d) - 1) as u8;
                 let rows = rows_of(&|r| pack(r.iter().map(|p| p[0] / step), d));
-                Layout { depth: d, colour: 0, palette: Vec::new(), trns: Vec::new(), rows, bpp: 1 }
+                Layout {
+                    depth: d,
+                    colour: 0,
+                    palette: Vec::new(),
+                    trns: Vec::new(),
+                    rows,
+                    bpp: 1,
+                }
             }
-            None => Layout { depth: 8, colour: 0, palette: Vec::new(), trns: Vec::new(), rows: rows_of(&|r| r.iter().map(|p| p[0]).collect()), bpp: 1 },
+            None => Layout {
+                depth: 8,
+                colour: 0,
+                palette: Vec::new(),
+                trns: Vec::new(),
+                rows: rows_of(&|r| r.iter().map(|p| p[0]).collect()),
+                bpp: 1,
+            },
         };
     }
     if let Some(colours) = palette_of(px).filter(|_| allow_palette) {
-        let index: std::collections::HashMap<[u8; 4], u8> = colours.iter().enumerate().map(|(k, c)| (*c, k as u8)).collect();
+        let index: std::collections::HashMap<[u8; 4], u8> = colours
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (*c, k as u8))
+            .collect();
         let depth = match colours.len() {
             0..=2 => 1,
             3..=4 => 2,
@@ -753,17 +800,39 @@ fn layout(width: u32, height: u32, rgba: &[u8], allow_palette: bool) -> Layout {
         };
         let palette = colours.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
         // transparent entries come first, so tRNS stops at the last of them
-        let trns: Vec<u8> = colours.iter().take_while(|c| c[3] < 255).map(|c| c[3]).collect();
+        let trns: Vec<u8> = colours
+            .iter()
+            .take_while(|c| c[3] < 255)
+            .map(|c| c[3])
+            .collect();
         let rows = rows_of(&|r| pack(r.iter().map(|p| index[p]), depth));
-        return Layout { depth, colour: 3, palette, trns, rows, bpp: 1 };
+        return Layout {
+            depth,
+            colour: 3,
+            palette,
+            trns,
+            rows,
+            bpp: 1,
+        };
     }
     let (colour, take): (u8, &[usize]) = match (grey, opaque) {
         (true, _) => (4, &[0, 3]),
         (false, true) => (2, &[0, 1, 2]),
         (false, false) => (6, &[0, 1, 2, 3]),
     };
-    let rows = rows_of(&|r| r.iter().flat_map(|p| take.iter().map(move |&c| p[c])).collect());
-    Layout { depth: 8, colour, palette: Vec::new(), trns: Vec::new(), rows, bpp: take.len() }
+    let rows = rows_of(&|r| {
+        r.iter()
+            .flat_map(|p| take.iter().map(move |&c| p[c]))
+            .collect()
+    });
+    Layout {
+        depth: 8,
+        colour,
+        palette: Vec::new(),
+        trns: Vec::new(),
+        rows,
+        bpp: take.len(),
+    }
 }
 
 /// The image's colours when there are at most 256: transparent ones first,
@@ -802,11 +871,26 @@ fn pack(samples: impl Iterator<Item = u8>, depth: u8) -> Vec<u8> {
 }
 
 fn encode(width: u32, height: u32, rgba: &[u8], pixels_per_metre: Option<u32>) -> Vec<u8> {
-    assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4, "rgba size mismatch");
+    assert_eq!(
+        rgba.len(),
+        (width as usize) * (height as usize) * 4,
+        "rgba size mismatch"
+    );
     let write = |l: &Layout| {
         // libpng's advice: palette and packed images compress best unfiltered
         let adaptive = l.colour != 3 && l.depth >= 8;
-        write_png(width, height, l.depth, l.colour, &l.palette, &l.trns, &l.rows, l.bpp, adaptive, pixels_per_metre)
+        write_png(
+            width,
+            height,
+            l.depth,
+            l.colour,
+            &l.palette,
+            &l.trns,
+            &l.rows,
+            l.bpp,
+            adaptive,
+            pixels_per_metre,
+        )
     };
     let l = layout(width, height, rgba, true);
     let png = write(&l);
@@ -818,7 +902,11 @@ fn encode(width: u32, height: u32, rgba: &[u8], pixels_per_metre: Option<u32>) -
     // RGB against 1341 as a palette, for a 37x23 swirl). So both, and the
     // smaller; only images of 256 colours or fewer pay for the second try.
     let truecolour = write(&layout(width, height, rgba, false));
-    if truecolour.len() < png.len() { truecolour } else { png }
+    if truecolour.len() < png.len() {
+        truecolour
+    } else {
+        png
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -834,7 +922,13 @@ fn write_png(
     adaptive: bool,
     pixels_per_metre: Option<u32>,
 ) -> Vec<u8> {
-    let raw = if adaptive { filtered(rows, bpp) } else { rows.iter().flat_map(|r| std::iter::once(0).chain(r.iter().copied())).collect() };
+    let raw = if adaptive {
+        filtered(rows, bpp)
+    } else {
+        rows.iter()
+            .flat_map(|r| std::iter::once(0).chain(r.iter().copied()))
+            .collect()
+    };
 
     let mut png = Vec::new();
     png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -878,7 +972,10 @@ fn filtered(rows: &[Vec<u8>], bpp: usize) -> Vec<u8> {
         for x in 0..row.len() {
             let (a, b, c) = neighbours(row, prev, bpp, x);
             let v = row[x];
-            for (f, p) in [0, a, b, ((a as u16 + b as u16) / 2) as u8, paeth(a, b, c)].into_iter().enumerate() {
+            for (f, p) in [0, a, b, ((a as u16 + b as u16) / 2) as u8, paeth(a, b, c)]
+                .into_iter()
+                .enumerate()
+            {
                 score[f] += (v.wrapping_sub(p) as i8).unsigned_abs() as u64;
             }
         }
@@ -903,7 +1000,11 @@ fn filtered(rows: &[Vec<u8>], bpp: usize) -> Vec<u8> {
 fn neighbours(row: &[u8], prev: &[u8], bpp: usize, x: usize) -> (u8, u8, u8) {
     let a = if x >= bpp { row[x - bpp] } else { 0 };
     let b = prev.get(x).copied().unwrap_or(0);
-    let c = if x >= bpp { prev.get(x - bpp).copied().unwrap_or(0) } else { 0 };
+    let c = if x >= bpp {
+        prev.get(x - bpp).copied().unwrap_or(0)
+    } else {
+        0
+    };
     (a, b, c)
 }
 
@@ -935,7 +1036,8 @@ pub fn decode_png(bytes: &[u8]) -> Result<PngImage, String> {
     let c = chunks(bytes)?;
     // The common case — 8-bit RGB or RGBA, not interlaced, no colour key —
     // straight to bytes, without a 16-bit image in between.
-    let simple = c.depth == 8 && c.interlace == 0 && (c.colour == 6 || (c.colour == 2 && c.trns.is_empty()));
+    let simple =
+        c.depth == 8 && c.interlace == 0 && (c.colour == 6 || (c.colour == 2 && c.trns.is_empty()));
     if simple && c.idat.len() >= 2 && c.w > 0 && c.h > 0 {
         let (w, h) = (c.w as usize, c.h as usize);
         let channels = if c.colour == 6 { 4 } else { 3 };
@@ -950,10 +1052,27 @@ pub fn decode_png(bytes: &[u8]) -> Result<PngImage, String> {
             }
             out
         };
-        return Ok(PngImage { width: c.w, height: c.h, rgba });
+        return Ok(PngImage {
+            width: c.w,
+            height: c.h,
+            rgba,
+        });
     }
-    let img = decode_chunks16(c.w, c.h, c.depth, c.colour, c.interlace, c.idat, c.palette, c.trns)?;
-    Ok(PngImage { width: img.width, height: img.height, rgba: img.rgba.iter().map(|&v| (v >> 8) as u8).collect() })
+    let img = decode_chunks16(
+        c.w,
+        c.h,
+        c.depth,
+        c.colour,
+        c.interlace,
+        c.idat,
+        c.palette,
+        c.trns,
+    )?;
+    Ok(PngImage {
+        width: img.width,
+        height: img.height,
+        rgba: img.rgba.iter().map(|&v| (v >> 8) as u8).collect(),
+    })
 }
 
 /// Decode a PNG into 16-bit RGBA, keeping a 16-bit file's precision.
@@ -962,7 +1081,16 @@ pub fn decode_png(bytes: &[u8]) -> Result<PngImage, String> {
 /// (Adam7) or not, with `tRNS` transparency for palettes and for the one
 /// grey or RGB value it names.
 pub fn decode_png16(bytes: &[u8]) -> Result<PngImage16, String> {
-    let Chunks { w, h, depth, colour, interlace, idat, palette, trns } = chunks(bytes)?;
+    let Chunks {
+        w,
+        h,
+        depth,
+        colour,
+        interlace,
+        idat,
+        palette,
+        trns,
+    } = chunks(bytes)?;
     decode_chunks16(w, h, depth, colour, interlace, idat, palette, trns)
 }
 
@@ -970,7 +1098,10 @@ pub fn decode_png16(bytes: &[u8]) -> Result<PngImage16, String> {
 /// 8-bit grey or RGB with no `tRNS` key, so no alpha to premultiply and no
 /// depth to round. Only the chunks before the image data are read.
 pub fn is_plain_opaque(bytes: &[u8]) -> bool {
-    if bytes.len() < 33 || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] || &bytes[12..16] != b"IHDR" {
+    if bytes.len() < 33
+        || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        || &bytes[12..16] != b"IHDR"
+    {
         return false;
     }
     if bytes[24] != 8 || !matches!(bytes[25], 0 | 2) {
@@ -1012,7 +1143,9 @@ fn chunks(bytes: &[u8]) -> Result<Chunks, String> {
     while p + 8 <= bytes.len() {
         let len = u32::from_be_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]]) as usize;
         let kind = &bytes[p + 4..p + 8];
-        let data = bytes.get(p + 8..p + 8 + len).ok_or("PNG: truncated chunk")?;
+        let data = bytes
+            .get(p + 8..p + 8 + len)
+            .ok_or("PNG: truncated chunk")?;
         match kind {
             b"IHDR" => {
                 if data.len() < 13 {
@@ -1024,7 +1157,14 @@ fn chunks(bytes: &[u8]) -> Result<Chunks, String> {
                 colour = data[9];
                 interlace = data[12];
             }
-            b"PLTE" => palette = data.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect(),
+            b"PLTE" => {
+                palette = data
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|c| [c[0], c[1], c[2]])
+                    .collect()
+            }
             b"tRNS" => trns = data.to_vec(),
             b"IDAT" => idat.extend_from_slice(data),
             b"IEND" => break,
@@ -1032,7 +1172,16 @@ fn chunks(bytes: &[u8]) -> Result<Chunks, String> {
         }
         p += 12 + len;
     }
-    Ok(Chunks { w, h, depth, colour, interlace, idat, palette, trns })
+    Ok(Chunks {
+        w,
+        h,
+        depth,
+        colour,
+        interlace,
+        idat,
+        palette,
+        trns,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1061,7 +1210,9 @@ fn decode_chunks16(
         _ => matches!(depth, 8 | 16),
     };
     if !allowed {
-        return Err(format!("PNG: unsupported bit depth {depth} for colour type {colour}"));
+        return Err(format!(
+            "PNG: unsupported bit depth {depth} for colour type {colour}"
+        ));
     }
     if interlace > 1 {
         return Err(format!("PNG: unknown interlace method {interlace}"));
@@ -1092,7 +1243,15 @@ fn decode_chunks16(
     let mut rgba = vec![u16::MAX; wu * hu * 4];
     // (x0, y0, dx, dy) per pass: Adam7's seven, or the whole image once
     let passes: &[(usize, usize, usize, usize)] = if interlace == 1 {
-        &[(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+        &[
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ]
     } else {
         &[(0, 0, 1, 1)]
     };
@@ -1164,7 +1323,11 @@ fn decode_chunks16(
             }
         }
     }
-    Ok(PngImage16 { width: w, height: h, rgba })
+    Ok(PngImage16 {
+        width: w,
+        height: h,
+        rgba,
+    })
 }
 
 /// `rows` scanlines of `stride` bytes, each after its filter type byte,
@@ -1182,7 +1345,11 @@ fn unfilter(src: &[u8], stride: usize, rows: usize, bpp: usize) -> Result<Vec<u8
         let ft = src[y * (stride + 1)];
         let row = &src[y * (stride + 1) + 1..y * (stride + 1) + 1 + stride];
         let (done, rest) = lines.split_at_mut(y * stride);
-        let up: &[u8] = if y > 0 { &done[(y - 1) * stride..] } else { &zeros };
+        let up: &[u8] = if y > 0 {
+            &done[(y - 1) * stride..]
+        } else {
+            &zeros
+        };
         let cur = &mut rest[..stride];
         let lead = bpp.min(stride);
         match ft {
@@ -1231,9 +1398,21 @@ mod tests {
             let ft = src[y * (stride + 1)];
             for x in 0..stride {
                 let r = src[y * (stride + 1) + 1 + x];
-                let a = if x >= bpp { lines[y * stride + x - bpp] } else { 0 };
-                let b = if y > 0 { lines[(y - 1) * stride + x] } else { 0 };
-                let c = if x >= bpp && y > 0 { lines[(y - 1) * stride + x - bpp] } else { 0 };
+                let a = if x >= bpp {
+                    lines[y * stride + x - bpp]
+                } else {
+                    0
+                };
+                let b = if y > 0 {
+                    lines[(y - 1) * stride + x]
+                } else {
+                    0
+                };
+                let c = if x >= bpp && y > 0 {
+                    lines[(y - 1) * stride + x - bpp]
+                } else {
+                    0
+                };
                 lines[y * stride + x] = match ft {
                     0 => r,
                     1 => r.wrapping_add(a),
@@ -1253,22 +1432,38 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 24) as u8
         };
-        for (stride, rows, bpp) in [(1, 1, 1), (3, 5, 3), (40, 9, 4), (37, 6, 1), (64, 7, 8), (2, 3, 4)] {
+        for (stride, rows, bpp) in [
+            (1, 1, 1),
+            (3, 5, 3),
+            (40, 9, 4),
+            (37, 6, 1),
+            (64, 7, 8),
+            (2, 3, 4),
+        ] {
             let mut src = Vec::new();
             for y in 0..rows {
                 src.push((y % 5) as u8); // every filter type in turn
                 src.extend((0..stride).map(|_| next()));
             }
-            assert_eq!(unfilter(&src, stride, rows, bpp).unwrap(), unfilter_reference(&src, stride, rows, bpp), "{stride}×{rows} bpp {bpp}");
+            assert_eq!(
+                unfilter(&src, stride, rows, bpp).unwrap(),
+                unfilter_reference(&src, stride, rows, bpp),
+                "{stride}×{rows} bpp {bpp}"
+            );
         }
-        assert!(unfilter(&[0, 1, 2], 4, 1, 1).is_err(), "short data is an error, not a panic");
+        assert!(
+            unfilter(&[0, 1, 2], 4, 1, 1).is_err(),
+            "short data is an error, not a panic"
+        );
     }
 
     #[test]
     fn plain_opaque_pngs_are_told_apart() {
         let rgb = encode_png(4, 4, &[10, 20, 30, 255].repeat(16));
         let rgba = encode_png(4, 4, &[10, 20, 30, 128].repeat(16));
-        let many: Vec<u8> = (0..64u32).flat_map(|i| [(i * 4) as u8, (i * 3) as u8, (i * 7) as u8, 255]).collect();
+        let many: Vec<u8> = (0..64u32)
+            .flat_map(|i| [(i * 4) as u8, (i * 3) as u8, (i * 7) as u8, 255])
+            .collect();
         assert!(is_plain_opaque(&rgb));
         assert!(is_plain_opaque(&encode_png(8, 8, &many)));
         assert!(!is_plain_opaque(&rgba));
@@ -1280,13 +1475,25 @@ mod tests {
     fn eight_bit_files_decode_the_same_by_either_path() {
         for (w, h, opaque) in [(37u32, 23u32, true), (16, 16, false), (1, 1, true)] {
             let px: Vec<u8> = (0..w * h * 4)
-                .map(|i| if opaque && i % 4 == 3 { 255 } else { ((i * 37) ^ (i / 7)) as u8 })
+                .map(|i| {
+                    if opaque && i % 4 == 3 {
+                        255
+                    } else {
+                        ((i * 37) ^ (i / 7)) as u8
+                    }
+                })
                 .collect();
             let png = encode_png(w, h, &px);
             let fast = decode_png(&png).unwrap();
             let wide = decode_png16(&png).unwrap();
             assert_eq!(fast.rgba, px);
-            assert_eq!(fast.rgba, wide.rgba.iter().map(|&v| (v >> 8) as u8).collect::<Vec<_>>());
+            assert_eq!(
+                fast.rgba,
+                wide.rgba
+                    .iter()
+                    .map(|&v| (v >> 8) as u8)
+                    .collect::<Vec<_>>()
+            );
         }
     }
 
@@ -1296,54 +1503,59 @@ mod tests {
     // 2-bit grey (`-colorspace gray -depth 2 -define png:bit-depth=2
     // -define png:color-type=0`), and `magick f.png -depth 8 rgba:f.rgba`.
     const FX_RGB_IL: [u8; 221] = [
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 9, 0, 0, 0, 7,
-        8, 2, 0, 0, 1, 34, 254, 192, 161, 0, 0, 0, 164, 73, 68, 65, 84, 8, 215, 53, 203, 177, 74, 66,
-        97, 24, 128, 225, 231, 247, 252, 21, 168, 5, 97, 132, 83, 152, 67, 139, 53, 119, 21, 45, 193, 185, 148, 110,
-        162, 75, 81, 112, 233, 38, 218, 203, 165, 65, 163, 73, 34, 9, 202, 19, 100, 231, 244, 181, 216, 250, 242, 188,
-        41, 128, 32, 149, 198, 67, 243, 7, 23, 105, 27, 111, 220, 94, 186, 79, 99, 229, 129, 143, 119, 135, 75, 253,
-        190, 37, 162, 165, 201, 126, 8, 226, 95, 131, 60, 117, 221, 181, 126, 114, 182, 231, 59, 223, 185, 26, 154, 63,
-        58, 127, 113, 130, 216, 177, 217, 62, 51, 35, 36, 191, 133, 166, 81, 108, 236, 134, 148, 213, 45, 145, 39, 202,
-        182, 170, 103, 149, 196, 179, 193, 194, 233, 151, 118, 215, 250, 216, 107, 26, 153, 21, 234, 125, 159, 29, 85, 45,
-        191, 57, 90, 233, 37, 209, 81, 253, 1, 44, 52, 57, 1, 88, 112, 120, 155, 0, 0, 0, 0, 73, 69, 78,
-        68, 174, 66, 96, 130,
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 9, 0, 0, 0, 7, 8, 2,
+        0, 0, 1, 34, 254, 192, 161, 0, 0, 0, 164, 73, 68, 65, 84, 8, 215, 53, 203, 177, 74, 66, 97,
+        24, 128, 225, 231, 247, 252, 21, 168, 5, 97, 132, 83, 152, 67, 139, 53, 119, 21, 45, 193,
+        185, 148, 110, 162, 75, 81, 112, 233, 38, 218, 203, 165, 65, 163, 73, 34, 9, 202, 19, 100,
+        231, 244, 181, 216, 250, 242, 188, 41, 128, 32, 149, 198, 67, 243, 7, 23, 105, 27, 111,
+        220, 94, 186, 79, 99, 229, 129, 143, 119, 135, 75, 253, 190, 37, 162, 165, 201, 126, 8,
+        226, 95, 131, 60, 117, 221, 181, 126, 114, 182, 231, 59, 223, 185, 26, 154, 63, 58, 127,
+        113, 130, 216, 177, 217, 62, 51, 35, 36, 191, 133, 166, 81, 108, 236, 134, 148, 213, 45,
+        145, 39, 202, 182, 170, 103, 149, 196, 179, 193, 194, 233, 151, 118, 215, 250, 216, 107,
+        26, 153, 21, 234, 125, 159, 29, 85, 45, 191, 57, 90, 233, 37, 209, 81, 253, 1, 44, 52, 57,
+        1, 88, 112, 120, 155, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
     const FX_RGB_IL_RGBA: [u8; 252] = [
-        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
-        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 213, 0, 43, 255, 213, 0, 43, 255, 214, 0, 41, 255,
-        217, 0, 38, 255, 214, 0, 41, 255, 208, 0, 47, 255, 207, 0, 48, 255, 211, 0, 44, 255, 213, 0, 43, 255,
-        170, 0, 85, 255, 173, 0, 82, 255, 184, 0, 71, 255, 185, 0, 70, 255, 167, 0, 88, 255, 147, 0, 108, 255,
-        143, 0, 112, 255, 154, 0, 101, 255, 167, 0, 88, 255, 128, 0, 128, 255, 138, 0, 117, 255, 157, 0, 98, 255,
-        158, 0, 97, 255, 126, 0, 129, 255, 93, 0, 162, 255, 83, 0, 172, 255, 95, 0, 160, 255, 117, 0, 138, 255,
-        85, 0, 170, 255, 96, 0, 159, 255, 117, 0, 138, 255, 130, 0, 125, 255, 119, 0, 136, 255, 86, 0, 169, 255,
-        55, 0, 200, 255, 56, 0, 199, 255, 74, 0, 181, 255, 43, 0, 213, 255, 46, 0, 209, 255, 59, 0, 196, 255,
-        70, 0, 185, 255, 66, 0, 189, 255, 46, 0, 209, 255, 27, 0, 228, 255, 28, 0, 227, 255, 39, 0, 216, 255,
-        0, 0, 255, 255, 0, 0, 255, 255, 2, 0, 253, 255, 5, 0, 250, 255, 4, 0, 251, 255, 0, 0, 255, 255,
-        0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0,
+        255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 213, 0, 43, 255, 213, 0, 43, 255, 214,
+        0, 41, 255, 217, 0, 38, 255, 214, 0, 41, 255, 208, 0, 47, 255, 207, 0, 48, 255, 211, 0, 44,
+        255, 213, 0, 43, 255, 170, 0, 85, 255, 173, 0, 82, 255, 184, 0, 71, 255, 185, 0, 70, 255,
+        167, 0, 88, 255, 147, 0, 108, 255, 143, 0, 112, 255, 154, 0, 101, 255, 167, 0, 88, 255,
+        128, 0, 128, 255, 138, 0, 117, 255, 157, 0, 98, 255, 158, 0, 97, 255, 126, 0, 129, 255, 93,
+        0, 162, 255, 83, 0, 172, 255, 95, 0, 160, 255, 117, 0, 138, 255, 85, 0, 170, 255, 96, 0,
+        159, 255, 117, 0, 138, 255, 130, 0, 125, 255, 119, 0, 136, 255, 86, 0, 169, 255, 55, 0,
+        200, 255, 56, 0, 199, 255, 74, 0, 181, 255, 43, 0, 213, 255, 46, 0, 209, 255, 59, 0, 196,
+        255, 70, 0, 185, 255, 66, 0, 189, 255, 46, 0, 209, 255, 27, 0, 228, 255, 28, 0, 227, 255,
+        39, 0, 216, 255, 0, 0, 255, 255, 0, 0, 255, 255, 2, 0, 253, 255, 5, 0, 250, 255, 4, 0, 251,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255,
     ];
 
     const FX_G2_IL: [u8; 87] = [
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 9, 0, 0, 0, 7,
-        2, 0, 0, 0, 1, 194, 71, 16, 139, 0, 0, 0, 30, 73, 68, 65, 84, 8, 215, 99, 8, 96, 112, 96,
-        96, 96, 8, 0, 98, 1, 6, 16, 8, 5, 179, 129, 116, 168, 3, 3, 20, 0, 0, 50, 204, 2, 128, 98,
-        150, 141, 20, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 9, 0, 0, 0, 7, 2, 0,
+        0, 0, 1, 194, 71, 16, 139, 0, 0, 0, 30, 73, 68, 65, 84, 8, 215, 99, 8, 96, 112, 96, 96, 96,
+        8, 0, 98, 1, 6, 16, 8, 5, 179, 129, 116, 168, 3, 3, 20, 0, 0, 50, 204, 2, 128, 98, 150,
+        141, 20, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
     const FX_G2_IL_RGBA: [u8; 252] = [
-        85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255,
-        85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255,
-        85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255,
-        0, 0, 0, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
-        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
+        85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85,
+        85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85,
+        85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85, 85, 85,
+        255, 85, 85, 85, 255, 85, 85, 85, 255, 0, 0, 0, 255, 85, 85, 85, 255, 85, 85, 85, 255, 85,
+        85, 85, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0,
+        255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0,
+        0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0,
+        255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0,
+        0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0,
+        255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0,
+        0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
     ];
 
     #[test]
     fn interlaced_images_decode_as_imagemagick_decodes_them() {
-        for (png, want) in [(&FX_RGB_IL[..], &FX_RGB_IL_RGBA[..]), (&FX_G2_IL[..], &FX_G2_IL_RGBA[..])] {
+        for (png, want) in [
+            (&FX_RGB_IL[..], &FX_RGB_IL_RGBA[..]),
+            (&FX_G2_IL[..], &FX_G2_IL_RGBA[..]),
+        ] {
             assert_eq!(png[28], 1, "the fixture is interlaced");
             let img = decode_png(png).unwrap();
             assert_eq!((img.width, img.height), (9, 7));
@@ -1361,10 +1573,35 @@ mod tests {
         let (w, h) = (16u32, 4u32);
         let px = |f: &dyn Fn(u32) -> [u8; 4]| (0..w * h).flat_map(f).collect::<Vec<u8>>();
         let cases: Vec<(&str, Vec<u8>, (u8, u8))> = vec![
-            ("black and white", px(&|i| if i % 3 == 0 { [255; 4] } else { [0, 0, 0, 255] }), (0, 1)),
-            ("four greys", px(&|i| { let g = [0, 85, 170, 255][(i % 4) as usize]; [g, g, g, 255] }), (0, 2)),
-            ("sixteen greys", px(&|i| { let g = (i % 16) as u8 * 17; [g, g, g, 255] }), (0, 4)),
-            ("grey", px(&|i| { let g = (i * 7) as u8 + 1; [g, g, g, 255] }), (0, 8)),
+            (
+                "black and white",
+                px(&|i| if i % 3 == 0 { [255; 4] } else { [0, 0, 0, 255] }),
+                (0, 1),
+            ),
+            (
+                "four greys",
+                px(&|i| {
+                    let g = [0, 85, 170, 255][(i % 4) as usize];
+                    [g, g, g, 255]
+                }),
+                (0, 2),
+            ),
+            (
+                "sixteen greys",
+                px(&|i| {
+                    let g = (i % 16) as u8 * 17;
+                    [g, g, g, 255]
+                }),
+                (0, 4),
+            ),
+            (
+                "grey",
+                px(&|i| {
+                    let g = (i * 7) as u8 + 1;
+                    [g, g, g, 255]
+                }),
+                (0, 8),
+            ),
         ];
         for (name, rgba, want) in cases {
             let png = encode_png(w, h, &rgba);
@@ -1374,7 +1611,15 @@ mod tests {
         // two colours, one clear, scattered over enough pixels that the
         // palette's own chunks pay for themselves: 1-bit indices and tRNS
         let (pw, ph) = (64u32, 32u32);
-        let two: Vec<u8> = (0..pw * ph).flat_map(|i| if (i * i / 3 + i / 5) % 7 < 3 { [1, 2, 3, 0] } else { [200, 0, 0, 255] }).collect();
+        let two: Vec<u8> = (0..pw * ph)
+            .flat_map(|i| {
+                if (i * i / 3 + i / 5) % 7 < 3 {
+                    [1, 2, 3, 0]
+                } else {
+                    [200, 0, 0, 255]
+                }
+            })
+            .collect();
         let png = encode_png(pw, ph, &two);
         assert_eq!(header(&png), (3, 1));
         assert!(png.windows(4).any(|c| c == b"tRNS"));
@@ -1382,19 +1627,34 @@ mod tests {
         // 64 colours: a palette or grey and alpha, whichever deflates smaller
         let few = px(&|i| [9, 9, 9, (i * 3) as u8]);
         let png = encode_png(w, h, &few);
-        assert!(matches!(header(&png), (3, 8) | (4, 8)), "{:?}", header(&png));
+        assert!(
+            matches!(header(&png), (3, 8) | (4, 8)),
+            "{:?}",
+            header(&png)
+        );
         assert_eq!(decode_png(&png).unwrap().rgba, few);
         // more than 256 colours: RGB when opaque, RGBA when not, grey and alpha when grey
         let (w, h) = (32u32, 16u32);
-        let many: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / 7) as u8, (i % 13) as u8, 255]).collect();
+        let many: Vec<u8> = (0..w * h)
+            .flat_map(|i| [(i % 251) as u8, (i / 7) as u8, (i % 13) as u8, 255])
+            .collect();
         let png = encode_png(w, h, &many);
         assert_eq!(header(&png), (2, 8));
         assert_eq!(decode_png(&png).unwrap().rgba, many);
-        let clear: Vec<u8> = many.chunks(4).enumerate().flat_map(|(k, p)| [p[0], p[1], p[2], (k % 200) as u8]).collect();
+        let clear: Vec<u8> = many
+            .chunks(4)
+            .enumerate()
+            .flat_map(|(k, p)| [p[0], p[1], p[2], (k % 200) as u8])
+            .collect();
         let png = encode_png(w, h, &clear);
         assert_eq!(header(&png), (6, 8));
         assert_eq!(decode_png(&png).unwrap().rgba, clear);
-        let grey_alpha: Vec<u8> = (0..w * h).flat_map(|i| { let g = (i % 256) as u8; [g, g, g, (i / 2 % 256) as u8] }).collect();
+        let grey_alpha: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let g = (i % 256) as u8;
+                [g, g, g, (i / 2 % 256) as u8]
+            })
+            .collect();
         let png = encode_png(w, h, &grey_alpha);
         assert_eq!(header(&png), (4, 8));
         assert_eq!(decode_png(&png).unwrap().rgba, grey_alpha);
@@ -1402,11 +1662,23 @@ mod tests {
 
     #[test]
     fn sixteen_bits_survive_and_narrow_when_they_can() {
-        let rgba16: Vec<u16> = (0..24u32).flat_map(|i| [(i * 2741) as u16, 1000, (i * 97) as u16, if i % 2 == 0 { 65535 } else { 1234 }]).collect();
+        let rgba16: Vec<u16> = (0..24u32)
+            .flat_map(|i| {
+                [
+                    (i * 2741) as u16,
+                    1000,
+                    (i * 97) as u16,
+                    if i % 2 == 0 { 65535 } else { 1234 },
+                ]
+            })
+            .collect();
         let png = encode_png16(6, 4, &rgba16);
         assert_eq!(header(&png), (6, 16));
         assert_eq!(decode_png16(&png).unwrap().rgba, rgba16);
-        assert_eq!(decode_png(&png).unwrap().rgba, rgba16.iter().map(|v| (v >> 8) as u8).collect::<Vec<_>>());
+        assert_eq!(
+            decode_png(&png).unwrap().rgba,
+            rgba16.iter().map(|v| (v >> 8) as u8).collect::<Vec<_>>()
+        );
         // 8-bit values widened go out as 8-bit
         let wide: Vec<u16> = [10u16, 20, 30, 255].iter().map(|v| v * 257).collect();
         assert_eq!(header(&encode_png16(1, 1, &wide)).1, 8);
@@ -1421,18 +1693,27 @@ mod tests {
         chunk(&mut png, b"tRNS", &[0, 1, 0, 2, 0, 3]);
         chunk(&mut png, b"IDAT", &zlib(&[0, 1, 2, 3, 4, 5, 6]));
         chunk(&mut png, b"IEND", &[]);
-        assert_eq!(decode_png(&png).unwrap().rgba, vec![1, 2, 3, 0, 4, 5, 6, 255]);
+        assert_eq!(
+            decode_png(&png).unwrap().rgba,
+            vec![1, 2, 3, 0, 4, 5, 6, 255]
+        );
     }
 
     #[test]
     fn a_png_says_its_dpi() {
         let png = encode_png_with_dpi(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255], 300.0);
-        let at = png.windows(4).position(|w| w == b"pHYs").expect("a pHYs chunk");
+        let at = png
+            .windows(4)
+            .position(|w| w == b"pHYs")
+            .expect("a pHYs chunk");
         let ppm = u32::from_be_bytes(png[at + 4..at + 8].try_into().unwrap());
         assert_eq!(ppm, (300.0f64 / 0.0254).round() as u32);
         assert_eq!(png[at + 12], 1, "per metre");
         let back = decode_png(&png).unwrap();
-        assert_eq!((back.width, back.height, &back.rgba[..4]), (2, 1, &[255, 0, 0, 255][..]));
+        assert_eq!(
+            (back.width, back.height, &back.rgba[..4]),
+            (2, 1, &[255, 0, 0, 255][..])
+        );
     }
 
     /// A palette image packed `depth` bits a pixel, as OpenStreetMap serves

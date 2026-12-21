@@ -9,7 +9,11 @@ const PLACEABLE: u32 = 0x9AC6_CDD7;
 
 pub fn is_wmf(b: &[u8]) -> bool {
     let r = R(b);
-    r.u32(0) == PLACEABLE || (b.len() >= 18 && matches!(r.u16(0), 1 | 2) && r.u16(2) == 9 && matches!(r.u16(4), 0x100 | 0x300))
+    r.u32(0) == PLACEABLE
+        || (b.len() >= 18
+            && matches!(r.u16(0), 1 | 2)
+            && r.u16(2) == 9
+            && matches!(r.u16(4), 0x100 | 0x300))
 }
 
 pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
@@ -37,7 +41,12 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
             match f {
                 0x020B => org = (f32::from(h.i16(a + 8)), f32::from(h.i16(a + 6))),
                 0x020C => {
-                    win = Some([org.0, org.1, f32::from(h.i16(a + 8)), f32::from(h.i16(a + 6))]);
+                    win = Some([
+                        org.0,
+                        org.1,
+                        f32::from(h.i16(a + 8)),
+                        f32::from(h.i16(a + 6)),
+                    ]);
                     break;
                 }
                 0 => break,
@@ -48,16 +57,33 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
     }
     let (width, height, origin, scale) = match (bbox, win) {
         (Some(b), _) => {
-            let (w, hh) = ((b[2] - b[0]).abs() / inch * 72.0, (b[3] - b[1]).abs() / inch * 72.0);
-            (w, hh, (b[0].min(b[2]), b[1].min(b[3])), (72.0 / inch, 72.0 / inch))
+            let (w, hh) = (
+                (b[2] - b[0]).abs() / inch * 72.0,
+                (b[3] - b[1]).abs() / inch * 72.0,
+            );
+            (
+                w,
+                hh,
+                (b[0].min(b[2]), b[1].min(b[3])),
+                (72.0 / inch, 72.0 / inch),
+            )
         }
         (None, Some(w)) => {
             let (ww, hh) = (w[2].abs() / 1440.0 * 72.0, w[3].abs() / 1440.0 * 72.0);
-            ((ww).max(1.0), hh.max(1.0), (w[0], w[1]), (72.0 / 1440.0 * w[2].signum(), 72.0 / 1440.0 * w[3].signum()))
+            (
+                (ww).max(1.0),
+                hh.max(1.0),
+                (w[0], w[1]),
+                (72.0 / 1440.0 * w[2].signum(), 72.0 / 1440.0 * w[3].signum()),
+            )
         }
         _ => (100.0, 100.0, (0.0, 0.0), (1.0, 1.0)),
     };
-    let mut g = Gdi::new(Output { scale, origin, dev_per_mm: (inch / 25.4, inch / 25.4) });
+    let mut g = Gdi::new(Output {
+        scale,
+        origin,
+        dev_per_mm: (inch / 25.4, inch / 25.4),
+    });
     // logical coordinates map straight onto the box: the window is the box
     g.dc.map_mode = 1;
     let mut slots: Vec<bool> = Vec::new();
@@ -114,18 +140,54 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
             0x0127 => g.restore(i32::from(r.i16(0))),
             0x02FA => {
                 let style = r.u16(0);
-                add(&mut g, Obj::Pen { color: colorref(r.u32(6)), width: w(1), null: style & 0xF == 5 });
+                add(
+                    &mut g,
+                    Obj::Pen {
+                        color: colorref(r.u32(6)),
+                        width: w(1),
+                        null: style & 0xF == 5,
+                    },
+                );
             }
             0x02FC => {
                 let style = r.u16(0);
-                add(&mut g, Obj::Brush { color: if style == 1 { None } else { Some(colorref(r.u32(2))) } });
+                add(
+                    &mut g,
+                    Obj::Brush {
+                        color: if style == 1 {
+                            None
+                        } else {
+                            Some(colorref(r.u32(2)))
+                        },
+                    },
+                );
             }
             0x02FB => {
-                let name: String = r.slice(18, 32).iter().take_while(|&&c| c != 0).map(|&c| c as char).collect();
-                add(&mut g, Obj::Font { height: w(0), width: w(1), weight: u32::from(r.u16(8)), italic: r.u8(10) != 0, family: name, angle: w(2) / 10.0 });
+                let name: String = r
+                    .slice(18, 32)
+                    .iter()
+                    .take_while(|&&c| c != 0)
+                    .map(|&c| c as char)
+                    .collect();
+                add(
+                    &mut g,
+                    Obj::Font {
+                        height: w(0),
+                        width: w(1),
+                        weight: u32::from(r.u16(8)),
+                        italic: r.u8(10) != 0,
+                        family: name,
+                        angle: w(2) / 10.0,
+                    },
+                );
             }
             // a palette, a region, a pattern brush: objects that take a slot
-            0x00F7 | 0x06FF | 0x01F9 | 0x0142 => add(&mut g, Obj::Brush { color: Some([128, 128, 128, 255]) }),
+            0x00F7 | 0x06FF | 0x01F9 | 0x0142 => add(
+                &mut g,
+                Obj::Brush {
+                    color: Some([128, 128, 128, 255]),
+                },
+            ),
             0x012D => g.select(u32::from(r.u16(0))),
             0x01F0 => {
                 let i = r.u16(0) as usize;
@@ -182,7 +244,8 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
                 let s = if opts & 0x6 != 0 { 16 } else { 8 };
                 let text = g.bytes(r.slice(s, n));
                 let dx_at = s + n.div_ceil(2) * 2;
-                let advance = (r.0.len() >= dx_at + 2 * n).then(|| (0..n).map(|i| f32::from(r.i16(dx_at + 2 * i))).sum::<f32>());
+                let advance = (r.0.len() >= dx_at + 2 * n)
+                    .then(|| (0..n).map(|i| f32::from(r.i16(dx_at + 2 * i))).sum::<f32>());
                 g.text(x, y, &text, advance);
             }
             0x0F43 => {
@@ -209,7 +272,11 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, Error> {
         }
         at += size;
     }
-    Ok(Drawing { width, height, ops: g.ops })
+    Ok(Drawing {
+        width,
+        height,
+        ops: g.ops,
+    })
 }
 
 /// A DIB with its bits straight after its header and palette.
@@ -219,8 +286,20 @@ fn dib_inline(b: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let count = if header == 12 { r.u16(10) } else { r.u16(14) };
     let used = if header == 12 { 0 } else { r.u32(32) as usize };
     let compression = if header == 12 { 0 } else { r.u32(16) };
-    let pal = if count <= 8 { if used > 0 { used } else { 1 << count } } else { 0 } * if header == 12 { 3 } else { 4 };
-    let extra = if compression == 3 && header == 40 { 12 } else { 0 };
+    let pal = if count <= 8 {
+        if used > 0 {
+            used
+        } else {
+            1 << count
+        }
+    } else {
+        0
+    } * if header == 12 { 3 } else { 4 };
+    let extra = if compression == 3 && header == 40 {
+        12
+    } else {
+        0
+    };
     let bits = header + extra + pal;
     dib(r.slice(0, bits), r.slice(bits, b.len()))
 }

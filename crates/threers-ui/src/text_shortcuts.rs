@@ -52,11 +52,13 @@ impl Platform {
     /// The platform shortcuts follow on this thread: [`set_platform`]'s, or
     /// the one the code is built for.
     pub fn current() -> Self {
-        PLATFORM.with(|p| p.get()).unwrap_or(if cfg!(any(target_os = "macos", target_os = "ios")) {
-            Platform::Mac
-        } else {
-            Platform::Other
-        })
+        PLATFORM
+            .with(|p| p.get())
+            .unwrap_or(if cfg!(any(target_os = "macos", target_os = "ios")) {
+                Platform::Mac
+            } else {
+                Platform::Other
+            })
     }
 }
 
@@ -76,12 +78,24 @@ pub enum TextCommand {
     Paste,
     Undo,
     Redo,
-    WordLeft { extend: bool },
-    WordRight { extend: bool },
-    LineStart { extend: bool },
-    LineEnd { extend: bool },
-    TextStart { extend: bool },
-    TextEnd { extend: bool },
+    WordLeft {
+        extend: bool,
+    },
+    WordRight {
+        extend: bool,
+    },
+    LineStart {
+        extend: bool,
+    },
+    LineEnd {
+        extend: bool,
+    },
+    TextStart {
+        extend: bool,
+    },
+    TextEnd {
+        extend: bool,
+    },
     DeleteWordBack,
     DeleteWordForward,
     DeleteToLineStart,
@@ -192,7 +206,14 @@ pub fn text_input_owns(key: &str, m: KeyModifiers) -> bool {
         && (key.chars().count() == 1
             || matches!(
                 key,
-                "Backspace" | "Delete" | "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End"
+                "Backspace"
+                    | "Delete"
+                    | "ArrowLeft"
+                    | "ArrowRight"
+                    | "ArrowUp"
+                    | "ArrowDown"
+                    | "Home"
+                    | "End"
             ))
 }
 
@@ -277,8 +298,15 @@ impl EditHistory {
 
     /// Records the state `before` an edit of `kind`. Typing merges with the
     /// typing before it until a space; deleting with the deleting before it.
-    pub(crate) fn record(&mut self, before: (&str, usize, usize), kind: EditKind, typed: Option<char>) {
-        let merge = self.last == Some(kind) && kind != EditKind::Other && !typed.is_some_and(char::is_whitespace);
+    pub(crate) fn record(
+        &mut self,
+        before: (&str, usize, usize),
+        kind: EditKind,
+        typed: Option<char>,
+    ) {
+        let merge = self.last == Some(kind)
+            && kind != EditKind::Other
+            && !typed.is_some_and(char::is_whitespace);
         if !merge {
             self.undo.push(Snapshot {
                 text: before.0.to_owned(),
@@ -416,7 +444,8 @@ pub(crate) fn run(e: &mut impl Editable, cmd: TextCommand, accept: &dyn Fn(char)
     let selected: String = chars[a..z].iter().collect();
     let before = (e.text().to_owned(), anchor, caret);
     let record = |e: &mut dyn EditableDyn, kind| {
-        e.history_dyn().record((&before.0, before.1, before.2), kind, None)
+        e.history_dyn()
+            .record((&before.0, before.1, before.2), kind, None)
     };
     let mv = |e: &mut dyn EditableDyn, to: usize, extend: bool| {
         let to = to.min(n);
@@ -479,7 +508,15 @@ pub(crate) fn run(e: &mut impl Editable, cmd: TextCommand, accept: &dyn Fn(char)
         }
         T::WordLeft { extend } => {
             let from = if a != z && !extend { a } else { caret };
-            mv(e, if a != z && !extend { a } else { word_left(&chars, from) }, extend)
+            mv(
+                e,
+                if a != z && !extend {
+                    a
+                } else {
+                    word_left(&chars, from)
+                },
+                extend,
+            )
         }
         T::WordRight { extend } => {
             let to = if a != z && !extend {
@@ -528,7 +565,8 @@ impl Ran {
 pub(crate) fn run_insert(e: &mut impl Editable, text: &str) {
     let (anchor, caret) = e.selection_ends();
     let before = e.text().to_owned();
-    e.history().record((&before, anchor, caret), EditKind::Other, None);
+    e.history()
+        .record((&before, anchor, caret), EditKind::Other, None);
     e.insert_text(text);
 }
 
@@ -597,9 +635,18 @@ mod tests {
         assert_eq!(on(Mac, "Z", "cmd shift"), Some(T::Redo));
         assert_eq!(on(Other, "y", "ctrl"), Some(T::Redo));
         assert_eq!(on(Mac, "y", "cmd"), None);
-        assert_eq!(on(Mac, "ArrowLeft", "alt shift"), Some(T::WordLeft { extend: true }));
-        assert_eq!(on(Other, "ArrowLeft", "ctrl"), Some(T::WordLeft { extend: false }));
-        assert_eq!(on(Mac, "ArrowLeft", "cmd"), Some(T::LineStart { extend: false }));
+        assert_eq!(
+            on(Mac, "ArrowLeft", "alt shift"),
+            Some(T::WordLeft { extend: true })
+        );
+        assert_eq!(
+            on(Other, "ArrowLeft", "ctrl"),
+            Some(T::WordLeft { extend: false })
+        );
+        assert_eq!(
+            on(Mac, "ArrowLeft", "cmd"),
+            Some(T::LineStart { extend: false })
+        );
         assert_eq!(on(Other, "Delete", "shift"), Some(T::Cut));
         assert_eq!(on(Other, "Insert", "shift"), Some(T::Paste));
         assert_eq!(on(Mac, "b", "cmd"), Some(T::Bold));

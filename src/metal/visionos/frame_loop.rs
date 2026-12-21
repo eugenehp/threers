@@ -31,7 +31,12 @@ use crate::scene::Scene;
 // (it lands in `d0`, the low half of the register the callee reads).
 
 /// Calls `f(x0, x1, x2)`, a C function returning a `simd_float4x4`.
-pub(crate) unsafe fn call_returning_float4x4(f: unsafe extern "C" fn(), x0: usize, x1: usize, x2: usize) -> SimdFloat4x4 {
+pub(crate) unsafe fn call_returning_float4x4(
+    f: unsafe extern "C" fn(),
+    x0: usize,
+    x1: usize,
+    x2: usize,
+) -> SimdFloat4x4 {
     use std::arch::aarch64::float32x4_t;
     let (c0, c1, c2, c3): (float32x4_t, float32x4_t, float32x4_t, float32x4_t);
     // SAFETY: `f` takes up to three integer arguments and returns the four
@@ -50,7 +55,9 @@ pub(crate) unsafe fn call_returning_float4x4(f: unsafe extern "C" fn(), x0: usiz
             out("v3") c3,
             clobber_abi("C"),
         );
-        SimdFloat4x4 { columns: std::mem::transmute::<[float32x4_t; 4], [[f32; 4]; 4]>([c0, c1, c2, c3]) }
+        SimdFloat4x4 {
+            columns: std::mem::transmute::<[float32x4_t; 4], [[f32; 4]; 4]>([c0, c1, c2, c3]),
+        }
     }
 }
 
@@ -63,16 +70,36 @@ pub(crate) unsafe fn cp_drawable_set_depth_range(drawable: CpDrawable, depth_ran
     unsafe { cp_drawable_set_depth_range_raw(drawable, float2_bits(depth_range)) }
 }
 
-pub(crate) unsafe fn cp_drawable_compute_projection(drawable: CpDrawable, convention: u8, view_index: NSUInteger) -> SimdFloat4x4 {
-    unsafe { call_returning_float4x4(cp_drawable_compute_projection_sym, drawable as usize, convention as usize, view_index) }
+pub(crate) unsafe fn cp_drawable_compute_projection(
+    drawable: CpDrawable,
+    convention: u8,
+    view_index: NSUInteger,
+) -> SimdFloat4x4 {
+    unsafe {
+        call_returning_float4x4(
+            cp_drawable_compute_projection_sym,
+            drawable as usize,
+            convention as usize,
+            view_index,
+        )
+    }
 }
 
 pub(crate) unsafe fn cp_view_get_transform(view: CpView) -> SimdFloat4x4 {
     unsafe { call_returning_float4x4(cp_view_get_transform_sym, view as usize, 0, 0) }
 }
 
-pub(crate) unsafe fn ar_device_anchor_get_origin_from_anchor_transform(anchor: ArDeviceAnchor) -> SimdFloat4x4 {
-    unsafe { call_returning_float4x4(ar_device_anchor_get_origin_from_anchor_transform_sym, anchor as usize, 0, 0) }
+pub(crate) unsafe fn ar_device_anchor_get_origin_from_anchor_transform(
+    anchor: ArDeviceAnchor,
+) -> SimdFloat4x4 {
+    unsafe {
+        call_returning_float4x4(
+            ar_device_anchor_get_origin_from_anchor_transform_sym,
+            anchor as usize,
+            0,
+            0,
+        )
+    }
 }
 
 #[link(name = "CompositorServices", kind = "framework")]
@@ -105,7 +132,10 @@ unsafe extern "C" {
     pub(crate) fn cp_drawable_get_color_texture(drawable: CpDrawable, index: NSUInteger) -> Id;
     pub(crate) fn cp_drawable_get_depth_texture(drawable: CpDrawable, index: NSUInteger) -> Id;
     pub(crate) fn cp_drawable_get_frame_timing(drawable: CpDrawable) -> CpFrameTiming;
-    pub(crate) fn cp_drawable_set_device_anchor(drawable: CpDrawable, device_anchor: ArDeviceAnchor);
+    pub(crate) fn cp_drawable_set_device_anchor(
+        drawable: CpDrawable,
+        device_anchor: ArDeviceAnchor,
+    );
     #[link_name = "cp_drawable_set_depth_range"]
     fn cp_drawable_set_depth_range_raw(drawable: CpDrawable, depth_range: f64);
     // Called through `call_returning_float4x4`: (drawable, convention, view index).
@@ -135,7 +165,10 @@ unsafe extern "C" {
         device_anchor: ArDeviceAnchor,
     ) -> isize;
     pub(crate) fn ar_data_providers_create() -> ArDataProviders;
-    pub(crate) fn ar_data_providers_add_data_provider(providers: ArDataProviders, provider: *mut c_void);
+    pub(crate) fn ar_data_providers_add_data_provider(
+        providers: ArDataProviders,
+        provider: *mut c_void,
+    );
     pub(crate) fn ar_device_anchor_create() -> ArDeviceAnchor;
     #[link_name = "ar_device_anchor_get_origin_from_anchor_transform"]
     fn ar_device_anchor_get_origin_from_anchor_transform_sym();
@@ -443,7 +476,14 @@ impl ImmersiveRenderer {
             let origin_from_device = head.unwrap_or_else(Matrix4::identity);
             let views = self.views(drawable, &origin_from_device);
             let pass = self.attachments(drawable);
-            update(scene, &ImmersiveFrame { head, views: &views, size: pass.size() });
+            update(
+                scene,
+                &ImmersiveFrame {
+                    head,
+                    views: &views,
+                    size: pass.size(),
+                },
+            );
 
             let stats = self.renderer.render_views(scene, &views, &pass)?;
             self.last_stats = stats;
@@ -489,7 +529,9 @@ impl ImmersiveRenderer {
                 continue;
             }
             let device_from_eye: Matrix4 = unsafe { cp_view_get_transform(view) }.into();
-            let world_from_eye = self.origin.multiply(&origin_from_device.multiply(&device_from_eye));
+            let world_from_eye = self
+                .origin
+                .multiply(&origin_from_device.multiply(&device_from_eye));
             let projection: Matrix4 =
                 unsafe { cp_drawable_compute_projection(drawable, self.convention as u8, index) }
                     .into();

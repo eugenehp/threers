@@ -4,8 +4,8 @@
 //! them, off a spool the tendon winds on, and over frictional (capstan)
 //! bends, which split a tendon into segments of their own tension.
 
-use super::math::*;
 use super::forward::{poly_force, x_poly_force};
+use super::math::*;
 use super::model::{GeomType, JointType, Model, Tendon, TensionRef, Trn, Wrap};
 use super::{sleep, Data};
 use std::f64::consts::PI;
@@ -98,7 +98,11 @@ fn wrap_side_winding(e0: P2, e1: P2, side: P2, clear: bool) -> Option<f64> {
         // A clear segment wraps only if it winds otherwise than the
         // polyline does; octants settle it without an arctangent.
         let (y3, x3) = (det2(e0, e1), dot2(e0, e1));
-        let diff = match (winding_octant(y1, x1), winding_octant(y2, x2), winding_octant(y3, x3)) {
+        let diff = match (
+            winding_octant(y1, x1),
+            winding_octant(y2, x2),
+            winding_octant(y3, x3),
+        ) {
             (Some(a), Some(b), Some(c)) => Some(a + b - c),
             _ => None,
         };
@@ -212,7 +216,12 @@ fn wrap_inside(pnt: &mut [f64; 4], end: &[f64; 4], radius: f64) -> f64 {
     }
     // Should the iteration fail: the average.
     let avg = normalize2([(end[0] + end[2]) / 2.0, (end[1] + end[3]) / 2.0]);
-    *pnt = [avg[0] * radius, avg[1] * radius, avg[0] * radius, avg[1] * radius];
+    *pnt = [
+        avg[0] * radius,
+        avg[1] * radius,
+        avg[0] * radius,
+        avg[1] * radius,
+    ];
     // asin(A z) + asin(B z) − 2 asin(z) + G = 0, by Newton on phi = asin z.
     let a = radius / len0;
     let b = radius / len1;
@@ -330,7 +339,8 @@ fn wrap_geom(
     }
     let mut theta = 0.0;
     if cylinder {
-        let l = |p: V3, r: V3| ((p[0] - r[0]) * (p[0] - r[0]) + (p[1] - r[1]) * (p[1] - r[1])).sqrt();
+        let l =
+            |p: V3, r: V3| ((p[0] - r[0]) * (p[0] - r[0]) + (p[1] - r[1]) * (p[1] - r[1])).sqrt();
         let (l0, l1) = (l(p0, res[0]), l(p1, res[1]));
         res[0][2] = p0[2] + (p1[2] - p0[2]) * l0 / (l0 + wlen + l1);
         res[1][2] = p0[2] + (p1[2] - p0[2]) * (l0 + wlen) / (l0 + wlen + l1);
@@ -558,7 +568,11 @@ impl Chain<'_> {
             let (s, o) = if self.orient(v) >= 0 { (0, 1) } else { (1, 0) };
             while side[s].len() > head[s] {
                 let n = side[s].len();
-                let prev = if n - head[s] > 1 { side[s][n - 2] } else { elem[elem.len() - 1] };
+                let prev = if n - head[s] > 1 {
+                    side[s][n - 2]
+                } else {
+                    elem[elem.len() - 1]
+                };
                 if !self.lifted(side[s][n - 1], prev, v) {
                     break;
                 }
@@ -746,9 +760,7 @@ fn wrap_chain(
                 && dist2d(end[0], ck) >= rk
                 && dist2d(end[1], ck) >= rk
                 && !(0..m).any(|j| {
-                    j != k
-                        && dist2d(ck, center[j]) + rk <= radius[j]
-                        && (rk < radius[j] || j < k)
+                    j != k && dist2d(ck, center[j]) + rk <= radius[j] && (rk < radius[j] || j < k)
                 })
         })
         .collect();
@@ -764,9 +776,8 @@ fn wrap_chain(
         r0,
         o0: if r0 > 0.0 { o0 } else { 0 },
     };
-    let oriented = |e: Vec<usize>| -> Vec<(usize, i32)> {
-        e.into_iter().map(|i| (i, c.orient(i))).collect()
-    };
+    let oriented =
+        |e: Vec<usize>| -> Vec<(usize, i32)> { e.into_iter().map(|i| (i, c.orient(i))).collect() };
     let (out, consistent) = c.path(&oriented(c.funnel()));
     if consistent {
         return out;
@@ -911,7 +922,10 @@ pub(crate) fn set_spool0(m: &mut Model, d: &Data) {
                     xmat[1] * dif[0] + xmat[4] * dif[1] + xmat[7] * dif[2],
                 ]
             };
-            let (p0, p1) = (local(&m.tendons[t].wraps[w - 1]), local(&m.tendons[t].wraps[w + 1]));
+            let (p0, p1) = (
+                local(&m.tendons[t].wraps[w - 1]),
+                local(&m.tendons[t].wraps[w + 1]),
+            );
             let angle = -spool_sign(m, d, geom) * det2(p0, p1).atan2(dot2(p0, p1));
             m.tendons[t].wraps[w] = Wrap::Spool {
                 geom,
@@ -969,7 +983,8 @@ fn chain(
         idler.push((*geom, *side));
     }
     let n = idler.len();
-    let (Wrap::Site(s0), Some(Wrap::Site(s1))) = (&t.wraps[adr], t.wraps.get(adr + sp + n + 1)) else {
+    let (Wrap::Site(s0), Some(Wrap::Site(s1))) = (&t.wraps[adr], t.wraps.get(adr + sp + n + 1))
+    else {
         return (n + sp, None, None);
     };
     let (site0, site1) = (d.site_xpos[*s0], d.site_xpos[*s1]);
@@ -981,7 +996,10 @@ fn chain(
     let (p0, p1) = (local(site0), local(site1));
     let end = [[p0[0], p0[1]], [p1[0], p1[1]]];
     let flat = |v: V3| [v[0], v[1]];
-    let center: Vec<P2> = idler.iter().map(|g| flat(local(d.geom_xpos[g.0]))).collect();
+    let center: Vec<P2> = idler
+        .iter()
+        .map(|g| flat(local(d.geom_xpos[g.0])))
+        .collect();
     let radius: Vec<f64> = idler.iter().map(|g| m.geoms[g.0].size[0]).collect();
     let side: Vec<P2> = idler
         .iter()
@@ -1005,7 +1023,15 @@ fn chain(
             let wind = spool_wind(m, d, geom, wind0, end[0], reference);
             o0 = if wind > 0.0 { 1 } else { -1 };
             let fo = o0 as f64;
-            let p = wrap_chain([[0.0; 2], end[1]], &center, &radius, &side, r0, o0, Some([0.0; 2]));
+            let p = wrap_chain(
+                [[0.0; 2], end[1]],
+                &center,
+                &radius,
+                &side,
+                r0,
+                o0,
+                Some([0.0; 2]),
+            );
             dexit = p.start;
             if sqlen1 >= sqrad || p.active.iter().any(|a| *a) {
                 if sqlen0 > sqrad {
@@ -1044,7 +1070,11 @@ fn chain(
     let p = planar.unwrap();
 
     // Unroll the axial coordinate: linear in the planar length.
-    let slope = if len2 > MINVAL { (p1[2] - p0[2]) / len2 } else { 0.0 };
+    let slope = if len2 > MINVAL {
+        (p1[2] - p0[2]) / len2
+    } else {
+        0.0
+    };
     let global = |q: P2, cum: f64| add(mat_vec(&xmat, [q[0], q[1], p0[2] + slope * cum]), xpos);
     // Points: position, body, geom.
     let mut pnt: Vec<(V3, usize, Option<usize>)> = vec![(site0, m.sites[*s0].body, None)];
@@ -1080,7 +1110,11 @@ fn chain(
     // Straight segments: lengths, moments between different bodies, and
     // the tension groups' lengths and the idlers' frictional bends.
     let cap = w.ncap > 0;
-    let sec = if cap { (1.0 + slope * slope).sqrt() } else { 0.0 };
+    let sec = if cap {
+        (1.0 + slope * slope).sqrt()
+    } else {
+        0.0
+    };
     let (mut dir_in, mut dir_out) = (None, None);
     let mut next_idler = 0;
     let frictional = |k: usize| t.capstan[adr + sp + 1 + k] > 0.0;
@@ -1358,7 +1392,11 @@ pub fn tendon(m: &Model, d: &mut Data) {
                     tot += g;
                 }
                 for g in 0..ngrp {
-                    wgrp[g] = if tot > MINVAL { w.grplen[g] / tot } else { 1.0 / ngrp as f64 };
+                    wgrp[g] = if tot > MINVAL {
+                        w.grplen[g] / tot
+                    } else {
+                        1.0 / ngrp as f64
+                    };
                 }
             }
         }
@@ -1551,7 +1589,11 @@ pub fn refresh_tref(m: &Model, d: &mut Data) {
                 -(f[t] + s + dm)
             }
         };
-        f[t] = if val > 0.0 && val.is_finite() { val } else { 0.0 };
+        f[t] = if val > 0.0 && val.is_finite() {
+            val
+        } else {
+            0.0
+        };
     }
     d.ten_tref = f;
 }
@@ -1588,7 +1630,10 @@ pub fn reset_plastic(m: &Model) -> Vec<f64> {
 /// A keyframe's `plastic`: each joint's, tendon's and flex's rests it
 /// gives whole; the rest keep their defaults.
 pub(crate) fn plastic_from(m: &Model, d: &mut Data, key: &[f64]) {
-    let whole = |a: usize, n: usize| key.get(a..a + n).filter(|v| v.first().is_some_and(|x| !x.is_nan()));
+    let whole = |a: usize, n: usize| {
+        key.get(a..a + n)
+            .filter(|v| v.first().is_some_and(|x| !x.is_nan()))
+    };
     for j in &m.joints {
         if let Some(a) = j.plasticadr
             && let Some(v) = whole(a, j.ty.nq())
@@ -1644,7 +1689,12 @@ pub fn advance_plastic(m: &Model, d: &mut Data, qvel: &[f64]) {
             JointType::Ball => {
                 let mut q = [d.qpos[p], d.qpos[p + 1], d.qpos[p + 2], d.qpos[p + 3]];
                 quat_normalize(&mut q);
-                let mut s = [d.plastic[a], d.plastic[a + 1], d.plastic[a + 2], d.plastic[a + 3]];
+                let mut s = [
+                    d.plastic[a],
+                    d.plastic[a + 1],
+                    d.plastic[a + 2],
+                    d.plastic[a + 3],
+                ];
                 let dif = sub_quat(q, s);
                 let r = norm(dif);
                 if r > y {

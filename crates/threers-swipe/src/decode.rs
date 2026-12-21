@@ -251,7 +251,10 @@ impl Decoder {
     /// As [`decode`](Self::decode), from the model's logits.
     pub fn decode_logits(&self, logits: &[f32], n: usize) -> Vec<Candidate> {
         let hits = self.search(logits);
-        let freq: Vec<f32> = hits.iter().map(|&(w, _)| self.words[w as usize].1).collect();
+        let freq: Vec<f32> = hits
+            .iter()
+            .map(|&(w, _)| self.words[w as usize].1)
+            .collect();
         self.rank(hits, &freq, n)
     }
 
@@ -387,7 +390,11 @@ mod tests {
                 1
             }
             fn log_probs(&self, context: &[&str], words: &[&str]) -> Vec<Option<f32>> {
-                let likely = if context.last() == Some(&"going") { "to" } else { "too" };
+                let likely = if context.last() == Some(&"going") {
+                    "to"
+                } else {
+                    "too"
+                };
                 words
                     .iter()
                     .map(|w| match *w {
@@ -407,7 +414,10 @@ mod tests {
         assert_eq!(g.word_path("to"), g.word_path("too"));
         let z = spelled(27, &path);
         assert_eq!(d.decode_logits(&z, 1)[0].word, "to", "the commoner alone");
-        assert_eq!(d.decode_logits_after(&z, &After, &["going"], 1)[0].word, "to");
+        assert_eq!(
+            d.decode_logits_after(&z, &After, &["going"], 1)[0].word,
+            "to"
+        );
         assert_eq!(d.decode_logits_after(&z, &After, &["me"], 1)[0].word, "too");
     }
 

@@ -5,8 +5,12 @@
 
 use std::sync::Arc;
 
-use super::field::{Field, FieldContext, InstanceContext, MeshContext, PointContext, CurveContext, hash01};
-use super::geometry::{Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value};
+use super::field::{
+    hash01, CurveContext, Field, FieldContext, InstanceContext, MeshContext, PointContext,
+};
+use super::geometry::{
+    Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value,
+};
 use crate::core::BufferGeometry;
 use crate::math::{Euler, Matrix4, Quaternion, Vector3};
 
@@ -48,10 +52,16 @@ pub fn mesh_from_buffer_geometry(g: &BufferGeometry) -> Mesh {
     let Some(pos) = g.get_attribute("position") else {
         return Mesh::default();
     };
-    let pts: Vec<Vector3> = pos.array.chunks(3).map(|p| Vector3::new(p[0], p[1], p[2])).collect();
+    let pts: Vec<Vector3> = pos
+        .array
+        .chunks(3)
+        .map(|p| Vector3::new(p[0], p[1], p[2]))
+        .collect();
     let tris: Vec<[u32; 3]> = match &g.index {
         Some(idx) => idx.chunks(3).map(|t| [t[0], t[1], t[2]]).collect(),
-        None => (0..pts.len() as u32 / 3).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect(),
+        None => (0..pts.len() as u32 / 3)
+            .map(|t| [t * 3, t * 3 + 1, t * 3 + 2])
+            .collect(),
     };
     let faces: Vec<Vec<u32>> = tris.iter().map(|t| t.to_vec()).collect();
     let mesh = Mesh::new(pts, &faces);
@@ -62,8 +72,15 @@ pub fn mesh_from_buffer_geometry(g: &BufferGeometry) -> Mesh {
 /// cluster kept); faces that collapse below three distinct points dropped.
 fn weld(mesh: &Mesh, distance: f32) -> Mesh {
     let cell = distance.max(1e-9);
-    let key = |p: Vector3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
-    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<u32>> = std::collections::HashMap::new();
+    let key = |p: Vector3| {
+        (
+            (p.x / cell).round() as i64,
+            (p.y / cell).round() as i64,
+            (p.z / cell).round() as i64,
+        )
+    };
+    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<u32>> =
+        std::collections::HashMap::new();
     let mut remap = vec![0u32; mesh.positions.len()];
     let mut kept: Vec<usize> = Vec::new();
     for (i, &p) in mesh.positions.iter().enumerate() {
@@ -93,8 +110,15 @@ fn weld(mesh: &Mesh, distance: f32) -> Mesh {
             }
         };
     }
-    let mut out = Mesh { positions: kept.iter().map(|&i| mesh.positions[i]).collect(), ..Default::default() };
-    out.point_attributes = mesh.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect();
+    let mut out = Mesh {
+        positions: kept.iter().map(|&i| mesh.positions[i]).collect(),
+        ..Default::default()
+    };
+    out.point_attributes = mesh
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&kept)))
+        .collect();
     out.face_offsets.push(0);
     let mut faces_kept = Vec::new();
     let mut corners_kept = Vec::new();
@@ -103,7 +127,9 @@ fn weld(mesh: &Mesh, distance: f32) -> Mesh {
         let mut corners = Vec::new();
         for c in mesh.corner_range(f) {
             let v = remap[mesh.corner_verts[c] as usize];
-            if verts.last() != Some(&v) && !(verts.first() == Some(&v) && c + 1 == mesh.corner_range(f).end) {
+            if verts.last() != Some(&v)
+                && !(verts.first() == Some(&v) && c + 1 == mesh.corner_range(f).end)
+            {
                 verts.push(v);
                 corners.push(c);
             }
@@ -115,8 +141,16 @@ fn weld(mesh: &Mesh, distance: f32) -> Mesh {
             corners_kept.extend(corners);
         }
     }
-    out.face_attributes = mesh.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&faces_kept))).collect();
-    out.corner_attributes = mesh.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corners_kept))).collect();
+    out.face_attributes = mesh
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&faces_kept)))
+        .collect();
+    out.corner_attributes = mesh
+        .corner_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&corners_kept)))
+        .collect();
     out.loose_edges = mesh
         .loose_edges
         .iter()
@@ -149,7 +183,8 @@ pub fn mesh_grid(size_x: f32, size_y: f32, vertices_x: u32, vertices_y: u32) -> 
         }
     }
     let mut m = Mesh::new(pos, &faces);
-    m.point_attributes.insert("uv".into(), Column::Vector(uv.into()));
+    m.point_attributes
+        .insert("uv".into(), Column::Vector(uv.into()));
     Geometry::from_mesh(m)
 }
 
@@ -164,7 +199,11 @@ fn turn(p: Vector3) -> f32 {
 /// the seam at u = 0 (corners just below 1 beside ones just above 0 move
 /// past 1) and `pole` corners — where u means nothing — given their face's
 /// mean u.
-fn wrapped_uvs(m: &Mesh, f: impl Fn(Vector3) -> (f32, f32), pole: impl Fn(Vector3) -> bool) -> Column {
+fn wrapped_uvs(
+    m: &Mesh,
+    f: impl Fn(Vector3) -> (f32, f32),
+    pole: impl Fn(Vector3) -> bool,
+) -> Column {
     let mut uv = vec![Vector3::ZERO; m.corner_verts.len()];
     for face in 0..m.faces_len() {
         let r = m.corner_range(face);
@@ -177,7 +216,9 @@ fn wrapped_uvs(m: &Mesh, f: impl Fn(Vector3) -> (f32, f32), pole: impl Fn(Vector
             })
             .collect();
         let real: Vec<f32> = us.iter().filter(|x| !x.2).map(|x| x.0).collect();
-        let (lo, hi) = real.iter().fold((f32::MAX, f32::MIN), |(a, b), &u| (a.min(u), b.max(u)));
+        let (lo, hi) = real
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &u| (a.min(u), b.max(u)));
         if hi - lo > 0.5 {
             for x in us.iter_mut().filter(|x| !x.2 && x.0 < 0.5) {
                 x.0 += 1.0;
@@ -198,7 +239,12 @@ fn wrapped_uvs(m: &Mesh, f: impl Fn(Vector3) -> (f32, f32), pole: impl Fn(Vector
 fn spherical_uvs(m: &Mesh) -> Column {
     wrapped_uvs(
         m,
-        |p| (turn(p), 1.0 - (p.y / p.length().max(1e-12)).clamp(-1.0, 1.0).acos() / std::f32::consts::PI),
+        |p| {
+            (
+                turn(p),
+                1.0 - (p.y / p.length().max(1e-12)).clamp(-1.0, 1.0).acos() / std::f32::consts::PI,
+            )
+        },
         |p| p.x.abs() < 1e-6 && p.z.abs() < 1e-6,
     )
 }
@@ -208,11 +254,20 @@ fn spherical_uvs(m: &Mesh) -> Column {
 /// square, as Blender lays them.
 fn cylindrical_uvs(m: &Mesh, depth: f32) -> Column {
     let normals = m.face_normals();
-    let sides = match wrapped_uvs(m, |p| (turn(p), p.y / depth.max(1e-12) + 0.5), |p| p.x.abs() < 1e-6 && p.z.abs() < 1e-6) {
+    let sides = match wrapped_uvs(
+        m,
+        |p| (turn(p), p.y / depth.max(1e-12) + 0.5),
+        |p| p.x.abs() < 1e-6 && p.z.abs() < 1e-6,
+    ) {
         Column::Vector(v) => v,
         _ => unreachable!(),
     };
-    let radius = m.positions.iter().map(|p| (p.x * p.x + p.z * p.z).sqrt()).fold(0.0f32, f32::max).max(1e-12);
+    let radius = m
+        .positions
+        .iter()
+        .map(|p| (p.x * p.x + p.z * p.z).sqrt())
+        .fold(0.0f32, f32::max)
+        .max(1e-12);
     let mut uv = sides;
     for (f, n) in normals.iter().enumerate().take(m.faces_len()) {
         if n.y.abs() > 0.999 {
@@ -227,7 +282,12 @@ fn cylindrical_uvs(m: &Mesh, depth: f32) -> Column {
 
 /// Each face's corners around the unit square, for a box's faces.
 fn square_uvs(m: &Mesh) -> Column {
-    let corners = [Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 1.0, 0.0), Vector3::new(0.0, 1.0, 0.0)];
+    let corners = [
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(1.0, 1.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ];
     let mut uv = vec![Vector3::ZERO; m.corner_verts.len()];
     for f in 0..m.faces_len() {
         for (k, c) in m.corner_range(f).enumerate() {
@@ -260,7 +320,8 @@ pub fn mesh_cube(size: Vector3) -> Geometry {
         vec![1, 2, 6, 5],
     ];
     let mut m = orient_outward(Mesh::new(pos, &faces));
-    m.face_attributes.insert("shade_smooth".into(), Column::Bool(vec![false; 6].into()));
+    m.face_attributes
+        .insert("shade_smooth".into(), Column::Bool(vec![false; 6].into()));
     m.corner_attributes.insert("uv".into(), square_uvs(&m));
     Geometry::from_mesh(m)
 }
@@ -273,7 +334,11 @@ pub fn uv_sphere(segments: u32, rings: u32, radius: f32) -> Geometry {
         let phi = std::f32::consts::PI * j as f32 / r as f32;
         for i in 0..s {
             let th = std::f32::consts::TAU * i as f32 / s as f32;
-            pos.push(Vector3::new(radius * phi.sin() * th.cos(), radius * phi.cos(), radius * phi.sin() * th.sin()));
+            pos.push(Vector3::new(
+                radius * phi.sin() * th.cos(),
+                radius * phi.cos(),
+                radius * phi.sin() * th.sin(),
+            ));
         }
     }
     pos.push(Vector3::new(0.0, -radius, 0.0));
@@ -286,7 +351,12 @@ pub fn uv_sphere(segments: u32, rings: u32, radius: f32) -> Geometry {
     }
     for j in 1..r - 1 {
         for i in 0..s {
-            faces.push(vec![ring(j, i), ring(j, i + 1), ring(j + 1, i + 1), ring(j + 1, i)]);
+            faces.push(vec![
+                ring(j, i),
+                ring(j, i + 1),
+                ring(j + 1, i + 1),
+                ring(j + 1, i),
+            ]);
         }
     }
     let mut m = orient_outward(Mesh::new(pos, &faces));
@@ -299,18 +369,43 @@ pub fn uv_sphere(segments: u32, rings: u32, radius: f32) -> Geometry {
 pub fn ico_sphere(radius: f32, subdivisions: u32) -> Geometry {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
     let mut pos: Vec<Vector3> = [
-        (-1.0, t, 0.0), (1.0, t, 0.0), (-1.0, -t, 0.0), (1.0, -t, 0.0),
-        (0.0, -1.0, t), (0.0, 1.0, t), (0.0, -1.0, -t), (0.0, 1.0, -t),
-        (t, 0.0, -1.0), (t, 0.0, 1.0), (-t, 0.0, -1.0), (-t, 0.0, 1.0),
+        (-1.0, t, 0.0),
+        (1.0, t, 0.0),
+        (-1.0, -t, 0.0),
+        (1.0, -t, 0.0),
+        (0.0, -1.0, t),
+        (0.0, 1.0, t),
+        (0.0, -1.0, -t),
+        (0.0, 1.0, -t),
+        (t, 0.0, -1.0),
+        (t, 0.0, 1.0),
+        (-t, 0.0, -1.0),
+        (-t, 0.0, 1.0),
     ]
     .iter()
     .map(|&(x, y, z)| Vector3::new(x, y, z).normalize())
     .collect();
     let mut tris: Vec<[u32; 3]> = vec![
-        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
-        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
-        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
     ];
     for _ in 0..subdivisions.min(7) {
         let mut mid = std::collections::HashMap::new();
@@ -340,7 +435,13 @@ pub fn ico_sphere(radius: f32, subdivisions: u32) -> Geometry {
 /// `radius_bottom` at `y = −depth/2` to `radius_top` at `+depth/2`; a
 /// radius of 0 meets at a point. Caps are n-gons, sides flat-normalled at
 /// the caps' edges as Blender's are.
-pub fn cone(vertices: u32, radius_top: f32, radius_bottom: f32, depth: f32, fill_caps: bool) -> Geometry {
+pub fn cone(
+    vertices: u32,
+    radius_top: f32,
+    radius_bottom: f32,
+    depth: f32,
+    fill_caps: bool,
+) -> Geometry {
     let n = vertices.max(3) as usize;
     let mut pos = Vec::new();
     let ring = |r: f32, y: f32, pos: &mut Vec<Vector3>| -> Vec<u32> {
@@ -382,8 +483,10 @@ pub fn cone(vertices: u32, radius_top: f32, radius_bottom: f32, depth: f32, fill
         }
     }
     let mut m = orient_outward(Mesh::new(pos, &faces));
-    m.face_attributes.insert("shade_smooth".into(), Column::Bool(smooth.into()));
-    m.corner_attributes.insert("uv".into(), cylindrical_uvs(&m, depth));
+    m.face_attributes
+        .insert("shade_smooth".into(), Column::Bool(smooth.into()));
+    m.corner_attributes
+        .insert("uv".into(), cylindrical_uvs(&m, depth));
     Geometry::from_mesh(m)
 }
 
@@ -397,7 +500,11 @@ pub fn cylinder(vertices: u32, radius: f32, depth: f32, fill_caps: bool) -> Geom
 pub fn mesh_line(count: u32, start: Vector3, offset: Vector3) -> Geometry {
     let n = count.max(1);
     let pos = (0..n).map(|i| start + offset * i as f32).collect();
-    let mut m = Mesh { positions: pos, face_offsets: vec![0].into(), ..Default::default() };
+    let mut m = Mesh {
+        positions: pos,
+        face_offsets: vec![0].into(),
+        ..Default::default()
+    };
     m.loose_edges = (0..n.saturating_sub(1)).map(|i| [i, i + 1]).collect();
     Geometry::from_mesh(m)
 }
@@ -415,7 +522,11 @@ pub fn mesh_circle(vertices: u32, radius: f32, fill: bool) -> Geometry {
     let mut m = if fill {
         Mesh::new(pos, &[(0..n).collect()])
     } else {
-        Mesh { positions: pos.into(), face_offsets: vec![0].into(), ..Default::default() }
+        Mesh {
+            positions: pos.into(),
+            face_offsets: vec![0].into(),
+            ..Default::default()
+        }
     };
     if !fill {
         m.loose_edges = (0..n).map(|i| [i, (i + 1) % n]).collect();
@@ -445,8 +556,16 @@ pub fn curve_circle(resolution: u32, radius: f32) -> Geometry {
 
 /// Spiral: `rotations` turns about +Y, `resolution` points a turn, the
 /// radius going from `start_radius` to `end_radius` as it rises `height`.
-pub fn curve_spiral(resolution: u32, rotations: f32, start_radius: f32, end_radius: f32, height: f32) -> Geometry {
-    let total = ((resolution.max(3) as f32) * rotations.abs()).ceil().max(2.0) as usize;
+pub fn curve_spiral(
+    resolution: u32,
+    rotations: f32,
+    start_radius: f32,
+    end_radius: f32,
+    height: f32,
+) -> Geometry {
+    let total = ((resolution.max(3) as f32) * rotations.abs())
+        .ceil()
+        .max(2.0) as usize;
     let pts = (0..=total)
         .map(|i| {
             let t = i as f32 / total as f32;
@@ -460,7 +579,12 @@ pub fn curve_spiral(resolution: u32, rotations: f32, start_radius: f32, end_radi
 
 /// Quadratic Bézier: `resolution + 1` points from `start` towards `middle`
 /// to `end`.
-pub fn quadratic_bezier(resolution: u32, start: Vector3, middle: Vector3, end: Vector3) -> Geometry {
+pub fn quadratic_bezier(
+    resolution: u32,
+    start: Vector3,
+    middle: Vector3,
+    end: Vector3,
+) -> Geometry {
     let n = resolution.max(1) as usize;
     let pts = (0..=n)
         .map(|i| {
@@ -476,11 +600,25 @@ pub fn quadratic_bezier(resolution: u32, start: Vector3, middle: Vector3, end: V
 /// Set Position: each selected point moved to `position` (when given) and
 /// then by `offset` — mesh points, cloud points, curve points, and
 /// instances (their translation).
-pub fn set_position(geometry: &Geometry, selection: &Field, position: Option<&Field>, offset: &Field) -> Geometry {
+pub fn set_position(
+    geometry: &Geometry,
+    selection: &Field,
+    position: Option<&Field>,
+    offset: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     let apply = |pos: &mut Vec<Vector3>, ctx: &dyn FieldContext| {
-        let roots: Vec<&Field> = [Some(selection), position, Some(offset)].into_iter().flatten().collect();
-        let (sel, target, off) = super::eval::scope(ctx, &roots, || (bools(selection, ctx), position.map(|p| vectors(p, ctx)), vectors(offset, ctx)));
+        let roots: Vec<&Field> = [Some(selection), position, Some(offset)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let (sel, target, off) = super::eval::scope(ctx, &roots, || {
+            (
+                bools(selection, ctx),
+                position.map(|p| vectors(p, ctx)),
+                vectors(offset, ctx),
+            )
+        });
         for i in 0..pos.len() {
             if sel[i] {
                 if let Some(t) = &target {
@@ -492,7 +630,13 @@ pub fn set_position(geometry: &Geometry, selection: &Field, position: Option<&Fi
     };
     if let Some(m) = &mut g.mesh {
         let snapshot = m.clone();
-        apply(&mut m.positions, &MeshContext { mesh: &snapshot, domain: Domain::Point });
+        apply(
+            &mut m.positions,
+            &MeshContext {
+                mesh: &snapshot,
+                domain: Domain::Point,
+            },
+        );
     }
     if let Some(p) = &mut g.points {
         let snapshot = p.clone();
@@ -500,7 +644,13 @@ pub fn set_position(geometry: &Geometry, selection: &Field, position: Option<&Fi
     }
     if let Some(c) = &mut g.curves {
         let snapshot = c.clone();
-        apply(&mut c.positions, &CurveContext { curves: &snapshot, domain: Domain::Point });
+        apply(
+            &mut c.positions,
+            &CurveContext {
+                curves: &snapshot,
+                domain: Domain::Point,
+            },
+        );
         // Bézier handles go with their points; Auto and Vector ones are
         // then placed afresh from the new positions.
         for name in ["handle_left", "handle_right"] {
@@ -528,7 +678,12 @@ pub fn set_position(geometry: &Geometry, selection: &Field, position: Option<&Fi
 
 /// Transform Geometry: everything moved, rotated (Euler XYZ, radians) and
 /// scaled.
-pub fn transform(geometry: &Geometry, translation: Vector3, rotation: Vector3, scale: Vector3) -> Geometry {
+pub fn transform(
+    geometry: &Geometry,
+    translation: Vector3,
+    rotation: Vector3,
+    scale: Vector3,
+) -> Geometry {
     let m = Matrix4::compose(translation, euler(rotation), scale);
     transform_matrix(geometry, &m)
 }
@@ -583,8 +738,18 @@ pub fn join(geometries: &[Geometry]) -> Geometry {
         if let Some(p) = &g.points {
             match &mut out.points {
                 Some(o) => {
-                    let mut mo = Mesh { positions: o.positions.clone(), point_attributes: o.attributes.clone(), face_offsets: vec![0].into(), ..Default::default() };
-                    let mp = Mesh { positions: p.positions.clone(), point_attributes: p.attributes.clone(), face_offsets: vec![0].into(), ..Default::default() };
+                    let mut mo = Mesh {
+                        positions: o.positions.clone(),
+                        point_attributes: o.attributes.clone(),
+                        face_offsets: vec![0].into(),
+                        ..Default::default()
+                    };
+                    let mp = Mesh {
+                        positions: p.positions.clone(),
+                        point_attributes: p.attributes.clone(),
+                        face_offsets: vec![0].into(),
+                        ..Default::default()
+                    };
                     mo.append(&mp);
                     o.positions = mo.positions;
                     o.attributes = mo.point_attributes;
@@ -620,21 +785,54 @@ pub fn join(geometries: &[Geometry]) -> Geometry {
 pub fn delete_geometry(geometry: &Geometry, domain: Domain, selection: &Field) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &g.mesh {
-        let ctx = MeshContext { mesh: m, domain: if domain == Domain::Face { Domain::Face } else { Domain::Point } };
+        let ctx = MeshContext {
+            mesh: m,
+            domain: if domain == Domain::Face {
+                Domain::Face
+            } else {
+                Domain::Point
+            },
+        };
         let keep: Vec<bool> = bools(selection, &ctx).iter().map(|s| !s).collect();
-        g.mesh = Some(if domain == Domain::Face { m.keep_faces(&keep) } else { m.keep_points(&keep) });
+        g.mesh = Some(if domain == Domain::Face {
+            m.keep_faces(&keep)
+        } else {
+            m.keep_points(&keep)
+        });
     }
     if let Some(p) = &g.points {
-        let keep: Vec<usize> = bools(selection, &PointContext(p)).iter().enumerate().filter(|(_, s)| !**s).map(|(i, _)| i).collect();
+        let keep: Vec<usize> = bools(selection, &PointContext(p))
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !**s)
+            .map(|(i, _)| i)
+            .collect();
         g.points = Some(PointCloud {
             positions: keep.iter().map(|&i| p.positions[i]).collect(),
-            attributes: p.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&keep))).collect(),
+            attributes: p
+                .attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&keep)))
+                .collect(),
         });
     }
     if let Some(c) = &g.curves {
         let curve_domain = domain == Domain::Curve;
-        let sel = bools(selection, &CurveContext { curves: c, domain: if curve_domain { Domain::Curve } else { Domain::Point } });
-        let mut out = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+        let sel = bools(
+            selection,
+            &CurveContext {
+                curves: c,
+                domain: if curve_domain {
+                    Domain::Curve
+                } else {
+                    Domain::Point
+                },
+            },
+        );
+        let mut out = Curves {
+            curve_offsets: vec![0].into(),
+            ..Default::default()
+        };
         let mut kept_points = Vec::new();
         let mut kept_curves = Vec::new();
         for k in 0..c.curves_len() {
@@ -651,26 +849,50 @@ pub fn delete_geometry(geometry: &Geometry, domain: Domain, selection: &Field) -
             kept_points.extend(pts);
             kept_curves.push(k);
         }
-        out.point_attributes = c.point_attributes.iter().map(|(n, col)| (n.clone(), col.gather(&kept_points))).collect();
-        out.curve_attributes = c.curve_attributes.iter().map(|(n, col)| (n.clone(), col.gather(&kept_curves))).collect();
+        out.point_attributes = c
+            .point_attributes
+            .iter()
+            .map(|(n, col)| (n.clone(), col.gather(&kept_points)))
+            .collect();
+        out.curve_attributes = c
+            .curve_attributes
+            .iter()
+            .map(|(n, col)| (n.clone(), col.gather(&kept_curves)))
+            .collect();
         g.curves = Some(out);
     }
     if let Some(inst) = &g.instances {
-        let keep: Vec<usize> = bools(selection, &InstanceContext(inst)).iter().enumerate().filter(|(_, s)| !**s).map(|(i, _)| i).collect();
+        let keep: Vec<usize> = bools(selection, &InstanceContext(inst))
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !**s)
+            .map(|(i, _)| i)
+            .collect();
         g.instances = Some(Instances {
             references: inst.references.clone(),
             reference_index: keep.iter().map(|&i| inst.reference_index[i]).collect(),
             transforms: keep.iter().map(|&i| inst.transforms[i]).collect(),
-            attributes: inst.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&keep))).collect(),
+            attributes: inst
+                .attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&keep)))
+                .collect(),
         });
     }
     g
 }
 
 /// Separate Geometry: (the selection, the rest).
-pub fn separate_geometry(geometry: &Geometry, domain: Domain, selection: &Field) -> (Geometry, Geometry) {
+pub fn separate_geometry(
+    geometry: &Geometry,
+    domain: Domain,
+    selection: &Field,
+) -> (Geometry, Geometry) {
     let inverted = Field::unary(super::field::Unary::Not, selection.clone());
-    (delete_geometry(geometry, domain, &inverted), delete_geometry(geometry, domain, selection))
+    (
+        delete_geometry(geometry, domain, &inverted),
+        delete_geometry(geometry, domain, selection),
+    )
 }
 
 /// Merge by Distance: mesh and cloud points closer than `distance` become
@@ -681,9 +903,17 @@ pub fn merge_by_distance(geometry: &Geometry, distance: f32) -> Geometry {
         g.mesh = Some(weld(m, distance));
     }
     if let Some(p) = &g.points {
-        let as_mesh = Mesh { positions: p.positions.clone(), point_attributes: p.attributes.clone(), face_offsets: vec![0].into(), ..Default::default() };
+        let as_mesh = Mesh {
+            positions: p.positions.clone(),
+            point_attributes: p.attributes.clone(),
+            face_offsets: vec![0].into(),
+            ..Default::default()
+        };
         let w = weld(&as_mesh, distance);
-        g.points = Some(PointCloud { positions: w.positions, attributes: w.point_attributes });
+        g.points = Some(PointCloud {
+            positions: w.positions,
+            attributes: w.point_attributes,
+        });
     }
     g
 }
@@ -715,7 +945,8 @@ fn subdivide(geometry: &Geometry, level: u32, smooth: bool) -> Geometry {
 fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
     let np = m.positions.len();
     let edges = m.edges();
-    let edge_index: std::collections::HashMap<[u32; 2], usize> = edges.iter().enumerate().map(|(i, e)| (*e, i)).collect();
+    let edge_index: std::collections::HashMap<[u32; 2], usize> =
+        edges.iter().enumerate().map(|(i, e)| (*e, i)).collect();
     let mut edge_faces = vec![Vec::new(); edges.len()];
     for f in 0..m.faces_len() {
         let face = m.face(f);
@@ -731,7 +962,11 @@ fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
         .map(|(i, e)| {
             let mid = (m.positions[e[0] as usize] + m.positions[e[1] as usize]) * 0.5;
             if smooth && edge_faces[i].len() == 2 {
-                (m.positions[e[0] as usize] + m.positions[e[1] as usize] + centres[edge_faces[i][0]] + centres[edge_faces[i][1]]) * 0.25
+                (m.positions[e[0] as usize]
+                    + m.positions[e[1] as usize]
+                    + centres[edge_faces[i][0]]
+                    + centres[edge_faces[i][1]])
+                    * 0.25
             } else {
                 mid
             }
@@ -748,7 +983,11 @@ fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
         }
         let vert_faces = m.point_faces();
         for v in 0..np {
-            let boundary: Vec<usize> = vert_edges[v].iter().copied().filter(|&e| edge_faces[e].len() < 2).collect();
+            let boundary: Vec<usize> = vert_edges[v]
+                .iter()
+                .copied()
+                .filter(|&e| edge_faces[e].len() < 2)
+                .collect();
             let p = m.positions[v];
             if !boundary.is_empty() {
                 if boundary.len() == 2 {
@@ -764,11 +1003,13 @@ fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
             if n == 0.0 {
                 continue;
             }
-            let f_avg = vert_faces[v].iter().fold(Vector3::ZERO, |a, &f| a + centres[f]) * (1.0 / n);
-            let r_avg = vert_edges[v]
+            let f_avg = vert_faces[v]
                 .iter()
-                .fold(Vector3::ZERO, |a, &e| a + (m.positions[edges[e][0] as usize] + m.positions[edges[e][1] as usize]) * 0.5)
-                * (1.0 / vert_edges[v].len() as f32);
+                .fold(Vector3::ZERO, |a, &f| a + centres[f])
+                * (1.0 / n);
+            let r_avg = vert_edges[v].iter().fold(Vector3::ZERO, |a, &e| {
+                a + (m.positions[edges[e][0] as usize] + m.positions[edges[e][1] as usize]) * 0.5
+            }) * (1.0 / vert_edges[v].len() as f32);
             points[v] = (f_avg + r_avg * 2.0 + p * (n - 3.0)) * (1.0 / n);
         }
     }
@@ -804,15 +1045,35 @@ fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
     // Each new point's attributes: an old point's own, an edge's middle, a
     // face's mean.
     let mut point_mix: Vec<Vec<(usize, f32)>> = (0..np).map(|v| vec![(v, 1.0)]).collect();
-    point_mix.extend(edges.iter().map(|e| vec![(e[0] as usize, 0.5), (e[1] as usize, 0.5)]));
+    point_mix.extend(
+        edges
+            .iter()
+            .map(|e| vec![(e[0] as usize, 0.5), (e[1] as usize, 0.5)]),
+    );
     for f in 0..m.faces_len() {
         let face = m.face(f);
-        point_mix.push(face.iter().map(|&v| (v as usize, 1.0 / face.len() as f32)).collect());
+        point_mix.push(
+            face.iter()
+                .map(|&v| (v as usize, 1.0 / face.len() as f32))
+                .collect(),
+        );
     }
     let mut out = Mesh::new(points.into_vec(), &faces);
-    out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&face_src))).collect();
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.mix_rows(&point_mix))).collect();
-    out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.mix_rows(&corner_mix))).collect();
+    out.face_attributes = m
+        .face_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&face_src)))
+        .collect();
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.mix_rows(&point_mix)))
+        .collect();
+    out.corner_attributes = m
+        .corner_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.mix_rows(&corner_mix)))
+        .collect();
     out
 }
 
@@ -822,14 +1083,27 @@ pub fn triangulate(geometry: &Geometry) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &g.mesh {
         let tris = m.triangle_corners();
-        let faces: Vec<Vec<u32>> = tris.iter().map(|t| t.iter().map(|&c| m.corner_verts[c]).collect()).collect();
-        let corner_face: Vec<usize> = (0..m.faces_len()).flat_map(|f| m.corner_range(f).map(move |_| f)).collect();
+        let faces: Vec<Vec<u32>> = tris
+            .iter()
+            .map(|t| t.iter().map(|&c| m.corner_verts[c]).collect())
+            .collect();
+        let corner_face: Vec<usize> = (0..m.faces_len())
+            .flat_map(|f| m.corner_range(f).map(move |_| f))
+            .collect();
         let src: Vec<usize> = tris.iter().map(|t| corner_face[t[0]]).collect();
         let corners: Vec<usize> = tris.iter().flatten().copied().collect();
         let mut out = Mesh::new(m.positions.to_vec(), &faces);
         out.point_attributes = m.point_attributes.clone();
-        out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&src))).collect();
-        out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corners))).collect();
+        out.face_attributes = m
+            .face_attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&src)))
+            .collect();
+        out.corner_attributes = m
+            .corner_attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&corners)))
+            .collect();
         g.mesh = Some(out);
     }
     g
@@ -839,7 +1113,13 @@ pub fn triangulate(geometry: &Geometry) -> Geometry {
 pub fn flip_faces(geometry: &Geometry, selection: &Field) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &mut g.mesh {
-        let sel = bools(selection, &MeshContext { mesh: m, domain: Domain::Face });
+        let sel = bools(
+            selection,
+            &MeshContext {
+                mesh: m,
+                domain: Domain::Face,
+            },
+        );
         for f in (0..m.faces_len()).filter(|&f| sel[f]) {
             let r = m.corner_range(f);
             m.corner_verts[r].reverse();
@@ -853,17 +1133,43 @@ pub fn flip_faces(geometry: &Geometry, selection: &Field) -> Geometry {
 /// the offset evaluated on the region's points. `individual` extrudes each
 /// face on its own, the offset evaluated on that face (its normal, one
 /// random value per face).
-pub fn extrude_mesh(geometry: &Geometry, selection: &Field, offset: Option<&Field>, offset_scale: f32, individual: bool) -> Geometry {
+pub fn extrude_mesh(
+    geometry: &Geometry,
+    selection: &Field,
+    offset: Option<&Field>,
+    offset_scale: f32,
+    individual: bool,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = g.mesh.take() else {
         return g;
     };
-    let sel = bools(selection, &MeshContext { mesh: &m, domain: Domain::Face });
+    let sel = bools(
+        selection,
+        &MeshContext {
+            mesh: &m,
+            domain: Domain::Face,
+        },
+    );
     let mut out = m.clone();
     let face_n = m.face_normals();
-    let face_off: Option<Vec<Vector3>> = offset.filter(|_| individual).map(|f| vectors(f, &MeshContext { mesh: &m, domain: Domain::Face }));
+    let face_off: Option<Vec<Vector3>> = offset.filter(|_| individual).map(|f| {
+        vectors(
+            f,
+            &MeshContext {
+                mesh: &m,
+                domain: Domain::Face,
+            },
+        )
+    });
     let point_off: Vec<Vector3> = match offset {
-        Some(f) => vectors(f, &MeshContext { mesh: &m, domain: Domain::Point }),
+        Some(f) => vectors(
+            f,
+            &MeshContext {
+                mesh: &m,
+                domain: Domain::Point,
+            },
+        ),
         None => m.point_normals(),
     };
     let mut new_faces: Vec<Vec<u32>> = (0..m.faces_len()).map(|f| m.face(f).to_vec()).collect();
@@ -890,7 +1196,8 @@ pub fn extrude_mesh(geometry: &Geometry, selection: &Field, offset: Option<&Fiel
             let top: Vec<u32> = face
                 .iter()
                 .map(|&v| {
-                    out.positions.push(m.positions[v as usize] + dir * offset_scale);
+                    out.positions
+                        .push(m.positions[v as usize] + dir * offset_scale);
                     point_src.push(v as usize);
                     (out.positions.len() - 1) as u32
                 })
@@ -913,7 +1220,8 @@ pub fn extrude_mesh(geometry: &Geometry, selection: &Field, offset: Option<&Fiel
                 }
             }
         }
-        let mut edge_count: std::collections::BTreeMap<[u32; 2], (u32, u32, usize, [usize; 2])> = Default::default();
+        let mut edge_count: std::collections::BTreeMap<[u32; 2], (u32, u32, usize, [usize; 2])> =
+            Default::default();
         for f in 0..m.faces_len() {
             if !sel[f] {
                 continue;
@@ -923,7 +1231,12 @@ pub fn extrude_mesh(geometry: &Geometry, selection: &Field, offset: Option<&Fiel
             for i in 0..face.len() {
                 let j = (i + 1) % face.len();
                 let (a, b) = (face[i], face[j]);
-                let e = edge_count.entry([a.min(b), a.max(b)]).or_insert((a, b, 0, [base + i, base + j]));
+                let e = edge_count.entry([a.min(b), a.max(b)]).or_insert((
+                    a,
+                    b,
+                    0,
+                    [base + i, base + j],
+                ));
                 e.2 += 1;
             }
         }
@@ -940,7 +1253,8 @@ pub fn extrude_mesh(geometry: &Geometry, selection: &Field, offset: Option<&Fiel
                             Some(_) => point_off[v as usize],
                             None => region_normal[v as usize].normalize(),
                         };
-                        out.positions.push(m.positions[v as usize] + dir * offset_scale);
+                        out.positions
+                            .push(m.positions[v as usize] + dir * offset_scale);
                         point_src.push(v as usize);
                         (out.positions.len() - 1) as u32
                     })
@@ -961,19 +1275,25 @@ pub fn extrude_mesh(geometry: &Geometry, selection: &Field, offset: Option<&Fiel
     all.extend(extra);
     let mut rebuilt = Mesh::new(out.positions.to_vec(), &all);
     rebuilt.loose_edges = m.loose_edges.clone();
-    let corner_face: Vec<usize> = (0..m.faces_len()).flat_map(|f| m.corner_range(f).map(move |_| f)).collect();
+    let corner_face: Vec<usize> = (0..m.faces_len())
+        .flat_map(|f| m.corner_range(f).map(move |_| f))
+        .collect();
     for (k, c) in &m.face_attributes {
         let mut idx: Vec<usize> = (0..n_old).collect();
         idx.extend(extra_corners.iter().map(|q| corner_face[q[0]]));
         rebuilt.face_attributes.insert(k.clone(), c.gather(&idx));
     }
     for (k, c) in &m.point_attributes {
-        rebuilt.point_attributes.insert(k.clone(), c.gather(&point_src));
+        rebuilt
+            .point_attributes
+            .insert(k.clone(), c.gather(&point_src));
     }
     let mut corner_src: Vec<usize> = (0..m.corner_verts.len()).collect();
     corner_src.extend(extra_corners.iter().flatten());
     for (k, c) in &m.corner_attributes {
-        rebuilt.corner_attributes.insert(k.clone(), c.gather(&corner_src));
+        rebuilt
+            .corner_attributes
+            .insert(k.clone(), c.gather(&corner_src));
     }
     rebuilt.face_attributes.insert(
         "top".into(),
@@ -1043,28 +1363,56 @@ pub enum BooleanOperation {
 /// `seed`.
 /// About how many points [`distribute_points_on_faces`] would scatter: the
 /// faces' area times their density. What a tree checks before asking.
-pub fn distribute_estimate(geometry: &Geometry, density: f32, density_factor: Option<&Field>) -> f64 {
-    let Some(m) = geometry.realized_mesh() else { return 0.0 };
-    let ctx = MeshContext { mesh: &m, domain: Domain::Face };
+pub fn distribute_estimate(
+    geometry: &Geometry,
+    density: f32,
+    density_factor: Option<&Field>,
+) -> f64 {
+    let Some(m) = geometry.realized_mesh() else {
+        return 0.0;
+    };
+    let ctx = MeshContext {
+        mesh: &m,
+        domain: Domain::Face,
+    };
     let factor = density_factor.map(|f| floats(f, &ctx));
     let area: f64 = (0..m.faces_len())
         .map(|f| {
             let face = m.face(f);
             let p0 = m.positions[face[0] as usize];
-            let a: f32 = (1..face.len().saturating_sub(1)).map(|i| (m.positions[face[i] as usize] - p0).cross(m.positions[face[i + 1] as usize] - p0).length() * 0.5).sum();
+            let a: f32 = (1..face.len().saturating_sub(1))
+                .map(|i| {
+                    (m.positions[face[i] as usize] - p0)
+                        .cross(m.positions[face[i + 1] as usize] - p0)
+                        .length()
+                        * 0.5
+                })
+                .sum();
             let k = factor.as_ref().map_or(1.0, |v| v[f].max(0.0));
             // NaN counts as none, as the scattering takes it.
-            if (a * k).is_nan() { 0.0 } else { (a * k) as f64 }
+            if (a * k).is_nan() {
+                0.0
+            } else {
+                (a * k) as f64
+            }
         })
         .sum();
     area * density.max(0.0) as f64
 }
 
-pub fn distribute_points_on_faces(geometry: &Geometry, density: f32, density_factor: Option<&Field>, seed: u32) -> Geometry {
+pub fn distribute_points_on_faces(
+    geometry: &Geometry,
+    density: f32,
+    density_factor: Option<&Field>,
+    seed: u32,
+) -> Geometry {
     let Some(m) = geometry.realized_mesh() else {
         return Geometry::default();
     };
-    let ctx = MeshContext { mesh: &m, domain: Domain::Face };
+    let ctx = MeshContext {
+        mesh: &m,
+        domain: Domain::Face,
+    };
     let factor = density_factor.map(|f| floats(f, &ctx));
     let normals = m.face_normals();
     let mut pos = Vec::new();
@@ -1074,7 +1422,10 @@ pub fn distribute_points_on_faces(geometry: &Geometry, density: f32, density_fac
         let face = m.face(f);
         let p0 = m.positions[face[0] as usize];
         for i in 1..face.len().saturating_sub(1) {
-            let (p1, p2) = (m.positions[face[i] as usize], m.positions[face[i + 1] as usize]);
+            let (p1, p2) = (
+                m.positions[face[i] as usize],
+                m.positions[face[i + 1] as usize],
+            );
             let area = (p1 - p0).cross(p2 - p0).length() * 0.5;
             let d = density * factor.as_ref().map(|v| v[f].max(0.0)).unwrap_or(1.0);
             let expect = area * d;
@@ -1096,9 +1447,16 @@ pub fn distribute_points_on_faces(geometry: &Geometry, density: f32, density_fac
             }
         }
     }
-    let mut cloud = PointCloud { positions: pos.into(), ..Default::default() };
-    cloud.attributes.insert("normal".into(), Column::Vector(nor.into()));
-    cloud.attributes.insert("id".into(), Column::Int(ids.into()));
+    let mut cloud = PointCloud {
+        positions: pos.into(),
+        ..Default::default()
+    };
+    cloud
+        .attributes
+        .insert("normal".into(), Column::Vector(nor.into()));
+    cloud
+        .attributes
+        .insert("id".into(), Column::Int(ids.into()));
     Geometry::from_points(cloud)
 }
 
@@ -1109,13 +1467,23 @@ fn source_points(geometry: &Geometry) -> Option<(Vec<Vector3>, PointCloud)> {
         return Some((p.positions.to_vec(), p.clone()));
     }
     if let Some(m) = &geometry.mesh {
-        let mut cloud = PointCloud { positions: m.positions.clone(), attributes: m.point_attributes.clone() };
-        cloud.attributes.insert("normal".into(), Column::Vector(m.point_normals().into()));
+        let mut cloud = PointCloud {
+            positions: m.positions.clone(),
+            attributes: m.point_attributes.clone(),
+        };
+        cloud
+            .attributes
+            .insert("normal".into(), Column::Vector(m.point_normals().into()));
         return Some((m.positions.to_vec(), cloud));
     }
     if let Some(c) = &geometry.curves {
-        let mut cloud = PointCloud { positions: c.positions.clone(), attributes: c.point_attributes.clone() };
-        cloud.attributes.insert("normal".into(), Column::Vector(c.tangents().into()));
+        let mut cloud = PointCloud {
+            positions: c.positions.clone(),
+            attributes: c.point_attributes.clone(),
+        };
+        cloud
+            .attributes
+            .insert("normal".into(), Column::Vector(c.tangents().into()));
         return Some((c.positions.to_vec(), cloud));
     }
     None
@@ -1125,7 +1493,13 @@ fn source_points(geometry: &Geometry) -> Option<(Vec<Vector3>, PointCloud)> {
 /// rotated by `rotation` (Euler XYZ, radians — [`Field::align_to_normal`]
 /// stands copies up along the surface) and scaled by `scale` (a float or a
 /// vector). The point attributes go to the instances.
-pub fn instance_on_points(points: &Geometry, selection: &Field, instance: &Geometry, rotation: &Field, scale: &Field) -> Geometry {
+pub fn instance_on_points(
+    points: &Geometry,
+    selection: &Field,
+    instance: &Geometry,
+    rotation: &Field,
+    scale: &Field,
+) -> Geometry {
     let Some((pos, cloud)) = source_points(points) else {
         return Geometry::default();
     };
@@ -1133,16 +1507,27 @@ pub fn instance_on_points(points: &Geometry, selection: &Field, instance: &Geome
     let sel = bools(selection, &ctx);
     // Rotations as rotations: an Euler is converted, a rotation (from Align
     // Rotation to Vector, say) taken as it is, gimbal lock and all avoided.
-    let rot: Vec<Quaternion> = rotation.evaluate(&ctx).iter().map(Value::as_rotation).collect();
+    let rot: Vec<Quaternion> = rotation
+        .evaluate(&ctx)
+        .iter()
+        .map(Value::as_rotation)
+        .collect();
     let scl = vectors(scale, &ctx);
     let kept: Vec<usize> = (0..pos.len()).filter(|&i| sel[i]).collect();
     let reference = Arc::new(instance.clone());
-    let transforms = kept.iter().map(|&i| Matrix4::compose(pos[i], rot[i], scl[i])).collect();
+    let transforms = kept
+        .iter()
+        .map(|&i| Matrix4::compose(pos[i], rot[i], scl[i]))
+        .collect();
     let mut out = Instances {
         references: vec![reference],
         reference_index: vec![0; kept.len()].into(),
         transforms,
-        attributes: cloud.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect(),
+        attributes: cloud
+            .attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&kept)))
+            .collect(),
     };
     if let Some(existing) = &points.instances {
         out.append(existing);
@@ -1157,8 +1542,15 @@ pub fn realize_instances(geometry: &Geometry) -> Geometry {
         return geometry.clone();
     };
     // Every component of every copy, nested instances realised first.
-    let mut parts = vec![Geometry { instances: None, ..geometry.clone() }];
-    let realized: Vec<Geometry> = inst.references.iter().map(|r| realize_instances(r)).collect();
+    let mut parts = vec![Geometry {
+        instances: None,
+        ..geometry.clone()
+    }];
+    let realized: Vec<Geometry> = inst
+        .references
+        .iter()
+        .map(|r| realize_instances(r))
+        .collect();
     for (i, m) in inst.transforms.iter().enumerate() {
         let mut part = transform_matrix(&realized[inst.reference_index[i] as usize], m);
         // Each instance's attributes onto its copy's points, as Blender
@@ -1167,15 +1559,24 @@ pub fn realize_instances(geometry: &Geometry) -> Geometry {
         for (name, col) in &inst.attributes {
             let v = col.get(i);
             if let Some(mesh) = &mut part.mesh
-                && !mesh.point_attributes.contains_key(name) && !mesh.face_attributes.contains_key(name) && !mesh.corner_attributes.contains_key(name) {
-                    mesh.point_attributes.insert(name.clone(), Column::filled(v, mesh.positions.len()));
-                }
+                && !mesh.point_attributes.contains_key(name)
+                && !mesh.face_attributes.contains_key(name)
+                && !mesh.corner_attributes.contains_key(name)
+            {
+                mesh.point_attributes
+                    .insert(name.clone(), Column::filled(v, mesh.positions.len()));
+            }
             if let Some(c) = &mut part.curves
-                && !c.point_attributes.contains_key(name) && !c.curve_attributes.contains_key(name) {
-                    c.point_attributes.insert(name.clone(), Column::filled(v, c.positions.len()));
-                }
+                && !c.point_attributes.contains_key(name)
+                && !c.curve_attributes.contains_key(name)
+            {
+                c.point_attributes
+                    .insert(name.clone(), Column::filled(v, c.positions.len()));
+            }
             if let Some(p) = &mut part.points {
-                p.attributes.entry(name.clone()).or_insert_with(|| Column::filled(v, p.positions.len()));
+                p.attributes
+                    .entry(name.clone())
+                    .or_insert_with(|| Column::filled(v, p.positions.len()));
             }
         }
         parts.push(part);
@@ -1187,22 +1588,43 @@ pub fn realize_instances(geometry: &Geometry) -> Geometry {
 
 /// Mesh to Points: a point at each selected element of `domain` (points or
 /// face centres), `radius` big.
-pub fn mesh_to_points(geometry: &Geometry, domain: Domain, selection: &Field, radius: f32) -> Geometry {
+pub fn mesh_to_points(
+    geometry: &Geometry,
+    domain: Domain,
+    selection: &Field,
+    radius: f32,
+) -> Geometry {
     let Some(m) = &geometry.mesh else {
         return Geometry::default();
     };
-    let d = if domain == Domain::Face { Domain::Face } else { Domain::Point };
+    let d = if domain == Domain::Face {
+        Domain::Face
+    } else {
+        Domain::Point
+    };
     let ctx = MeshContext { mesh: m, domain: d };
     let sel = bools(selection, &ctx);
     let pos = ctx.position();
     let nor = ctx.normal();
     let kept: Vec<usize> = (0..pos.len()).filter(|&i| sel[i]).collect();
-    let mut cloud = PointCloud { positions: kept.iter().map(|&i| pos[i]).collect(), ..Default::default() };
+    let mut cloud = PointCloud {
+        positions: kept.iter().map(|&i| pos[i]).collect(),
+        ..Default::default()
+    };
     if let Some(attrs) = m.attributes(d) {
-        cloud.attributes = attrs.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect();
+        cloud.attributes = attrs
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&kept)))
+            .collect();
     }
-    cloud.attributes.insert("normal".into(), Column::Vector(kept.iter().map(|&i| nor[i]).collect()));
-    cloud.attributes.insert("radius".into(), Column::Float(vec![radius; kept.len()].into()));
+    cloud.attributes.insert(
+        "normal".into(),
+        Column::Vector(kept.iter().map(|&i| nor[i]).collect()),
+    );
+    cloud.attributes.insert(
+        "radius".into(),
+        Column::Float(vec![radius; kept.len()].into()),
+    );
     Geometry::from_points(cloud)
 }
 
@@ -1237,7 +1659,11 @@ pub fn resample_curve(geometry: &Geometry, count: u32) -> Geometry {
             let total = *acc.last().unwrap();
             let list = (0..n)
                 .map(|s| {
-                    let t = if c.cyclic[k] { total * s as f32 / n as f32 } else { total * s as f32 / (n - 1) as f32 };
+                    let t = if c.cyclic[k] {
+                        total * s as f32 / n as f32
+                    } else {
+                        total * s as f32 / (n - 1) as f32
+                    };
                     sample_at(&idx, &acc, t)
                 })
                 .collect();
@@ -1265,7 +1691,11 @@ fn frames(curves: &Curves, k: usize) -> Vec<(Vector3, Vector3, Vector3)> {
     let r = curves.points(k);
     let mut out = Vec::with_capacity(r.len());
     let t0 = tangents[r.start];
-    let mut n = if t0.cross(Vector3::UP).length() > 1e-3 { t0.cross(Vector3::UP).normalize() } else { t0.cross(Vector3::RIGHT).normalize() };
+    let mut n = if t0.cross(Vector3::UP).length() > 1e-3 {
+        t0.cross(Vector3::UP).normalize()
+    } else {
+        t0.cross(Vector3::RIGHT).normalize()
+    };
     for i in r {
         let t = tangents[i];
         n = (n - t * n.dot(t)).normalize();
@@ -1293,8 +1723,14 @@ pub fn curve_to_mesh(geometry: &Geometry, profile: Option<&Geometry>, fill_caps:
     // The profile's shape, as the path's: a Bézier or NURBS profile
     // evaluated, not its control points.
     let profile = profile.map(super::curve_types::poly);
-    let prof = profile.as_deref().and_then(|p| p.curves.as_ref()).filter(|p| p.curves_len() > 0);
-    let mut out = Mesh { face_offsets: vec![0].into(), ..Default::default() };
+    let prof = profile
+        .as_deref()
+        .and_then(|p| p.curves.as_ref())
+        .filter(|p| p.curves_len() > 0);
+    let mut out = Mesh {
+        face_offsets: vec![0].into(),
+        ..Default::default()
+    };
     // Where each mesh point came from: the path point, its curve, and
     // the profile point.
     let (mut from_point, mut from_curve, mut from_profile) = (Vec::new(), Vec::new(), Vec::new());
@@ -1335,7 +1771,10 @@ pub fn curve_to_mesh(geometry: &Geometry, profile: Option<&Geometry>, fill_caps:
                     // Set Curve Tilt turns it about the curve.
                     let rs = radius.map(|v| v[i]).unwrap_or(1.0);
                     let tilt = tilt.map(|v| v[i]).unwrap_or(0.0);
-                    let (nrm, bin) = (nrm * tilt.cos() + bin * tilt.sin(), bin * tilt.cos() - nrm * tilt.sin());
+                    let (nrm, bin) = (
+                        nrm * tilt.cos() + bin * tilt.sin(),
+                        bin * tilt.cos() - nrm * tilt.sin(),
+                    );
                     let (nrm, bin) = (nrm * rs, bin * rs);
                     for q in &pr {
                         // The profile's X across the curve's normal, its
@@ -1355,7 +1794,12 @@ pub fn curve_to_mesh(geometry: &Geometry, profile: Option<&Geometry>, fill_caps:
                 let mut faces = Vec::new();
                 for ring in 0..ring_pairs {
                     for q in 0..cols {
-                        faces.push(vec![at(ring, q), at(ring + 1, q), at(ring + 1, q + 1), at(ring, q + 1)]);
+                        faces.push(vec![
+                            at(ring, q),
+                            at(ring + 1, q),
+                            at(ring + 1, q + 1),
+                            at(ring, q + 1),
+                        ]);
                     }
                 }
                 if fill_caps && pc && !c.cyclic[k] {
@@ -1386,24 +1830,43 @@ pub fn curve_to_mesh(geometry: &Geometry, profile: Option<&Geometry>, fill_caps:
             out.flip_faces();
         }
     }
-    const SETTINGS: [&str; 9] = ["radius", "tilt", "handle_left", "handle_right", "handle_type_left", "handle_type_right", "nurbs_weight", "curve_type", "resolution"];
+    const SETTINGS: [&str; 9] = [
+        "radius",
+        "tilt",
+        "handle_left",
+        "handle_right",
+        "handle_type_left",
+        "handle_type_right",
+        "nurbs_weight",
+        "curve_type",
+        "resolution",
+    ];
     let carried = |name: &String| !SETTINGS.contains(&name.as_str());
     for (name, col) in c.point_attributes.iter().filter(|(k, _)| carried(k)) {
-        out.point_attributes.insert(name.clone(), col.gather(&from_point));
+        out.point_attributes
+            .insert(name.clone(), col.gather(&from_point));
     }
     for (name, col) in c.curve_attributes.iter().filter(|(k, _)| carried(k)) {
-        out.point_attributes.entry(name.clone()).or_insert_with(|| col.gather(&from_curve));
+        out.point_attributes
+            .entry(name.clone())
+            .or_insert_with(|| col.gather(&from_curve));
     }
     if let Some(p) = prof.filter(|_| from_profile.len() == out.positions.len()) {
         for (name, col) in p.point_attributes.iter().filter(|(k, _)| carried(k)) {
-            out.point_attributes.entry(name.clone()).or_insert_with(|| col.gather(&from_profile));
+            out.point_attributes
+                .entry(name.clone())
+                .or_insert_with(|| col.gather(&from_profile));
         }
     }
     Geometry::from_mesh(out)
 }
 
 fn nearest(points: &[Vector3], p: Vector3) -> Vector3 {
-    points.iter().copied().min_by(|a, b| a.distance_to(p).total_cmp(&b.distance_to(p))).unwrap_or(p)
+    points
+        .iter()
+        .copied()
+        .min_by(|a, b| a.distance_to(p).total_cmp(&b.distance_to(p)))
+        .unwrap_or(p)
 }
 
 /// Fill Curve: the closed curves filled — each with one n-gon, or, where
@@ -1416,7 +1879,10 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
     let Some(c) = &geometry.curves else {
         return Geometry::default();
     };
-    let rings: Vec<Vec<usize>> = (0..c.curves_len()).map(|k| c.points(k).collect::<Vec<_>>()).filter(|r| r.len() >= 3).collect();
+    let rings: Vec<Vec<usize>> = (0..c.curves_len())
+        .map(|k| c.points(k).collect::<Vec<_>>())
+        .filter(|r| r.len() >= 3)
+        .collect();
     // The plane: the summed Newell normal of all the rings.
     let mut normal = Vector3::ZERO;
     for r in &rings {
@@ -1427,12 +1893,28 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
             normal.z += (a.x - b.x) * (a.y + b.y);
         }
     }
-    let normal = if normal.length() > 1e-12 { normal.normalize() } else { Vector3::UP };
-    let seed = if normal.y.abs() < 0.9 { Vector3::UP } else { Vector3::RIGHT };
+    let normal = if normal.length() > 1e-12 {
+        normal.normalize()
+    } else {
+        Vector3::UP
+    };
+    let seed = if normal.y.abs() < 0.9 {
+        Vector3::UP
+    } else {
+        Vector3::RIGHT
+    };
     let u = seed.cross(normal).normalize();
     let v = normal.cross(u);
-    let flat = |i: usize| crate::curves::shapes::Vec2d::new(c.positions[i].dot(u) as f64, c.positions[i].dot(v) as f64);
-    let polys: Vec<Vec<crate::curves::shapes::Vec2d>> = rings.iter().map(|r| r.iter().map(|&i| flat(i)).collect()).collect();
+    let flat = |i: usize| {
+        crate::curves::shapes::Vec2d::new(
+            c.positions[i].dot(u) as f64,
+            c.positions[i].dot(v) as f64,
+        )
+    };
+    let polys: Vec<Vec<crate::curves::shapes::Vec2d>> = rings
+        .iter()
+        .map(|r| r.iter().map(|&i| flat(i)).collect())
+        .collect();
     let inside = |p: crate::curves::shapes::Vec2d, poly: &[crate::curves::shapes::Vec2d]| {
         let mut odd = false;
         for i in 0..poly.len() {
@@ -1443,10 +1925,16 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
         }
         odd
     };
-    let area = |poly: &[crate::curves::shapes::Vec2d]| crate::curves::shapes::shape_utils::area(poly).abs();
+    let area = |poly: &[crate::curves::shapes::Vec2d]| {
+        crate::curves::shapes::shape_utils::area(poly).abs()
+    };
     // Each ring's parents: the rings containing it.
     let containers: Vec<Vec<usize>> = (0..rings.len())
-        .map(|a| (0..rings.len()).filter(|&b| b != a && inside(polys[a][0], &polys[b])).collect())
+        .map(|a| {
+            (0..rings.len())
+                .filter(|&b| b != a && inside(polys[a][0], &polys[b]))
+                .collect()
+        })
         .collect();
     let mut faces: Vec<Vec<u32>> = Vec::new();
     for outer in 0..rings.len() {
@@ -1457,7 +1945,10 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
         let holes: Vec<usize> = (0..rings.len())
             .filter(|&h| {
                 containers[h].len() == containers[outer].len() + 1
-                    && containers[h].iter().min_by(|&&a, &&b| area(&polys[a]).total_cmp(&area(&polys[b]))) == Some(&outer)
+                    && containers[h]
+                        .iter()
+                        .min_by(|&&a, &&b| area(&polys[a]).total_cmp(&area(&polys[b])))
+                        == Some(&outer)
             })
             .collect();
         if holes.is_empty() {
@@ -1465,13 +1956,18 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
             continue;
         }
         let mut contour = polys[outer].clone();
-        let mut hole_pts: Vec<Vec<crate::curves::shapes::Vec2d>> = holes.iter().map(|&h| polys[h].clone()).collect();
-        let tris = crate::curves::shapes::shape_utils::triangulate_shape(&mut contour, &mut hole_pts);
+        let mut hole_pts: Vec<Vec<crate::curves::shapes::Vec2d>> =
+            holes.iter().map(|&h| polys[h].clone()).collect();
+        let tris =
+            crate::curves::shapes::shape_utils::triangulate_shape(&mut contour, &mut hole_pts);
         let mut index: Vec<u32> = rings[outer].iter().map(|&i| i as u32).collect();
         for &h in &holes {
             index.extend(rings[h].iter().map(|&i| i as u32));
         }
-        faces.extend(tris.iter().map(|t| t.iter().map(|&k| index[k as usize]).collect()));
+        faces.extend(
+            tris.iter()
+                .map(|t| t.iter().map(|&k| index[k as usize]).collect()),
+        );
     }
     let mut m = Mesh::new(c.positions.to_vec(), &faces);
     // Face +Y (or toward the viewer of its plane) as Blender's fill faces up.
@@ -1491,7 +1987,13 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
 pub fn set_shade_smooth(geometry: &Geometry, selection: &Field, smooth: bool) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &mut g.mesh {
-        let sel = bools(selection, &MeshContext { mesh: m, domain: Domain::Face });
+        let sel = bools(
+            selection,
+            &MeshContext {
+                mesh: m,
+                domain: Domain::Face,
+            },
+        );
         let mut cur: Vec<bool> = match m.face_attributes.get("shade_smooth") {
             Some(Column::Bool(v)) => v.to_vec(),
             _ => vec![true; m.faces_len()],
@@ -1501,14 +2003,20 @@ pub fn set_shade_smooth(geometry: &Geometry, selection: &Field, smooth: bool) ->
                 cur[f] = smooth;
             }
         }
-        m.face_attributes.insert("shade_smooth".into(), Column::Bool(cur.into()));
+        m.face_attributes
+            .insert("shade_smooth".into(), Column::Bool(cur.into()));
     }
     g
 }
 
 /// Store Named Attribute: `value` evaluated on `domain` of every component
 /// that has it, stored as `name`.
-pub fn store_named_attribute(geometry: &Geometry, domain: Domain, name: &str, value: &Field) -> Geometry {
+pub fn store_named_attribute(
+    geometry: &Geometry,
+    domain: Domain,
+    name: &str,
+    value: &Field,
+) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &mut g.mesh {
         let d = match domain {
@@ -1525,8 +2033,15 @@ pub fn store_named_attribute(geometry: &Geometry, domain: Domain, name: &str, va
         p.attributes.insert(name.into(), col);
     }
     if let Some(c) = &mut g.curves {
-        let d = if domain == Domain::Curve { Domain::Curve } else { Domain::Point };
-        let col = value.evaluate_column(&CurveContext { curves: c, domain: d });
+        let d = if domain == Domain::Curve {
+            Domain::Curve
+        } else {
+            Domain::Point
+        };
+        let col = value.evaluate_column(&CurveContext {
+            curves: c,
+            domain: d,
+        });
         if d == Domain::Curve {
             c.curve_attributes.insert(name.into(), col);
         } else {
@@ -1545,8 +2060,14 @@ pub fn store_named_attribute(geometry: &Geometry, domain: Domain, name: &str, va
 /// geometry carries it, and the field returned reads it back.
 pub fn capture_attribute(geometry: &Geometry, domain: Domain, value: &Field) -> (Geometry, Field) {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let name = format!(".capture_{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    (store_named_attribute(geometry, domain, &name, value), Field::Attribute(name))
+    let name = format!(
+        ".capture_{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    (
+        store_named_attribute(geometry, domain, &name, value),
+        Field::Attribute(name),
+    )
 }
 
 // ---- fields that need geometry nodes' own knowledge ----------------------------
@@ -1561,7 +2082,11 @@ impl Field {
 
 /// The Euler XYZ rotation taking +Y onto `v`.
 pub(crate) fn euler_aligning_y(v: Vector3) -> Vector3 {
-    let to = if v.length() > 0.0 { v.normalize() } else { Vector3::UP };
+    let to = if v.length() > 0.0 {
+        v.normalize()
+    } else {
+        Vector3::UP
+    };
     let axis = Vector3::UP.cross(to);
     let q = if axis.length() < 1e-6 {
         if to.y > 0.0 {
@@ -1570,7 +2095,10 @@ pub(crate) fn euler_aligning_y(v: Vector3) -> Vector3 {
             Quaternion::from_axis_angle(Vector3::RIGHT, std::f32::consts::PI)
         }
     } else {
-        Quaternion::from_axis_angle(axis.normalize(), Vector3::UP.dot(to).clamp(-1.0, 1.0).acos())
+        Quaternion::from_axis_angle(
+            axis.normalize(),
+            Vector3::UP.dot(to).clamp(-1.0, 1.0).acos(),
+        )
     };
     let e = Euler::from_quaternion(q, crate::math::EulerOrder::XYZ);
     Vector3::new(e.x, e.y, e.z)
@@ -1581,7 +2109,10 @@ pub(crate) fn euler_aligning_y(v: Vector3) -> Vector3 {
 pub fn set_curve_radius(geometry: &Geometry, selection: &Field, radius: &Field) -> Geometry {
     let mut g = geometry.clone();
     if let Some(c) = &mut g.curves {
-        let ctx = CurveContext { curves: c, domain: Domain::Point };
+        let ctx = CurveContext {
+            curves: c,
+            domain: Domain::Point,
+        };
         let sel = bools(selection, &ctx);
         let new = floats(radius, &ctx);
         let mut col = match c.point_attributes.get("radius") {
@@ -1593,7 +2124,8 @@ pub fn set_curve_radius(geometry: &Geometry, selection: &Field, radius: &Field) 
                 col[i] = new[i];
             }
         }
-        c.point_attributes.insert("radius".into(), Column::Float(col));
+        c.point_attributes
+            .insert("radius".into(), Column::Float(col));
     }
     g
 }
@@ -1604,7 +2136,11 @@ pub fn set_curve_radius(geometry: &Geometry, selection: &Field, radius: &Field) 
 /// points' own attributes.
 pub fn curve_to_points(geometry: &Geometry, count: u32) -> Geometry {
     let geometry = &*super::curve_types::poly(geometry);
-    let src = if count >= 2 { resample_curve(geometry, count) } else { geometry.clone() };
+    let src = if count >= 2 {
+        resample_curve(geometry, count)
+    } else {
+        geometry.clone()
+    };
     let Some(c) = &src.curves else {
         return Geometry::default();
     };
@@ -1621,7 +2157,10 @@ pub fn curve_to_points(geometry: &Geometry, count: u32) -> Geometry {
     attributes.insert("tangent".into(), Column::Vector(tangent.into()));
     attributes.insert("normal".into(), Column::Vector(normal.into()));
     attributes.insert("rotation".into(), Column::Vector(rotation));
-    Geometry::from_points(PointCloud { positions: c.positions.clone(), attributes })
+    Geometry::from_points(PointCloud {
+        positions: c.positions.clone(),
+        attributes,
+    })
 }
 
 /// Mesh to Curve: the selected edges chained into poly curves — closed
@@ -1631,7 +2170,13 @@ pub fn mesh_to_curve(geometry: &Geometry, selection: &Field) -> Geometry {
         return Geometry::default();
     };
     let edges = m.edges();
-    let sel = bools(selection, &MeshContext { mesh: m, domain: Domain::Edge });
+    let sel = bools(
+        selection,
+        &MeshContext {
+            mesh: m,
+            domain: Domain::Edge,
+        },
+    );
     let mut adj: Vec<Vec<(u32, usize)>> = vec![Vec::new(); m.positions.len()];
     for (e, &[a, b]) in edges.iter().enumerate() {
         if sel[e] {
@@ -1640,29 +2185,33 @@ pub fn mesh_to_curve(geometry: &Geometry, selection: &Field) -> Geometry {
         }
     }
     let mut used = vec![false; edges.len()];
-    let mut out = Curves { curve_offsets: vec![0].into(), ..Default::default() };
-    let mut point_index: Vec<usize> = Vec::new();
-    let walk = |start: usize, used: &mut Vec<bool>, out: &mut Curves, point_index: &mut Vec<usize>| {
-        let mut chain = vec![start];
-        let mut at = start;
-        let mut cyclic = false;
-        while let Some(&(next, e)) = adj[at].iter().find(|(_, e)| !used[*e]) {
-            used[e] = true;
-            if next as usize == start {
-                cyclic = true;
-                break;
-            }
-            chain.push(next as usize);
-            at = next as usize;
-            if adj[at].len() != 2 {
-                break;
-            }
-        }
-        out.positions.extend(chain.iter().map(|&v| m.positions[v]));
-        point_index.extend(&chain);
-        out.curve_offsets.push(out.positions.len() as u32);
-        out.cyclic.push(cyclic);
+    let mut out = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
     };
+    let mut point_index: Vec<usize> = Vec::new();
+    let walk =
+        |start: usize, used: &mut Vec<bool>, out: &mut Curves, point_index: &mut Vec<usize>| {
+            let mut chain = vec![start];
+            let mut at = start;
+            let mut cyclic = false;
+            while let Some(&(next, e)) = adj[at].iter().find(|(_, e)| !used[*e]) {
+                used[e] = true;
+                if next as usize == start {
+                    cyclic = true;
+                    break;
+                }
+                chain.push(next as usize);
+                at = next as usize;
+                if adj[at].len() != 2 {
+                    break;
+                }
+            }
+            out.positions.extend(chain.iter().map(|&v| m.positions[v]));
+            point_index.extend(&chain);
+            out.curve_offsets.push(out.positions.len() as u32);
+            out.cyclic.push(cyclic);
+        };
     // Chains from ends and branch points first, then the closed loops left.
     for (v, edges) in adj.iter().enumerate() {
         if edges.len() != 2 {
@@ -1676,20 +2225,30 @@ pub fn mesh_to_curve(geometry: &Geometry, selection: &Field) -> Geometry {
             walk(v, &mut used, &mut out, &mut point_index);
         }
     }
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_index))).collect();
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&point_index)))
+        .collect();
     Geometry::from_curves(out)
 }
 
 /// Points: `count` points, each at `position` and `radius` big (fields of
 /// the point's index).
 pub fn points(count: u32, position: &Field, radius: &Field) -> Geometry {
-    let cloud = PointCloud { positions: vec![Vector3::ZERO; count as usize].into(), ..Default::default() };
+    let cloud = PointCloud {
+        positions: vec![Vector3::ZERO; count as usize].into(),
+        ..Default::default()
+    };
     let ctx = PointContext(&cloud);
     let positions = vectors(position, &ctx);
     let radius = floats(radius, &ctx);
     let mut attributes = Attributes::new();
     attributes.insert("radius".into(), Column::Float(radius.into()));
-    Geometry::from_points(PointCloud { positions: positions.into(), attributes })
+    Geometry::from_points(PointCloud {
+        positions: positions.into(),
+        attributes,
+    })
 }
 
 /// Duplicate Elements: each selected point, face or instance copied
@@ -1698,23 +2257,51 @@ pub fn points(count: u32, position: &Field, radius: &Field) -> Geometry {
 /// Blender's is.
 /// How many elements [`duplicate_elements`] would make: the selected
 /// elements' amounts summed, each face counted with its corners.
-pub fn duplicate_estimate(geometry: &Geometry, domain: Domain, selection: &Field, amount: &Field) -> f64 {
+pub fn duplicate_estimate(
+    geometry: &Geometry,
+    domain: Domain,
+    selection: &Field,
+    amount: &Field,
+) -> f64 {
     let total = |ctx: &dyn FieldContext, size: &dyn Fn(usize) -> usize| -> f64 {
         let sel = bools(selection, ctx);
         let amount = amount.evaluate(ctx);
-        (0..ctx.size()).filter(|&i| sel[i]).map(|i| amount[i].as_int().max(0) as f64 * size(i).max(1) as f64).sum()
+        (0..ctx.size())
+            .filter(|&i| sel[i])
+            .map(|i| amount[i].as_int().max(0) as f64 * size(i).max(1) as f64)
+            .sum()
     };
     match domain {
-        Domain::Instance => geometry.instances.as_ref().map_or(0.0, |inst| total(&InstanceContext(inst), &|_| 1)),
-        Domain::Face => geometry.mesh.as_ref().map_or(0.0, |m| total(&MeshContext { mesh: m, domain: Domain::Face }, &|f| m.face(f).len())),
+        Domain::Instance => geometry
+            .instances
+            .as_ref()
+            .map_or(0.0, |inst| total(&InstanceContext(inst), &|_| 1)),
+        Domain::Face => geometry.mesh.as_ref().map_or(0.0, |m| {
+            total(
+                &MeshContext {
+                    mesh: m,
+                    domain: Domain::Face,
+                },
+                &|f| m.face(f).len(),
+            )
+        }),
         _ => source_points(geometry).map_or(0.0, |(_, cloud)| total(&PointContext(&cloud), &|_| 1)),
     }
 }
 
-pub fn duplicate_elements(geometry: &Geometry, domain: Domain, selection: &Field, amount: &Field) -> Geometry {
+pub fn duplicate_elements(
+    geometry: &Geometry,
+    domain: Domain,
+    selection: &Field,
+    amount: &Field,
+) -> Geometry {
     let repeat = |ctx: &dyn FieldContext| -> (Vec<usize>, Vec<i32>) {
         let sel = bools(selection, ctx);
-        let amount: Vec<i32> = amount.evaluate(ctx).iter().map(|v| v.as_int().max(0)).collect();
+        let amount: Vec<i32> = amount
+            .evaluate(ctx)
+            .iter()
+            .map(|v| v.as_int().max(0))
+            .collect();
         let mut src = Vec::new();
         let mut dup = Vec::new();
         for i in 0..ctx.size() {
@@ -1733,7 +2320,11 @@ pub fn duplicate_elements(geometry: &Geometry, domain: Domain, selection: &Field
                 return Geometry::default();
             };
             let (src, dup) = repeat(&InstanceContext(inst));
-            let mut attributes: Attributes = inst.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&src))).collect();
+            let mut attributes: Attributes = inst
+                .attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&src)))
+                .collect();
             attributes.insert("duplicate_index".into(), Column::Int(dup.into()));
             Geometry::from_instances(Instances {
                 references: inst.references.clone(),
@@ -1746,8 +2337,14 @@ pub fn duplicate_elements(geometry: &Geometry, domain: Domain, selection: &Field
             let Some(m) = &geometry.mesh else {
                 return Geometry::default();
             };
-            let (src, dup) = repeat(&MeshContext { mesh: m, domain: Domain::Face });
-            let mut out = Mesh { face_offsets: vec![0].into(), ..Default::default() };
+            let (src, dup) = repeat(&MeshContext {
+                mesh: m,
+                domain: Domain::Face,
+            });
+            let mut out = Mesh {
+                face_offsets: vec![0].into(),
+                ..Default::default()
+            };
             let mut point_src = Vec::new();
             let mut corner_src = Vec::new();
             for &f in &src {
@@ -1759,10 +2356,23 @@ pub fn duplicate_elements(geometry: &Geometry, domain: Domain, selection: &Field
                 }
                 out.face_offsets.push(out.corner_verts.len() as u32);
             }
-            out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_src))).collect();
-            out.face_attributes = m.face_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&src))).collect();
-            out.corner_attributes = m.corner_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&corner_src))).collect();
-            out.face_attributes.insert("duplicate_index".into(), Column::Int(dup.into()));
+            out.point_attributes = m
+                .point_attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&point_src)))
+                .collect();
+            out.face_attributes = m
+                .face_attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&src)))
+                .collect();
+            out.corner_attributes = m
+                .corner_attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&corner_src)))
+                .collect();
+            out.face_attributes
+                .insert("duplicate_index".into(), Column::Int(dup.into()));
             Geometry::from_mesh(out)
         }
         _ => {
@@ -1770,9 +2380,16 @@ pub fn duplicate_elements(geometry: &Geometry, domain: Domain, selection: &Field
                 return Geometry::default();
             };
             let (src, dup) = repeat(&PointContext(&cloud));
-            let mut attributes: Attributes = cloud.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&src))).collect();
+            let mut attributes: Attributes = cloud
+                .attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.gather(&src)))
+                .collect();
             attributes.insert("duplicate_index".into(), Column::Int(dup.into()));
-            Geometry::from_points(PointCloud { positions: src.iter().map(|&i| pos[i]).collect(), attributes })
+            Geometry::from_points(PointCloud {
+                positions: src.iter().map(|&i| pos[i]).collect(),
+                attributes,
+            })
         }
     }
 }
@@ -1811,12 +2428,20 @@ fn face_islands(m: &Mesh, sel: &[bool]) -> Vec<Vec<usize>> {
 /// Scale Elements: each island of selected faces (faces sharing a point
 /// move together) scaled about its centre — or the mean `center` of its
 /// faces when given — by its faces' mean `scale`.
-pub fn scale_elements(geometry: &Geometry, selection: &Field, scale: &Field, center: Option<&Field>) -> Geometry {
+pub fn scale_elements(
+    geometry: &Geometry,
+    selection: &Field,
+    scale: &Field,
+    center: Option<&Field>,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = &mut g.mesh else {
         return g;
     };
-    let ctx = MeshContext { mesh: m, domain: Domain::Face };
+    let ctx = MeshContext {
+        mesh: m,
+        domain: Domain::Face,
+    };
     let sel = bools(selection, &ctx);
     let scl = floats(scale, &ctx);
     let ctr = center.map(|c| vectors(c, &ctx));
@@ -1849,8 +2474,19 @@ pub fn split_edges(geometry: &Geometry, selection: &Field) -> Geometry {
         return g;
     };
     let edges = m.edges();
-    let sel = bools(selection, &MeshContext { mesh: m, domain: Domain::Edge });
-    let selected: std::collections::HashSet<[u32; 2]> = edges.iter().zip(&sel).filter(|(_, s)| **s).map(|(e, _)| *e).collect();
+    let sel = bools(
+        selection,
+        &MeshContext {
+            mesh: m,
+            domain: Domain::Edge,
+        },
+    );
+    let selected: std::collections::HashSet<[u32; 2]> = edges
+        .iter()
+        .zip(&sel)
+        .filter(|(_, s)| **s)
+        .map(|(e, _)| *e)
+        .collect();
     // Corners at one point are joined across every unselected edge their
     // two faces share; each joined group keeps one point.
     let n = m.corner_verts.len();
@@ -1903,7 +2539,11 @@ pub fn split_edges(geometry: &Geometry, selection: &Field) -> Geometry {
     let out = g.mesh.as_mut().unwrap();
     out.positions = point_src.iter().map(|&v| m.positions[v]).collect();
     out.corner_verts = corner_verts.into();
-    out.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&point_src))).collect();
+    out.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&point_src)))
+        .collect();
     out.loose_edges = m
         .loose_edges
         .iter()
@@ -1913,7 +2553,12 @@ pub fn split_edges(geometry: &Geometry, selection: &Field) -> Geometry {
     g
 }
 
-fn edit_instances(geometry: &Geometry, selection: &Field, value: &Field, f: impl Fn(&Matrix4, Vector3) -> Matrix4) -> Geometry {
+fn edit_instances(
+    geometry: &Geometry,
+    selection: &Field,
+    value: &Field,
+    f: impl Fn(&Matrix4, Vector3) -> Matrix4,
+) -> Geometry {
     let mut g = geometry.clone();
     if let Some(inst) = &mut g.instances {
         let ctx = InstanceContext(inst);
@@ -1931,27 +2576,47 @@ fn edit_instances(geometry: &Geometry, selection: &Field, value: &Field, f: impl
 
 /// Translate Instances: moved by a vector — along each instance's own
 /// axes when `local`, else the geometry's.
-pub fn translate_instances(geometry: &Geometry, selection: &Field, translation: &Field, local: bool) -> Geometry {
+pub fn translate_instances(
+    geometry: &Geometry,
+    selection: &Field,
+    translation: &Field,
+    local: bool,
+) -> Geometry {
     edit_instances(geometry, selection, translation, |m, t| {
         let step = Matrix4::compose(t, Quaternion::IDENTITY, Vector3::ONE);
-        if local { m.multiply(&step) } else { step.multiply(m) }
+        if local {
+            m.multiply(&step)
+        } else {
+            step.multiply(m)
+        }
     })
 }
 
 /// Rotate Instances: turned by an Euler rotation (XYZ, radians) about each
 /// instance's own origin — about its own axes when `local`.
-pub fn rotate_instances(geometry: &Geometry, selection: &Field, rotation: &Field, local: bool) -> Geometry {
+pub fn rotate_instances(
+    geometry: &Geometry,
+    selection: &Field,
+    rotation: &Field,
+    local: bool,
+) -> Geometry {
     edit_instances(geometry, selection, rotation, |m, r| {
         let (t, q, s) = m.decompose();
         let rq = euler(r);
-        let q = if local { q.multiply(rq) } else { rq.multiply(q) };
+        let q = if local {
+            q.multiply(rq)
+        } else {
+            rq.multiply(q)
+        };
         Matrix4::compose(t, q, s)
     })
 }
 
 /// Scale Instances: each scaled about its own origin, along its own axes.
 pub fn scale_instances(geometry: &Geometry, selection: &Field, scale: &Field) -> Geometry {
-    edit_instances(geometry, selection, scale, |m, s| m.multiply(&Matrix4::compose(Vector3::ZERO, Quaternion::IDENTITY, s)))
+    edit_instances(geometry, selection, scale, |m, s| {
+        m.multiply(&Matrix4::compose(Vector3::ZERO, Quaternion::IDENTITY, s))
+    })
 }
 
 pub use super::sample::{attribute_statistic, bounding_box, domain_size};
@@ -1978,12 +2643,16 @@ impl CurveSample {
 /// cyclic flag and the old curve it came from — point attributes
 /// interpolated (floats and vectors linearly, others from the nearer).
 pub(super) fn rebuild_curves(c: &Curves, curves: Vec<(Vec<CurveSample>, bool, usize)>) -> Curves {
-    let mut out = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+    let mut out = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     let mut samples = Vec::new();
     let mut from_curve = Vec::new();
     for (list, cyclic, k) in curves {
         for s in &list {
-            out.positions.push(s.at.unwrap_or_else(|| c.positions[s.a].lerp(c.positions[s.b], s.t)));
+            out.positions
+                .push(s.at.unwrap_or_else(|| c.positions[s.a].lerp(c.positions[s.b], s.t)));
         }
         samples.extend(list);
         out.curve_offsets.push(out.positions.len() as u32);
@@ -1991,15 +2660,29 @@ pub(super) fn rebuild_curves(c: &Curves, curves: Vec<(Vec<CurveSample>, bool, us
         from_curve.push(k);
     }
     for (name, col) in &c.point_attributes {
-        let near: Vec<usize> = samples.iter().map(|s| if s.t < 0.5 { s.a } else { s.b }).collect();
+        let near: Vec<usize> = samples
+            .iter()
+            .map(|s| if s.t < 0.5 { s.a } else { s.b })
+            .collect();
         let new = match col {
-            Column::Float(v) => Column::Float(samples.iter().map(|s| v[s.a] + (v[s.b] - v[s.a]) * s.t).collect()),
-            Column::Vector(v) => Column::Vector(samples.iter().map(|s| v[s.a].lerp(v[s.b], s.t)).collect()),
+            Column::Float(v) => Column::Float(
+                samples
+                    .iter()
+                    .map(|s| v[s.a] + (v[s.b] - v[s.a]) * s.t)
+                    .collect(),
+            ),
+            Column::Vector(v) => {
+                Column::Vector(samples.iter().map(|s| v[s.a].lerp(v[s.b], s.t)).collect())
+            }
             other => other.gather(&near),
         };
         out.point_attributes.insert(name.clone(), new);
     }
-    out.curve_attributes = c.curve_attributes.iter().map(|(k, col)| (k.clone(), col.gather(&from_curve))).collect();
+    out.curve_attributes = c
+        .curve_attributes
+        .iter()
+        .map(|(k, col)| (k.clone(), col.gather(&from_curve)))
+        .collect();
     out
 }
 
@@ -2022,13 +2705,29 @@ fn sample_at(idx: &[usize], acc: &[f32], t: f32) -> CurveSample {
     if idx.len() < 2 {
         return CurveSample::lerp(idx[0], idx[0], 0.0);
     }
-    let seg = acc.windows(2).position(|w| t <= w[1]).unwrap_or(acc.len() - 2);
+    let seg = acc
+        .windows(2)
+        .position(|w| t <= w[1])
+        .unwrap_or(acc.len() - 2);
     let (a, b) = (acc[seg], acc[seg + 1]);
-    CurveSample::lerp(idx[seg], idx[seg + 1], if b > a { ((t - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 })
+    CurveSample::lerp(
+        idx[seg],
+        idx[seg + 1],
+        if b > a {
+            ((t - a) / (b - a)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+    )
 }
 
-pub use super::curve_types::{bezier_segment, handle_type_selection, set_handle_positions, set_handle_type, set_spline_cyclic, set_spline_resolution, set_spline_type};
-pub use super::volume::{distribute_points_in_volume, mesh_to_volume, points_to_volume, volume_cube, volume_to_mesh};
+pub use super::curve_types::{
+    bezier_segment, handle_type_selection, set_handle_positions, set_handle_type,
+    set_spline_cyclic, set_spline_resolution, set_spline_type,
+};
+pub use super::volume::{
+    distribute_points_in_volume, mesh_to_volume, points_to_volume, volume_cube, volume_to_mesh,
+};
 
 /// Arc: part of a circle in the XZ plane, `sweep` radians from
 /// `start_angle`, `resolution` points; closed when it goes all the way.
@@ -2060,14 +2759,20 @@ pub fn curve_star(points: u32, inner_radius: f32, outer_radius: f32, twist: f32)
         outer.push(tip);
     }
     let mut c = Curves::single(pts, true);
-    c.point_attributes.insert("outer_points".into(), Column::Bool(outer.into()));
+    c.point_attributes
+        .insert("outer_points".into(), Column::Bool(outer.into()));
     Geometry::from_curves(c)
 }
 
 /// Quadrilateral: a `width` × `height` rectangle in XZ, closed.
 pub fn curve_quadrilateral(width: f32, height: f32) -> Geometry {
     let (x, z) = (width / 2.0, height / 2.0);
-    let pts = vec![Vector3::new(-x, 0.0, -z), Vector3::new(x, 0.0, -z), Vector3::new(x, 0.0, z), Vector3::new(-x, 0.0, z)];
+    let pts = vec![
+        Vector3::new(-x, 0.0, -z),
+        Vector3::new(x, 0.0, -z),
+        Vector3::new(x, 0.0, z),
+        Vector3::new(-x, 0.0, z),
+    ];
     Geometry::from_curves(Curves::single(pts, true))
 }
 
@@ -2076,19 +2781,34 @@ pub fn reverse_curve(geometry: &Geometry, selection: &Field) -> Geometry {
     let Some(c) = &geometry.curves else {
         return geometry.clone();
     };
-    let sel = bools(selection, &CurveContext { curves: c, domain: Domain::Curve });
+    let sel = bools(
+        selection,
+        &CurveContext {
+            curves: c,
+            domain: Domain::Curve,
+        },
+    );
     let lists = (0..c.curves_len())
         .map(|k| {
             let mut idx: Vec<usize> = c.points(k).collect();
             if sel[k] {
                 idx.reverse();
             }
-            (idx.into_iter().map(|i| CurveSample::lerp(i, i, 0.0)).collect(), c.cyclic[k], k)
+            (
+                idx.into_iter()
+                    .map(|i| CurveSample::lerp(i, i, 0.0))
+                    .collect(),
+                c.cyclic[k],
+                k,
+            )
         })
         .collect();
     let mut out = rebuild_curves(c, lists);
     // A reversed Bézier's left handles are its right ones.
-    if let (Some(Column::Vector(l)), Some(Column::Vector(r))) = (out.point_attributes.get("handle_left").cloned(), out.point_attributes.get("handle_right").cloned()) {
+    if let (Some(Column::Vector(l)), Some(Column::Vector(r))) = (
+        out.point_attributes.get("handle_left").cloned(),
+        out.point_attributes.get("handle_right").cloned(),
+    ) {
         let (mut nl, mut nr) = (l.clone(), r.clone());
         for k in (0..out.curves_len()).filter(|&k| sel[k]) {
             for i in out.points(k) {
@@ -2096,8 +2816,10 @@ pub fn reverse_curve(geometry: &Geometry, selection: &Field) -> Geometry {
                 nr[i] = l[i];
             }
         }
-        out.point_attributes.insert("handle_left".into(), Column::Vector(nl));
-        out.point_attributes.insert("handle_right".into(), Column::Vector(nr));
+        out.point_attributes
+            .insert("handle_left".into(), Column::Vector(nl));
+        out.point_attributes
+            .insert("handle_right".into(), Column::Vector(nr));
     }
     let mut g = geometry.clone();
     g.curves = Some(out);
@@ -2114,7 +2836,11 @@ pub fn subdivide_curve(geometry: &Geometry, cuts: u32) -> Geometry {
         .map(|k| {
             let idx: Vec<usize> = c.points(k).collect();
             let mut list = Vec::new();
-            let segs = if c.cyclic[k] { idx.len() } else { idx.len().saturating_sub(1) };
+            let segs = if c.cyclic[k] {
+                idx.len()
+            } else {
+                idx.len().saturating_sub(1)
+            };
             for s in 0..idx.len() {
                 list.push(CurveSample::lerp(idx[s], idx[s], 0.0));
                 if s < segs {
@@ -2199,7 +2925,12 @@ pub fn fillet_curve(geometry: &Geometry, radius: f32, count: u32) -> Geometry {
                     let u = 1.0 - t;
                     let at = pa * (u * u) + p * (2.0 * u * t) + pb * (t * t);
                     // Attributes from the corner's own point.
-                    list.push(CurveSample { a: i, b: i, t: 0.0, at: Some(at) });
+                    list.push(CurveSample {
+                        a: i,
+                        b: i,
+                        t: 0.0,
+                        at: Some(at),
+                    });
                 }
             }
             (list, c.cyclic[k], k)
@@ -2216,7 +2947,9 @@ pub fn curve_length(geometry: &Geometry) -> f32 {
     let Some(c) = &geometry.curves else {
         return 0.0;
     };
-    (0..c.curves_len()).map(|k| *curve_lengths(c, k).1.last().unwrap()).sum()
+    (0..c.curves_len())
+        .map(|k| *curve_lengths(c, k).1.last().unwrap())
+        .sum()
 }
 
 /// Set Curve Tilt: each selected curve point's `tilt`, radians, which
@@ -2224,7 +2957,10 @@ pub fn curve_length(geometry: &Geometry) -> f32 {
 pub fn set_curve_tilt(geometry: &Geometry, selection: &Field, tilt: &Field) -> Geometry {
     let mut g = geometry.clone();
     if let Some(c) = &mut g.curves {
-        let ctx = CurveContext { curves: c, domain: Domain::Point };
+        let ctx = CurveContext {
+            curves: c,
+            domain: Domain::Point,
+        };
         let sel = bools(selection, &ctx);
         let new = floats(tilt, &ctx);
         let mut col = match c.point_attributes.get("tilt") {
@@ -2249,9 +2985,16 @@ pub fn set_curve_tilt(geometry: &Geometry, selection: &Field, tilt: &Field) -> G
 pub fn set_material_index(geometry: &Geometry, selection: &Field, index: &Field) -> Geometry {
     let mut g = geometry.clone();
     if let Some(m) = &mut g.mesh {
-        let ctx = MeshContext { mesh: m, domain: Domain::Face };
+        let ctx = MeshContext {
+            mesh: m,
+            domain: Domain::Face,
+        };
         let sel = bools(selection, &ctx);
-        let new: Vec<i32> = index.evaluate(&ctx).iter().map(|v| v.as_int().max(0)).collect();
+        let new: Vec<i32> = index
+            .evaluate(&ctx)
+            .iter()
+            .map(|v| v.as_int().max(0))
+            .collect();
         let mut col = match m.face_attributes.get("material_index") {
             Some(Column::Int(v)) => v.clone(),
             _ => vec![0; m.faces_len()].into(),
@@ -2261,7 +3004,8 @@ pub fn set_material_index(geometry: &Geometry, selection: &Field, index: &Field)
                 col[f] = new[f];
             }
         }
-        m.face_attributes.insert("material_index".into(), Column::Int(col));
+        m.face_attributes
+            .insert("material_index".into(), Column::Int(col));
     }
     g
 }
@@ -2322,7 +3066,10 @@ pub fn dual_mesh(geometry: &Geometry) -> Geometry {
             // Wound to face the way the surface did at the point.
             let mut n = Vector3::ZERO;
             for k in 0..ring.len() {
-                let (p, q) = (centres[ring[k] as usize], centres[ring[(k + 1) % ring.len()] as usize]);
+                let (p, q) = (
+                    centres[ring[k] as usize],
+                    centres[ring[(k + 1) % ring.len()] as usize],
+                );
                 n = n + p.cross(q);
             }
             if n.dot(point_n[v as usize]) < 0.0 {
@@ -2333,19 +3080,31 @@ pub fn dual_mesh(geometry: &Geometry) -> Geometry {
         }
     }
     let mut out = Mesh::new(centres, &faces);
-    out.face_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&from_point))).collect();
+    out.face_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&from_point)))
+        .collect();
     Geometry::from_mesh(out)
 }
 
 /// Extrude Mesh in point mode: each selected point gets a new point moved
 /// by `offset` (its normal when `None`) × `offset_scale`, joined by an
 /// edge. The new points are marked `top`.
-pub fn extrude_points(geometry: &Geometry, selection: &Field, offset: Option<&Field>, offset_scale: f32) -> Geometry {
+pub fn extrude_points(
+    geometry: &Geometry,
+    selection: &Field,
+    offset: Option<&Field>,
+    offset_scale: f32,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = &mut g.mesh else {
         return g;
     };
-    let ctx = MeshContext { mesh: m, domain: Domain::Point };
+    let ctx = MeshContext {
+        mesh: m,
+        domain: Domain::Point,
+    };
     let sel = bools(selection, &ctx);
     let off = match offset {
         Some(f) => vectors(f, &ctx),
@@ -2364,22 +3123,41 @@ pub fn extrude_points(geometry: &Geometry, selection: &Field, offset: Option<&Fi
             top.push(true);
         }
     }
-    m.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&src))).collect();
-    m.point_attributes.insert("top".into(), Column::Bool(top.into()));
+    m.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&src)))
+        .collect();
+    m.point_attributes
+        .insert("top".into(), Column::Bool(top.into()));
     g
 }
 
 /// Extrude Mesh in edge mode: each selected edge swept by its points'
 /// offsets into a quad (points shared between selected edges move once).
 /// The new edges' points are marked `top`, the new faces `side`.
-pub fn extrude_edges(geometry: &Geometry, selection: &Field, offset: Option<&Field>, offset_scale: f32) -> Geometry {
+pub fn extrude_edges(
+    geometry: &Geometry,
+    selection: &Field,
+    offset: Option<&Field>,
+    offset_scale: f32,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(m) = &mut g.mesh else {
         return g;
     };
     let edges = m.edges();
-    let sel = bools(selection, &MeshContext { mesh: m, domain: Domain::Edge });
-    let ctx = MeshContext { mesh: m, domain: Domain::Point };
+    let sel = bools(
+        selection,
+        &MeshContext {
+            mesh: m,
+            domain: Domain::Edge,
+        },
+    );
+    let ctx = MeshContext {
+        mesh: m,
+        domain: Domain::Point,
+    };
     let off = match offset {
         Some(f) => vectors(f, &ctx),
         None => m.point_normals(),
@@ -2405,8 +3183,13 @@ pub fn extrude_edges(geometry: &Geometry, selection: &Field, offset: Option<&Fie
     }
     let mut top = vec![false; n];
     top.resize(m.positions.len(), true);
-    m.point_attributes = m.point_attributes.iter().map(|(k, c)| (k.clone(), c.gather(&src))).collect();
-    m.point_attributes.insert("top".into(), Column::Bool(top.into()));
+    m.point_attributes = m
+        .point_attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&src)))
+        .collect();
+    m.point_attributes
+        .insert("top".into(), Column::Bool(top.into()));
     // The loose edges that were extruded become faces' edges.
     m.loose_edges.retain(|e| {
         let k = [e[0].min(e[1]), e[0].max(e[1])];
@@ -2429,7 +3212,8 @@ pub fn extrude_edges(geometry: &Geometry, selection: &Field, offset: Option<&Fie
     }
     let mut side = vec![false; old_faces];
     side.resize(m.faces_len(), true);
-    m.face_attributes.insert("side".into(), Column::Bool(side.into()));
+    m.face_attributes
+        .insert("side".into(), Column::Bool(side.into()));
     g
 }
 
@@ -2439,12 +3223,23 @@ pub fn extrude_edges(geometry: &Geometry, selection: &Field, offset: Option<&Fie
 /// JSON), `size` high, as closed poly curves in the XY plane — outlines and
 /// their holes — standing up and facing +Z, lines going down. Each
 /// glyph's curve segments are cut into `resolution` pieces.
-pub fn string_to_curves(font: &crate::loaders::typeface::Font, text: &str, size: f32, resolution: u32) -> Geometry {
-    let mut out = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+pub fn string_to_curves(
+    font: &crate::loaders::typeface::Font,
+    text: &str,
+    size: f32,
+    resolution: u32,
+) -> Geometry {
+    let mut out = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     for shape in font.generate_shapes(text, size as f64) {
         let pts = shape.extract_points(resolution.max(1) as usize);
         for ring in std::iter::once(&pts.shape).chain(pts.holes.iter()) {
-            let mut ring: Vec<Vector3> = ring.iter().map(|p| Vector3::new(p.x as f32, p.y as f32, 0.0)).collect();
+            let mut ring: Vec<Vector3> = ring
+                .iter()
+                .map(|p| Vector3::new(p.x as f32, p.y as f32, 0.0))
+                .collect();
             if ring.len() > 1 && ring[0].distance_to(*ring.last().unwrap()) < 1e-6 {
                 ring.pop();
             }
@@ -2472,7 +3267,14 @@ pub fn geometry_to_instance(geometries: &[Geometry]) -> Geometry {
 /// Instance on Points with Pick Instance: `instance` is itself instances,
 /// and each point takes the one at `instance_index` (wrapped), its own
 /// transform kept beneath the point's.
-pub fn instance_on_points_pick(points: &Geometry, selection: &Field, instance: &Geometry, instance_index: &Field, rotation: &Field, scale: &Field) -> Geometry {
+pub fn instance_on_points_pick(
+    points: &Geometry,
+    selection: &Field,
+    instance: &Geometry,
+    instance_index: &Field,
+    rotation: &Field,
+    scale: &Field,
+) -> Geometry {
     let Some(pool) = &instance.instances else {
         return instance_on_points(points, selection, instance, rotation, scale);
     };
@@ -2484,15 +3286,33 @@ pub fn instance_on_points_pick(points: &Geometry, selection: &Field, instance: &
     };
     let ctx = PointContext(&cloud);
     let sel = bools(selection, &ctx);
-    let rot: Vec<Quaternion> = rotation.evaluate(&ctx).iter().map(Value::as_rotation).collect();
+    let rot: Vec<Quaternion> = rotation
+        .evaluate(&ctx)
+        .iter()
+        .map(Value::as_rotation)
+        .collect();
     let scl = vectors(scale, &ctx);
-    let pick: Vec<usize> = instance_index.evaluate(&ctx).iter().map(|v| v.as_int().rem_euclid(pool.len() as i32) as usize).collect();
+    let pick: Vec<usize> = instance_index
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_int().rem_euclid(pool.len() as i32) as usize)
+        .collect();
     let kept: Vec<usize> = (0..pos.len()).filter(|&i| sel[i]).collect();
     let mut out = Instances {
         references: pool.references.clone(),
-        reference_index: kept.iter().map(|&i| pool.reference_index[pick[i]]).collect(),
-        transforms: kept.iter().map(|&i| Matrix4::compose(pos[i], rot[i], scl[i]).multiply(&pool.transforms[pick[i]])).collect(),
-        attributes: cloud.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect(),
+        reference_index: kept
+            .iter()
+            .map(|&i| pool.reference_index[pick[i]])
+            .collect(),
+        transforms: kept
+            .iter()
+            .map(|&i| Matrix4::compose(pos[i], rot[i], scl[i]).multiply(&pool.transforms[pick[i]]))
+            .collect(),
+        attributes: cloud
+            .attributes
+            .iter()
+            .map(|(k, c)| (k.clone(), c.gather(&kept)))
+            .collect(),
     };
     if let Some(existing) = &points.instances {
         out.append(existing);
@@ -2547,7 +3367,15 @@ pub struct TextLayout {
 
 impl Default for TextLayout {
     fn default() -> Self {
-        Self { size: 1.0, character_spacing: 1.0, word_spacing: 1.0, line_spacing: 1.0, align: -1.0, pivot: PivotPoint::BottomLeft, resolution: 8 }
+        Self {
+            size: 1.0,
+            character_spacing: 1.0,
+            word_spacing: 1.0,
+            line_spacing: 1.0,
+            align: -1.0,
+            pivot: PivotPoint::BottomLeft,
+            resolution: 8,
+        }
     }
 }
 
@@ -2556,9 +3384,16 @@ impl Default for TextLayout {
 /// along lines — with the instance attributes `line` (the line's index) and
 /// `pivot_point` (where the layout's pivot is on that character, in the
 /// text's frame). Text stands in the XY plane facing +Z, lines going down.
-pub fn string_to_curve_instances(font: &crate::loaders::typeface::Font, text: &str, layout: &TextLayout) -> Geometry {
+pub fn string_to_curve_instances(
+    font: &crate::loaders::typeface::Font,
+    text: &str,
+    layout: &TextLayout,
+) -> Geometry {
     let scale = layout.size as f64 / font.resolution;
-    let line_height = ((font.bounding_box_y_max - font.bounding_box_y_min + font.underline_thickness) * scale) as f32 * layout.line_spacing;
+    let line_height = ((font.bounding_box_y_max - font.bounding_box_y_min
+        + font.underline_thickness)
+        * scale) as f32
+        * layout.line_spacing;
     // One reference per glyph drawn: characters without one share `?`.
     let mut glyph_of: std::collections::HashMap<String, u32> = Default::default();
     let mut references: Vec<Arc<Geometry>> = Vec::new();
@@ -2582,10 +3417,20 @@ pub fn string_to_curve_instances(font: &crate::loaders::typeface::Font, text: &s
                 None => continue,
             },
         };
-        let advance = (glyph.ha * scale) as f32 * if ch == ' ' { layout.word_spacing } else { layout.character_spacing };
+        let advance = (glyph.ha * scale) as f32
+            * if ch == ' ' {
+                layout.word_spacing
+            } else {
+                layout.character_spacing
+            };
         if ch != ' ' {
             let r = *glyph_of.entry(key.clone()).or_insert_with(|| {
-                references.push(Arc::new(string_to_curves(font, &key, layout.size, layout.resolution)));
+                references.push(Arc::new(string_to_curves(
+                    font,
+                    &key,
+                    layout.size,
+                    layout.resolution,
+                )));
                 (references.len() - 1) as u32
             });
             placed.push((r, x, line, advance, ch));
@@ -2603,11 +3448,18 @@ pub fn string_to_curve_instances(font: &crate::loaders::typeface::Font, text: &s
         transforms.push(Matrix4::compose(at, Quaternion::IDENTITY, Vector3::ONE));
         lines.push(line as i32);
         // The glyph's box (or its advance, for an empty one).
-        let pts = &references[r as usize].curves.as_ref().map(|c| c.positions.clone()).unwrap_or_default();
+        let pts = &references[r as usize]
+            .curves
+            .as_ref()
+            .map(|c| c.positions.clone())
+            .unwrap_or_default();
         let (lo, hi) = if pts.is_empty() {
             (Vector3::ZERO, Vector3::new(advance, layout.size, 0.0))
         } else {
-            (pts.iter().fold(pts[0], |a, p| a.min(*p)), pts.iter().fold(pts[0], |a, p| a.max(*p)))
+            (
+                pts.iter().fold(pts[0], |a, p| a.min(*p)),
+                pts.iter().fold(pts[0], |a, p| a.max(*p)),
+            )
         };
         let mid = (lo + hi) * 0.5;
         let local = match layout.pivot {
@@ -2624,7 +3476,12 @@ pub fn string_to_curve_instances(font: &crate::loaders::typeface::Font, text: &s
     let mut attributes = Attributes::new();
     attributes.insert("line".into(), Column::Int(lines.into()));
     attributes.insert("pivot_point".into(), Column::Vector(pivots.into()));
-    Geometry::from_instances(Instances { references, reference_index: placed.iter().map(|p| p.0).collect(), transforms: transforms.into(), attributes })
+    Geometry::from_instances(Instances {
+        references,
+        reference_index: placed.iter().map(|p| p.0).collect(),
+        transforms: transforms.into(),
+        attributes,
+    })
 }
 
 /// A node applied where Blender applies it: to the geometry's own
@@ -2635,9 +3492,20 @@ pub fn on_instances(geometry: &Geometry, f: &dyn Fn(&Geometry) -> Geometry) -> G
     let Some(inst) = &geometry.instances else {
         return f(geometry);
     };
-    let own = Geometry { instances: None, ..geometry.clone() };
-    let mut out = if own.is_empty() { Geometry::default() } else { f(&own) };
-    let references = inst.references.iter().map(|r| Arc::new(on_instances(r, f))).collect();
+    let own = Geometry {
+        instances: None,
+        ..geometry.clone()
+    };
+    let mut out = if own.is_empty() {
+        Geometry::default()
+    } else {
+        f(&own)
+    };
+    let references = inst
+        .references
+        .iter()
+        .map(|r| Arc::new(on_instances(r, f)))
+        .collect();
     let mut done = inst.clone();
     done.references = references;
     out.instances = Some(match out.instances.take() {
@@ -2656,22 +3524,48 @@ pub fn on_instances(geometry: &Geometry, f: &dyn Fn(&Geometry) -> Geometry) -> G
 /// volume as five geometries.
 pub fn separate_components(geometry: &Geometry) -> [Geometry; 5] {
     [
-        Geometry { mesh: geometry.mesh.clone(), ..Default::default() },
-        Geometry { curves: geometry.curves.clone(), ..Default::default() },
-        Geometry { points: geometry.points.clone(), ..Default::default() },
-        Geometry { instances: geometry.instances.clone(), ..Default::default() },
-        Geometry { volume: geometry.volume.clone(), ..Default::default() },
+        Geometry {
+            mesh: geometry.mesh.clone(),
+            ..Default::default()
+        },
+        Geometry {
+            curves: geometry.curves.clone(),
+            ..Default::default()
+        },
+        Geometry {
+            points: geometry.points.clone(),
+            ..Default::default()
+        },
+        Geometry {
+            instances: geometry.instances.clone(),
+            ..Default::default()
+        },
+        Geometry {
+            volume: geometry.volume.clone(),
+            ..Default::default()
+        },
     ]
 }
 
 /// Split to Instances: the selected elements of `domain` grouped by
 /// `group_id`, each group an instance of its own geometry (in place), with
 /// the instance attribute `group_id`.
-pub fn split_to_instances(geometry: &Geometry, domain: Domain, selection: &Field, group_id: &Field) -> Geometry {
+pub fn split_to_instances(
+    geometry: &Geometry,
+    domain: Domain,
+    selection: &Field,
+    group_id: &Field,
+) -> Geometry {
     let ids: Vec<i32> = match super::sample::context_for(geometry, domain) {
         Some(ctx) => {
             let sel = bools(selection, ctx.as_ref());
-            group_id.evaluate(ctx.as_ref()).iter().zip(&sel).filter(|(_, s)| **s).map(|(v, _)| v.as_int()).collect()
+            group_id
+                .evaluate(ctx.as_ref())
+                .iter()
+                .zip(&sel)
+                .filter(|(_, s)| **s)
+                .map(|(v, _)| v.as_int())
+                .collect()
         }
         None => return Geometry::default(),
     };
@@ -2683,14 +3577,23 @@ pub fn split_to_instances(geometry: &Geometry, domain: Domain, selection: &Field
         let not_k = Field::binary(
             super::field::Binary::Or,
             Field::unary(super::field::Unary::Not, selection.clone()),
-            Field::compare(super::field::Compare::NotEqual, group_id.clone(), Field::from(k)),
+            Field::compare(
+                super::field::Compare::NotEqual,
+                group_id.clone(),
+                Field::from(k),
+            ),
         );
         references.push(Arc::new(delete_geometry(geometry, domain, &not_k)));
     }
     let n = references.len();
     let mut attributes = Attributes::new();
     attributes.insert("group_id".into(), Column::Int(groups.into()));
-    Geometry::from_instances(Instances { references, reference_index: (0..n as u32).collect(), transforms: vec![Matrix4::identity(); n].into(), attributes })
+    Geometry::from_instances(Instances {
+        references,
+        reference_index: (0..n as u32).collect(),
+        transforms: vec![Matrix4::identity(); n].into(),
+        attributes,
+    })
 }
 
 /// Instances to Points: a point at each selected instance's position,
@@ -2704,9 +3607,19 @@ pub fn instances_to_points(geometry: &Geometry, selection: &Field, radius: &Fiel
     let r = floats(radius, &ctx);
     let kept: Vec<usize> = (0..inst.len()).filter(|&i| sel[i]).collect();
     let pos = ctx.position();
-    let mut attributes: Attributes = inst.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect();
-    attributes.insert("radius".into(), Column::Float(kept.iter().map(|&i| r[i]).collect()));
-    Geometry::from_points(PointCloud { positions: kept.iter().map(|&i| pos[i]).collect(), attributes })
+    let mut attributes: Attributes = inst
+        .attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&kept)))
+        .collect();
+    attributes.insert(
+        "radius".into(),
+        Column::Float(kept.iter().map(|&i| r[i]).collect()),
+    );
+    Geometry::from_points(PointCloud {
+        positions: kept.iter().map(|&i| pos[i]).collect(),
+        attributes,
+    })
 }
 
 /// Points to Curves: the points joined into curves, one per `curve_group_id`
@@ -2716,11 +3629,23 @@ pub fn points_to_curves(geometry: &Geometry, curve_group_id: &Field, weight: &Fi
         return Geometry::default();
     };
     let ctx = PointContext(&cloud);
-    let ids: Vec<i32> = curve_group_id.evaluate(&ctx).iter().map(|v| v.as_int()).collect();
+    let ids: Vec<i32> = curve_group_id
+        .evaluate(&ctx)
+        .iter()
+        .map(|v| v.as_int())
+        .collect();
     let w = floats(weight, &ctx);
     let mut order: Vec<usize> = (0..pos.len()).collect();
-    order.sort_by(|&a, &b| ids[a].cmp(&ids[b]).then(w[a].partial_cmp(&w[b]).unwrap_or(std::cmp::Ordering::Equal)).then(a.cmp(&b)));
-    let mut out = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+    order.sort_by(|&a, &b| {
+        ids[a]
+            .cmp(&ids[b])
+            .then(w[a].partial_cmp(&w[b]).unwrap_or(std::cmp::Ordering::Equal))
+            .then(a.cmp(&b))
+    });
+    let mut out = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     for (k, &i) in order.iter().enumerate() {
         if k > 0 && ids[i] != ids[order[k - 1]] {
             out.curve_offsets.push(out.positions.len() as u32);
@@ -2732,13 +3657,22 @@ pub fn points_to_curves(geometry: &Geometry, curve_group_id: &Field, weight: &Fi
         out.curve_offsets.push(out.positions.len() as u32);
         out.cyclic.push(false);
     }
-    out.point_attributes = cloud.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&order))).collect();
+    out.point_attributes = cloud
+        .attributes
+        .iter()
+        .map(|(k, c)| (k.clone(), c.gather(&order)))
+        .collect();
     Geometry::from_curves(out)
 }
 
-pub use super::deform::{bend, bulge, displace, explode, lattice, shear, smooth, spherify, taper, twist, wave};
-pub use super::mograph::{clone_onto, cloner, plain_effector, push_apart, random_effector, signal_effector, step_effector, target_effector};
+pub use super::deform::{
+    bend, bulge, displace, explode, lattice, shear, smooth, spherify, taper, twist, wave,
+};
 pub use super::modeling::{clip, mirror, solidify, voronoi_fracture, voxel_remesh, wireframe};
+pub use super::mograph::{
+    clone_onto, cloner, plain_effector, push_apart, random_effector, signal_effector,
+    step_effector, target_effector,
+};
 
 /// Remove Named Attribute: the attribute gone from every domain and
 /// component.

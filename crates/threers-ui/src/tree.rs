@@ -491,18 +491,26 @@ impl Ui {
             self.set_scroll_top(id, scroll_top);
             return true;
         }
-        let (super::style::Length::Px(to), super::style::Length::Px(from)) = (top, was.top) else { return false };
+        let (super::style::Length::Px(to), super::style::Length::Px(from)) = (top, was.top) else {
+            return false;
+        };
         // (in a box that scrolls, where it is may be how far that goes; and
         // what's placed by it, or sized by both its ends, isn't only moved)
-        let absolute = is.position == crate::style::Position::Absolute && is.bottom == super::style::Length::Auto;
-        if scroll_top != was.scroll_top || !absolute || self.ancestors(id).any(|a| self.style(a).clip) {
+        let absolute = is.position == crate::style::Position::Absolute
+            && is.bottom == super::style::Length::Auto;
+        if scroll_top != was.scroll_top
+            || !absolute
+            || self.ancestors(id).any(|a| self.style(a).clip)
+        {
             return false;
         }
         let by = to - from;
         let mut stack = vec![id.0];
         while let Some(i) = stack.pop() {
             let s = &self.nodes[i].style;
-            if s.display == crate::style::Display::None || (i != id.0 && s.position == crate::style::Position::Fixed) {
+            if s.display == crate::style::Display::None
+                || (i != id.0 && s.position == crate::style::Position::Fixed)
+            {
                 continue;
             }
             self.nodes[i].rect.y += by;
@@ -531,7 +539,11 @@ impl Ui {
             let end = (n.scroll_height - visible).max(0.0);
             let scrolled = s.scroll_top.clamp(0.0, end);
             let ratio = self.pixel_ratio;
-            let scrolled = if scrolled < end { ((scrolled * ratio).round() / ratio).min(end) } else { end };
+            let scrolled = if scrolled < end {
+                ((scrolled * ratio).round() / ratio).min(end)
+            } else {
+                end
+            };
             let delta = scrolled - n.scrolled;
             if delta == 0.0 {
                 continue;
@@ -540,7 +552,9 @@ impl Ui {
             let mut stack: Vec<usize> = self.nodes[id.0].children.iter().map(|c| c.0).collect();
             while let Some(i) = stack.pop() {
                 let s = &self.nodes[i].style;
-                if s.display == crate::style::Display::None || s.position == crate::style::Position::Fixed {
+                if s.display == crate::style::Display::None
+                    || s.position == crate::style::Position::Fixed
+                {
                     continue;
                 }
                 self.nodes[i].rect.y -= delta;
@@ -612,7 +626,11 @@ impl Ui {
     #[track_caller]
     fn add(&mut self, parent: NodeId, mut style: Style, kind: NodeKind) -> NodeId {
         // (a parent gone: the root, in a release build)
-        let parent = if self.check(parent) { parent } else { self.root() };
+        let parent = if self.check(parent) {
+            parent
+        } else {
+            self.root()
+        };
         // A box without a font of its own: its parent's (CSS inherits it).
         let inherits = if matches!(kind, NodeKind::Box) {
             inheritable(&style)

@@ -82,7 +82,8 @@ impl Writer {
             Column::Rotation(v) => {
                 self.u8(5);
                 self.len(v.len());
-                v.iter().for_each(|q| [q.x, q.y, q.z, q.w].into_iter().for_each(|x| self.f32(x)));
+                v.iter()
+                    .for_each(|q| [q.x, q.y, q.z, q.w].into_iter().for_each(|x| self.f32(x)));
             }
         }
     }
@@ -94,7 +95,11 @@ impl Writer {
         }
     }
     fn geometry(&mut self, g: &Geometry) {
-        let flags = g.mesh.is_some() as u8 | (g.points.is_some() as u8) << 1 | (g.curves.is_some() as u8) << 2 | (g.instances.is_some() as u8) << 3 | (g.volume.is_some() as u8) << 4;
+        let flags = g.mesh.is_some() as u8
+            | (g.points.is_some() as u8) << 1
+            | (g.curves.is_some() as u8) << 2
+            | (g.instances.is_some() as u8) << 3
+            | (g.volume.is_some() as u8) << 4;
         self.u8(flags);
         if let Some(m) = &g.mesh {
             self.vec3s(&m.positions);
@@ -158,7 +163,11 @@ type R<T> = Result<T, String>;
 
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> R<&[u8]> {
-        let end = self.at.checked_add(n).filter(|&e| e <= self.b.len()).ok_or("the bake ends early")?;
+        let end = self
+            .at
+            .checked_add(n)
+            .filter(|&e| e <= self.b.len())
+            .ok_or("the bake ends early")?;
         let s = &self.b[self.at..end];
         self.at = end;
         Ok(s)
@@ -190,7 +199,9 @@ impl Reader<'_> {
     }
     fn vec3s(&mut self) -> R<Vec<Vector3>> {
         let n = self.len(12)?;
-        (0..n).map(|_| Ok(Vector3::new(self.f32()?, self.f32()?, self.f32()?))).collect()
+        (0..n)
+            .map(|_| Ok(Vector3::new(self.f32()?, self.f32()?, self.f32()?)))
+            .collect()
     }
     fn u32s(&mut self) -> R<Vec<u32>> {
         let n = self.len(4)?;
@@ -204,20 +215,43 @@ impl Reader<'_> {
             }
             1 => {
                 let n = self.len(4)?;
-                Column::Int((0..n).map(|_| self.u32().map(|x| x as i32)).collect::<R<_>>()?)
+                Column::Int(
+                    (0..n)
+                        .map(|_| self.u32().map(|x| x as i32))
+                        .collect::<R<_>>()?,
+                )
             }
             2 => {
                 let n = self.len(1)?;
-                Column::Bool((0..n).map(|_| self.u8().map(|x| x != 0)).collect::<R<_>>()?)
+                Column::Bool(
+                    (0..n)
+                        .map(|_| self.u8().map(|x| x != 0))
+                        .collect::<R<_>>()?,
+                )
             }
             3 => Column::Vector(self.vec3s()?.into()),
             4 => {
                 let n = self.len(16)?;
-                Column::Color((0..n).map(|_| Ok([self.f32()?, self.f32()?, self.f32()?, self.f32()?])).collect::<R<_>>()?)
+                Column::Color(
+                    (0..n)
+                        .map(|_| Ok([self.f32()?, self.f32()?, self.f32()?, self.f32()?]))
+                        .collect::<R<_>>()?,
+                )
             }
             5 => {
                 let n = self.len(16)?;
-                Column::Rotation((0..n).map(|_| Ok(crate::math::Quaternion { x: self.f32()?, y: self.f32()?, z: self.f32()?, w: self.f32()? })).collect::<R<_>>()?)
+                Column::Rotation(
+                    (0..n)
+                        .map(|_| {
+                            Ok(crate::math::Quaternion {
+                                x: self.f32()?,
+                                y: self.f32()?,
+                                z: self.f32()?,
+                                w: self.f32()?,
+                            })
+                        })
+                        .collect::<R<_>>()?,
+                )
             }
             t => return Err(format!("unknown column type {t}")),
         })
@@ -246,7 +280,12 @@ impl Reader<'_> {
                 positions: positions.into(),
                 face_offsets: face_offsets.into(),
                 corner_verts: corner_verts.into(),
-                loose_edges: loose.as_chunks::<2>().0.iter().map(|c| [c[0], c[1]]).collect(),
+                loose_edges: loose
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| [c[0], c[1]])
+                    .collect(),
                 point_attributes: self.attributes()?,
                 face_attributes: self.attributes()?,
                 corner_attributes: self.attributes()?,
@@ -255,24 +294,45 @@ impl Reader<'_> {
             g.mesh = Some(mesh);
         }
         if flags & 2 != 0 {
-            g.points = Some(PointCloud { positions: self.vec3s()?.into(), attributes: self.attributes()? });
+            g.points = Some(PointCloud {
+                positions: self.vec3s()?.into(),
+                attributes: self.attributes()?,
+            });
         }
         if flags & 4 != 0 {
             let positions = self.vec3s()?;
             let curve_offsets = self.u32s()?;
             let n = self.len(1)?;
-            let cyclic = (0..n).map(|_| self.u8().map(|b| b != 0)).collect::<R<_>>()?;
-            let curves = Curves { positions: positions.into(), curve_offsets: curve_offsets.into(), cyclic, point_attributes: self.attributes()?, curve_attributes: self.attributes()? };
-            if curves.curve_offsets.windows(2).any(|w| w[0] > w[1]) || curves.curve_offsets.last().is_some_and(|&e| e as usize > curves.positions.len()) {
+            let cyclic = (0..n)
+                .map(|_| self.u8().map(|b| b != 0))
+                .collect::<R<_>>()?;
+            let curves = Curves {
+                positions: positions.into(),
+                curve_offsets: curve_offsets.into(),
+                cyclic,
+                point_attributes: self.attributes()?,
+                curve_attributes: self.attributes()?,
+            };
+            if curves.curve_offsets.windows(2).any(|w| w[0] > w[1])
+                || curves
+                    .curve_offsets
+                    .last()
+                    .is_some_and(|&e| e as usize > curves.positions.len())
+            {
                 return Err("curve offsets out of order".into());
             }
             g.curves = Some(curves);
         }
         if flags & 8 != 0 {
             let n = self.len(1)?;
-            let references = (0..n).map(|_| self.geometry(depth + 1).map(Arc::new)).collect::<R<Vec<_>>>()?;
+            let references = (0..n)
+                .map(|_| self.geometry(depth + 1).map(Arc::new))
+                .collect::<R<Vec<_>>>()?;
             let reference_index = self.u32s()?;
-            if reference_index.iter().any(|&r| r as usize >= references.len()) {
+            if reference_index
+                .iter()
+                .any(|&r| r as usize >= references.len())
+            {
                 return Err("an instance of a reference that is not there".into());
             }
             let t = self.len(64)?;
@@ -285,10 +345,19 @@ impl Reader<'_> {
                     Ok(Matrix4 { elements: e })
                 })
                 .collect::<R<_>>()?;
-            g.instances = Some(Instances { references, reference_index: reference_index.into(), transforms, attributes: self.attributes()? });
+            g.instances = Some(Instances {
+                references,
+                reference_index: reference_index.into(),
+                transforms,
+                attributes: self.attributes()?,
+            });
         }
         if flags & 16 != 0 {
-            let origin = self.vec3s()?.first().copied().ok_or("a volume without an origin")?;
+            let origin = self
+                .vec3s()?
+                .first()
+                .copied()
+                .ok_or("a volume without an origin")?;
             let mut v = Volume::new(origin, self.f32()?)?;
             if self.version >= 2 {
                 v.kind = match self.u8()? {
@@ -316,13 +385,25 @@ impl Reader<'_> {
 /// A decoded mesh's indices must be in range, or later nodes would panic.
 fn check_mesh(m: &Mesh) -> R<()> {
     let n = m.positions.len() as u32;
-    if m.face_offsets.windows(2).any(|w| w[0] > w[1]) || m.face_offsets.last().is_some_and(|&e| e as usize > m.corner_verts.len()) {
+    if m.face_offsets.windows(2).any(|w| w[0] > w[1])
+        || m.face_offsets
+            .last()
+            .is_some_and(|&e| e as usize > m.corner_verts.len())
+    {
         return Err("face offsets out of order".into());
     }
-    if m.corner_verts.iter().chain(m.loose_edges.iter().flatten()).any(|&v| v >= n) {
+    if m.corner_verts
+        .iter()
+        .chain(m.loose_edges.iter().flatten())
+        .any(|&v| v >= n)
+    {
         return Err("a corner of a point that is not there".into());
     }
-    let sizes = [(&m.point_attributes, m.positions.len()), (&m.face_attributes, m.faces_len()), (&m.corner_attributes, m.corner_verts.len())];
+    let sizes = [
+        (&m.point_attributes, m.positions.len()),
+        (&m.face_attributes, m.faces_len()),
+        (&m.corner_attributes, m.corner_verts.len()),
+    ];
     for (attrs, len) in sizes {
         if attrs.values().any(|c| c.len() != len) {
             return Err("an attribute the wrong length".into());
@@ -346,7 +427,11 @@ pub fn decode(bytes: &[u8]) -> Result<Geometry, String> {
         Some(m) if m == MAGIC_V1.as_slice() => 1,
         _ => return Err("not a geometry bake".into()),
     };
-    let mut r = Reader { b: bytes, at: 4, version };
+    let mut r = Reader {
+        b: bytes,
+        at: 4,
+        version,
+    };
     let g = r.geometry(0)?;
     if r.at != bytes.len() {
         return Err("bytes left over after the geometry".into());
@@ -389,7 +474,11 @@ impl BakedFrames {
         if bytes.get(..4) != Some(FRAMES_MAGIC.as_slice()) {
             return Err("not a simulation bake".into());
         }
-        let mut r = Reader { b: bytes, at: 4, version: 2 };
+        let mut r = Reader {
+            b: bytes,
+            at: 4,
+            version: 2,
+        };
         let dt = r.f32()?;
         let n = r.len(4)?;
         let mut frames = Vec::with_capacity(n);
@@ -405,7 +494,10 @@ impl super::tree::Simulator {
     /// `frames` steps of `dt` baked: every frame's result kept, for
     /// playback without simulating again.
     pub fn bake(&mut self, frames: usize, dt: f32) -> Result<BakedFrames, String> {
-        let mut out = BakedFrames { dt, frames: Vec::with_capacity(frames) };
+        let mut out = BakedFrames {
+            dt,
+            frames: Vec::with_capacity(frames),
+        };
         for _ in 0..frames {
             out.frames.push(self.step(dt)?);
         }

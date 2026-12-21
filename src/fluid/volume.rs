@@ -52,9 +52,6 @@ use super::passes::FluidFormats;
 use super::volume_config::{Atlas, FluidConfig3d, Vol, MG_COARSEST_3D};
 use super::PressureSolver;
 
-
-
-
 /// What a volume of this size will allocate, in bytes, before allocating it.
 ///
 /// `formats` must be [resolved](FluidFormats::resolve) against the
@@ -75,7 +72,11 @@ pub fn memory_for(resolution: u32, dye_resolution: u32, formats: FluidFormats) -
     super::volume_config::memory_bytes(
         resolution,
         dye_resolution,
-        [size(formats.dye), size(formats.volume_dye), size(formats.scalar)],
+        [
+            size(formats.dye),
+            size(formats.volume_dye),
+            size(formats.scalar),
+        ],
     )
 }
 
@@ -104,15 +105,13 @@ pub fn within_memory(budget: u64, ratio: u32, formats: FluidFormats) -> (u32, u3
     super::volume_config::within_bytes(
         budget,
         ratio,
-        [size(formats.dye), size(formats.volume_dye), size(formats.scalar)],
+        [
+            size(formats.dye),
+            size(formats.volume_dye),
+            size(formats.scalar),
+        ],
     )
 }
-
-
-
-
-
-
 
 const VOL_SIZE: u64 = std::mem::size_of::<Vol>() as u64;
 
@@ -300,7 +299,6 @@ struct Ubo {
     buffer: wgpu::Buffer,
     slot: usize,
 }
-
 
 /// One coarse level of the volume's multigrid solver.
 struct MgLevel3 {

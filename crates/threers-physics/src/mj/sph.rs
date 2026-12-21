@@ -29,7 +29,9 @@ pub(super) struct SpatialHash {
 
 /// `spatialHashBucket`.
 fn bucket(c: [i64; 3], mask: usize) -> usize {
-    let mut h = (c[0] as u64).wrapping_mul(73856093) ^ (c[1] as u64).wrapping_mul(19349663) ^ (c[2] as u64).wrapping_mul(83492791);
+    let mut h = (c[0] as u64).wrapping_mul(73856093)
+        ^ (c[1] as u64).wrapping_mul(19349663)
+        ^ (c[2] as u64).wrapping_mul(83492791);
     h ^= h >> 32;
     h = h.wrapping_mul(0x9e3779b97f4a7c15);
     h ^= h >> 29;
@@ -285,12 +287,27 @@ fn prep(m: &Model, d: &Data, fi: usize, metric: bool) -> Option<State> {
     }
     let vol = (0..n).map(|i| mass[i] / rho[i]).collect();
     // Monaghan's 3D prefactor with the kernel's normalization cancelled.
-    Some(State { h, prefactor: 7.5 * std::f64::consts::PI * mu * h, hash, weld, vol, inv_mass })
+    Some(State {
+        h,
+        prefactor: 7.5 * std::f64::consts::PI * mu * h,
+        hash,
+        weld,
+        vol,
+        inv_mass,
+    })
 }
 
 /// `flexViscPairRow`: `nᵀ·(J(p1) − J(p2))` over the dofs, ascending, its
 /// zeros left out.
-fn pair_row(m: &Model, d: &Data, w1: usize, p1: V3, w2: usize, p2: V3, n: V3) -> (Vec<usize>, Vec<f64>) {
+fn pair_row(
+    m: &Model,
+    d: &Data,
+    w1: usize,
+    p1: V3,
+    w2: usize,
+    p2: V3,
+    n: V3,
+) -> (Vec<usize>, Vec<f64>) {
     let (b1, b2) = (&m.bodies[w1], &m.bodies[w2]);
     let (dn1, dn2) = (b1.dofnum, b2.dofnum);
     let (mut cols, mut val) = (Vec::new(), Vec::new());
@@ -375,7 +392,8 @@ fn metric_flex(m: &Model, d: &Data, fi: usize) -> bool {
     f.visc_possible()
         && f.vertbody.len() >= 2
         && SUPPORT_RATIO * f.radius > MINVAL
-        && !(super::sleep::filtering(m, d) && super::sleep::flex(m, d, fi) != super::sleep::State::Awake)
+        && !(super::sleep::filtering(m, d)
+            && super::sleep::flex(m, d, fi) != super::sleep::State::Awake)
 }
 
 /// `mj_effBuildFlexVisc`: each pair's coefficient and its row, flex by
@@ -383,7 +401,9 @@ fn metric_flex(m: &Model, d: &Data, fi: usize) -> bool {
 pub(super) fn metric_rows(m: &Model, d: &Data) -> Vec<(f64, Vec<usize>, Vec<f64>)> {
     let mut out = Vec::new();
     for fi in (0..m.flexes.len()).filter(|&fi| metric_flex(m, d, fi)) {
-        let Some(st) = prep(m, d, fi, true) else { continue };
+        let Some(st) = prep(m, d, fi, true) else {
+            continue;
+        };
         let x = &d.flexvert_xpos[fi];
         let h2 = st.h * st.h;
         st.hash.pairs(st.h, |i, j, r2| {
@@ -396,7 +416,11 @@ pub(super) fn metric_rows(m: &Model, d: &Data) -> Vec<(f64, Vec<usize>, Vec<f64>
             }
             let (p1, p2) = (x[i], x[j]);
             let inv_r = 1.0 / r2.sqrt();
-            let n = [(p1[0] - p2[0]) * inv_r, (p1[1] - p2[1]) * inv_r, (p1[2] - p2[2]) * inv_r];
+            let n = [
+                (p1[0] - p2[0]) * inv_r,
+                (p1[1] - p2[1]) * inv_r,
+                (p1[2] - p2[2]) * inv_r,
+            ];
             let (cols, val) = pair_row(m, d, st.weld[i], p1, st.weld[j], p2, n);
             if !cols.is_empty() {
                 out.push((coeff, cols, val));
@@ -416,10 +440,15 @@ pub(super) fn passive(m: &Model, d: &mut Data, fi: usize, clip: bool) {
         return;
     }
     let vel = flex::gather(m, d, fi, &d.qvel);
-    if vel.iter().all(|v| v[0] == 0.0 && v[1] == 0.0 && v[2] == 0.0) {
+    if vel
+        .iter()
+        .all(|v| v[0] == 0.0 && v[1] == 0.0 && v[2] == 0.0)
+    {
         return;
     }
-    let Some(st) = prep(m, d, fi, false) else { return };
+    let Some(st) = prep(m, d, fi, false) else {
+        return;
+    };
     let x = &d.flexvert_xpos[fi];
     let h2 = st.h * st.h;
     let mut c_sum = vec![0.0; n];
@@ -456,7 +485,11 @@ pub(super) fn passive(m: &Model, d: &mut Data, fi: usize, clip: bool) {
         });
     };
     accumulate(None, &mut c_sum, &mut frc);
-    let two_dt = if m.opt.timestep > 0.0 { 2.0 * m.opt.timestep } else { 0.0 };
+    let two_dt = if m.opt.timestep > 0.0 {
+        2.0 * m.opt.timestep
+    } else {
+        0.0
+    };
     // The symmetric Gershgorin bound `s_i = 2·dt·Σ_j c_ij / m_i`; past
     // one anywhere, the forces again, each pair over its larger.
     if clip && two_dt > 0.0 {

@@ -90,7 +90,9 @@ impl UdimSet {
         let mut set = Self::new();
         for udim in 1001..=1100u32 {
             let path = pattern.replace("<UDIM>", &udim.to_string());
-            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
             set.insert(udim, Arc::new(decode_tile(&path, &bytes, srgb)?));
         }
         if set.tiles.is_empty() {
@@ -102,14 +104,22 @@ impl UdimSet {
     /// The layout [`Self::pack`] gives this set.
     pub fn layout(&self, options: &UdimPackOptions) -> Result<UdimLayout, String> {
         let first = self.tiles.values().next().ok_or("an empty UDIM set")?;
-        let side = self.tiles.values().map(|t| t.width.max(t.height)).max().unwrap_or(first.width);
+        let side = self
+            .tiles
+            .values()
+            .map(|t| t.width.max(t.height))
+            .max()
+            .unwrap_or(first.width);
         let n = self.tiles.len() as u32;
         let columns = (n as f32).sqrt().ceil() as u32;
         let rows = n.div_ceil(columns);
         let g = options.gutter;
         let cell_cap = options.max_side / columns.max(rows);
         if cell_cap <= 2 * g + 1 {
-            return Err(format!("{n} tiles do not fit {} pixels with {g}-pixel gutters", options.max_side));
+            return Err(format!(
+                "{n} tiles do not fit {} pixels with {g}-pixel gutters",
+                options.max_side
+            ));
         }
         let tile_side = side.min(cell_cap - 2 * g);
         let cell = tile_side + 2 * g;
@@ -117,7 +127,15 @@ impl UdimSet {
             .tiles
             .keys()
             .enumerate()
-            .map(|(i, &udim)| (udim, ((i as u32 % columns) * cell + g, (i as u32 / columns) * cell + g)))
+            .map(|(i, &udim)| {
+                (
+                    udim,
+                    (
+                        (i as u32 % columns) * cell + g,
+                        (i as u32 / columns) * cell + g,
+                    ),
+                )
+            })
             .collect();
         Ok(UdimLayout {
             width: columns * cell,
@@ -139,11 +157,18 @@ impl UdimSet {
             return Err("block-compressed UDIM tiles cannot be packed".into());
         }
         let bpp = first.bytes_per_pixel();
-        let (w, side, g) = (layout.width as usize, layout.tile_side as usize, layout.gutter as i64);
+        let (w, side, g) = (
+            layout.width as usize,
+            layout.tile_side as usize,
+            layout.gutter as i64,
+        );
         let mut data = vec![0u8; w * layout.height as usize * bpp];
         for (udim, tile) in &self.tiles {
             if tile.format != format {
-                return Err(format!("tile {udim} is {:?}, tile 1 is {format:?}", tile.format));
+                return Err(format!(
+                    "tile {udim} is {:?}, tile 1 is {format:?}",
+                    tile.format
+                ));
             }
             let (tw, th) = (tile.width as usize, tile.height as usize);
             let (x0, y0) = layout.tiles[udim];
@@ -171,7 +196,11 @@ impl UdimSet {
 
 fn decode_tile(path: &str, bytes: &[u8], srgb: bool) -> Result<Texture, String> {
     let lower = path.to_ascii_lowercase();
-    let eight = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
+    let eight = if srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
     if lower.ends_with(".exr") {
         return crate::loaders::ExrLoader::parse_hdr(bytes).map_err(|e| format!("{path}: {e:?}"));
     }
@@ -206,7 +235,9 @@ impl UdimLayout {
     /// how many triangles fell in tiles the atlas lacks (left pointing at its
     /// corner).
     pub fn remap_geometry(&self, geometry: &mut BufferGeometry) -> usize {
-        let Some(uv) = geometry.get_attribute("uv").cloned() else { return 0 };
+        let Some(uv) = geometry.get_attribute("uv").cloned() else {
+            return 0;
+        };
         let vertices = uv.count();
         let index: Vec<u32> = match &geometry.index {
             Some(i) => i.clone(),
@@ -270,7 +301,11 @@ impl UdimLayout {
             let t = &new_index[pos - pos % 3..pos - pos % 3 + 3];
             let (mut cu, mut cv) = (0.0, 0.0);
             for &v in t {
-                let src = if (v as usize) < vertices { v as usize } else { extra[v as usize - vertices] as usize };
+                let src = if (v as usize) < vertices {
+                    v as usize
+                } else {
+                    extra[v as usize - vertices] as usize
+                };
                 let (u, w) = uv_at(src);
                 cu += u / 3.0;
                 cv += w / 3.0;
@@ -298,7 +333,12 @@ mod tests {
     use super::*;
 
     fn solid(side: u32, rgba: [u8; 4]) -> Arc<Texture> {
-        Arc::new(Texture::new(side, side, TextureFormat::Rgba8Unorm, rgba.repeat((side * side) as usize)))
+        Arc::new(Texture::new(
+            side,
+            side,
+            TextureFormat::Rgba8Unorm,
+            rgba.repeat((side * side) as usize),
+        ))
     }
 
     #[test]
@@ -315,17 +355,36 @@ mod tests {
     #[test]
     fn tiles_pack_with_their_gutters() {
         let mut set = UdimSet::new();
-        set.insert(1001, solid(32, [255, 0, 0, 255])).insert(1002, solid(32, [0, 0, 255, 255])).insert(1011, solid(16, [0, 255, 0, 255]));
-        let atlas = set.pack(&UdimPackOptions { max_side: 128, gutter: 4 }).unwrap();
+        set.insert(1001, solid(32, [255, 0, 0, 255]))
+            .insert(1002, solid(32, [0, 0, 255, 255]))
+            .insert(1011, solid(16, [0, 255, 0, 255]));
+        let atlas = set
+            .pack(&UdimPackOptions {
+                max_side: 128,
+                gutter: 4,
+            })
+            .unwrap();
         let l = &atlas.layout;
         assert_eq!(l.tile_side, 32);
         let px = |x: u32, y: u32| {
             let i = ((y * l.width + x) * 4) as usize;
-            [atlas.texture.data[i], atlas.texture.data[i + 1], atlas.texture.data[i + 2]]
+            [
+                atlas.texture.data[i],
+                atlas.texture.data[i + 1],
+                atlas.texture.data[i + 2],
+            ]
         };
-        for (udim, want) in [(1001, [255, 0, 0]), (1002, [0, 0, 255]), (1011, [0, 255, 0])] {
+        for (udim, want) in [
+            (1001, [255, 0, 0]),
+            (1002, [0, 0, 255]),
+            (1011, [0, 255, 0]),
+        ] {
             let (x0, y0) = l.tiles[&udim];
-            for (x, y) in [(x0 - 4, y0 - 4), (x0 + 31 + 4, y0 + 31 + 4), (x0 + 16, y0 + 16)] {
+            for (x, y) in [
+                (x0 - 4, y0 - 4),
+                (x0 + 31 + 4, y0 + 31 + 4),
+                (x0 + 16, y0 + 16),
+            ] {
                 assert_eq!(px(x, y), want, "tile {udim} at ({x}, {y})");
             }
             // UV square to atlas: inside the tile's rectangle.
@@ -334,8 +393,14 @@ mod tests {
             for (u, v) in [(0.0, 0.0), (1.0, 1.0), (0.5, 0.25)] {
                 let (au, av) = l.atlas_uv(udim, col + u, row + v).unwrap();
                 let (x, y) = (au * l.width as f32, (1.0 - av) * l.height as f32);
-                assert!(x >= x0 as f32 - 1e-3 && x <= (x0 + 32) as f32 + 1e-3, "{udim} ({u}, {v}) -> x {x}");
-                assert!(y >= y0 as f32 - 1e-3 && y <= (y0 + 32) as f32 + 1e-3, "{udim} ({u}, {v}) -> y {y}");
+                assert!(
+                    x >= x0 as f32 - 1e-3 && x <= (x0 + 32) as f32 + 1e-3,
+                    "{udim} ({u}, {v}) -> x {x}"
+                );
+                assert!(
+                    y >= y0 as f32 - 1e-3 && y <= (y0 + 32) as f32 + 1e-3,
+                    "{udim} ({u}, {v}) -> y {y}"
+                );
             }
         }
     }
@@ -355,8 +420,14 @@ mod tests {
         g.set_attribute("uv", BufferAttribute::new(a, 2));
         let before = g.get_attribute("position").unwrap().count();
         let mut set = UdimSet::new();
-        set.insert(1001, solid(8, [255, 0, 0, 255])).insert(1002, solid(8, [0, 0, 255, 255]));
-        let atlas = set.pack(&UdimPackOptions { max_side: 64, gutter: 2 }).unwrap();
+        set.insert(1001, solid(8, [255, 0, 0, 255]))
+            .insert(1002, solid(8, [0, 0, 255, 255]));
+        let atlas = set
+            .pack(&UdimPackOptions {
+                max_side: 64,
+                gutter: 2,
+            })
+            .unwrap();
         assert_eq!(atlas.layout.remap_geometry(&mut g), 0);
         let after = g.get_attribute("position").unwrap().count();
         assert_eq!(after, before + 2, "the seam's two vertices were not split");
@@ -365,10 +436,20 @@ mod tests {
         let l = &atlas.layout;
         for t in idx.chunks(3) {
             // All three corners in one tile's rectangle.
-            let xs: Vec<f32> = t.iter().map(|&v| uv.array[v as usize * 2] * l.width as f32).collect();
-            let tile_x = |x: f32| l.tiles.values().position(|&(x0, _)| x >= x0 as f32 - 1e-3 && x <= (x0 + l.tile_side) as f32 + 1e-3);
+            let xs: Vec<f32> = t
+                .iter()
+                .map(|&v| uv.array[v as usize * 2] * l.width as f32)
+                .collect();
+            let tile_x = |x: f32| {
+                l.tiles.values().position(|&(x0, _)| {
+                    x >= x0 as f32 - 1e-3 && x <= (x0 + l.tile_side) as f32 + 1e-3
+                })
+            };
             let tiles: Vec<_> = xs.iter().map(|&x| tile_x(x)).collect();
-            assert!(tiles.iter().all(|t| t.is_some() && *t == tiles[0]), "a triangle across tiles: {xs:?}");
+            assert!(
+                tiles.iter().all(|t| t.is_some() && *t == tiles[0]),
+                "a triangle across tiles: {xs:?}"
+            );
         }
     }
 }

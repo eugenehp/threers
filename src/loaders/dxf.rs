@@ -307,7 +307,12 @@ mod tests {
         let read = parse_dxf(&write_dxf(&doc)).unwrap();
         assert_eq!(read.document.entities, doc.entities);
         assert!(read.skipped.is_empty());
-        let names: Vec<_> = read.document.layers.iter().map(|l| l.name.as_str()).collect();
+        let names: Vec<_> = read
+            .document
+            .layers
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect();
         assert_eq!(names, ["0", "FRONT", "TEMPLE", "3D"]);
         assert_eq!(read.document.layers[2].color, 5);
     }
@@ -325,7 +330,10 @@ mod tests {
         for p in &pts {
             let r = ((p[0] - 1.0).powi(2) + p[1].powi(2)).sqrt();
             assert!((r - 1.0).abs() < 1e-9, "on the unit circle about (1, 0)");
-            assert!(p[1] <= 1e-12, "a positive bulge turns counter-clockwise: below");
+            assert!(
+                p[1] <= 1e-12,
+                "a positive bulge turns counter-clockwise: below"
+            );
         }
         assert!(pts.len() > 20);
     }
@@ -349,7 +357,10 @@ mod tests {
 
     #[test]
     fn rejects_garbage() {
-        assert!(matches!(parse_dxf("SECTION\n0\n"), Err(DxfError::BadGroupCode { line: 1, .. })));
+        assert!(matches!(
+            parse_dxf("SECTION\n0\n"),
+            Err(DxfError::BadGroupCode { line: 1, .. })
+        ));
         assert_eq!(parse_dxf("AutoCAD Binary DXF\r\n"), Err(DxfError::Binary));
     }
 }

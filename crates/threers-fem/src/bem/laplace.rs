@@ -134,7 +134,10 @@ impl Laplace {
 
     /// Solve with `condition(centroid, normal)` giving what is known on each
     /// triangle.
-    pub fn solve(&self, condition: impl Fn(V3, V3) -> Potential) -> Result<LaplaceSolution, FemError> {
+    pub fn solve(
+        &self,
+        condition: impl Fn(V3, V3) -> Potential,
+    ) -> Result<LaplaceSolution, FemError> {
         let n = self.len();
         let known: Vec<Potential> = (0..n)
             .map(|i| condition(self.e.centroids[i], self.e.normals[i]))
@@ -190,7 +193,9 @@ impl Laplace {
     /// metres. Needs an [`exterior`](Self::exterior) problem.
     pub fn capacitance(&self) -> Result<f64, FemError> {
         if !self.exterior {
-            return Err(FemError::InvalidInput("capacitance needs an exterior problem"));
+            return Err(FemError::InvalidInput(
+                "capacitance needs an exterior problem",
+            ));
         }
         let s = self.solve(|_, _| Potential::Value(1.0))?;
         Ok(-s.total_flux())
@@ -211,7 +216,11 @@ pub struct LaplaceSolution {
 impl LaplaceSolution {
     /// `∫ ∂u/∂n dS` over the whole surface.
     pub fn total_flux(&self) -> f64 {
-        self.flux.iter().zip(&self.e.areas).map(|(q, a)| q * a).sum()
+        self.flux
+            .iter()
+            .zip(&self.e.areas)
+            .map(|(q, a)| q * a)
+            .sum()
     }
 
     /// Potential at a point off the surface, by the representation formula.
@@ -230,7 +239,11 @@ impl LaplaceSolution {
             .into();
             s += g * self.flux[j] - h * self.potential[j];
         }
-        if self.exterior { -s } else { s }
+        if self.exterior {
+            -s
+        } else {
+            s
+        }
     }
 
     /// [`potential_at`](Self::potential_at) for many points, across threads

@@ -39,7 +39,10 @@ fn value(v: &JsValue) -> Value {
     } else if Array::is_array(v) || js_sys::ArrayBuffer::is_view(v) {
         Value::Array(js_sys::Float64Array::new(v).to_vec())
     } else {
-        Value::Other { number: js_sys::Number::new(v).value_of(), truthy: v.is_truthy() }
+        Value::Other {
+            number: js_sys::Number::new(v).value_of(),
+            truthy: v.is_truthy(),
+        }
     }
 }
 
@@ -59,7 +62,11 @@ fn names(keys: &[&str]) -> Array {
 /// `_initMaterialBase`'s options over three.js's defaults; `alphaTest` and
 /// `transparent` fall back to the material's own values.
 #[wasm_bindgen(js_name = shimMaterialBaseOptions)]
-pub fn shim_material_base_options(opts: &JsValue, alpha_test: Option<f64>, transparent: Option<bool>) -> Object {
+pub fn shim_material_base_options(
+    opts: &JsValue,
+    alpha_test: Option<f64>,
+    transparent: Option<bool>,
+) -> Object {
     let b = k::BaseOptions::resolve(&JsOptions(opts), alpha_test, transparent);
     object(&[
         ("side", b.side.into()),
@@ -111,7 +118,10 @@ pub fn shim_physical_options(opts: &JsValue) -> Object {
         ("sheenRoughness", p.sheen_roughness.into()),
         ("iridescence", p.iridescence.into()),
         ("iridescenceIOR", p.iridescence_ior.into()),
-        ("iridescenceThicknessRange", Array::of2(&tmin.into(), &tmax.into()).into()),
+        (
+            "iridescenceThicknessRange",
+            Array::of2(&tmin.into(), &tmax.into()).into(),
+        ),
         ("anisotropy", p.anisotropy.into()),
         ("anisotropyRotation", p.anisotropy_rotation.into()),
         ("transmission", p.transmission.into()),
@@ -182,8 +192,13 @@ pub fn shim_shader_material_apply(sm: &mut WebShaderMaterial, opts: &JsValue) {
         _ => Reflect::get(opts, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED),
     };
     let floats = |v: &JsValue| js_sys::Float32Array::new(v).to_vec();
-    let vertex = [field("vertex"), field("vertexShader")].into_iter().find(|v| !v.is_null() && !v.is_undefined());
-    if let Some(src) = vertex.filter(JsValue::is_truthy).and_then(|v| v.as_string()) {
+    let vertex = [field("vertex"), field("vertexShader")]
+        .into_iter()
+        .find(|v| !v.is_null() && !v.is_undefined());
+    if let Some(src) = vertex
+        .filter(JsValue::is_truthy)
+        .and_then(|v| v.as_string())
+    {
         sm.set_vertex(&src);
     }
     let uniforms = field("uniforms");
@@ -338,7 +353,10 @@ pub fn shim_cube_faces_ready(present: &[u8]) -> bool {
 /// A cube's face size from its first image.
 #[wasm_bindgen(js_name = shimCubeFaceSize)]
 pub fn shim_cube_face_size(width: Option<f64>, natural_width: Option<f64>) -> f64 {
-    crate::three_shim::textures::cube_face_size(width.unwrap_or(f64::NAN), natural_width.unwrap_or(f64::NAN))
+    crate::three_shim::textures::cube_face_size(
+        width.unwrap_or(f64::NAN),
+        natural_width.unwrap_or(f64::NAN),
+    )
 }
 
 /// The faces whose `data` is taken as it is.

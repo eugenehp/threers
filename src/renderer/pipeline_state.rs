@@ -112,7 +112,11 @@ pub(crate) const SHADOWS_CONSTANT: &str = "THREERS_SHADOWS";
 /// `stage`'s constants with [`SHADOWS_CONSTANT`] set to `on`.
 fn set_shadows_constant(stage: &mut OwnedStage, on: bool) {
     let v = if on { 1.0 } else { 0.0 };
-    match stage.constants.iter_mut().find(|(k, _)| k == SHADOWS_CONSTANT) {
+    match stage
+        .constants
+        .iter_mut()
+        .find(|(k, _)| k == SHADOWS_CONSTANT)
+    {
         Some(slot) => slot.1 = v,
         None => stage.constants.push((SHADOWS_CONSTANT.to_owned(), v)),
     }

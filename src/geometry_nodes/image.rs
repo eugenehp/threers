@@ -39,10 +39,16 @@ pub fn generate(n: u32, f: impl Fn(f32, f32) -> [f32; 4] + Sync) -> Plate {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {
         use rayon::prelude::*;
-        p.rgba.par_chunks_mut(width).enumerate().for_each(|(y, out)| row(y, out));
+        p.rgba
+            .par_chunks_mut(width)
+            .enumerate()
+            .for_each(|(y, out)| row(y, out));
     }
     #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
-    p.rgba.chunks_mut(width).enumerate().for_each(|(y, out)| row(y, out));
+    p.rgba
+        .chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, out)| row(y, out));
     p
 }
 
@@ -57,10 +63,17 @@ pub fn from_field(field: &Field, n: u32) -> Plate {
     let positions: Vec<Vector3> = (0..n * n)
         .map(|k| {
             let (x, y) = (k % n, k / n);
-            Vector3::new((x as f32 + 0.5) / n as f32, 1.0 - (y as f32 + 0.5) / n as f32, 0.0)
+            Vector3::new(
+                (x as f32 + 0.5) / n as f32,
+                1.0 - (y as f32 + 0.5) / n as f32,
+                0.0,
+            )
         })
         .collect();
-    let values = field.evaluate(&PointContext(&PointCloud { positions: positions.into(), ..Default::default() }));
+    let values = field.evaluate(&PointContext(&PointCloud {
+        positions: positions.into(),
+        ..Default::default()
+    }));
     let mut p = Plate::new(n, n);
     for (k, v) in values.iter().enumerate() {
         let c = match v {
@@ -76,11 +89,18 @@ pub fn from_field(field: &Field, n: u32) -> Plate {
 /// Tiling fractal noise, `scale` cells across, from `seed`.
 pub fn noise(n: u32, scale: f32, seed: u32) -> Plate {
     let s = scale.max(1.0).round();
-    let off = Vector3::new(super::field::hash01(seed, 1, 0) * 100.0, super::field::hash01(seed, 1, 1) * 100.0, 0.0);
+    let off = Vector3::new(
+        super::field::hash01(seed, 1, 0) * 100.0,
+        super::field::hash01(seed, 1, 1) * 100.0,
+        0.0,
+    );
     // Tiles by blending the four wrapped copies across the square.
     generate(n, |u, v| {
         let at = |a: f32, b: f32| super::field::fbm(Vector3::new(a * s, b * s, 0.0) + off);
-        let x = at(u, v) * (1.0 - u) * (1.0 - v) + at(u - 1.0, v) * u * (1.0 - v) + at(u, v - 1.0) * (1.0 - u) * v + at(u - 1.0, v - 1.0) * u * v;
+        let x = at(u, v) * (1.0 - u) * (1.0 - v)
+            + at(u - 1.0, v) * u * (1.0 - v)
+            + at(u, v - 1.0) * (1.0 - u) * v
+            + at(u - 1.0, v - 1.0) * u * v;
         grey(x)
     })
 }
@@ -112,11 +132,24 @@ pub fn cells(n: u32, count: u32, seed: u32, colour: bool) -> Plate {
 /// Tile Generator: `x`×`y` tiles (bricks when `offset` shifts every other
 /// row), `gap` between them as a fraction of a tile, each tile a random
 /// height from `1 − variation` to 1 — Substance's workhorse.
-pub fn tiles(n: u32, x: u32, y: u32, gap: f32, offset: f32, bevel: f32, variation: f32, seed: u32) -> Plate {
+pub fn tiles(
+    n: u32,
+    x: u32,
+    y: u32,
+    gap: f32,
+    offset: f32,
+    bevel: f32,
+    variation: f32,
+    seed: u32,
+) -> Plate {
     let (cx, cy) = (x.clamp(1, 256) as f32, y.clamp(1, 256) as f32);
     generate(n, |u, v| {
         let row = (v * cy).floor();
-        let shift = if (row as i64).rem_euclid(2) == 1 { offset } else { 0.0 };
+        let shift = if (row as i64).rem_euclid(2) == 1 {
+            offset
+        } else {
+            0.0
+        };
         let tu = u * cx + shift;
         let col = tu.floor();
         let (fx, fy) = (tu - col, v * cy - row);
@@ -127,14 +160,24 @@ pub fn tiles(n: u32, x: u32, y: u32, gap: f32, offset: f32, bevel: f32, variatio
         if edge <= 0.0 {
             return grey(0.0);
         }
-        let b = if bevel > 0.0 { (edge / bevel).min(1.0) } else { 1.0 };
+        let b = if bevel > 0.0 {
+            (edge / bevel).min(1.0)
+        } else {
+            1.0
+        };
         grey(h * b)
     })
 }
 
 /// A gradient: along U (`radial` false) or out from the centre.
 pub fn gradient(n: u32, radial: bool) -> Plate {
-    generate(n, |u, v| grey(if radial { (1.0 - ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 2.0).max(0.0) } else { u }))
+    generate(n, |u, v| {
+        grey(if radial {
+            (1.0 - ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 2.0).max(0.0)
+        } else {
+            u
+        })
+    })
 }
 
 /// A soft shape in the middle: a disc, a square, a ring.
@@ -167,8 +210,15 @@ pub fn sample(p: &Plate, u: f32, v: f32) -> [f32; 4] {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let (x0, y0) = (x0 as i64, y0 as i64);
-    let (a, b, c, d) = (at(p, x0, y0), at(p, x0 + 1, y0), at(p, x0, y0 + 1), at(p, x0 + 1, y0 + 1));
-    [0, 1, 2, 3].map(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy)
+    let (a, b, c, d) = (
+        at(p, x0, y0),
+        at(p, x0 + 1, y0),
+        at(p, x0, y0 + 1),
+        at(p, x0 + 1, y0 + 1),
+    );
+    [0, 1, 2, 3].map(|i| {
+        (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy
+    })
 }
 
 fn map(p: &Plate, f: impl Fn([f32; 4]) -> [f32; 4]) -> Plate {
@@ -182,10 +232,21 @@ fn map(p: &Plate, f: impl Fn([f32; 4]) -> [f32; 4]) -> Plate {
 
 /// Levels: `in_low`…`in_high` stretched to `out_low`…`out_high`, through
 /// `gamma`, on RGB.
-pub fn levels(p: &Plate, in_low: f32, in_high: f32, gamma: f32, out_low: f32, out_high: f32) -> Plate {
+pub fn levels(
+    p: &Plate,
+    in_low: f32,
+    in_high: f32,
+    gamma: f32,
+    out_low: f32,
+    out_high: f32,
+) -> Plate {
     let g = 1.0 / gamma.max(1e-3);
     map(p, |c| {
-        let f = |x: f32| out_low + (out_high - out_low) * (((x - in_low) / (in_high - in_low).max(1e-6)).clamp(0.0, 1.0)).powf(g);
+        let f = |x: f32| {
+            out_low
+                + (out_high - out_low)
+                    * (((x - in_low) / (in_high - in_low).max(1e-6)).clamp(0.0, 1.0)).powf(g)
+        };
         [f(c[0]), f(c[1]), f(c[2]), c[3]]
     })
 }
@@ -210,7 +271,9 @@ pub fn blur(p: &Plate, radius: f32) -> Plate {
     }
     let sigma = radius.max(0.3);
     let r = (sigma * 3.0).ceil() as i64;
-    let k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let k: Vec<f32> = (-r..=r)
+        .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
+        .collect();
     let sum: f32 = k.iter().sum();
     let pass = |src: &Plate, dx: i64, dy: i64| -> Plate {
         let mut out = src.clone();
@@ -243,7 +306,10 @@ pub fn warp(p: &Plate, by: &Plate, intensity: f32) -> Plate {
     let mut out = p.clone();
     for y in 0..p.height {
         for x in 0..n {
-            let (u, v) = ((x as f32 + 0.5) / n as f32, 1.0 - (y as f32 + 0.5) / p.height as f32);
+            let (u, v) = (
+                (x as f32 + 0.5) / n as f32,
+                1.0 - (y as f32 + 0.5) / p.height as f32,
+            );
             let e = 1.0 / by.width as f32;
             let gx = grey(sample(by, u + e, v)) - grey(sample(by, u - e, v));
             let gy = grey(sample(by, u, v + e)) - grey(sample(by, u, v - e));
@@ -289,15 +355,29 @@ impl BlendMode {
 /// Blend: `foreground` over `background` by `mode`, `opacity`, and the
 /// grey of `mask` where given. Sizes may differ: the result is the
 /// background's, the others sampled.
-pub fn blend(foreground: &Plate, background: &Plate, mode: BlendMode, opacity: f32, mask: Option<&Plate>) -> Plate {
+pub fn blend(
+    foreground: &Plate,
+    background: &Plate,
+    mode: BlendMode,
+    opacity: f32,
+    mask: Option<&Plate>,
+) -> Plate {
     let (w, h) = (background.width, background.height);
     let mut out = background.clone();
     for y in 0..h {
         for x in 0..w {
-            let (u, v) = ((x as f32 + 0.5) / w as f32, 1.0 - (y as f32 + 0.5) / h as f32);
+            let (u, v) = (
+                (x as f32 + 0.5) / w as f32,
+                1.0 - (y as f32 + 0.5) / h as f32,
+            );
             let f = sample(foreground, u, v);
             let k = ((y * w + x) * 4) as usize;
-            let b = [out.rgba[k], out.rgba[k + 1], out.rgba[k + 2], out.rgba[k + 3]];
+            let b = [
+                out.rgba[k],
+                out.rgba[k + 1],
+                out.rgba[k + 2],
+                out.rgba[k + 3],
+            ];
             let m = mask.map(|m| {
                 let c = sample(m, u, v);
                 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
@@ -343,7 +423,12 @@ pub fn height_to_normal(height: &Plate, strength: f32) -> Plate {
             let dy = (g(x, y - 1) - g(x, y + 1)) * strength * h as f32 / 64.0;
             let n = Vector3::new(-dx, -dy, 1.0).normalize();
             let k = ((y * w + x) * 4) as usize;
-            out.rgba[k..k + 4].copy_from_slice(&[n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0]);
+            out.rgba[k..k + 4].copy_from_slice(&[
+                n.x * 0.5 + 0.5,
+                n.y * 0.5 + 0.5,
+                n.z * 0.5 + 0.5,
+                1.0,
+            ]);
         }
     }
     out
@@ -374,7 +459,10 @@ impl Field {
     /// The image at each element's UV — the vector field `uv` (its xy) —
     /// as a colour vector: Blender's Image Texture node.
     pub fn image(image: Arc<Plate>, uv: Field) -> Field {
-        Field::Image { image, uv: Arc::new(uv) }
+        Field::Image {
+            image,
+            uv: Arc::new(uv),
+        }
     }
 }
 
@@ -394,11 +482,18 @@ pub(super) fn evaluate_image(image: &Plate, uv: &Field, ctx: &dyn FieldContext) 
 #[cfg(feature = "render")]
 pub fn to_texture(p: &Plate, linear: bool) -> crate::textures::Texture {
     let bytes: Vec<u8> = if linear {
-        p.rgba.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8).collect()
+        p.rgba
+            .iter()
+            .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect()
     } else {
         p.to_srgb8(1.0)
     };
-    let format = if linear { crate::textures::TextureFormat::Rgba8Unorm } else { crate::textures::TextureFormat::Rgba8UnormSrgb };
+    let format = if linear {
+        crate::textures::TextureFormat::Rgba8Unorm
+    } else {
+        crate::textures::TextureFormat::Rgba8UnormSrgb
+    };
     let mut t = crate::textures::Texture::new(p.width, p.height, format, bytes);
     t.flip_y = false;
     t.wrap_s = crate::textures::TextureWrap::Repeat;

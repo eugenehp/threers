@@ -26,7 +26,9 @@
 
 use std::sync::Arc;
 
-use threers::geometry_nodes::{nodes, CurveType, Domain, Field, Geometry, HandleSide, HandleType, NodeTree, Unary, VolumeLook};
+use threers::geometry_nodes::{
+    nodes, CurveType, Domain, Field, Geometry, HandleSide, HandleType, NodeTree, Unary, VolumeLook,
+};
 use threers::lights::Light;
 use threers::loaders::typeface::Font;
 use threers::postprocessing::{EffectComposer, OutputPass, RenderPass};
@@ -46,7 +48,12 @@ fn standard(hex: u32, roughness: f32, metalness: f32) -> StandardMaterial {
 }
 
 fn colored(g: &Geometry, rgb: [f32; 3]) -> Geometry {
-    nodes::store_named_attribute(g, Domain::Point, "color", &Field::vector(rgb[0], rgb[1], rgb[2]))
+    nodes::store_named_attribute(
+        g,
+        Domain::Point,
+        "color",
+        &Field::vector(rgb[0], rgb[1], rgb[2]),
+    )
 }
 
 /// A checker of `cells` squares a side, for showing UV maps.
@@ -74,42 +81,111 @@ enum Item {
 }
 
 fn cloud() -> Item {
-    let ball = Field::unary(Unary::Length, Field::Position.mul(Field::vector(1.0, 1.5, 1.0)));
+    let ball = Field::unary(
+        Unary::Length,
+        Field::Position.mul(Field::vector(1.0, 1.5, 1.0)),
+    );
     let puffs = Field::noise(Field::Position, 3.0).sub(0.5f32).mul(0.5f32);
-    let d = ball.mul(-1.0f32).add(0.55f32).add(puffs).mul(5.0f32).clamp(0.0f32, 1.0f32);
+    let d = ball
+        .mul(-1.0f32)
+        .add(0.55f32)
+        .add(puffs)
+        .mul(5.0f32)
+        .clamp(0.0f32, 1.0f32);
     let v = nodes::volume_cube(&d, Vector3::ONE * -0.8, Vector3::ONE * 0.8, 72).unwrap();
-    Item::Volume(v, VolumeLook { density: 10.0, ..Default::default() })
+    Item::Volume(
+        v,
+        VolumeLook {
+            density: 10.0,
+            ..Default::default()
+        },
+    )
 }
 
 fn flame() -> Item {
-    let path = nodes::resample_curve(&nodes::quadratic_bezier(8, Vector3::new(0.0, -0.5, 0.0), Vector3::new(0.25, 0.2, 0.0), Vector3::new(-0.1, 0.95, 0.0)), 40);
+    let path = nodes::resample_curve(
+        &nodes::quadratic_bezier(
+            8,
+            Vector3::new(0.0, -0.5, 0.0),
+            Vector3::new(0.25, 0.2, 0.0),
+            Vector3::new(-0.1, 0.95, 0.0),
+        ),
+        40,
+    );
     let pts = nodes::curve_to_points(&path, 0);
     // Wide at the base, a point at the tip.
-    let pts = nodes::store_named_attribute(&pts, Domain::Point, "radius", &Field::Index.mul(-1.0f32).add(40.0f32).mul(0.009f32));
+    let pts = nodes::store_named_attribute(
+        &pts,
+        Domain::Point,
+        "radius",
+        &Field::Index.mul(-1.0f32).add(40.0f32).mul(0.009f32),
+    );
     let wobble = Field::noise(Field::Position, 4.0).sub(0.5f32).mul(0.12f32);
-    let pts = nodes::set_position(&pts, &true.into(), None, &Field::combine(wobble.clone(), 0.0.into(), wobble));
+    let pts = nodes::set_position(
+        &pts,
+        &true.into(),
+        None,
+        &Field::combine(wobble.clone(), 0.0.into(), wobble),
+    );
     let v = nodes::points_to_volume(&pts, 0.025, &Field::attribute("radius")).unwrap();
-    Item::Volume(v, VolumeLook { color: Vector3::new(0.3, 0.1, 0.05), density: 6.0, emission: Vector3::new(9.0, 3.5, 0.8), ..Default::default() })
+    Item::Volume(
+        v,
+        VolumeLook {
+            color: Vector3::new(0.3, 0.1, 0.05),
+            density: 6.0,
+            emission: Vector3::new(9.0, 3.5, 0.8),
+            ..Default::default()
+        },
+    )
 }
 
 fn smoke_ring() -> Item {
     let ring = nodes::curve_to_points(&nodes::curve_circle(48, 0.55), 0);
     let puff = Field::random_float(0.12, 0.2, 3);
-    let lifted = nodes::set_position(&ring, &true.into(), None, &Field::combine(0.0.into(), Field::noise(Field::Position, 3.0).sub(0.5f32).mul(0.2f32), 0.0.into()));
+    let lifted = nodes::set_position(
+        &ring,
+        &true.into(),
+        None,
+        &Field::combine(
+            0.0.into(),
+            Field::noise(Field::Position, 3.0).sub(0.5f32).mul(0.2f32),
+            0.0.into(),
+        ),
+    );
     let v = nodes::points_to_volume(&lifted, 0.025, &puff).unwrap();
-    let v = nodes::transform(&v, Vector3::new(0.0, -0.2, 0.0), Vector3::new(0.5, 0.0, 0.0), Vector3::ONE);
-    Item::Volume(v, VolumeLook { color: Vector3::new(0.55, 0.7, 0.95), density: 7.0, ..Default::default() })
+    let v = nodes::transform(
+        &v,
+        Vector3::new(0.0, -0.2, 0.0),
+        Vector3::new(0.5, 0.0, 0.0),
+        Vector3::ONE,
+    );
+    Item::Volume(
+        v,
+        VolumeLook {
+            color: Vector3::new(0.55, 0.7, 0.95),
+            density: 7.0,
+            ..Default::default()
+        },
+    )
 }
 
 fn unwrapped_knot() -> Item {
     let pts: Vec<Vector3> = (0..8)
         .map(|i| {
             let t = std::f32::consts::TAU * i as f32 / 8.0;
-            Vector3::new((t.sin() + 2.0 * (2.0 * t).sin()) * 0.2, (3.0 * t).sin() * -0.2, (t.cos() - 2.0 * (2.0 * t).cos()) * 0.2)
+            Vector3::new(
+                (t.sin() + 2.0 * (2.0 * t).sin()) * 0.2,
+                (3.0 * t).sin() * -0.2,
+                (t.cos() - 2.0 * (2.0 * t).cos()) * 0.2,
+            )
         })
         .collect();
     let line = Geometry::from_curves(threers::geometry_nodes::Curves::single(pts, true));
-    let smooth = nodes::set_spline_resolution(&nodes::set_spline_type(&line, &true.into(), CurveType::CatmullRom), &true.into(), &10.into());
+    let smooth = nodes::set_spline_resolution(
+        &nodes::set_spline_type(&line, &true.into(), CurveType::CatmullRom),
+        &true.into(),
+        &10.into(),
+    );
     let tube = nodes::curve_to_mesh(&smooth, Some(&nodes::curve_circle(12, 0.1)), false);
     // One seam along the tube — the edges joining each ring's first point
     // to the next ring's — and one ring across it, so it opens into a
@@ -117,11 +193,24 @@ fn unwrapped_knot() -> Item {
     // both ends chosen gives 1.
     let on_seam = Field::binary(
         threers::geometry_nodes::Binary::Or,
-        Field::compare(threers::geometry_nodes::Compare::Equal, Field::binary(threers::geometry_nodes::Binary::Modulo, Field::Index, 12.into()), 0.into()),
+        Field::compare(
+            threers::geometry_nodes::Compare::Equal,
+            Field::binary(
+                threers::geometry_nodes::Binary::Modulo,
+                Field::Index,
+                12.into(),
+            ),
+            0.into(),
+        ),
         Field::Index.lt(12i32),
     );
     let uv = Field::uv_unwrap(true.into(), on_seam.gt(0.75f32), 0.01);
-    Item::Textured(nodes::store_named_attribute(&tube, Domain::Corner, "uv", &uv))
+    Item::Textured(nodes::store_named_attribute(
+        &tube,
+        Domain::Corner,
+        "uv",
+        &uv,
+    ))
 }
 
 fn packed_cube() -> Item {
@@ -130,40 +219,119 @@ fn packed_cube() -> Item {
     let seam = Field::input(threers::geometry_nodes::InputKind::EdgeAngleUnsigned).gt(0.5f32);
     let uv = Field::uv_unwrap(true.into(), seam, 0.02);
     let g = nodes::store_named_attribute(&cube, Domain::Corner, "uv", &uv);
-    Item::Textured(nodes::transform(&g, Vector3::new(0.0, -0.35, 0.0), Vector3::new(0.0, 0.6, 0.0), Vector3::ONE))
+    Item::Textured(nodes::transform(
+        &g,
+        Vector3::new(0.0, -0.35, 0.0),
+        Vector3::new(0.0, 0.6, 0.0),
+        Vector3::ONE,
+    ))
 }
 
 fn handle_types() -> Item {
-    let zig: Vec<Vector3> = (0..5).map(|i| Vector3::new(-0.6 + 0.3 * i as f32, if i % 2 == 1 { 0.35 } else { 0.0 }, 0.0)).collect();
+    let zig: Vec<Vector3> = (0..5)
+        .map(|i| {
+            Vector3::new(
+                -0.6 + 0.3 * i as f32,
+                if i % 2 == 1 { 0.35 } else { 0.0 },
+                0.0,
+            )
+        })
+        .collect();
     let base = Geometry::from_curves(threers::geometry_nodes::Curves::single(zig, false));
     let bez = nodes::set_spline_type(&base, &true.into(), CurveType::Bezier);
     let mut parts = Vec::new();
-    for (k, (kind, rgb)) in [(HandleType::Auto, [0.95, 0.6, 0.3]), (HandleType::Vector, [0.4, 0.75, 0.95]), (HandleType::Align, [0.7, 0.9, 0.5])].into_iter().enumerate() {
+    for (k, (kind, rgb)) in [
+        (HandleType::Auto, [0.95, 0.6, 0.3]),
+        (HandleType::Vector, [0.4, 0.75, 0.95]),
+        (HandleType::Align, [0.7, 0.9, 0.5]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut c = nodes::set_handle_type(&bez, &true.into(), HandleSide::Both, kind);
         if kind == HandleType::Align {
             // Aligned handles pulled long on the middle point.
-            c = nodes::set_handle_positions(&c, &Field::compare(threers::geometry_nodes::Compare::Equal, Field::Index, 2.into()), HandleSide::Right, None, &Field::vector(0.35, 0.0, 0.0));
+            c = nodes::set_handle_positions(
+                &c,
+                &Field::compare(
+                    threers::geometry_nodes::Compare::Equal,
+                    Field::Index,
+                    2.into(),
+                ),
+                HandleSide::Right,
+                None,
+                &Field::vector(0.35, 0.0, 0.0),
+            );
         }
         let tube = nodes::curve_to_mesh(&c, Some(&nodes::curve_circle(10, 0.035)), true);
-        parts.push(colored(&nodes::transform(&tube, Vector3::new(0.0, -0.75 + 0.5 * k as f32, -0.2 + 0.2 * k as f32), Vector3::ZERO, Vector3::ONE), rgb));
+        parts.push(colored(
+            &nodes::transform(
+                &tube,
+                Vector3::new(0.0, -0.75 + 0.5 * k as f32, -0.2 + 0.2 * k as f32),
+                Vector3::ZERO,
+                Vector3::ONE,
+            ),
+            rgb,
+        ));
     }
     Item::Surface(nodes::join(&parts))
 }
 
 fn text_instances() -> Item {
     let font = Font::parse(FONT).unwrap();
-    let text = nodes::string_to_curve_instances(&font, "Ago\nAgo", &nodes::TextLayout { size: 0.5, align: 0.0, line_spacing: 1.3, ..Default::default() });
+    let text = nodes::string_to_curve_instances(
+        &font,
+        "Ago\nAgo",
+        &nodes::TextLayout {
+            size: 0.5,
+            align: 0.0,
+            line_spacing: 1.3,
+            ..Default::default()
+        },
+    );
     // Filled and extruded in place: still one instance per character.
     let solid = nodes::on_instances(&text, &|g| {
         let filled = nodes::fill_curve(g);
         let e = nodes::extrude_mesh(&filled, &true.into(), None, 0.12, false);
-        nodes::store_named_attribute(&e, Domain::Face, "color", &Field::switch(Field::attribute("top"), Field::vector(0.97, 0.95, 0.9), Field::vector(0.85, 0.3, 0.35)))
+        nodes::store_named_attribute(
+            &e,
+            Domain::Face,
+            "color",
+            &Field::switch(
+                Field::attribute("top"),
+                Field::vector(0.97, 0.95, 0.9),
+                Field::vector(0.85, 0.3, 0.35),
+            ),
+        )
     });
     // Each character turned a little by its index, the second line pushed
     // back.
-    let turned = nodes::rotate_instances(&solid, &true.into(), &Field::combine(0.0.into(), Field::Index.mul(0.25f32).sub(0.6f32), 0.0.into()), true);
-    let back = nodes::translate_instances(&turned, &true.into(), &Field::combine(0.0.into(), 0.0.into(), Field::attribute("line").mul(-0.4f32)), false);
-    Item::Surface(nodes::transform(&back, Vector3::new(0.0, 0.25, 0.1), Vector3::ZERO, Vector3::ONE))
+    let turned = nodes::rotate_instances(
+        &solid,
+        &true.into(),
+        &Field::combine(
+            0.0.into(),
+            Field::Index.mul(0.25f32).sub(0.6f32),
+            0.0.into(),
+        ),
+        true,
+    );
+    let back = nodes::translate_instances(
+        &turned,
+        &true.into(),
+        &Field::combine(
+            0.0.into(),
+            0.0.into(),
+            Field::attribute("line").mul(-0.4f32),
+        ),
+        false,
+    );
+    Item::Surface(nodes::transform(
+        &back,
+        Vector3::new(0.0, 0.25, 0.1),
+        Vector3::ZERO,
+        Vector3::ONE,
+    ))
 }
 
 /// A ball dropped from 1.4, bouncing: velocity in an attribute, gravity
@@ -207,18 +375,39 @@ fn baked_bounce() -> Item {
     for (k, f) in baked.frames.iter().enumerate().step_by(3) {
         let p = f.points.as_ref().unwrap().positions[0];
         let age = k as f32 / 35.0;
-        let ball = nodes::transform(&nodes::ico_sphere(0.06 + 0.04 * age, 2), Vector3::new(-0.7 + 1.4 * age, p.y * 0.6 - 0.8, 0.0), Vector3::ZERO, Vector3::ONE);
-        parts.push(colored(&ball, [0.95 - 0.5 * age, 0.5 + 0.3 * age, 0.35 + 0.55 * age]));
+        let ball = nodes::transform(
+            &nodes::ico_sphere(0.06 + 0.04 * age, 2),
+            Vector3::new(-0.7 + 1.4 * age, p.y * 0.6 - 0.8, 0.0),
+            Vector3::ZERO,
+            Vector3::ONE,
+        );
+        parts.push(colored(
+            &ball,
+            [0.95 - 0.5 * age, 0.5 + 0.3 * age, 0.35 + 0.55 * age],
+        ));
     }
     Item::Surface(nodes::join(&parts))
 }
 
 fn main() {
-    let builders: [fn() -> Item; 8] = [cloud, flame, smoke_ring, unwrapped_knot, packed_cube, handle_types, text_instances, baked_bounce];
+    let builders: [fn() -> Item; 8] = [
+        cloud,
+        flame,
+        smoke_ring,
+        unwrapped_knot,
+        packed_cube,
+        handle_types,
+        text_instances,
+        baked_bounce,
+    ];
 
     let mut s = Scene::new();
     s.background = Color::from_hex(0x1b1f27);
-    s.add_light(HemisphereLight::new(Color::from_hex(0xc8d8ff), Color::from_hex(0x2a241c), 0.8));
+    s.add_light(HemisphereLight::new(
+        Color::from_hex(0xc8d8ff),
+        Color::from_hex(0x2a241c),
+        0.8,
+    ));
     let mut sun = DirectionalLight::new(Color::from_hex(0xfff2e0), 2.4);
     sun.cast_shadow = true;
     sun.shadow.camera_size = 14.0;
@@ -226,7 +415,10 @@ fn main() {
     let mut l = Object3D::light(Light::Directional(sun));
     l.position = Vector3::new(-5.0, 9.0, 6.0);
     s.add(l);
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(30.0, 30.0), standard(0x6c6a66, 0.9, 0.0).into()));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(30.0, 30.0),
+        standard(0x6c6a66, 0.9, 0.0).into(),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position.y = -0.9;
     floor.receive_shadow = true;
@@ -239,7 +431,9 @@ fn main() {
         // would draw the box, not the density.
         let casts = !matches!(item, Item::Volume(..));
         let mesh = match item {
-            Item::Surface(g) => Mesh::new(g.to_buffer_geometry(), standard(0xffffff, 0.55, 0.0).into()),
+            Item::Surface(g) => {
+                Mesh::new(g.to_buffer_geometry(), standard(0xffffff, 0.55, 0.0).into())
+            }
             Item::Textured(g) => {
                 let mut m = standard(0xffffff, 0.6, 0.0);
                 m.map = Some(grid.clone());

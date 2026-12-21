@@ -73,7 +73,13 @@ pub const SHEET_HEIGHT: f32 = 220.0;
 /// Its domain tabs: a row of them.
 pub const SHEET_TAB: [f32; 2] = [78.0, 22.0];
 /// The domains the spreadsheet can list, in tab order.
-pub const SHEET_DOMAINS: [Domain; 5] = [Domain::Point, Domain::Face, Domain::Corner, Domain::Curve, Domain::Instance];
+pub const SHEET_DOMAINS: [Domain; 5] = [
+    Domain::Point,
+    Domain::Face,
+    Domain::Corner,
+    Domain::Curve,
+    Domain::Instance,
+];
 
 /// One node type as the palette and the canvas know it.
 #[derive(Debug, Clone, PartialEq)]
@@ -94,16 +100,36 @@ pub fn catalogue() -> Vec<NodeType> {
         .flatten()
         .filter_map(|n| {
             let kind = n.get("type")?.as_str()?.to_string();
-            let group = n.get("group").and_then(|g| g.as_str()).unwrap_or("").to_string();
+            let group = n
+                .get("group")
+                .and_then(|g| g.as_str())
+                .unwrap_or("")
+                .to_string();
             let inputs = n
                 .get("inputs")
                 .and_then(|i| i.as_array())
                 .into_iter()
                 .flatten()
-                .filter_map(|i| Some((i.get("name")?.as_str()?.to_string(), i.get("kind").and_then(|k| k.as_str()) == Some("geometry"))))
+                .filter_map(|i| {
+                    Some((
+                        i.get("name")?.as_str()?.to_string(),
+                        i.get("kind").and_then(|k| k.as_str()) == Some("geometry"),
+                    ))
+                })
                 .collect();
-            let outputs = n.get("outputs").and_then(|o| o.as_array()).into_iter().flatten().filter_map(|o| o.as_str().map(str::to_string)).collect();
-            Some(NodeType { kind, group, inputs, outputs })
+            let outputs = n
+                .get("outputs")
+                .and_then(|o| o.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|o| o.as_str().map(str::to_string))
+                .collect();
+            Some(NodeType {
+                kind,
+                group,
+                inputs,
+                outputs,
+            })
         })
         .collect();
     out
@@ -160,7 +186,11 @@ pub struct Frame {
 enum Drag {
     /// Moving the selected nodes; where each started and where the pointer
     /// did.
-    Move { start: [f32; 2], from: Vec<(String, [f32; 2])>, moved: bool },
+    Move {
+        start: [f32; 2],
+        from: Vec<(String, [f32; 2])>,
+        moved: bool,
+    },
     /// A wire from an output, its loose end at `to`.
     Wire { from: (String, usize), to: [f32; 2] },
     /// The canvas, by the pointer.
@@ -295,7 +325,12 @@ impl NodeEditor {
                     .filter_map(|f| {
                         Some(Frame {
                             label: f.get("label")?.as_str()?.to_string(),
-                            nodes: f.get("nodes")?.as_array()?.iter().filter_map(|n| n.as_str().map(str::to_string)).collect(),
+                            nodes: f
+                                .get("nodes")?
+                                .as_array()?
+                                .iter()
+                                .filter_map(|n| n.as_str().map(str::to_string))
+                                .collect(),
                         })
                     })
                     .collect();
@@ -313,7 +348,13 @@ impl NodeEditor {
         let places = |scope: &str| -> json::Value {
             let mut m = HashMap::new();
             for (id, p) in self.places.get(scope).into_iter().flatten() {
-                m.insert(id.clone(), json::Value::Array(vec![json::Value::number(p[0].round()), json::Value::number(p[1].round())]));
+                m.insert(
+                    id.clone(),
+                    json::Value::Array(vec![
+                        json::Value::number(p[0].round()),
+                        json::Value::number(p[1].round()),
+                    ]),
+                );
             }
             json::Value::Object(m)
         };
@@ -331,7 +372,20 @@ impl NodeEditor {
                 if !list.is_empty() {
                     let fs = list
                         .iter()
-                        .map(|f| json::Value::object([("label", json::Value::string(f.label.as_str())), ("nodes", json::Value::Array(f.nodes.iter().map(|n| json::Value::string(n.as_str())).collect()))]))
+                        .map(|f| {
+                            json::Value::object([
+                                ("label", json::Value::string(f.label.as_str())),
+                                (
+                                    "nodes",
+                                    json::Value::Array(
+                                        f.nodes
+                                            .iter()
+                                            .map(|n| json::Value::string(n.as_str()))
+                                            .collect(),
+                                    ),
+                                ),
+                            ])
+                        })
                         .collect();
                     frames.insert(scope.clone(), json::Value::Array(fs));
                 }
@@ -352,7 +406,12 @@ impl NodeEditor {
     /// The tree on the canvas: the tree itself, or the group being edited.
     pub fn current(&self) -> &NodeTree {
         match self.path.last() {
-            Some(g) => self.modifier.tree.groups.get(g).unwrap_or(&self.modifier.tree),
+            Some(g) => self
+                .modifier
+                .tree
+                .groups
+                .get(g)
+                .unwrap_or(&self.modifier.tree),
             None => &self.modifier.tree,
         }
     }
@@ -376,12 +435,21 @@ impl NodeEditor {
             }
             return t;
         }
-        NodeType { kind: node.kind.clone(), group: String::new(), inputs: node.inputs.keys().map(|k| (k.clone(), false)).collect(), outputs: vec!["Output".into()] }
+        NodeType {
+            kind: node.kind.clone(),
+            group: String::new(),
+            inputs: node.inputs.keys().map(|k| (k.clone(), false)).collect(),
+            outputs: vec!["Output".into()],
+        }
     }
 
     /// A node's place on the canvas.
     pub fn place(&self, id: &str) -> [f32; 2] {
-        self.places.get(&self.scope()).and_then(|p| p.get(id)).copied().unwrap_or([0.0, 0.0])
+        self.places
+            .get(&self.scope())
+            .and_then(|p| p.get(id))
+            .copied()
+            .unwrap_or([0.0, 0.0])
     }
 
     /// A node's height on the canvas.
@@ -398,16 +466,30 @@ impl NodeEditor {
     /// Nodes without a place, placed: in columns by how many links lead to
     /// them, in the order they are listed.
     fn place_missing(&mut self) {
-        let scopes: Vec<String> = std::iter::once(String::new()).chain(self.modifier.tree.groups.keys().cloned()).collect();
+        let scopes: Vec<String> = std::iter::once(String::new())
+            .chain(self.modifier.tree.groups.keys().cloned())
+            .collect();
         for scope in scopes {
-            let tree = if scope.is_empty() { &self.modifier.tree } else { &self.modifier.tree.groups[&scope] };
-            let heights: HashMap<&str, f32> = tree.nodes.iter().map(|n| (n.id.as_str(), self.height(n))).collect();
+            let tree = if scope.is_empty() {
+                &self.modifier.tree
+            } else {
+                &self.modifier.tree.groups[&scope]
+            };
+            let heights: HashMap<&str, f32> = tree
+                .nodes
+                .iter()
+                .map(|n| (n.id.as_str(), self.height(n)))
+                .collect();
             let mut depth: HashMap<&str, usize> = HashMap::new();
             // Longest chain of links into each node; a cycle stops at the
             // node count.
             for _ in 0..tree.nodes.len() {
                 for n in &tree.nodes {
-                    let d = links_of(n).iter().map(|(src, _, _)| depth.get(src.as_str()).map_or(1, |d| d + 1)).max().unwrap_or(0);
+                    let d = links_of(n)
+                        .iter()
+                        .map(|(src, _, _)| depth.get(src.as_str()).map_or(1, |d| d + 1))
+                        .max()
+                        .unwrap_or(0);
                     depth.insert(&n.id, d.min(tree.nodes.len()));
                 }
             }
@@ -434,12 +516,18 @@ impl NodeEditor {
 
     /// A screen point on the canvas.
     pub fn to_canvas(&self, p: [f32; 2]) -> [f32; 2] {
-        [(p[0] - self.pan[0]) / self.zoom, (p[1] - self.pan[1]) / self.zoom]
+        [
+            (p[0] - self.pan[0]) / self.zoom,
+            (p[1] - self.pan[1]) / self.zoom,
+        ]
     }
 
     /// A canvas point on the screen.
     pub fn to_screen(&self, p: [f32; 2]) -> [f32; 2] {
-        [p[0] * self.zoom + self.pan[0], p[1] * self.zoom + self.pan[1]]
+        [
+            p[0] * self.zoom + self.pan[0],
+            p[1] * self.zoom + self.pan[1],
+        ]
     }
 
     /// Where output `k` of a node is, on the canvas.
@@ -451,7 +539,12 @@ impl NodeEditor {
     /// Where input `k` of a node is, on the canvas.
     pub fn input_at(&self, id: &str, k: usize) -> [f32; 2] {
         let p = self.place(id);
-        let outs = self.current().nodes.iter().find(|n| n.id == id).map_or(0, |n| self.node_type(n).outputs.len());
+        let outs = self
+            .current()
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map_or(0, |n| self.node_type(n).outputs.len());
         [p[0], p[1] + HEADER + ROW * ((outs + k) as f32 + 0.5)]
     }
 
@@ -473,17 +566,27 @@ impl NodeEditor {
                 }
             }
             let o = self.place(&n.id);
-            if p[0] < o[0] || p[0] > o[0] + NODE_WIDTH || p[1] < o[1] || p[1] > o[1] + self.height(n) {
+            if p[0] < o[0]
+                || p[0] > o[0] + NODE_WIDTH
+                || p[1] < o[1]
+                || p[1] > o[1] + self.height(n)
+            {
                 continue;
             }
             if p[1] < o[1] + HEADER {
                 return Hit::Header(n.id.clone());
             }
             let row = ((p[1] - o[1] - HEADER) / ROW) as usize;
-            if row >= t.outputs.len() && row - t.outputs.len() < t.inputs.len() && p[0] > o[0] + NODE_WIDTH * 0.45 {
+            if row >= t.outputs.len()
+                && row - t.outputs.len() < t.inputs.len()
+                && p[0] > o[0] + NODE_WIDTH * 0.45
+            {
                 let k = row - t.outputs.len();
                 // Linked inputs have no value to type.
-                if !matches!(n.inputs.get(&t.inputs[k].0), Some(Input::Link { .. } | Input::Links(_))) {
+                if !matches!(
+                    n.inputs.get(&t.inputs[k].0),
+                    Some(Input::Link { .. } | Input::Links(_))
+                ) {
                     return Hit::Value(n.id.clone(), k);
                 }
             }
@@ -500,10 +603,17 @@ impl NodeEditor {
             let t = self.node_type(n);
             for (k, (name, _)) in t.inputs.iter().enumerate() {
                 for (src, socket) in links_in(n.inputs.get(name)) {
-                    let Some(s) = tree.nodes.iter().find(|m| m.id == src) else { continue };
+                    let Some(s) = tree.nodes.iter().find(|m| m.id == src) else {
+                        continue;
+                    };
                     let outs = self.node_type(s).outputs;
-                    let j = socket.and_then(|x| outs.iter().position(|o| *o == x)).unwrap_or(0);
-                    out.push(Wire { from: (src, j), to: (n.id.clone(), k) });
+                    let j = socket
+                        .and_then(|x| outs.iter().position(|o| *o == x))
+                        .unwrap_or(0);
+                    out.push(Wire {
+                        from: (src, j),
+                        to: (n.id.clone(), k),
+                    });
                 }
             }
         }
@@ -589,18 +699,30 @@ impl NodeEditor {
         if !self.path.is_empty() {
             return None;
         }
-        self.modifier.stats().iter().find(|s| s.id == id).map(|s| (s.seconds, s.reused))
+        self.modifier
+            .stats()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| (s.seconds, s.reused))
     }
 
     /// The node the last evaluation failed at, on the canvas.
     pub fn failed(&self) -> Option<&str> {
-        if self.path.is_empty() { self.modifier.failed() } else { None }
+        if self.path.is_empty() {
+            self.modifier.failed()
+        } else {
+            None
+        }
     }
 
     // ---- editing --------------------------------------------------------------
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot { tree: self.modifier.tree.clone(), places: self.places.clone(), frames: self.frames.clone() }
+        Snapshot {
+            tree: self.modifier.tree.clone(),
+            places: self.places.clone(),
+            frames: self.frames.clone(),
+        }
     }
 
     /// Keeps the state before an edit, for undo.
@@ -615,7 +737,10 @@ impl NodeEditor {
 
     fn restore(&mut self, s: Snapshot) {
         // Scene data and materials are the modifier's, not the edit's.
-        let (objects, collections) = (std::mem::take(&mut self.modifier.tree.objects), std::mem::take(&mut self.modifier.tree.collections));
+        let (objects, collections) = (
+            std::mem::take(&mut self.modifier.tree.objects),
+            std::mem::take(&mut self.modifier.tree.collections),
+        );
         self.modifier.tree = s.tree;
         self.modifier.tree.objects = objects;
         self.modifier.tree.collections = collections;
@@ -651,7 +776,11 @@ impl NodeEditor {
     pub fn add_node(&mut self, kind: &str, at: [f32; 2]) -> String {
         self.remember();
         let id = self.fresh_id(kind);
-        self.current_mut().nodes.push(Node { id: id.clone(), kind: kind.to_string(), inputs: BTreeMap::new() });
+        self.current_mut().nodes.push(Node {
+            id: id.clone(),
+            kind: kind.to_string(),
+            inputs: BTreeMap::new(),
+        });
         let scope = self.scope();
         self.places.entry(scope).or_default().insert(id.clone(), at);
         if self.current().output.is_none() {
@@ -663,9 +792,16 @@ impl NodeEditor {
     }
 
     fn fresh_id(&self, kind: &str) -> String {
-        let base: String = kind.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let base: String = kind
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
         let taken: BTreeSet<&str> = self.current().nodes.iter().map(|n| n.id.as_str()).collect();
-        (1..).map(|k| format!("{base}{k}")).find(|id| !taken.contains(id.as_str())).unwrap()
+        (1..)
+            .map(|k| format!("{base}{k}"))
+            .find(|id| !taken.contains(id.as_str()))
+            .unwrap()
     }
 
     /// Wires output `k` of `from` into input `j` of `to` — beside the
@@ -677,17 +813,39 @@ impl NodeEditor {
         }
         // A cycle: the source already depends on where the wire would go.
         if self.reaches(from.0, to.0) {
-            return Err(format!("{} already depends on {}: that wire would make a cycle", from.0, to.0));
+            return Err(format!(
+                "{} already depends on {}: that wire would make a cycle",
+                from.0, to.0
+            ));
         }
-        let src = self.current().nodes.iter().find(|n| n.id == from.0).ok_or("no such node")?;
+        let src = self
+            .current()
+            .nodes
+            .iter()
+            .find(|n| n.id == from.0)
+            .ok_or("no such node")?;
         let socket = self.node_type(src).outputs.get(from.1).cloned();
-        let dst = self.current().nodes.iter().find(|n| n.id == to.0).ok_or("no such node")?;
+        let dst = self
+            .current()
+            .nodes
+            .iter()
+            .find(|n| n.id == to.0)
+            .ok_or("no such node")?;
         let t = self.node_type(dst);
         let (name, _) = t.inputs.get(to.1).cloned().ok_or("no such input")?;
-        let many = matches!(t.kind.as_str(), "JoinGeometry" | "GeometryToInstance") && name == "Geometry";
+        let many =
+            matches!(t.kind.as_str(), "JoinGeometry" | "GeometryToInstance") && name == "Geometry";
         self.remember();
-        let link = Input::Link { node: from.0.to_string(), socket };
-        let node = self.current_mut().nodes.iter_mut().find(|n| n.id == to.0).unwrap();
+        let link = Input::Link {
+            node: from.0.to_string(),
+            socket,
+        };
+        let node = self
+            .current_mut()
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == to.0)
+            .unwrap();
         let new = match (many, node.inputs.remove(&name)) {
             (true, Some(Input::Links(mut list))) => {
                 list.push(link);
@@ -726,14 +884,36 @@ impl NodeEditor {
         let n = self.current().nodes.iter().find(|n| n.id == id)?;
         let (name, _) = self.node_type(n).inputs.get(k).cloned()?;
         let taken = links_in(n.inputs.get(&name)).pop()?;
-        let outs = self.current().nodes.iter().find(|m| m.id == taken.0).map(|m| self.node_type(m).outputs).unwrap_or_default();
-        let j = taken.1.as_ref().and_then(|s| outs.iter().position(|o| o == s)).unwrap_or(0);
+        let outs = self
+            .current()
+            .nodes
+            .iter()
+            .find(|m| m.id == taken.0)
+            .map(|m| self.node_type(m).outputs)
+            .unwrap_or_default();
+        let j = taken
+            .1
+            .as_ref()
+            .and_then(|s| outs.iter().position(|o| o == s))
+            .unwrap_or(0);
         self.remember();
-        let node = self.current_mut().nodes.iter_mut().find(|n| n.id == id).unwrap();
+        let node = self
+            .current_mut()
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .unwrap();
         match node.inputs.remove(&name) {
             Some(Input::Links(mut list)) if list.len() > 1 => {
                 list.pop();
-                node.inputs.insert(name, if list.len() == 1 { list.pop().unwrap() } else { Input::Links(list) });
+                node.inputs.insert(
+                    name,
+                    if list.len() == 1 {
+                        list.pop().unwrap()
+                    } else {
+                        Input::Links(list)
+                    },
+                );
             }
             _ => {}
         }
@@ -780,7 +960,12 @@ impl NodeEditor {
                 let keep = match n.inputs.remove(&name) {
                     Some(Input::Link { node, .. }) if gone.contains(&node) => None,
                     Some(Input::Links(list)) => {
-                        let list: Vec<Input> = list.into_iter().filter(|i| !matches!(i, Input::Link { node, .. } if gone.contains(node))).collect();
+                        let list: Vec<Input> = list
+                            .into_iter()
+                            .filter(
+                                |i| !matches!(i, Input::Link { node, .. } if gone.contains(node)),
+                            )
+                            .collect();
                         (!list.is_empty()).then_some(Input::Links(list))
                     }
                     other => other,
@@ -813,14 +998,24 @@ impl NodeEditor {
             return None;
         }
         let mut t = NodeTree::new();
-        t.nodes = self.current().nodes.iter().filter(|n| self.selection.contains(&n.id)).cloned().collect();
+        t.nodes = self
+            .current()
+            .nodes
+            .iter()
+            .filter(|n| self.selection.contains(&n.id))
+            .cloned()
+            .collect();
         let mut v = json::parse(&t.to_json()).ok()?;
         let mut places = HashMap::new();
         for id in &self.selection {
             let p = self.place(id);
-            places.insert(id.clone(), json::Value::Array(vec![json::Value::number(p[0]), json::Value::number(p[1])]));
+            places.insert(
+                id.clone(),
+                json::Value::Array(vec![json::Value::number(p[0]), json::Value::number(p[1])]),
+            );
         }
-        v.as_object_mut()?.insert("editor".into(), json::Value::Object(places));
+        v.as_object_mut()?
+            .insert("editor".into(), json::Value::Object(places));
         let text = v.to_json();
         self.clipboard = Some(text.clone());
         Some(text)
@@ -830,7 +1025,10 @@ impl NodeEditor {
     /// them kept, wires to nodes not pasted dropped; placed near the
     /// pointer and selected.
     pub fn paste(&mut self, text: Option<&str>) -> Result<(), String> {
-        let text = text.map(str::to_string).or_else(|| self.clipboard.clone()).ok_or("nothing copied")?;
+        let text = text
+            .map(str::to_string)
+            .or_else(|| self.clipboard.clone())
+            .ok_or("nothing copied")?;
         let pasted = NodeTree::from_json(&text)?;
         let v = json::parse(&text).map_err(|e| e.to_string())?;
         self.remember();
@@ -838,21 +1036,44 @@ impl NodeEditor {
         for n in &pasted.nodes {
             let id = self.fresh_id(&n.kind);
             // Reserve it before the next.
-            self.current_mut().nodes.push(Node { id: id.clone(), kind: n.kind.clone(), inputs: BTreeMap::new() });
+            self.current_mut().nodes.push(Node {
+                id: id.clone(),
+                kind: n.kind.clone(),
+                inputs: BTreeMap::new(),
+            });
             rename.insert(n.id.clone(), id);
         }
-        let origin = pasted.nodes.iter().filter_map(|n| place_in(&v, &n.id)).fold([f32::MAX, f32::MAX], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+        let origin = pasted
+            .nodes
+            .iter()
+            .filter_map(|n| place_in(&v, &n.id))
+            .fold([f32::MAX, f32::MAX], |a, p| {
+                [a[0].min(p[0]), a[1].min(p[1])]
+            });
         let scope = self.scope();
         let at = self.pointer;
         self.selection.clear();
         for n in &pasted.nodes {
             let id = rename[&n.id].clone();
-            let inputs = n.inputs.iter().filter_map(|(k, i)| Some((k.clone(), relink(i, &rename)?))).collect();
+            let inputs = n
+                .inputs
+                .iter()
+                .filter_map(|(k, i)| Some((k.clone(), relink(i, &rename)?)))
+                .collect();
             if let Some(m) = self.current_mut().nodes.iter_mut().find(|m| m.id == id) {
                 m.inputs = inputs;
             }
-            let p = place_in(&v, &n.id).map_or(at, |p| if origin[0] == f32::MAX { at } else { [at[0] + p[0] - origin[0], at[1] + p[1] - origin[1]] });
-            self.places.entry(scope.clone()).or_default().insert(id.clone(), p);
+            let p = place_in(&v, &n.id).map_or(at, |p| {
+                if origin[0] == f32::MAX {
+                    at
+                } else {
+                    [at[0] + p[0] - origin[0], at[1] + p[1] - origin[1]]
+                }
+            });
+            self.places
+                .entry(scope.clone())
+                .or_default()
+                .insert(id.clone(), p);
             self.selection.insert(id);
         }
         self.touch();
@@ -862,7 +1083,12 @@ impl NodeEditor {
     /// The selected nodes once more, beside themselves.
     pub fn duplicate(&mut self) {
         if let Some(text) = self.copy() {
-            let first = self.selection.iter().next().map(|id| self.place(id)).unwrap_or(self.pointer);
+            let first = self
+                .selection
+                .iter()
+                .next()
+                .map(|id| self.place(id))
+                .unwrap_or(self.pointer);
             self.pointer = [first[0] + 30.0, first[1] + 30.0];
             let _ = self.paste(Some(&text));
         }
@@ -875,7 +1101,10 @@ impl NodeEditor {
         }
         self.remember();
         let scope = self.scope();
-        self.frames.entry(scope).or_default().push(Frame { label: label.to_string(), nodes: self.selection.iter().cloned().collect() });
+        self.frames.entry(scope).or_default().push(Frame {
+            label: label.to_string(),
+            nodes: self.selection.iter().cloned().collect(),
+        });
         self.redraw = true;
     }
 
@@ -894,10 +1123,17 @@ impl NodeEditor {
 
     /// Into the group the selected node calls (made if it has none yet).
     pub fn enter_group(&mut self) -> bool {
-        let Some(id) = self.selection.iter().next().cloned() else { return false };
-        let Some(n) = self.current().nodes.iter().find(|n| n.id == id) else { return false };
+        let Some(id) = self.selection.iter().next().cloned() else {
+            return false;
+        };
+        let Some(n) = self.current().nodes.iter().find(|n| n.id == id) else {
+            return false;
+        };
         let key = if n.kind == "Group" { "Group" } else { "Body" };
-        if !matches!(n.kind.as_str(), "Group" | "Repeat" | "ForEachElement" | "Simulation" | "Partition") {
+        if !matches!(
+            n.kind.as_str(),
+            "Group" | "Repeat" | "ForEachElement" | "Simulation" | "Partition"
+        ) {
             return false;
         }
         let name = match n.inputs.get(key) {
@@ -933,7 +1169,11 @@ impl NodeEditor {
 
     /// The palette's matches for what is typed: by name first, then group.
     pub fn palette_matches(&self) -> Vec<&NodeType> {
-        let q = self.palette.as_ref().map(|p| p.query.to_lowercase()).unwrap_or_default();
+        let q = self
+            .palette
+            .as_ref()
+            .map(|p| p.query.to_lowercase())
+            .unwrap_or_default();
         let mut hits: Vec<(u8, &NodeType)> = self
             .catalogue
             .iter()
@@ -956,7 +1196,11 @@ impl NodeEditor {
 
     /// Opens the palette at canvas point `at`.
     pub fn open_palette(&mut self, at: [f32; 2]) {
-        self.palette = Some(Palette { query: String::new(), at, chosen: 0 });
+        self.palette = Some(Palette {
+            query: String::new(),
+            at,
+            chosen: 0,
+        });
         self.editing = None;
         self.redraw = true;
     }
@@ -986,11 +1230,26 @@ impl NodeEditor {
         for n in &tree.nodes {
             let p = self.place(&n.id);
             lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-            hi = [hi[0].max(p[0] + NODE_WIDTH), hi[1].max(p[1] + self.height(n))];
+            hi = [
+                hi[0].max(p[0] + NODE_WIDTH),
+                hi[1].max(p[1] + self.height(n)),
+            ];
         }
         let margin = 28.0;
-        let room = [self.viewport[0] - PANEL_WIDTH - 2.0 * margin, self.viewport[1] - if self.viewer.is_some() { SHEET_HEIGHT } else { 0.0 } - 2.0 * margin - 12.0];
-        let z = (room[0] / (hi[0] - lo[0])).min(room[1] / (hi[1] - lo[1])).clamp(0.25, 1.0);
+        let room = [
+            self.viewport[0] - PANEL_WIDTH - 2.0 * margin,
+            self.viewport[1]
+                - if self.viewer.is_some() {
+                    SHEET_HEIGHT
+                } else {
+                    0.0
+                }
+                - 2.0 * margin
+                - 12.0,
+        ];
+        let z = (room[0] / (hi[0] - lo[0]))
+            .min(room[1] / (hi[1] - lo[1]))
+            .clamp(0.25, 1.0);
         self.zoom = z;
         self.pan = [margin - lo[0] * z, margin + 12.0 - lo[1] * z];
         self.redraw = true;
@@ -998,7 +1257,19 @@ impl NodeEditor {
 
     /// The modifier's parameters as the panel lists them: name and value.
     pub fn parameters(&self) -> Vec<(String, String)> {
-        self.modifier.inputs().into_iter().map(|i| (i.name, i.value.as_ref().map(value_text).unwrap_or_else(|| "—".into()))).collect()
+        self.modifier
+            .inputs()
+            .into_iter()
+            .map(|i| {
+                (
+                    i.name,
+                    i.value
+                        .as_ref()
+                        .map(value_text)
+                        .unwrap_or_else(|| "—".into()),
+                )
+            })
+            .collect()
     }
 
     /// A press on the panel or the spreadsheet, not the canvas: what it
@@ -1042,7 +1313,12 @@ impl NodeEditor {
             return;
         }
         match self.hit(p) {
-            Hit::Output(id, k) => self.drag = Some(Drag::Wire { from: (id, k), to: p }),
+            Hit::Output(id, k) => {
+                self.drag = Some(Drag::Wire {
+                    from: (id, k),
+                    to: p,
+                })
+            }
             Hit::Input(id, k) => {
                 // A wire taken off an input goes where the pointer takes it.
                 if let Some(from) = self.disconnect(&id, k) {
@@ -1054,11 +1330,24 @@ impl NodeEditor {
                 if let Some(n) = n {
                     let name = self.node_type(&n).inputs[k].0.clone();
                     let text = n.inputs.get(&name).map(input_text).unwrap_or_default();
-                    self.editing = Some(Editing { node: id, input: name, text });
+                    self.editing = Some(Editing {
+                        node: id,
+                        input: name,
+                        text,
+                    });
                 }
             }
             Hit::Header(id) | Hit::Body(id) => {
-                if clicks >= 2 && matches!(self.current().nodes.iter().find(|n| n.id == id).map(|n| n.kind.as_str()), Some("Group" | "Repeat" | "ForEachElement" | "Simulation" | "Partition")) {
+                if clicks >= 2
+                    && matches!(
+                        self.current()
+                            .nodes
+                            .iter()
+                            .find(|n| n.id == id)
+                            .map(|n| n.kind.as_str()),
+                        Some("Group" | "Repeat" | "ForEachElement" | "Simulation" | "Partition")
+                    )
+                {
                     self.selection = [id].into();
                     self.enter_group();
                     return;
@@ -1070,8 +1359,16 @@ impl NodeEditor {
                 } else if !self.selection.contains(&id) {
                     self.selection = [id.clone()].into();
                 }
-                let from = self.selection.iter().map(|s| (s.clone(), self.place(s))).collect();
-                self.drag = Some(Drag::Move { start: p, from, moved: false });
+                let from = self
+                    .selection
+                    .iter()
+                    .map(|s| (s.clone(), self.place(s)))
+                    .collect();
+                self.drag = Some(Drag::Move {
+                    start: p,
+                    from,
+                    moved: false,
+                });
             }
             Hit::Canvas => {
                 if clicks >= 2 {
@@ -1097,7 +1394,11 @@ impl NodeEditor {
                 if !*moved && d[0].hypot(d[1]) > 0.5 {
                     *moved = true;
                     // Undo puts them back where they started.
-                    let snapshot = Snapshot { tree: self.modifier.tree.clone(), places: self.places.clone(), frames: self.frames.clone() };
+                    let snapshot = Snapshot {
+                        tree: self.modifier.tree.clone(),
+                        places: self.places.clone(),
+                        frames: self.frames.clone(),
+                    };
                     self.undo.push(snapshot);
                     self.redo.clear();
                 }
@@ -1130,14 +1431,20 @@ impl NodeEditor {
                 }
             }
             Some(Drag::Select { start, to }) => {
-                let (lo, hi) = ([start[0].min(to[0]), start[1].min(to[1])], [start[0].max(to[0]), start[1].max(to[1])]);
+                let (lo, hi) = (
+                    [start[0].min(to[0]), start[1].min(to[1])],
+                    [start[0].max(to[0]), start[1].max(to[1])],
+                );
                 let inside: Vec<String> = self
                     .current()
                     .nodes
                     .iter()
                     .filter(|n| {
                         let o = self.place(&n.id);
-                        o[0] >= lo[0] && o[1] >= lo[1] && o[0] + NODE_WIDTH <= hi[0] && o[1] + self.height(n) <= hi[1]
+                        o[0] >= lo[0]
+                            && o[1] >= lo[1]
+                            && o[0] + NODE_WIDTH <= hi[0]
+                            && o[1] + self.height(n) <= hi[1]
                     })
                     .map(|n| n.id.clone())
                     .collect();
@@ -1209,7 +1516,11 @@ impl NodeEditor {
                 "Enter" => {
                     let at = p.at;
                     let chosen = p.chosen;
-                    let kind = self.palette_matches().get(chosen).or(self.palette_matches().last()).map(|t| t.kind.clone());
+                    let kind = self
+                        .palette_matches()
+                        .get(chosen)
+                        .or(self.palette_matches().last())
+                        .map(|t| t.kind.clone());
                     self.palette = None;
                     if let Some(kind) = kind {
                         self.add_node(&kind, at);
@@ -1262,8 +1573,18 @@ impl NodeEditor {
 
     /// Starts typing into one of the modifier's parameters.
     pub fn edit_parameter(&mut self, name: &str) {
-        let text = self.modifier.tree.group_inputs.get(name).map(value_text).unwrap_or_default();
-        self.editing = Some(Editing { node: PARAMETER.into(), input: name.into(), text });
+        let text = self
+            .modifier
+            .tree
+            .group_inputs
+            .get(name)
+            .map(value_text)
+            .unwrap_or_default();
+        self.editing = Some(Editing {
+            node: PARAMETER.into(),
+            input: name.into(),
+            text,
+        });
         self.redraw = true;
     }
 }
@@ -1279,14 +1600,24 @@ fn links_in(i: Option<&Input>) -> Vec<(String, Option<String>)> {
 
 /// Every link into a node: source, socket, input name.
 fn links_of(n: &Node) -> Vec<(String, Option<String>, String)> {
-    n.inputs.iter().flat_map(|(name, i)| links_in(Some(i)).into_iter().map(move |(s, k)| (s, k, name.clone()))).collect()
+    n.inputs
+        .iter()
+        .flat_map(|(name, i)| {
+            links_in(Some(i))
+                .into_iter()
+                .map(move |(s, k)| (s, k, name.clone()))
+        })
+        .collect()
 }
 
 /// An input with its links renamed by `rename`; links to nodes not in it
 /// dropped.
 fn relink(i: &Input, rename: &HashMap<String, String>) -> Option<Input> {
     match i {
-        Input::Link { node, socket } => rename.get(node).map(|n| Input::Link { node: n.clone(), socket: socket.clone() }),
+        Input::Link { node, socket } => rename.get(node).map(|n| Input::Link {
+            node: n.clone(),
+            socket: socket.clone(),
+        }),
         Input::Links(list) => {
             let list: Vec<Input> = list.iter().filter_map(|x| relink(x, rename)).collect();
             (!list.is_empty()).then_some(Input::Links(list))
@@ -1350,7 +1681,11 @@ pub fn value_text(v: &Value) -> String {
     let f = |x: f32| {
         let s = format!("{x:.3}");
         let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
-        if s == "-0" { "0".into() } else { s }
+        if s == "-0" {
+            "0".into()
+        } else {
+            s
+        }
     };
     match *v {
         Value::Float(x) => f(x),
@@ -1369,10 +1704,18 @@ pub fn value_text(v: &Value) -> String {
 pub fn geometry_summary(g: &Geometry) -> String {
     let mut parts = Vec::new();
     if let Some(m) = &g.mesh {
-        parts.push(format!("mesh: {} points, {} faces", m.positions.len(), m.faces_len()));
+        parts.push(format!(
+            "mesh: {} points, {} faces",
+            m.positions.len(),
+            m.faces_len()
+        ));
     }
     if let Some(c) = &g.curves {
-        parts.push(format!("curves: {} in {} points", c.curves_len(), c.positions.len()));
+        parts.push(format!(
+            "curves: {} in {} points",
+            c.curves_len(),
+            c.positions.len()
+        ));
     }
     if let Some(p) = &g.points {
         parts.push(format!("points: {}", p.positions.len()));
@@ -1383,7 +1726,11 @@ pub fn geometry_summary(g: &Geometry) -> String {
     if g.volume.is_some() {
         parts.push("a volume".into());
     }
-    if parts.is_empty() { "empty geometry".into() } else { parts.join("; ") }
+    if parts.is_empty() {
+        "empty geometry".into()
+    } else {
+        parts.join("; ")
+    }
 }
 
 /// A geometry's `domain` as a table: the position (where the domain has
@@ -1393,25 +1740,82 @@ pub fn sheet(g: &Geometry, domain: Domain) -> Option<(Vec<String>, Vec<Vec<Strin
     let (positions, attrs): (Option<Vec<Vector3>>, Vec<(String, Column)>) = match domain {
         Domain::Point => {
             if let Some(m) = &g.mesh {
-                (Some(m.positions.to_vec()), m.point_attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect())
+                (
+                    Some(m.positions.to_vec()),
+                    m.point_attributes
+                        .iter()
+                        .map(|(k, c)| (k.clone(), c.clone()))
+                        .collect(),
+                )
             } else if let Some(p) = &g.points {
-                (Some(p.positions.to_vec()), p.attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect())
+                (
+                    Some(p.positions.to_vec()),
+                    p.attributes
+                        .iter()
+                        .map(|(k, c)| (k.clone(), c.clone()))
+                        .collect(),
+                )
             } else if let Some(c) = &g.curves {
-                (Some(c.positions.to_vec()), c.point_attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect())
+                (
+                    Some(c.positions.to_vec()),
+                    c.point_attributes
+                        .iter()
+                        .map(|(k, c)| (k.clone(), c.clone()))
+                        .collect(),
+                )
             } else {
                 return None;
             }
         }
-        Domain::Face => (None, g.mesh.as_ref()?.face_attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect()),
-        Domain::Corner => (None, g.mesh.as_ref()?.corner_attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect()),
-        Domain::Curve => (None, g.curves.as_ref()?.curve_attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect()),
+        Domain::Face => (
+            None,
+            g.mesh
+                .as_ref()?
+                .face_attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.clone()))
+                .collect(),
+        ),
+        Domain::Corner => (
+            None,
+            g.mesh
+                .as_ref()?
+                .corner_attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.clone()))
+                .collect(),
+        ),
+        Domain::Curve => (
+            None,
+            g.curves
+                .as_ref()?
+                .curve_attributes
+                .iter()
+                .map(|(k, c)| (k.clone(), c.clone()))
+                .collect(),
+        ),
         Domain::Instance => {
             let i = g.instances.as_ref()?;
-            (Some(i.transforms.iter().map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14])).collect()), i.attributes.iter().map(|(k, c)| (k.clone(), c.clone())).collect())
+            (
+                Some(
+                    i.transforms
+                        .iter()
+                        .map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14]))
+                        .collect(),
+                ),
+                i.attributes
+                    .iter()
+                    .map(|(k, c)| (k.clone(), c.clone()))
+                    .collect(),
+            )
         }
         Domain::Edge => return None,
     };
-    let n = positions.as_ref().map(|p| p.len()).or_else(|| attrs.first().map(|(_, c)| c.len())).unwrap_or(0);
+    let n = positions
+        .as_ref()
+        .map(|p| p.len())
+        .or_else(|| attrs.first().map(|(_, c)| c.len()))
+        .unwrap_or(0);
     let mut cols = vec!["#".to_string()];
     if positions.is_some() {
         cols.push("position".into());
@@ -1423,7 +1827,13 @@ pub fn sheet(g: &Geometry, domain: Domain) -> Option<(Vec<String>, Vec<Vec<Strin
             if let Some(p) = &positions {
                 r.push(value_text(&Value::Vector(p[i])));
             }
-            r.extend(attrs.iter().map(|(_, c)| if i < c.len() { value_text(&c.get(i)) } else { String::new() }));
+            r.extend(attrs.iter().map(|(_, c)| {
+                if i < c.len() {
+                    value_text(&c.get(i))
+                } else {
+                    String::new()
+                }
+            }));
             r
         })
         .collect();

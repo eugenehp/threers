@@ -158,7 +158,13 @@ impl TokenSet {
             self.surface
         } else {
             let s = self.separator;
-            [0, 1, 2, 3].map(|i| if i == 3 { 1.0 } else { s[i] + (1.0 - s[i]) * 0.2 })
+            [0, 1, 2, 3].map(|i| {
+                if i == 3 {
+                    1.0
+                } else {
+                    s[i] + (1.0 - s[i]) * 0.2
+                }
+            })
         }
     }
 
@@ -286,7 +292,10 @@ impl Tokens {
             on_prominent: on_pale,
             warning: hex(0xffd980),
         };
-        Self { light: set, dark: set }
+        Self {
+            light: set,
+            dark: set,
+        }
     }
 
     /// The darkest pale glass [`pale_glass`](Self::pale_glass) is made to be
@@ -321,7 +330,10 @@ impl Tokens {
             on_prominent: on_deep,
             warning: hex(0x452600),
         };
-        Self { light: set, dark: set }
+        Self {
+            light: set,
+            dark: set,
+        }
     }
 }
 
@@ -1008,7 +1020,10 @@ impl Ui {
     /// Before layout: which way each node reads.
     pub(crate) fn resolve_directions(&mut self) {
         let plain = self.env.direction == LayoutDirection::LeftToRight
-            && self.nodes.iter().all(|n| n.style.direction.is_none() && !n.style.direction_auto);
+            && self
+                .nodes
+                .iter()
+                .all(|n| n.style.direction.is_none() && !n.style.direction_auto);
         if plain {
             for n in &mut self.nodes {
                 n.rtl = false;

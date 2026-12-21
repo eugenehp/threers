@@ -79,7 +79,8 @@ mod tests {
             Vector2::new(10.0, 0.0),
         ];
         let square = |x: f32, y: f32| {
-            [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(dx, dy)| Vector2::new(x + dx, y + dy))
+            [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
+                .map(|(dx, dy)| Vector2::new(x + dx, y + dy))
         };
         pts.extend(square(2.0, 2.0));
         pts.extend(square(6.0, 2.0).into_iter().rev());
@@ -108,10 +109,12 @@ mod tests {
     fn many_points_quickly() {
         // A 2000-point circle with a 1000-point hole: the old O(n³) clipper
         // took seconds here.
-        let ring = |n: usize, r: f32| (0..n).map(move |i| {
-            let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            Vector2::new(r * a.cos(), r * a.sin())
-        });
+        let ring = |n: usize, r: f32| {
+            (0..n).map(move |i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                Vector2::new(r * a.cos(), r * a.sin())
+            })
+        };
         let mut pts: Vec<Vector2> = ring(2000, 10.0).collect();
         pts.extend(ring(1000, 5.0));
         let start = std::time::Instant::now();

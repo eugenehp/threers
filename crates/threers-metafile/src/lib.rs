@@ -20,10 +20,10 @@
 //! assert!(String::from_utf8_lossy(&two).contains("/Count 2"));
 //! ```
 
-pub mod symbol;
 mod emf;
 mod gdi;
 mod out;
+pub mod symbol;
 
 pub use out::pdf_pages;
 mod wmf;
@@ -45,13 +45,37 @@ pub enum Seg {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     /// A path filled and/or stroked (width in points).
-    Path { segs: Vec<Seg>, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>, even_odd: bool },
+    Path {
+        segs: Vec<Seg>,
+        fill: Option<Rgba>,
+        stroke: Option<(Rgba, f32)>,
+        even_odd: bool,
+    },
     /// Text from its baseline's left (after alignment), `size` in points,
     /// `angle` in degrees anticlockwise, its characters `stretch` times as
     /// wide as the font has them (1: as they are).
-    Text { x: f32, y: f32, text: String, size: f32, color: Rgba, bold: bool, italic: bool, family: String, angle: f32, stretch: f32 },
+    Text {
+        x: f32,
+        y: f32,
+        text: String,
+        size: f32,
+        color: Rgba,
+        bold: bool,
+        italic: bool,
+        family: String,
+        angle: f32,
+        stretch: f32,
+    },
     /// A bitmap, RGBA rows from the top, put in a rectangle.
-    Image { x: f32, y: f32, w: f32, h: f32, width: u32, height: u32, rgba: Vec<u8> },
+    Image {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
 }
 
 /// A picture: its size in points, what is in it (y down, from the top left).
@@ -111,7 +135,12 @@ impl R<'_> {
         self.u16(at) as i16
     }
     pub fn u32(&self, at: usize) -> u32 {
-        u32::from_le_bytes([self.u8(at), self.u8(at + 1), self.u8(at + 2), self.u8(at + 3)])
+        u32::from_le_bytes([
+            self.u8(at),
+            self.u8(at + 1),
+            self.u8(at + 2),
+            self.u8(at + 3),
+        ])
     }
     pub fn i32(&self, at: usize) -> i32 {
         self.u32(at) as i32
@@ -128,7 +157,12 @@ impl R<'_> {
 
 /// A `COLORREF` (`0x00BBGGRR`) as RGBA.
 pub(crate) fn colorref(c: u32) -> Rgba {
-    [(c & 0xFF) as u8, (c >> 8 & 0xFF) as u8, (c >> 16 & 0xFF) as u8, 255]
+    [
+        (c & 0xFF) as u8,
+        (c >> 8 & 0xFF) as u8,
+        (c >> 16 & 0xFF) as u8,
+        255,
+    ]
 }
 
 /// A device-independent bitmap (a `BITMAPINFO` and its bits) as RGBA rows
@@ -144,14 +178,32 @@ pub(crate) fn dib(info: &[u8], bits: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     } else {
         (r.i32(4), r.i32(8), r.u16(14), r.u32(16), r.u32(32))
     };
-    if w <= 0 || h == 0 || w > 16384 || h.unsigned_abs() > 16384 || !(compression == 0 || compression == 3) {
+    if w <= 0
+        || h == 0
+        || w > 16384
+        || h.unsigned_abs() > 16384
+        || !(compression == 0 || compression == 3)
+    {
         return None;
     }
     let (width, height) = (w as u32, h.unsigned_abs());
     let top_down = h < 0;
-    let palette_entries = if count <= 8 { if used > 0 { used as usize } else { 1 << count } } else { 0 };
+    let palette_entries = if count <= 8 {
+        if used > 0 {
+            used as usize
+        } else {
+            1 << count
+        }
+    } else {
+        0
+    };
     let entry = if header == 12 { 3 } else { 4 };
-    let pal_at = header + if compression == 3 && header == 40 { 12 } else { 0 };
+    let pal_at = header
+        + if compression == 3 && header == 40 {
+            12
+        } else {
+            0
+        };
     let palette: Vec<Rgba> = (0..palette_entries)
         .map(|i| {
             let at = pal_at + i * entry;
@@ -165,19 +217,48 @@ pub(crate) fn dib(info: &[u8], bits: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let b = R(bits);
     let mut out = vec![0u8; (width * height * 4) as usize];
     for row in 0..height as usize {
-        let src = if top_down { row } else { height as usize - 1 - row } * stride;
+        let src = if top_down {
+            row
+        } else {
+            height as usize - 1 - row
+        } * stride;
         for x in 0..width as usize {
             let px: Rgba = match count {
-                1 => palette.get((b.u8(src + x / 8) >> (7 - x % 8) & 1) as usize).copied().unwrap_or([0, 0, 0, 255]),
-                4 => palette.get((b.u8(src + x / 2) >> if x % 2 == 0 { 4 } else { 0 } & 0xF) as usize).copied().unwrap_or([0, 0, 0, 255]),
-                8 => palette.get(b.u8(src + x) as usize).copied().unwrap_or([0, 0, 0, 255]),
+                1 => palette
+                    .get((b.u8(src + x / 8) >> (7 - x % 8) & 1) as usize)
+                    .copied()
+                    .unwrap_or([0, 0, 0, 255]),
+                4 => palette
+                    .get((b.u8(src + x / 2) >> if x % 2 == 0 { 4 } else { 0 } & 0xF) as usize)
+                    .copied()
+                    .unwrap_or([0, 0, 0, 255]),
+                8 => palette
+                    .get(b.u8(src + x) as usize)
+                    .copied()
+                    .unwrap_or([0, 0, 0, 255]),
                 16 => {
                     let v = b.u16(src + 2 * x);
-                    let (r5, g, b5) = ((v >> 10 & 31) as u32, (v >> 5 & 31) as u32, (v & 31) as u32);
-                    [(r5 * 255 / 31) as u8, (g * 255 / 31) as u8, (b5 * 255 / 31) as u8, 255]
+                    let (r5, g, b5) =
+                        ((v >> 10 & 31) as u32, (v >> 5 & 31) as u32, (v & 31) as u32);
+                    [
+                        (r5 * 255 / 31) as u8,
+                        (g * 255 / 31) as u8,
+                        (b5 * 255 / 31) as u8,
+                        255,
+                    ]
                 }
-                24 => [b.u8(src + 3 * x + 2), b.u8(src + 3 * x + 1), b.u8(src + 3 * x), 255],
-                32 => [b.u8(src + 4 * x + 2), b.u8(src + 4 * x + 1), b.u8(src + 4 * x), 255],
+                24 => [
+                    b.u8(src + 3 * x + 2),
+                    b.u8(src + 3 * x + 1),
+                    b.u8(src + 3 * x),
+                    255,
+                ],
+                32 => [
+                    b.u8(src + 4 * x + 2),
+                    b.u8(src + 4 * x + 1),
+                    b.u8(src + 4 * x),
+                    255,
+                ],
                 _ => return None,
             };
             let o = (row * width as usize + x) * 4;
@@ -189,7 +270,12 @@ pub(crate) fn dib(info: &[u8], bits: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 /// An ellipse in the box, as four Béziers.
 pub(crate) fn ellipse(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Seg> {
-    let (cx, cy, rx, ry) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0).abs() / 2.0, (y1 - y0).abs() / 2.0);
+    let (cx, cy, rx, ry) = (
+        (x0 + x1) / 2.0,
+        (y0 + y1) / 2.0,
+        (x1 - x0).abs() / 2.0,
+        (y1 - y0).abs() / 2.0,
+    );
     let k = 0.552_284_8;
     vec![
         Seg::Move(cx + rx, cy),
@@ -208,7 +294,13 @@ pub(crate) fn round_rect(x0: f32, y0: f32, x1: f32, y1: f32, rx: f32, ry: f32) -
     let rx = rx.min((x1 - x0) / 2.0).max(0.0);
     let ry = ry.min((y1 - y0) / 2.0).max(0.0);
     if rx == 0.0 || ry == 0.0 {
-        return vec![Seg::Move(x0, y0), Seg::Line(x1, y0), Seg::Line(x1, y1), Seg::Line(x0, y1), Seg::Close];
+        return vec![
+            Seg::Move(x0, y0),
+            Seg::Line(x1, y0),
+            Seg::Line(x1, y1),
+            Seg::Line(x0, y1),
+            Seg::Close,
+        ];
     }
     let k = 0.552_284_8;
     vec![
@@ -227,8 +319,20 @@ pub(crate) fn round_rect(x0: f32, y0: f32, x1: f32, y1: f32, rx: f32, ry: f32) -
 
 /// An elliptical arc in the box from the ray through `start` to the ray
 /// through `end`, anticlockwise on screen (as GDI draws them): its points.
-pub(crate) fn arc_points(x0: f32, y0: f32, x1: f32, y1: f32, start: (f32, f32), end: (f32, f32)) -> Vec<(f32, f32)> {
-    let (cx, cy, rx, ry) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0).abs() / 2.0, (y1 - y0).abs() / 2.0);
+pub(crate) fn arc_points(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    start: (f32, f32),
+    end: (f32, f32),
+) -> Vec<(f32, f32)> {
+    let (cx, cy, rx, ry) = (
+        (x0 + x1) / 2.0,
+        (y0 + y1) / 2.0,
+        (x1 - x0).abs() / 2.0,
+        (y1 - y0).abs() / 2.0,
+    );
     let a0 = (-(start.1 - cy)).atan2(start.0 - cx);
     let mut a1 = (-(end.1 - cy)).atan2(end.0 - cx);
     if a1 <= a0 {
@@ -252,15 +356,34 @@ mod tests {
         let d = read(&tests_support::sample_emf()).unwrap();
         assert!((d.width - 72.0).abs() < 0.5, "{}", d.width);
         // a filled red rectangle, a blue line, text
-        assert!(d.ops.iter().any(|o| matches!(o, Op::Path { fill: Some([255, 0, 0, 255]), .. })));
-        assert!(d.ops.iter().any(|o| matches!(o, Op::Path { stroke: Some(([0, 0, 255, 255], _)), .. })));
-        assert!(d.ops.iter().any(|o| matches!(o, Op::Text { text, .. } if text == "Hi")));
+        assert!(d.ops.iter().any(|o| matches!(
+            o,
+            Op::Path {
+                fill: Some([255, 0, 0, 255]),
+                ..
+            }
+        )));
+        assert!(d.ops.iter().any(|o| matches!(
+            o,
+            Op::Path {
+                stroke: Some(([0, 0, 255, 255], _)),
+                ..
+            }
+        )));
+        assert!(d
+            .ops
+            .iter()
+            .any(|o| matches!(o, Op::Text { text, .. } if text == "Hi")));
         let pdf = d.to_pdf();
         let s = String::from_utf8_lossy(&pdf);
         assert!(s.contains("/MediaBox") && s.contains("/FlateDecode") && s.ends_with("%%EOF\n"));
         // the page's content, inflated: the text drawn
         let start = pdf.windows(7).position(|w| w == b"stream\n").unwrap() + 7;
-        let end = start + pdf[start..].windows(10).position(|w| w == b"\nendstream").unwrap();
+        let end = start
+            + pdf[start..]
+                .windows(10)
+                .position(|w| w == b"\nendstream")
+                .unwrap();
         let content = miniz_oxide::inflate::decompress_to_vec_zlib(&pdf[start..end]).unwrap();
         assert!(String::from_utf8_lossy(&content).contains("(Hi) Tj"));
         assert!(d.to_svg().contains("<path"));
@@ -269,8 +392,17 @@ mod tests {
     #[test]
     fn a_small_wmf_is_read() {
         let d = read(&tests_support::sample_wmf()).unwrap();
-        assert!((d.width - 72.0).abs() < 0.5 && (d.height - 36.0).abs() < 0.5, "{} {}", d.width, d.height);
-        let rects = d.ops.iter().filter(|o| matches!(o, Op::Path { fill: Some(_), .. })).count();
+        assert!(
+            (d.width - 72.0).abs() < 0.5 && (d.height - 36.0).abs() < 0.5,
+            "{} {}",
+            d.width,
+            d.height
+        );
+        let rects = d
+            .ops
+            .iter()
+            .filter(|o| matches!(o, Op::Path { fill: Some(_), .. }))
+            .count();
         assert_eq!(rects, 1);
     }
 

@@ -1061,7 +1061,9 @@ impl GltfParser {
         if i < self.images.len() {
             let fits = rgba.len() == width as usize * height as usize * 4;
             let (width, height, rgba) = match self.options.max_texture_size {
-                Some(max) if fits && (width > max || height > max) => shrink_rgba(width, height, rgba, max.max(1)),
+                Some(max) if fits && (width > max || height > max) => {
+                    shrink_rgba(width, height, rgba, max.max(1))
+                }
                 _ => (width, height, rgba),
             };
             self.images[i] = if rgba.len() == width as usize * height as usize * 4 {
@@ -2203,7 +2205,9 @@ impl GltfParser {
         // metal-roughness and are dropped: the materials this extension
         // describes in practice (skin, cloth, plastics) look right as
         // dielectrics, and a glossy map's alpha is not a roughness map's green.
-        let spec_gloss = exts.and_then(|e| doc::get(e, "KHR_materials_pbrSpecularGlossiness")).cloned();
+        let spec_gloss = exts
+            .and_then(|e| doc::get(e, "KHR_materials_pbrSpecularGlossiness"))
+            .cloned();
         let pbr = match &spec_gloss {
             Some(sg) => {
                 let mut pairs = std::collections::HashMap::new();
@@ -2215,10 +2219,15 @@ impl GltfParser {
                 }
                 pairs.insert("metallicFactor".to_string(), Value::Number(0.0));
                 let gloss = doc::num(sg, "glossinessFactor").unwrap_or(1.0);
-                pairs.insert("roughnessFactor".to_string(), Value::Number((1.0 - gloss).clamp(0.0, 1.0)));
+                pairs.insert(
+                    "roughnessFactor".to_string(),
+                    Value::Number((1.0 - gloss).clamp(0.0, 1.0)),
+                );
                 Value::Object(pairs)
             }
-            None => doc::get(&def, "pbrMetallicRoughness").cloned().unwrap_or(Value::Null),
+            None => doc::get(&def, "pbrMetallicRoughness")
+                .cloned()
+                .unwrap_or(Value::Null),
         };
         let mut m;
         let mut textured = false;
@@ -2428,8 +2437,10 @@ impl GltfParser {
             if let Some(t) = doc::get(&e, "diffuseTransmissionTexture").cloned() {
                 textured |= self.assign_texture(m, "diffuseTransmissionMap", &t, false)?;
             }
-            let c = doc::floats(&e, "diffuseTransmissionColorFactor", 3, 0.0).unwrap_or(vec![1.0, 1.0, 1.0]);
-            m.params.insert("diffuseTransmissionColor", Param::Color([c[0], c[1], c[2]]));
+            let c = doc::floats(&e, "diffuseTransmissionColorFactor", 3, 0.0)
+                .unwrap_or(vec![1.0, 1.0, 1.0]);
+            m.params
+                .insert("diffuseTransmissionColor", Param::Color([c[0], c[1], c[2]]));
             if let Some(t) = doc::get(&e, "diffuseTransmissionColorTexture").cloned() {
                 textured |= self.assign_texture(m, "diffuseTransmissionColorMap", &t, true)?;
             }
@@ -3511,7 +3522,10 @@ fn collect_material_textures(def: &Value, out: &mut Vec<usize>) {
     push(pbr.and_then(|p| doc::get(p, "baseColorTexture")));
     // `KHR_materials_pbrSpecularGlossiness`'s diffuse texture is its base
     // colour (see `get_material`).
-    push(doc::extension(def, "KHR_materials_pbrSpecularGlossiness").and_then(|e| doc::get(e, "diffuseTexture")));
+    push(
+        doc::extension(def, "KHR_materials_pbrSpecularGlossiness")
+            .and_then(|e| doc::get(e, "diffuseTexture")),
+    );
     if unlit {
         return;
     }
@@ -3546,7 +3560,10 @@ fn collect_material_textures(def: &Value, out: &mut Vec<usize>) {
         ("EXT_materials_bump", &["bumpTexture"]),
         (
             "KHR_materials_diffuse_transmission",
-            &["diffuseTransmissionTexture", "diffuseTransmissionColorTexture"],
+            &[
+                "diffuseTransmissionTexture",
+                "diffuseTransmissionColorTexture",
+            ],
         ),
     ];
     for (ext, keys) in ext_textures {

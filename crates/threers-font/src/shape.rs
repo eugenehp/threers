@@ -81,14 +81,34 @@ struct Info {
 
 impl Default for Info {
     fn default() -> Self {
-        Info { glyph: 0, cluster: 0, class: 0, mask: 0, fmask: u32::MAX, cat: 0, pos: 0, ligated: false, multiplied: false, hidden: false, substituted: false, ccc: 0, lig_id: 0, lig_comp: 0, lig_comps: 0 }
+        Info {
+            glyph: 0,
+            cluster: 0,
+            class: 0,
+            mask: 0,
+            fmask: u32::MAX,
+            cat: 0,
+            pos: 0,
+            ligated: false,
+            multiplied: false,
+            hidden: false,
+            substituted: false,
+            ccc: 0,
+            lig_id: 0,
+            lig_comp: 0,
+            lig_comps: 0,
+        }
     }
 }
 
 impl Info {
     /// How many components it stands for (1 unless it is a ligature).
     fn components(&self) -> u8 {
-        if self.class == LIGATURE && self.lig_id != 0 && self.lig_comps > 0 { self.lig_comps } else { 1 }
+        if self.class == LIGATURE && self.lig_id != 0 && self.lig_comps > 0 {
+            self.lig_comps
+        } else {
+            1
+        }
     }
 }
 
@@ -105,8 +125,12 @@ const MARK: u16 = 3;
 
 /// The features HarfBuzz enables by default for horizontal text, by
 /// stage: GSUB then GPOS.
-const GSUB_FEATURES: [&[u8; 4]; 8] = [b"rvrn", b"ccmp", b"locl", b"rlig", b"liga", b"clig", b"calt", b"rclt"];
-const GPOS_FEATURES: [&[u8; 4]; 7] = [b"kern", b"mark", b"mkmk", b"curs", b"dist", b"abvm", b"blwm"];
+const GSUB_FEATURES: [&[u8; 4]; 8] = [
+    b"rvrn", b"ccmp", b"locl", b"rlig", b"liga", b"clig", b"calt", b"rclt",
+];
+const GPOS_FEATURES: [&[u8; 4]; 7] = [
+    b"kern", b"mark", b"mkmk", b"curs", b"dist", b"abvm", b"blwm",
+];
 
 /// A layout table (GSUB or GPOS) of a face.
 struct Layout<'a> {
@@ -161,7 +185,10 @@ impl<'a> Layout<'a> {
                     match r.u16(c) {
                         Ok(1) => {
                             let axis = r.u16(c + 2).unwrap_or(0) as usize;
-                            let (lo, hi) = (i32::from(r.i16(c + 4).unwrap_or(0)), i32::from(r.i16(c + 6).unwrap_or(0)));
+                            let (lo, hi) = (
+                                i32::from(r.i16(c + 4).unwrap_or(0)),
+                                i32::from(r.i16(c + 6).unwrap_or(0)),
+                            );
                             (lo..=hi).contains(&coord(axis))
                         }
                         // conditions of kinds not known: not met
@@ -173,7 +200,14 @@ impl<'a> Layout<'a> {
                 if subst != 0 {
                     let t = fv + subst;
                     let n = r.u16(t + 4).ok()? as usize;
-                    l.swaps = (0..n).filter_map(|i| Some((r.u16(t + 6 + 6 * i).ok()? as usize, t + r.u32(t + 8 + 6 * i).ok()? as usize))).collect();
+                    l.swaps = (0..n)
+                        .filter_map(|i| {
+                            Some((
+                                r.u16(t + 6 + 6 * i).ok()? as usize,
+                                t + r.u32(t + 8 + 6 * i).ok()? as usize,
+                            ))
+                        })
+                        .collect();
                 }
                 break;
             }
@@ -222,7 +256,11 @@ impl<'a> Layout<'a> {
 
     /// The lookups of the features asked for, in ascending order.
     fn lookups_for(&self, tags: &[&[u8; 4]]) -> Vec<u16> {
-        let mut out: Vec<u16> = self.lookups_tagged(tags).into_iter().map(|(l, _)| l).collect();
+        let mut out: Vec<u16> = self
+            .lookups_tagged(tags)
+            .into_iter()
+            .map(|(l, _)| l)
+            .collect();
         out.dedup();
         out
     }
@@ -231,15 +269,20 @@ impl<'a> Layout<'a> {
     /// for, in ascending lookup order.
     fn lookups_tagged(&self, tags: &[&[u8; 4]]) -> Vec<(u16, [u8; 4])> {
         let r = self.r;
-        let Some(ls) = self.langsys() else { return Vec::new() };
+        let Some(ls) = self.langsys() else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         let count = r.u16(ls + 4).unwrap_or(0) as usize;
-        let mut indices: Vec<usize> = (0..count).filter_map(|i| r.u16(ls + 6 + 2 * i).ok().map(usize::from)).collect();
+        let mut indices: Vec<usize> = (0..count)
+            .filter_map(|i| r.u16(ls + 6 + 2 * i).ok().map(usize::from))
+            .collect();
 
         if let Ok(req) = r.u16(ls + 2)
-            && req != 0xFFFF {
-                indices.push(usize::from(req));
-            }
+            && req != 0xFFFF
+        {
+            indices.push(usize::from(req));
+        }
 
         for f in indices {
             let at = self.features + 2 + 6 * f;
@@ -251,7 +294,11 @@ impl<'a> Layout<'a> {
             }
 
             let Ok(off) = r.u16(at + 4) else { continue };
-            let feature = self.swaps.iter().find(|s| s.0 == f).map_or(self.features + off as usize, |s| s.1);
+            let feature = self
+                .swaps
+                .iter()
+                .find(|s| s.0 == f)
+                .map_or(self.features + off as usize, |s| s.1);
             let n = r.u16(feature + 2).unwrap_or(0) as usize;
 
             let mut t = [0; 4];
@@ -297,13 +344,22 @@ impl<'a> Layout<'a> {
         }
 
         if let Some(&first) = subtables.first()
-            && r.u16(lookup).ok()? == extension {
-                let real = r.u16(lookup + 6).ok().map(|o| lookup + o as usize).and_then(|st| r.u16(st + 2).ok())?;
-                kind = real;
-                let _ = first;
-            }
+            && r.u16(lookup).ok()? == extension
+        {
+            let real = r
+                .u16(lookup + 6)
+                .ok()
+                .map(|o| lookup + o as usize)
+                .and_then(|st| r.u16(st + 2).ok())?;
+            kind = real;
+            let _ = first;
+        }
 
-        let mark_set = if flags & 0x10 != 0 { r.u16(lookup + 6 + 2 * n).ok() } else { None };
+        let mark_set = if flags & 0x10 != 0 {
+            r.u16(lookup + 6 + 2 * n).ok()
+        } else {
+            None
+        };
         Some((kind, flags, mark_set, subtables))
     }
 }
@@ -314,7 +370,11 @@ fn merge(info: &mut [Info], mut start: usize, mut end: usize) {
     if end <= start + 1 || end > info.len() {
         return;
     }
-    let cluster = info[start..end].iter().map(|g| g.cluster).min().unwrap_or(0);
+    let cluster = info[start..end]
+        .iter()
+        .map(|g| g.cluster)
+        .min()
+        .unwrap_or(0);
     if cluster != info[end - 1].cluster {
         while end < info.len() && info[end - 1].cluster == info[end].cluster {
             end += 1;
@@ -404,7 +464,48 @@ fn class_of(r: Reader, at: usize, glyph: u16) -> u16 {
 
 /// Fonts whose GDEF HarfBuzz ignores (it calls ordinary glyphs marks):
 /// the lengths of their GDEF, GSUB and GPOS (from its `is_blocklisted`).
-const GDEF_BLOCKLIST: [(usize, usize, usize); 40] = [(442, 2874, 42038), (430, 2874, 40662), (442, 2874, 39116), (430, 2874, 39374), (490, 3046, 41638), (478, 3046, 41902), (898, 12554, 46470), (910, 12566, 47732), (928, 23298, 59332), (940, 23310, 60732), (964, 23836, 60072), (976, 23832, 61456), (994, 24474, 60336), (1006, 24470, 61740), (1006, 24576, 61346), (1018, 24572, 62828), (1006, 24576, 61352), (1018, 24572, 62834), (832, 7324, 47162), (844, 7302, 45474), (180, 13054, 7254), (192, 12638, 7254), (192, 12690, 7254), (188, 248, 3852), (188, 264, 3426), (1058, 47032, 11818), (1046, 47030, 12600), (1058, 71796, 16770), (1046, 71790, 17862), (1046, 71788, 17112), (1058, 71794, 17514), (1330, 109904, 57938), (1330, 109904, 58972), (1004, 59092, 14836), (588, 5078, 14418), (588, 5078, 14238), (894, 17162, 33960), (894, 17154, 34472), (816, 7868, 17052), (816, 7868, 17138)];
+const GDEF_BLOCKLIST: [(usize, usize, usize); 40] = [
+    (442, 2874, 42038),
+    (430, 2874, 40662),
+    (442, 2874, 39116),
+    (430, 2874, 39374),
+    (490, 3046, 41638),
+    (478, 3046, 41902),
+    (898, 12554, 46470),
+    (910, 12566, 47732),
+    (928, 23298, 59332),
+    (940, 23310, 60732),
+    (964, 23836, 60072),
+    (976, 23832, 61456),
+    (994, 24474, 60336),
+    (1006, 24470, 61740),
+    (1006, 24576, 61346),
+    (1018, 24572, 62828),
+    (1006, 24576, 61352),
+    (1018, 24572, 62834),
+    (832, 7324, 47162),
+    (844, 7302, 45474),
+    (180, 13054, 7254),
+    (192, 12638, 7254),
+    (192, 12690, 7254),
+    (188, 248, 3852),
+    (188, 264, 3426),
+    (1058, 47032, 11818),
+    (1046, 47030, 12600),
+    (1058, 71796, 16770),
+    (1046, 71790, 17862),
+    (1046, 71788, 17112),
+    (1058, 71794, 17514),
+    (1330, 109904, 57938),
+    (1330, 109904, 58972),
+    (1004, 59092, 14836),
+    (588, 5078, 14418),
+    (588, 5078, 14238),
+    (894, 17162, 33960),
+    (894, 17154, 34472),
+    (816, 7868, 17052),
+    (816, 7868, 17138),
+];
 
 /// A face's GDEF, unless HarfBuzz ignores it.
 fn gdef(face: &Face) -> Option<Reader<'_>> {
@@ -451,7 +552,19 @@ struct Matched {
 
 impl<'a> Shaper<'a> {
     fn new(face: &'a Face) -> Shaper<'a> {
-        Shaper { face, gdef: gdef(face), lookup_mask: std::cell::Cell::new(u32::MAX), depth: std::cell::Cell::new(0), zero_marks: true, zero_early: false, rtl: std::cell::Cell::new(false), cursive: Default::default(), marks: Default::default(), aat: false, lig_id: std::cell::Cell::new(0) }
+        Shaper {
+            face,
+            gdef: gdef(face),
+            lookup_mask: std::cell::Cell::new(u32::MAX),
+            depth: std::cell::Cell::new(0),
+            zero_marks: true,
+            zero_early: false,
+            rtl: std::cell::Cell::new(false),
+            cursive: Default::default(),
+            marks: Default::default(),
+            aat: false,
+            lig_id: std::cell::Cell::new(0),
+        }
     }
 
     /// Whether GDEF gives glyphs classes (else HarfBuzz takes them from
@@ -463,13 +576,21 @@ impl<'a> Shaper<'a> {
     fn glyph_class(&self, glyph: u16) -> u16 {
         let Some(g) = self.gdef else { return 0 };
         let off = g.u16(4).unwrap_or(0) as usize;
-        if off == 0 { 0 } else { class_of(g, off, glyph) }
+        if off == 0 {
+            0
+        } else {
+            class_of(g, off, glyph)
+        }
     }
 
     fn mark_attach_class(&self, glyph: u16) -> u16 {
         let Some(g) = self.gdef else { return 0 };
         let off = g.u16(10).unwrap_or(0) as usize;
-        if off == 0 { 0 } else { class_of(g, off, glyph) }
+        if off == 0 {
+            0
+        } else {
+            class_of(g, off, glyph)
+        }
     }
 
     fn in_mark_set(&self, set: u16, glyph: u16) -> bool {
@@ -485,7 +606,9 @@ impl<'a> Shaper<'a> {
             return false;
         }
 
-        let Ok(cov) = g.u32(off + 4 + 4 * set as usize) else { return false };
+        let Ok(cov) = g.u32(off + 4 + 4 * set as usize) else {
+            return false;
+        };
         coverage(g, off + cov as usize, glyph).is_some()
     }
 
@@ -602,11 +725,24 @@ impl<'a> Shaper<'a> {
     /// 8) subtable at `i`, in any of its three formats: the rule that
     /// matches, if one does.
     #[allow(clippy::too_many_arguments)]
-    fn match_context(&self, r: Reader, chain: bool, st: usize, flags: u16, mark_set: Option<u16>, buf: &[Info], i: usize) -> Option<Matched> {
+    fn match_context(
+        &self,
+        r: Reader,
+        chain: bool,
+        st: usize,
+        flags: u16,
+        mark_set: Option<u16>,
+        buf: &[Info],
+        i: usize,
+    ) -> Option<Matched> {
         let glyph = buf[i].glyph;
         let format = r.u16(st).ok()?;
         let u = |at: usize| r.u16(at).unwrap_or(0);
-        let records = |at: usize, n: usize| -> Vec<(usize, u16)> { (0..n).map(|k| (u(at + 4 * k) as usize, u(at + 2 + 4 * k))).collect() };
+        let records = |at: usize, n: usize| -> Vec<(usize, u16)> {
+            (0..n)
+                .map(|k| (u(at + 4 * k) as usize, u(at + 2 + 4 * k)))
+                .collect()
+        };
         let by_glyph = |at: usize| move |k: usize, g: u16| u(at + 2 * k) == g;
 
         match (chain, format) {
@@ -620,8 +756,19 @@ impl<'a> Shaper<'a> {
 
                 let input = |k: usize, g: u16| coverage(r, covs[k + 1], g).is_some();
                 let none = |_: usize, _: u16| false;
-                let positions = self.match_rule(buf, i, flags, mark_set, (0, &none), (n - 1, &input), (0, &none))?;
-                Some(Matched { positions, records: records(st + 6 + 2 * n, u(st + 4) as usize) })
+                let positions = self.match_rule(
+                    buf,
+                    i,
+                    flags,
+                    mark_set,
+                    (0, &none),
+                    (n - 1, &input),
+                    (0, &none),
+                )?;
+                Some(Matched {
+                    positions,
+                    records: records(st + 6 + 2 * n, u(st + 4) as usize),
+                })
             }
             (true, 3) => {
                 let mut at = st + 2;
@@ -640,8 +787,19 @@ impl<'a> Shaper<'a> {
                 let fb = |k: usize, g: u16| coverage(r, back[k], g).is_some();
                 let fi = |k: usize, g: u16| coverage(r, input[k + 1], g).is_some();
                 let fa = |k: usize, g: u16| coverage(r, ahead[k], g).is_some();
-                let positions = self.match_rule(buf, i, flags, mark_set, (back.len(), &fb), (input.len() - 1, &fi), (ahead.len(), &fa))?;
-                Some(Matched { positions, records: records(at + 2, u(at) as usize) })
+                let positions = self.match_rule(
+                    buf,
+                    i,
+                    flags,
+                    mark_set,
+                    (back.len(), &fb),
+                    (input.len() - 1, &fi),
+                    (ahead.len(), &fa),
+                )?;
+                Some(Matched {
+                    positions,
+                    records: records(at + 2, u(at) as usize),
+                })
             }
             (_, 1 | 2) => {
                 let c = coverage(r, st + u(st + 2) as usize, glyph)?;
@@ -649,13 +807,23 @@ impl<'a> Shaper<'a> {
                 let (classes, sets_at, set_index) = if format == 1 {
                     ([0usize; 3], st + 6, c)
                 } else if chain {
-                    let defs = [st + u(st + 4) as usize, st + u(st + 6) as usize, st + u(st + 8) as usize];
+                    let defs = [
+                        st + u(st + 4) as usize,
+                        st + u(st + 6) as usize,
+                        st + u(st + 8) as usize,
+                    ];
                     (defs, st + 12, class_of(r, defs[1], glyph) as usize)
                 } else {
                     let def = st + u(st + 4) as usize;
                     ([def, def, def], st + 8, class_of(r, def, glyph) as usize)
                 };
-                let count = u(if format == 1 { st + 4 } else if chain { st + 10 } else { st + 6 }) as usize;
+                let count = u(if format == 1 {
+                    st + 4
+                } else if chain {
+                    st + 10
+                } else {
+                    st + 6
+                }) as usize;
 
                 if set_index >= count || u(sets_at + 2 * set_index) == 0 {
                     return None;
@@ -666,7 +834,11 @@ impl<'a> Shaper<'a> {
                 for k in 0..u(set) as usize {
                     let rule = set + u(set + 2 + 2 * k) as usize;
                     let test = |def: usize, at: usize| -> Box<dyn Fn(usize, u16) -> bool + '_> {
-                        if format == 1 { Box::new(by_glyph(at)) } else { Box::new(move |k: usize, g: u16| class_of(r, def, g) == u(at + 2 * k)) }
+                        if format == 1 {
+                            Box::new(by_glyph(at))
+                        } else {
+                            Box::new(move |k: usize, g: u16| class_of(r, def, g) == u(at + 2 * k))
+                        }
                     };
                     let none = |_: usize, _: u16| false;
 
@@ -677,18 +849,47 @@ impl<'a> Shaper<'a> {
                         let na_at = ni_at + 2 + 2 * ni.saturating_sub(1);
                         let na = u(na_at) as usize;
                         let rec_at = na_at + 2 + 2 * na;
-                        let (fb, fi, fa) = (test(classes[0], rule + 2), test(classes[1], ni_at + 2), test(classes[2], na_at + 2));
-                        (self.match_rule(buf, i, flags, mark_set, (nb, &*fb), (ni.saturating_sub(1), &*fi), (na, &*fa)), rec_at)
+                        let (fb, fi, fa) = (
+                            test(classes[0], rule + 2),
+                            test(classes[1], ni_at + 2),
+                            test(classes[2], na_at + 2),
+                        );
+                        (
+                            self.match_rule(
+                                buf,
+                                i,
+                                flags,
+                                mark_set,
+                                (nb, &*fb),
+                                (ni.saturating_sub(1), &*fi),
+                                (na, &*fa),
+                            ),
+                            rec_at,
+                        )
                     } else {
                         let ni = u(rule) as usize;
                         let fi = test(classes[1], rule + 4);
-                        (self.match_rule(buf, i, flags, mark_set, (0, &none), (ni.saturating_sub(1), &*fi), (0, &none)), rule + 4 + 2 * ni.saturating_sub(1))
+                        (
+                            self.match_rule(
+                                buf,
+                                i,
+                                flags,
+                                mark_set,
+                                (0, &none),
+                                (ni.saturating_sub(1), &*fi),
+                                (0, &none),
+                            ),
+                            rule + 4 + 2 * ni.saturating_sub(1),
+                        )
                     };
 
                     if let Some(positions) = found {
                         let n = u(if chain { rec_at } else { rule + 2 }) as usize;
                         let at = if chain { rec_at + 2 } else { rec_at };
-                        return Some(Matched { positions, records: records(at, n) });
+                        return Some(Matched {
+                            positions,
+                            records: records(at, n),
+                        });
                     }
                 }
 
@@ -701,7 +902,14 @@ impl<'a> Shaper<'a> {
     /// Whether the lookups of `features` would change `glyphs` standing
     /// alone (HarfBuzz's `would_substitute`).
     fn would_substitute(&self, gsub: &Layout, features: &[&[u8; 4]], glyphs: &[u16]) -> bool {
-        let mut buf: Vec<Info> = glyphs.iter().map(|&g| Info { glyph: g, class: self.glyph_class(g), ..Default::default() }).collect();
+        let mut buf: Vec<Info> = glyphs
+            .iter()
+            .map(|&g| Info {
+                glyph: g,
+                class: self.glyph_class(g),
+                ..Default::default()
+            })
+            .collect();
         let before = buf.clone();
         let saved = self.lookup_mask.replace(u32::MAX);
 
@@ -718,7 +926,13 @@ impl<'a> Shaper<'a> {
     // --- GSUB --------------------------------------------------------
 
     /// Runs a GSUB lookup over the glyphs with one of the feature bits.
-    fn gsub_lookup_bits(&self, gsub: &Layout, index: u16, buf: &mut Vec<Info>, bits: u32) -> Result<(), Unsupported> {
+    fn gsub_lookup_bits(
+        &self,
+        gsub: &Layout,
+        index: u16,
+        buf: &mut Vec<Info>,
+        bits: u32,
+    ) -> Result<(), Unsupported> {
         let saved = self.lookup_mask.replace(bits);
         let r = self.gsub_lookup_masked(gsub, index, buf, None);
         self.lookup_mask.set(saved);
@@ -726,19 +940,35 @@ impl<'a> Shaper<'a> {
     }
 
     /// Runs a GSUB lookup over the buffer.
-    fn gsub_lookup(&self, gsub: &Layout, index: u16, buf: &mut Vec<Info>) -> Result<(), Unsupported> {
+    fn gsub_lookup(
+        &self,
+        gsub: &Layout,
+        index: u16,
+        buf: &mut Vec<Info>,
+    ) -> Result<(), Unsupported> {
         self.gsub_lookup_masked(gsub, index, buf, None)
     }
 
     /// Runs a GSUB lookup over the glyphs with the joining form `mask`
     /// (all of them for `None`).
-    fn gsub_lookup_masked(&self, gsub: &Layout, index: u16, buf: &mut Vec<Info>, mask: Option<u8>) -> Result<(), Unsupported> {
-        let Some((kind, flags, mark_set, subtables)) = gsub.lookup(index, 7) else { return Ok(()) };
+    fn gsub_lookup_masked(
+        &self,
+        gsub: &Layout,
+        index: u16,
+        buf: &mut Vec<Info>,
+        mask: Option<u8>,
+    ) -> Result<(), Unsupported> {
+        let Some((kind, flags, mark_set, subtables)) = gsub.lookup(index, 7) else {
+            return Ok(());
+        };
 
         if kind == 8 {
             // reverse chaining single substitution: from the end
             for i in (0..buf.len()).rev() {
-                if self.ignored(&buf[i], flags, mark_set) || !self.takes(&buf[i]) || mask.is_some_and(|m| buf[i].mask != m) {
+                if self.ignored(&buf[i], flags, mark_set)
+                    || !self.takes(&buf[i])
+                    || mask.is_some_and(|m| buf[i].mask != m)
+                {
                     continue;
                 }
 
@@ -755,7 +985,10 @@ impl<'a> Shaper<'a> {
         let mut i = 0;
 
         while i < buf.len() {
-            if self.ignored(&buf[i], flags, mark_set) || !self.takes(&buf[i]) || mask.is_some_and(|m| buf[i].mask != m) {
+            if self.ignored(&buf[i], flags, mark_set)
+                || !self.takes(&buf[i])
+                || mask.is_some_and(|m| buf[i].mask != m)
+            {
                 i += 1;
                 continue;
             }
@@ -791,11 +1024,17 @@ impl<'a> Shaper<'a> {
         let r = gsub.r;
         let glyph = buf[i].glyph;
         let format = r.u16(st).unwrap_or(0);
-        let cov = |at: usize| r.u16(at).ok().and_then(|o| coverage(r, st + o as usize, glyph));
+        let cov = |at: usize| {
+            r.u16(at)
+                .ok()
+                .and_then(|o| coverage(r, st + o as usize, glyph))
+        };
 
         match kind {
             1 => {
-                let Some(c) = cov(st + 2) else { return Ok(None) };
+                let Some(c) = cov(st + 2) else {
+                    return Ok(None);
+                };
 
                 let new = match format {
                     1 => glyph.wrapping_add(r.u16(st + 4).unwrap_or(0)),
@@ -809,7 +1048,9 @@ impl<'a> Shaper<'a> {
                 Ok(Some(i + 1))
             }
             2 => {
-                let Some(c) = cov(st + 2) else { return Ok(None) };
+                let Some(c) = cov(st + 2) else {
+                    return Ok(None);
+                };
                 let seq = st + r.u16(st + 6 + 2 * c).unwrap_or(0) as usize;
                 let n = r.u16(seq).unwrap_or(0) as usize;
 
@@ -820,12 +1061,23 @@ impl<'a> Shaper<'a> {
 
                 let template = buf[i];
                 let glyphs: Vec<u16> = (0..n).filter_map(|k| r.u16(seq + 2 + 2 * k).ok()).collect();
-                buf.splice(i..=i, glyphs.iter().map(|&g| Info { glyph: g, class: self.glyph_class(g), multiplied: n > 1, substituted: true, ..template }));
+                buf.splice(
+                    i..=i,
+                    glyphs.iter().map(|&g| Info {
+                        glyph: g,
+                        class: self.glyph_class(g),
+                        multiplied: n > 1,
+                        substituted: true,
+                        ..template
+                    }),
+                );
                 Ok(Some(i + n))
             }
             3 => {
                 // an alternate: the first
-                let Some(c) = cov(st + 2) else { return Ok(None) };
+                let Some(c) = cov(st + 2) else {
+                    return Ok(None);
+                };
                 let set = st + r.u16(st + 6 + 2 * c).unwrap_or(0) as usize;
 
                 if r.u16(set).unwrap_or(0) == 0 {
@@ -839,7 +1091,9 @@ impl<'a> Shaper<'a> {
                 Ok(Some(i + 1))
             }
             4 => {
-                let Some(c) = cov(st + 2) else { return Ok(None) };
+                let Some(c) = cov(st + 2) else {
+                    return Ok(None);
+                };
                 let set = st + r.u16(st + 6 + 2 * c).unwrap_or(0) as usize;
                 let n = r.u16(set).unwrap_or(0) as usize;
 
@@ -853,7 +1107,10 @@ impl<'a> Shaper<'a> {
 
                     for m in 1..comps {
                         match self.next(buf, at, flags, mark_set) {
-                            Some(j) if buf[j].glyph == r.u16(lig + 4 + 2 * (m - 1)).unwrap_or(0) && self.takes(&buf[j]) => {
+                            Some(j)
+                                if buf[j].glyph == r.u16(lig + 4 + 2 * (m - 1)).unwrap_or(0)
+                                    && self.takes(&buf[j]) =>
+                            {
                                 positions.push(j);
                                 at = j;
                             }
@@ -876,7 +1133,8 @@ impl<'a> Shaper<'a> {
                     // marks counts as a letter, of marks as a mark; else the
                     // marks passed over (and those after it on its last
                     // component) remember which component they were on
-                    let base_ligature = buf[i].class != MARK && positions[1..].iter().all(|&p| buf[p].class == MARK);
+                    let base_ligature = buf[i].class != MARK
+                        && positions[1..].iter().all(|&p| buf[p].class == MARK);
                     let mark_ligature = positions.iter().all(|&p| buf[p].class == MARK);
                     let ligature = !base_ligature && !mark_ligature;
                     let lig_id = if ligature {
@@ -886,13 +1144,20 @@ impl<'a> Shaper<'a> {
                     } else {
                         0
                     };
-                    let total: u32 = positions.iter().map(|&p| u32::from(buf[p].components())).sum();
+                    let total: u32 = positions
+                        .iter()
+                        .map(|&p| u32::from(buf[p].components()))
+                        .sum();
                     if ligature {
                         let mut so_far = u32::from(buf[i].components());
                         let mut last_comps = so_far;
                         for w in positions.windows(2) {
                             for g in &mut buf[w[0] + 1..w[1]] {
-                                let this = if g.lig_comp == 0 { last_comps } else { u32::from(g.lig_comp) };
+                                let this = if g.lig_comp == 0 {
+                                    last_comps
+                                } else {
+                                    u32::from(g.lig_comp)
+                                };
                                 g.lig_id = lig_id;
                                 g.lig_comp = (so_far - last_comps + this.min(last_comps)) as u8;
                             }
@@ -913,8 +1178,22 @@ impl<'a> Shaper<'a> {
                     }
 
                     let lig_class = self.glyph_class(lig_glyph);
-                    let (id, comps) = if mark_ligature { (buf[i].lig_id, buf[i].lig_comps) } else { (lig_id, total.min(15) as u8) };
-                    buf[i] = Info { glyph: lig_glyph, class: if lig_class == 0 { LIGATURE } else { lig_class }, ligated: true, multiplied: false, substituted: true, lig_id: id, lig_comp: if mark_ligature { buf[i].lig_comp } else { 0 }, lig_comps: comps, ..buf[i] };
+                    let (id, comps) = if mark_ligature {
+                        (buf[i].lig_id, buf[i].lig_comps)
+                    } else {
+                        (lig_id, total.min(15) as u8)
+                    };
+                    buf[i] = Info {
+                        glyph: lig_glyph,
+                        class: if lig_class == 0 { LIGATURE } else { lig_class },
+                        ligated: true,
+                        multiplied: false,
+                        substituted: true,
+                        lig_id: id,
+                        lig_comp: if mark_ligature { buf[i].lig_comp } else { 0 },
+                        lig_comps: comps,
+                        ..buf[i]
+                    };
 
                     // the other components out; marks passed over stay, after the ligature
                     for &p in positions[1..].iter().rev() {
@@ -929,7 +1208,9 @@ impl<'a> Shaper<'a> {
             }
             5 | 6 => {
                 let _ = format;
-                let Some(m) = self.match_context(r, kind == 6, st, flags, mark_set, buf, i) else { return Ok(None) };
+                let Some(m) = self.match_context(r, kind == 6, st, flags, mark_set, buf, i) else {
+                    return Ok(None);
+                };
                 self.nested_gsub(gsub, m, buf).map(Some)
             }
             _ => Ok(None),
@@ -939,7 +1220,12 @@ impl<'a> Shaper<'a> {
     /// A matched rule's nested lookups applied, each at its input glyph
     /// (the places after it moved as the buffer grows or shrinks); where
     /// to go on from.
-    fn nested_gsub(&self, gsub: &Layout, m: Matched, buf: &mut Vec<Info>) -> Result<usize, Unsupported> {
+    fn nested_gsub(
+        &self,
+        gsub: &Layout,
+        m: Matched,
+        buf: &mut Vec<Info>,
+    ) -> Result<usize, Unsupported> {
         let mut positions = m.positions;
         let mut end = positions.last().copied().unwrap_or(0) + 1;
 
@@ -950,13 +1236,17 @@ impl<'a> Shaper<'a> {
         self.depth.set(self.depth.get() + 1);
 
         for (seq, lookup) in m.records {
-            let Some(&at) = positions.get(seq) else { continue };
+            let Some(&at) = positions.get(seq) else {
+                continue;
+            };
 
             if at >= buf.len() {
                 continue;
             }
 
-            let Some((kind, f2, ms2, subs)) = gsub.lookup(lookup, 7) else { continue };
+            let Some((kind, f2, ms2, subs)) = gsub.lookup(lookup, 7) else {
+                continue;
+            };
             let before = buf.len();
 
             if kind == 8 {
@@ -996,25 +1286,41 @@ impl<'a> Shaper<'a> {
     }
 
     /// A reverse chaining single substitution (GSUB 8) at `i`; whether it applied.
-    fn reverse_chain(&self, r: Reader, st: usize, flags: u16, mark_set: Option<u16>, buf: &mut [Info], i: usize) -> bool {
+    fn reverse_chain(
+        &self,
+        r: Reader,
+        st: usize,
+        flags: u16,
+        mark_set: Option<u16>,
+        buf: &mut [Info],
+        i: usize,
+    ) -> bool {
         let u = |at: usize| r.u16(at).unwrap_or(0);
 
         if u(st) != 1 {
             return false;
         }
 
-        let Some(c) = coverage(r, st + u(st + 2) as usize, buf[i].glyph) else { return false };
+        let Some(c) = coverage(r, st + u(st + 2) as usize, buf[i].glyph) else {
+            return false;
+        };
         let nb = u(st + 4) as usize;
         let back: Vec<usize> = (0..nb).map(|k| st + u(st + 6 + 2 * k) as usize).collect();
         let na_at = st + 6 + 2 * nb;
         let na = u(na_at) as usize;
-        let ahead: Vec<usize> = (0..na).map(|k| st + u(na_at + 2 + 2 * k) as usize).collect();
+        let ahead: Vec<usize> = (0..na)
+            .map(|k| st + u(na_at + 2 + 2 * k) as usize)
+            .collect();
         let subs_at = na_at + 2 + 2 * na;
         let fb = |k: usize, g: u16| coverage(r, back[k], g).is_some();
         let fa = |k: usize, g: u16| coverage(r, ahead[k], g).is_some();
         let none = |_: usize, _: u16| false;
 
-        if self.match_rule(buf, i, flags, mark_set, (nb, &fb), (0, &none), (na, &fa)).is_none() || c >= u(subs_at) as usize {
+        if self
+            .match_rule(buf, i, flags, mark_set, (nb, &fb), (0, &none), (na, &fa))
+            .is_none()
+            || c >= u(subs_at) as usize
+        {
             return false;
         }
 
@@ -1079,8 +1385,17 @@ impl<'a> Shaper<'a> {
         crate::var::delta(g, store, outer, inner, coords)
     }
 
-    fn gpos_lookup(&self, gpos: &Layout, index: u16, buf: &[Info], pos: &mut [GlyphPosition], em: &dyn Fn(i32) -> i32) -> Result<(), Unsupported> {
-        let Some((kind, flags, mark_set, subtables)) = gpos.lookup(index, 9) else { return Ok(()) };
+    fn gpos_lookup(
+        &self,
+        gpos: &Layout,
+        index: u16,
+        buf: &[Info],
+        pos: &mut [GlyphPosition],
+        em: &dyn Fn(i32) -> i32,
+    ) -> Result<(), Unsupported> {
+        let Some((kind, flags, mark_set, subtables)) = gpos.lookup(index, 9) else {
+            return Ok(());
+        };
 
         for i in 0..buf.len() {
             if self.ignored(&buf[i], flags, mark_set) {
@@ -1099,11 +1414,24 @@ impl<'a> Shaper<'a> {
 
     /// One GPOS subtable at `i`; whether it applied.
     #[allow(clippy::too_many_arguments)]
-    fn gpos_apply(&self, gpos: &Layout, kind: u16, flags: u16, mark_set: Option<u16>, st: usize, buf: &[Info], pos: &mut [GlyphPosition], i: usize, em: &dyn Fn(i32) -> i32) -> bool {
+    fn gpos_apply(
+        &self,
+        gpos: &Layout,
+        kind: u16,
+        flags: u16,
+        mark_set: Option<u16>,
+        st: usize,
+        buf: &[Info],
+        pos: &mut [GlyphPosition],
+        i: usize,
+        em: &dyn Fn(i32) -> i32,
+    ) -> bool {
         let r = gpos.r;
 
         if matches!(kind, 7 | 8) {
-            let Some(m) = self.match_context(r, kind == 8, st, flags, mark_set, buf, i) else { return false };
+            let Some(m) = self.match_context(r, kind == 8, st, flags, mark_set, buf, i) else {
+                return false;
+            };
 
             if self.depth.get() > 8 {
                 return true;
@@ -1112,8 +1440,12 @@ impl<'a> Shaper<'a> {
             self.depth.set(self.depth.get() + 1);
 
             for (seq, lookup) in m.records {
-                let Some(&at) = m.positions.get(seq) else { continue };
-                let Some((k2, f2, ms2, subs)) = gpos.lookup(lookup, 9) else { continue };
+                let Some(&at) = m.positions.get(seq) else {
+                    continue;
+                };
+                let Some((k2, f2, ms2, subs)) = gpos.lookup(lookup, 9) else {
+                    continue;
+                };
 
                 for &s2 in &subs {
                     if self.gpos_apply(gpos, k2, f2, ms2, s2, buf, pos, at, em) {
@@ -1128,20 +1460,31 @@ impl<'a> Shaper<'a> {
 
         let format = r.u16(st).unwrap_or(0);
         let glyph = buf[i].glyph;
-        let Some(c) = r.u16(st + 2).ok().and_then(|o| coverage(r, st + o as usize, glyph)) else { return false };
+        let Some(c) = r
+            .u16(st + 2)
+            .ok()
+            .and_then(|o| coverage(r, st + o as usize, glyph))
+        else {
+            return false;
+        };
 
         match kind {
             1 => {
                 let vf = r.u16(st + 4).unwrap_or(0);
                 let v = match format {
                     1 => self.value_record(r, st, st + 6, vf).0,
-                    _ => self.value_record(r, st, st + 8 + c * Self::value_size(vf), vf).0,
+                    _ => {
+                        self.value_record(r, st, st + 8 + c * Self::value_size(vf), vf)
+                            .0
+                    }
                 };
                 Self::apply_value(&mut pos[i], v, em);
                 true
             }
             2 => {
-                let Some(j) = self.next(buf, i, flags, mark_set) else { return false };
+                let Some(j) = self.next(buf, i, flags, mark_set) else {
+                    return false;
+                };
                 let (vf1, vf2) = (r.u16(st + 4).unwrap_or(0), r.u16(st + 6).unwrap_or(0));
                 let (s1, s2) = (Self::value_size(vf1), Self::value_size(vf2));
 
@@ -1153,14 +1496,25 @@ impl<'a> Shaper<'a> {
                         (0..n)
                             .map(|k| set + 2 + k * rec)
                             .find(|&at| r.u16(at).ok() == Some(buf[j].glyph))
-                            .map(|at| (self.value_record(r, set, at + 2, vf1).0, self.value_record(r, set, at + 2 + s1, vf2).0))
+                            .map(|at| {
+                                (
+                                    self.value_record(r, set, at + 2, vf1).0,
+                                    self.value_record(r, set, at + 2 + s1, vf2).0,
+                                )
+                            })
                     }
                     _ => {
-                        let c1 = class_of(r, st + r.u16(st + 8).unwrap_or(0) as usize, glyph) as usize;
-                        let c2 = class_of(r, st + r.u16(st + 10).unwrap_or(0) as usize, buf[j].glyph) as usize;
+                        let c1 =
+                            class_of(r, st + r.u16(st + 8).unwrap_or(0) as usize, glyph) as usize;
+                        let c2 =
+                            class_of(r, st + r.u16(st + 10).unwrap_or(0) as usize, buf[j].glyph)
+                                as usize;
                         let n2 = r.u16(st + 14).unwrap_or(0) as usize;
                         let at = st + 16 + (c1 * n2 + c2) * (s1 + s2);
-                        Some((self.value_record(r, st, at, vf1).0, self.value_record(r, st, at + s1, vf2).0))
+                        Some((
+                            self.value_record(r, st, at, vf1).0,
+                            self.value_record(r, st, at + s1, vf2).0,
+                        ))
                     }
                 };
 
@@ -1184,19 +1538,38 @@ impl<'a> Shaper<'a> {
     /// `CursivePosFormat1`); the one that hangs is placed later, after its
     /// chain (`propagate_cursive`).
     #[allow(clippy::too_many_arguments)]
-    fn attach_cursive(&self, r: Reader, st: usize, c: usize, buf: &[Info], pos: &mut [GlyphPosition], i: usize, flags: u16, mark_set: Option<u16>, em: &dyn Fn(i32) -> i32) -> bool {
+    fn attach_cursive(
+        &self,
+        r: Reader,
+        st: usize,
+        c: usize,
+        buf: &[Info],
+        pos: &mut [GlyphPosition],
+        i: usize,
+        flags: u16,
+        mark_set: Option<u16>,
+        em: &dyn Fn(i32) -> i32,
+    ) -> bool {
         let u = |at: usize| r.u16(at).unwrap_or(0) as usize;
         let entry = u(st + 6 + 4 * c);
         if entry == 0 {
             return false;
         }
-        let Some(j) = self.prev(buf, i, flags, mark_set) else { return false };
-        let Some(cj) = coverage(r, st + u(st + 2), buf[j].glyph) else { return false };
+        let Some(j) = self.prev(buf, i, flags, mark_set) else {
+            return false;
+        };
+        let Some(cj) = coverage(r, st + u(st + 2), buf[j].glyph) else {
+            return false;
+        };
         let exit = u(st + 6 + 4 * cj + 2);
         if exit == 0 {
             return false;
         }
-        let (Some((ex, ey)), Some((nx, ny))) = (self.anchor(r, st + exit), self.anchor(r, st + entry)) else { return false };
+        let (Some((ex, ey)), Some((nx, ny))) =
+            (self.anchor(r, st + exit), self.anchor(r, st + entry))
+        else {
+            return false;
+        };
         if self.rtl.get() {
             let d = em(ex) + pos[j].x_offset;
             pos[j].x_advance -= d;
@@ -1209,7 +1582,11 @@ impl<'a> Shaper<'a> {
             pos[i].x_offset -= d;
         }
         // the one that hangs from the other: the first, right to left
-        let (child, parent, y) = if flags & 1 != 0 { (j, i, em(ny - ey)) } else { (i, j, -em(ny - ey)) };
+        let (child, parent, y) = if flags & 1 != 0 {
+            (j, i, em(ny - ey))
+        } else {
+            (i, j, -em(ny - ey))
+        };
         let mut links = self.cursive.borrow_mut();
         if links.len() < buf.len() {
             links.resize(buf.len(), None);
@@ -1237,7 +1614,13 @@ impl<'a> Shaper<'a> {
         }
         let raw: Vec<i32> = pos.iter().map(|p| p.y_offset).collect();
         let mut done = vec![false; pos.len()];
-        fn settle(i: usize, links: &[Option<usize>], pos: &mut [GlyphPosition], done: &mut [bool], depth: usize) {
+        fn settle(
+            i: usize,
+            links: &[Option<usize>],
+            pos: &mut [GlyphPosition],
+            done: &mut [bool],
+            depth: usize,
+        ) {
             if done[i] || depth > 64 {
                 return;
             }
@@ -1265,7 +1648,10 @@ impl<'a> Shaper<'a> {
 
     /// An anchor's point, in font units.
     fn anchor(&self, r: Reader, at: usize) -> Option<(i32, i32)> {
-        let (mut x, mut y) = (i32::from(r.u16(at + 2).ok()? as i16), i32::from(r.u16(at + 4).ok()? as i16));
+        let (mut x, mut y) = (
+            i32::from(r.u16(at + 2).ok()? as i16),
+            i32::from(r.u16(at + 4).ok()? as i16),
+        );
         // format 3: device tables, a variable font's deltas
         if r.u16(at).ok()? == 3 {
             for (k, v) in [(6, &mut x), (8, &mut y)] {
@@ -1314,7 +1700,11 @@ impl<'a> Shaper<'a> {
                 (buf[j].class == MARK).then_some(j)?;
                 // two marks on the same letter, or the same component of a ligature
                 let (a, b) = (&buf[i], &buf[j]);
-                let same = if a.lig_id == b.lig_id { a.lig_id == 0 || a.lig_comp == b.lig_comp } else { (a.lig_id > 0 && a.lig_comp == 0) || (b.lig_id > 0 && b.lig_comp == 0) };
+                let same = if a.lig_id == b.lig_id {
+                    a.lig_id == 0 || a.lig_comp == b.lig_comp
+                } else {
+                    (a.lig_id > 0 && a.lig_comp == 0) || (b.lig_id > 0 && b.lig_comp == 0)
+                };
                 same.then_some(j)?
             } else {
                 (0..i).rev().find(|&j| buf[j].class != MARK)?
@@ -1327,7 +1717,11 @@ impl<'a> Shaper<'a> {
                 let lig = targets + r.u16(targets + 2 + 2 * t).ok()? as usize;
                 let comps = r.u16(lig).ok()? as usize;
                 let (l, m) = (&buf[target], &buf[i]);
-                let comp = if l.lig_id != 0 && l.lig_id == m.lig_id && m.lig_comp > 0 { comps.min(m.lig_comp as usize).checked_sub(1)? } else { comps.checked_sub(1)? };
+                let comp = if l.lig_id != 0 && l.lig_id == m.lig_id && m.lig_comp > 0 {
+                    comps.min(m.lig_comp as usize).checked_sub(1)?
+                } else {
+                    comps.checked_sub(1)?
+                };
                 let off = r.u16(lig + 2 + 2 * (comp * classes + class)).ok()? as usize;
                 (off != 0).then_some(lig + off)?
             } else {
@@ -1336,7 +1730,9 @@ impl<'a> Shaper<'a> {
             };
             Some((target, self.anchor(r, anchor_at)?, mark_anchor))
         };
-        let Some((target, base, mark)) = attach() else { return false };
+        let Some((target, base, mark)) = attach() else {
+            return false;
+        };
         {
             let mut m = self.marks.borrow_mut();
             if m.len() < buf.len() {
@@ -1368,7 +1764,8 @@ impl<'a> Shaper<'a> {
         // only glyphs within the class tables kern (as HarfBuzz)
         let class = |table: usize, g: u16| -> Option<usize> {
             let (first, n) = (r.u16(table).ok()?, r.u16(table + 2).ok()?);
-            (g >= first && g - first < n).then(|| r.u16(table + 4 + 2 * (g - first) as usize).unwrap_or(0) as usize)
+            (g >= first && g - first < n)
+                .then(|| r.u16(table + 4 + 2 * (g - first) as usize).unwrap_or(0) as usize)
         };
         let l = class(st + r.u16(body + 2).ok()? as usize, left)?;
         let rc = class(st + r.u16(body + 4).ok()? as usize, right)?;
@@ -1402,7 +1799,10 @@ impl<'a> Shaper<'a> {
                 let (values, lefts, rights) = (byte(b + 2)?, byte(b + 3)?, byte(b + 4)?);
                 if left < glyphs && right < glyphs {
                     let classes = b + 6 + 2 * values;
-                    let (lc, rc) = (byte(classes + left as usize)?, byte(classes + glyphs as usize + right as usize)?);
+                    let (lc, rc) = (
+                        byte(classes + left as usize)?,
+                        byte(classes + glyphs as usize + right as usize)?,
+                    );
                     if lc < lefts && rc < rights {
                         let index = byte(classes + 2 * glyphs as usize + lc * rights + rc)?;
                         let v = i32::from(r.i16(b + 6 + 2 * index).ok()?);
@@ -1461,10 +1861,16 @@ impl<'a> Shaper<'a> {
             let coverage = r.u16(at + 4).ok()?;
 
             // horizontal, format 2 (classes), not minimum or cross-stream
-            if coverage & 1 == 1 && coverage >> 8 == 2 && coverage & 0x6 == 0
+            if coverage & 1 == 1
+                && coverage >> 8 == 2
+                && coverage & 0x6 == 0
                 && let Some(v) = Self::class_kern(r, at, at + 6, left, right)
             {
-                total = Some(if coverage & 0x8 != 0 { v } else { total.unwrap_or(0) + v });
+                total = Some(if coverage & 0x8 != 0 {
+                    v
+                } else {
+                    total.unwrap_or(0) + v
+                });
             }
 
             // horizontal, format 0, not minimum or cross-stream
@@ -1481,7 +1887,11 @@ impl<'a> Shaper<'a> {
                     match k.cmp(&key) {
                         std::cmp::Ordering::Equal => {
                             let v = i32::from(r.i16(rec + 4).ok()?);
-                            total = Some(if coverage & 0x8 != 0 { v } else { total.unwrap_or(0) + v });
+                            total = Some(if coverage & 0x8 != 0 {
+                                v
+                            } else {
+                                total.unwrap_or(0) + v
+                            });
                             break;
                         }
                         std::cmp::Ordering::Less => lo = mid + 1,
@@ -1511,7 +1921,15 @@ fn is_mark_or_ignorable(c: u32) -> bool {
 /// they are typeset (HarfBuzz's `_hb_modified_combining_class`).
 fn ccc(c: u32) -> u8 {
     let t = compose::CCC;
-    let class = match t.binary_search_by(|&(a, b, _)| if c < a { std::cmp::Ordering::Greater } else if c > b { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal }) {
+    let class = match t.binary_search_by(|&(a, b, _)| {
+        if c < a {
+            std::cmp::Ordering::Greater
+        } else if c > b {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    }) {
         Ok(i) => t[i].2,
         Err(_) => 0,
     };
@@ -1590,10 +2008,20 @@ fn extents(face: &Face, gid: u16) -> Option<(i32, i32, i32, i32)> {
     if face.table(b"glyf").is_none() {
         // CFF: the outline's box, its control points in it, rounded as HarfBuzz rounds
         let path = crate::cff::Cff::new(face.table(b"CFF ")?)?.path(gid)?;
-        let Some((x0, y0, x1, y1)) = crate::cff::bounds(&path) else { return Some((0, 0, 0, 0)) };
+        let Some((x0, y0, x1, y1)) = crate::cff::bounds(&path) else {
+            return Some((0, 0, 0, 0));
+        };
         let r = |v: f64| crate::var::hb_round(v as f32) as i32;
-        let (xb, w) = if x0 >= x1 { (0, 0) } else { (r(x0), r(x1 - f64::from(r(x0)))) };
-        let (yb, h) = if y0 >= y1 { (0, 0) } else { (r(y1), r(y0 - f64::from(r(y1)))) };
+        let (xb, w) = if x0 >= x1 {
+            (0, 0)
+        } else {
+            (r(x0), r(x1 - f64::from(r(x0))))
+        };
+        let (yb, h) = if y0 >= y1 {
+            (0, 0)
+        } else {
+            (r(y1), r(y0 - f64::from(r(y1))))
+        };
         return Some((xb, yb, w, h));
     }
     let d = face.glyph_data(gid);
@@ -1609,13 +2037,26 @@ fn extents(face: &Face, gid: u16) -> Option<(i32, i32, i32, i32)> {
 
 /// Marks placed round their letters from the glyphs' boxes, for a font with
 /// no mark positioning of its own (HarfBuzz's fallback mark positioning).
-fn fallback_marks(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], rtl: bool, em: &dyn Fn(i32) -> i32) {
+fn fallback_marks(
+    face: &Face,
+    buf: &[Info],
+    pos: &mut [GlyphPosition],
+    rtl: bool,
+    em: &dyn Fn(i32) -> i32,
+) {
     fallback_marks_dir(face, buf, pos, rtl, None, em);
 }
 
 /// [`fallback_marks`], for vertical text with the glyphs' horizontal
 /// advances (`widths`) the boxes are measured across by.
-fn fallback_marks_dir(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], rtl: bool, widths: Option<&[i32]>, em: &dyn Fn(i32) -> i32) {
+fn fallback_marks_dir(
+    face: &Face,
+    buf: &[Info],
+    pos: &mut [GlyphPosition],
+    rtl: bool,
+    widths: Option<&[i32]>,
+    em: &dyn Fn(i32) -> i32,
+) {
     let gap = em(i32::from(face.units_per_em) / 16);
     let mut i = 0;
     while i < buf.len() {
@@ -1636,7 +2077,17 @@ fn fallback_marks_dir(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], rtl:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_round(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], base: usize, end: usize, rtl: bool, gap: i32, widths: Option<&[i32]>, em: &dyn Fn(i32) -> i32) {
+fn place_round(
+    face: &Face,
+    buf: &[Info],
+    pos: &mut [GlyphPosition],
+    base: usize,
+    end: usize,
+    rtl: bool,
+    gap: i32,
+    widths: Option<&[i32]>,
+    em: &dyn Fn(i32) -> i32,
+) {
     let Some((_, by, _, bh)) = extents(face, buf[base].glyph) else {
         for p in &mut pos[base + 1..end] {
             p.x_advance = 0;
@@ -1648,7 +2099,12 @@ fn place_round(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], base: usize
     // vertical text, from the letter's origin across its horizontal advance)
     let base_ext = match widths {
         Some(w) => (0, em(by) + pos[base].y_offset, w[base], em(bh)),
-        None => (pos[base].x_offset, em(by) + pos[base].y_offset, pos[base].x_advance, em(bh)),
+        None => (
+            pos[base].x_offset,
+            em(by) + pos[base].y_offset,
+            pos[base].x_advance,
+            em(bh),
+        ),
     };
     let mut x_off = if rtl { 0 } else { -pos[base].x_advance };
     // the pen gone down past the letter (vertical text)
@@ -1658,7 +2114,11 @@ fn place_round(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], base: usize
     for i in base + 1..end {
         let class = buf[i].ccc;
         if class == 0 {
-            x_off -= if rtl { -pos[i].x_advance } else { pos[i].x_advance };
+            x_off -= if rtl {
+                -pos[i].x_advance
+            } else {
+                pos[i].x_advance
+            };
             y_off -= pos[i].y_advance;
             continue;
         }
@@ -1666,7 +2126,9 @@ fn place_round(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], base: usize
             last = class;
             cluster = base_ext;
         }
-        let Some((mx, my, mw, mh)) = extents(face, buf[i].glyph) else { continue };
+        let Some((mx, my, mw, mh)) = extents(face, buf[i].glyph) else {
+            continue;
+        };
         let (mx, my, mw, mh) = (em(mx), em(my), em(mw), em(mh));
         let p = &mut pos[i];
         p.x_offset = 0;
@@ -1717,23 +2179,40 @@ fn place_round(face: &Face, buf: &[Info], pos: &mut [GlyphPosition], base: usize
 /// A letter and a mark as one character, where Unicode has one.
 fn compose_pair(a: u32, b: u32) -> Option<u32> {
     let t = compose::COMPOSE;
-    t.binary_search_by(|&(x, y, _)| (x, y).cmp(&(a, b))).ok().map(|i| t[i].2)
+    t.binary_search_by(|&(x, y, _)| (x, y).cmp(&(a, b)))
+        .ok()
+        .map(|i| t[i].2)
 }
 
 /// Whether `c` is a non-spacing mark (Mn).
 fn is_nonspacing(c: u32) -> bool {
-    compose::MN.binary_search_by(|&(a, b)| if c < a { std::cmp::Ordering::Greater } else if c > b { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal }).is_ok()
+    compose::MN
+        .binary_search_by(|&(a, b)| {
+            if c < a {
+                std::cmp::Ordering::Greater
+            } else if c > b {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
 /// A Hebrew letter and point as their presentation form.
 fn compose_hebrew(a: u32, b: u32) -> Option<u32> {
     let t = compose::HEBREW;
-    t.binary_search_by(|&(x, y, _)| (x, y).cmp(&(a, b))).ok().map(|i| t[i].2)
+    t.binary_search_by(|&(x, y, _)| (x, y).cmp(&(a, b)))
+        .ok()
+        .map(|i| t[i].2)
 }
 
 /// A character as its letter and mark, where Unicode has them.
 fn decompose(c: u32) -> Option<(u32, u32)> {
-    compose::COMPOSE.iter().find(|t| t.2 == c).map(|t| (t.0, t.1))
+    compose::COMPOSE
+        .iter()
+        .find(|t| t.2 == c)
+        .map(|t| (t.0, t.1))
 }
 
 /// Characters as HarfBuzz normalizes them for a font: one the font lacks
@@ -1742,7 +2221,9 @@ fn decompose(c: u32) -> Option<(u32, u32)> {
 fn normalize(face: &Face, chars: Vec<(usize, u32)>, hebrew_forms: bool) -> Vec<(usize, u32)> {
     // as HarfBuzz: its mark has a glyph, and its letter has one or splits so too
     fn splits(face: &Face, c: u32) -> bool {
-        decompose(c).is_some_and(|(a, b)| face.glyph_index(b) != 0 && (face.glyph_index(a) != 0 || splits(face, a)))
+        decompose(c).is_some_and(|(a, b)| {
+            face.glyph_index(b) != 0 && (face.glyph_index(a) != 0 || splits(face, a))
+        })
     }
     fn split(face: &Face, o: usize, c: u32, out: &mut Vec<(usize, u32)>) {
         if face.glyph_index(c) == 0
@@ -1790,8 +2271,18 @@ fn normalize(face: &Face, chars: Vec<(usize, u32)>, hebrew_forms: bool) -> Vec<(
         while i < out.len() && ccc(out[i].1) != 0 {
             let m = out[i].1;
             let class = ccc(m);
-            match compose_pair(base, m).or_else(|| if hebrew_forms { compose_hebrew(base, m) } else { None }) {
-                Some(whole) if (kept.is_empty() || last < class) && face.glyph_index(whole) != 0 => base = whole,
+            match compose_pair(base, m).or_else(|| {
+                if hebrew_forms {
+                    compose_hebrew(base, m)
+                } else {
+                    None
+                }
+            }) {
+                Some(whole)
+                    if (kept.is_empty() || last < class) && face.glyph_index(whole) != 0 =>
+                {
+                    base = whole
+                }
                 _ => {
                     kept.push(out[i]);
                     last = class;
@@ -1833,10 +2324,18 @@ fn default_script(c: u32) -> Option<[u8; 4]> {
         0x13000..=0x1345F => *b"egyp",
         0x16A0..=0x16FF => *b"runr",
         0x3040..=0x30FF | 0x31F0..=0x31FF => *b"kana",
-        0x2E80..=0x2FDF | 0x3000..=0x303F | 0x3190..=0x319F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF => *b"hani",
+        0x2E80..=0x2FDF
+        | 0x3000..=0x303F
+        | 0x3190..=0x319F
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xF900..=0xFAFF
+        | 0x20000..=0x3FFFF => *b"hani",
         0x3100..=0x312F | 0x31A0..=0x31BF => *b"bopo",
         0xAC00..=0xD7AF | 0x3130..=0x318F => *b"hang",
-        0xFF00..=0xFFEF | 0xFE30..=0xFE4F | 0x2C00..=0x2C5F | 0x1D00..=0x1DBF | 0xA720..=0xA7FF => *b"latn",
+        0xFF00..=0xFFEF | 0xFE30..=0xFE4F | 0x2C00..=0x2C5F | 0x1D00..=0x1DBF | 0xA720..=0xA7FF => {
+            *b"latn"
+        }
         0x1F000..=0x1FAFF => *b"DFLT",
         c if is_ignorable(c) || is_combining(c) => *b"latn",
         _ => return None,
@@ -1869,7 +2368,15 @@ fn is_rtl_mark(c: u32) -> bool {
 /// joins both but has no forms, `T` transparent, `U` not at all.
 fn joining(c: u32) -> u8 {
     let t = joining::JOINING;
-    match t.binary_search_by(|&(a, b, _)| if c < a { std::cmp::Ordering::Greater } else if c > b { std::cmp::Ordering::Less } else { std::cmp::Ordering::Equal }) {
+    match t.binary_search_by(|&(a, b, _)| {
+        if c < a {
+            std::cmp::Ordering::Greater
+        } else if c > b {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    }) {
         Ok(i) => t[i].2,
         Err(_) => b'U',
     }
@@ -1879,7 +2386,12 @@ fn joining(c: u32) -> u8 {
 /// letters joining): their tags, and whether right to left.
 fn joining_script(c: u32) -> Option<([u8; 4], bool)> {
     Some(match c {
-        0x600..=0x6FF | 0x750..=0x77F | 0x870..=0x8FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF | 0x10EC0..=0x10EFF => (*b"arab", true),
+        0x600..=0x6FF
+        | 0x750..=0x77F
+        | 0x870..=0x8FF
+        | 0xFB50..=0xFDFF
+        | 0xFE70..=0xFEFF
+        | 0x10EC0..=0x10EFF => (*b"arab", true),
         0x700..=0x74F | 0x860..=0x86F => (*b"syrc", true),
         0x7C0..=0x7FF => (*b"nko ", true),
         0x840..=0x85F => (*b"mand", true),
@@ -1917,7 +2429,8 @@ fn joining_forms(chars: &[u32]) -> Vec<u8> {
             continue;
         }
 
-        let joins_prev = prev.is_some_and(|p| matches!(joining(chars[p]), b'D' | b'C' | b'L')) && matches!(t, b'D' | b'R' | b'C');
+        let joins_prev = prev.is_some_and(|p| matches!(joining(chars[p]), b'D' | b'C' | b'L'))
+            && matches!(t, b'D' | b'R' | b'C');
 
         if joins_prev {
             let p = prev.unwrap();
@@ -1945,7 +2458,16 @@ fn joining_forms(chars: &[u32]) -> Vec<u8> {
 /// `hang`…), as HarfBuzz applies them in vertical text.
 pub fn vertical_forms(face: &Face, glyphs: &[u16], tag: [u8; 4]) -> Vec<u16> {
     let shaper = Shaper::new(face);
-    let mut buf: Vec<Info> = glyphs.iter().enumerate().map(|(i, &g)| Info { glyph: g, cluster: i as u32, class: shaper.glyph_class(g), ..Default::default() }).collect();
+    let mut buf: Vec<Info> = glyphs
+        .iter()
+        .enumerate()
+        .map(|(i, &g)| Info {
+            glyph: g,
+            cluster: i as u32,
+            class: shaper.glyph_class(g),
+            ..Default::default()
+        })
+        .collect();
     if let Some(gsub) = Layout::of(face, b"GSUB").map(|l| l.with_script(tag)) {
         for l in gsub.lookups_for(&[b"vert"]) {
             if shaper.gsub_lookup(&gsub, l, &mut buf).is_err() {
@@ -1954,7 +2476,11 @@ pub fn vertical_forms(face: &Face, glyphs: &[u16], tag: [u8; 4]) -> Vec<u16> {
         }
     }
     // one glyph for one (vertical forms are single substitutions)
-    if buf.len() == glyphs.len() { buf.iter().map(|g| g.glyph).collect() } else { glyphs.to_vec() }
+    if buf.len() == glyphs.len() {
+        buf.iter().map(|g| g.glyph).collect()
+    } else {
+        glyphs.to_vec()
+    }
 }
 
 /// A character's vertical presentation form, where Unicode has one.
@@ -2005,7 +2531,15 @@ fn vertical_script(text: &str) -> [u8; 4] {
             0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => *b"kana",
             0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF => *b"hang",
             0x3100..=0x312F | 0x31A0..=0x31BF => *b"bopo",
-            0x2E80..=0x2FDF | 0x3005 | 0x3007 | 0x3021..=0x3029 | 0x3038..=0x303B | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF => *b"hani",
+            0x2E80..=0x2FDF
+            | 0x3005
+            | 0x3007
+            | 0x3021..=0x3029
+            | 0x3038..=0x303B
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x20000..=0x3FFFF => *b"hani",
             0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F => *b"latn",
             _ => continue,
         };
@@ -2021,16 +2555,26 @@ fn vertical_script(text: &str) -> [u8; 4] {
 /// side bearing, else the ascender), centred across the line; marks
 /// attached by GPOS. Positions as [`shape`]'s (y up, advances negative
 /// going down). Not kerned (`vkrn` is not on by default in HarfBuzz either).
-pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>, Unsupported> {
+pub fn shape_vertical(
+    face: &Face,
+    size: &Size,
+    text: &str,
+) -> Result<Vec<GlyphPosition>, Unsupported> {
     let shaper = Shaper::new(face);
     let tag = vertical_script(text);
-    let mut chars: Vec<(usize, u32)> = normalize(face, text.char_indices().map(|(o, c)| (o, c as u32)).collect(), false);
+    let mut chars: Vec<(usize, u32)> = normalize(
+        face,
+        text.char_indices().map(|(o, c)| (o, c as u32)).collect(),
+        false,
+    );
     // Apple's substitutions in vertical text only where there are no
     // OpenType ones (as HarfBuzz)
     let aat = face.table(b"morx").is_some() && face.table(b"GSUB").is_none();
     // a face with no `vert` of its own: the punctuation's vertical
     // presentation forms where it has them (HarfBuzz's hb_vert_char_for)
-    let has_vert = !aat && Layout::of(face, b"GSUB").is_some_and(|g| !g.with_script(tag).lookups_for(&[b"vert"]).is_empty());
+    let has_vert = !aat
+        && Layout::of(face, b"GSUB")
+            .is_some_and(|g| !g.with_script(tag).lookups_for(&[b"vert"]).is_empty());
     if !has_vert {
         for (_, c) in &mut chars {
             if let Some(v) = vertical_char(*c)
@@ -2048,8 +2592,18 @@ pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphP
             Some(last) if mark => last.cluster,
             _ => o as u32,
         };
-        let class = if !shaper.has_classes() && is_nonspacing(c) { MARK } else { shaper.glyph_class(glyph) };
-        buf.push(Info { glyph, cluster, class, ccc: placement_class(c, ccc(c)), ..Default::default() });
+        let class = if !shaper.has_classes() && is_nonspacing(c) {
+            MARK
+        } else {
+            shaper.glyph_class(glyph)
+        };
+        buf.push(Info {
+            glyph,
+            cluster,
+            class,
+            ccc: placement_class(c, ccc(c)),
+            ..Default::default()
+        });
     }
     if aat {
         // Apple's substitutions, with their vertical forms (feature 4, setting 0)
@@ -2076,13 +2630,22 @@ pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphP
 
     // the face's ascender and descender as HarfBuzz reads them
     let (asc, desc) = match face.os2 {
-        Some(o) if o.fs_selection & 0x80 != 0 && (o.typo_ascender != 0 || o.typo_descender != 0) => (i32::from(o.typo_ascender), i32::from(o.typo_descender)),
-        _ if face.ascender != 0 || face.descender != 0 => (i32::from(face.ascender), i32::from(face.descender)),
+        Some(o)
+            if o.fs_selection & 0x80 != 0 && (o.typo_ascender != 0 || o.typo_descender != 0) =>
+        {
+            (i32::from(o.typo_ascender), i32::from(o.typo_descender))
+        }
+        _ if face.ascender != 0 || face.descender != 0 => {
+            (i32::from(face.ascender), i32::from(face.descender))
+        }
         Some(o) => (i32::from(o.typo_ascender), i32::from(o.typo_descender)),
         None => (upem as i32 * 4 / 5, upem as i32 * 4 / 5 - upem as i32),
     };
     let vmtx = match (face.table(b"vhea"), face.table(b"vmtx")) {
-        (Some(h), Some(m)) if h.len() >= 36 => Some((Reader::new(m), Reader::new(h).u16(34).unwrap_or(0).max(1) as usize)),
+        (Some(h), Some(m)) if h.len() >= 36 => Some((
+            Reader::new(m),
+            Reader::new(h).u16(34).unwrap_or(0).max(1) as usize,
+        )),
         _ => None,
     };
     // a glyph's advance down and top side bearing, from `vmtx`
@@ -2090,7 +2653,11 @@ pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphP
         let (r, n) = vmtx?;
         let g = g as usize;
         let adv = r.u16(4 * g.min(n - 1)).ok()?;
-        let tsb = if g < n { r.i16(4 * g + 2).ok()? } else { r.i16(4 * n + 2 * (g - n)).ok()? };
+        let tsb = if g < n {
+            r.i16(4 * g + 2).ok()?
+        } else {
+            r.i16(4 * n + 2 * (g - n)).ok()?
+        };
         Some((i32::from(adv), i32::from(tsb)))
     };
     let vorg = face.table(b"VORG").map(Reader::new);
@@ -2101,7 +2668,9 @@ pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphP
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 match r.u16(8 + 4 * mid).unwrap_or(0).cmp(&g) {
-                    std::cmp::Ordering::Equal => return em(i32::from(r.i16(10 + 4 * mid).unwrap_or(0))),
+                    std::cmp::Ordering::Equal => {
+                        return em(i32::from(r.i16(10 + 4 * mid).unwrap_or(0)))
+                    }
                     std::cmp::Ordering::Less => lo = mid + 1,
                     std::cmp::Ordering::Greater => hi = mid,
                 }
@@ -2127,13 +2696,18 @@ pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphP
             None => em(asc - desc),
         };
         let (h_adv, v_adv) = if info.hidden { (0, 0) } else { (h_adv, v_adv) };
-        out.push(GlyphPosition { glyph: g, cluster: info.cluster, x_advance: 0, y_advance: -v_adv, x_offset: -(h_adv / 2), y_offset: -origin_y(g) });
+        out.push(GlyphPosition {
+            glyph: g,
+            cluster: info.cluster,
+            x_advance: 0,
+            y_advance: -v_adv,
+            x_offset: -(h_adv / 2),
+            y_offset: -origin_y(g),
+        });
     }
     // GPOS's mark attachment (the features of every direction), then
     // marks no advance down the line (as HarfBuzz)
-    if !aat
-        && let Some(gpos) = Layout::of(face, b"GPOS").map(|l| l.with_script(tag))
-    {
+    if !aat && let Some(gpos) = Layout::of(face, b"GPOS").map(|l| l.with_script(tag)) {
         for l in gpos.lookups_for(&[b"abvm", b"blwm", b"mark", b"mkmk"]) {
             let _ = shaper.gpos_lookup(&gpos, l, &buf, &mut out, &em);
         }
@@ -2142,14 +2716,28 @@ pub fn shape_vertical(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphP
     // horizontally, for the scripts HarfBuzz does that for)
     let unplaced = text.chars().any(|c| {
         let c = c as u32;
-        indic::Indic::of(c).is_some() || useng::script(c).is_some() || is_thai(c) || matches!(c, 0xF00..=0xFFF | 0x7C0..=0x7FF | 0x1800..=0x18AF)
+        indic::Indic::of(c).is_some()
+            || useng::script(c).is_some()
+            || is_thai(c)
+            || matches!(c, 0xF00..=0xFFF | 0x7C0..=0x7FF | 0x1800..=0x18AF)
     });
     let kern_across = face.table(b"kern").is_some() && aat::cross_kern(face);
-    if face.table(b"GPOS").is_none() && face.table(b"kerx").is_none() && !kern_across && !unplaced && buf.iter().any(|b| b.ccc != 0) {
-        let widths: Vec<i32> = buf.iter().map(|b| ((mul_div(i64::from(face.h_metrics(b.glyph).0), xs, 64) + (1 << 9)) >> 10) as i32).collect();
+    if face.table(b"GPOS").is_none()
+        && face.table(b"kerx").is_none()
+        && !kern_across
+        && !unplaced
+        && buf.iter().any(|b| b.ccc != 0)
+    {
+        let widths: Vec<i32> = buf
+            .iter()
+            .map(|b| {
+                ((mul_div(i64::from(face.h_metrics(b.glyph).0), xs, 64) + (1 << 9)) >> 10) as i32
+            })
+            .collect();
         fallback_marks_dir(face, &buf, &mut out, false, Some(&widths), &em);
     }
-    let zero = !(aat::machine_kern(face) || face.table(b"kerx").is_some() && face.table(b"GPOS").is_none());
+    let zero = !(aat::machine_kern(face)
+        || face.table(b"kerx").is_some() && face.table(b"GPOS").is_none());
     for (info, p) in buf.iter().zip(&mut out) {
         if info.class == MARK && zero {
             p.x_advance = 0;
@@ -2178,12 +2766,19 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
 
     // a face with Apple's substitutions and no OpenType ones for the text
     if let Some(buf) = aat_buffer(&shaper, face, text) {
-        let rtl = text.chars().any(|c| joining_script(c as u32).is_some_and(|s| s.1) || plain_rtl_script(c as u32).is_some());
+        let rtl = text.chars().any(|c| {
+            joining_script(c as u32).is_some_and(|s| s.1) || plain_rtl_script(c as u32).is_some()
+        });
         // marks lose their advances in the scripts of HarfBuzz's default
         // shaper (the others get its "dumber" one, which leaves them)
         shaper.zero_marks = !text.chars().any(|c| {
             let c = c as u32;
-            joining_script(c).is_some() || plain_rtl_script(c).is_some() || indic::Indic::of(c).is_some() || useng::script(c).is_some() || is_thai(c) || matches!(c, 0xF00..=0xFFF | 0x7C0..=0x7FF | 0x1800..=0x18AF)
+            joining_script(c).is_some()
+                || plain_rtl_script(c).is_some()
+                || indic::Indic::of(c).is_some()
+                || useng::script(c).is_some()
+                || is_thai(c)
+                || matches!(c, 0xF00..=0xFFF | 0x7C0..=0x7FF | 0x1800..=0x18AF)
         });
         shaper.aat = true;
         // marks placed by their boxes where nothing of Apple's places them,
@@ -2192,7 +2787,10 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
         // Shaping Engine's with N'Ko and Mongolian)
         let unplaced = text.chars().any(|c| {
             let c = c as u32;
-            indic::Indic::of(c).is_some() || useng::script(c).is_some() || is_thai(c) || matches!(c, 0xF00..=0xFFF | 0x7C0..=0x7FF | 0x1800..=0x18AF)
+            indic::Indic::of(c).is_some()
+                || useng::script(c).is_some()
+                || is_thai(c)
+                || matches!(c, 0xF00..=0xFFF | 0x7C0..=0x7FF | 0x1800..=0x18AF)
         });
         let fallback = face.table(b"kerx").is_none() && !unplaced;
         // GPOS (where it applies) for the text's script, as HarfBuzz picks its tag
@@ -2204,11 +2802,21 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
                 indic::Indic::of(c)
                     .map(|s| {
                         let (v2, v1) = s.tags();
-                        if gpos.as_ref().is_some_and(|g| !g.has_script(&v2)) { v1 } else { v2 }
+                        if gpos.as_ref().is_some_and(|g| !g.has_script(&v2)) {
+                            v1
+                        } else {
+                            v2
+                        }
                     })
                     .or_else(|| joining_script(c).map(|s| s.0))
                     .or_else(|| plain_rtl_script(c))
-                    .or_else(|| is_thai(c).then_some(if (0xE80..=0xEFF).contains(&c) { *b"lao " } else { *b"thai" }))
+                    .or_else(|| {
+                        is_thai(c).then_some(if (0xE80..=0xEFF).contains(&c) {
+                            *b"lao "
+                        } else {
+                            *b"thai"
+                        })
+                    })
                     .or_else(|| useng::script(c))
                     .or_else(|| default_script(c).filter(|t| t != b"DFLT"))
             })
@@ -2218,14 +2826,17 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
 
     // a script with a shaper of its own, in a face made for no script in
     // particular: the default shaper (as HarfBuzz)
-    let gsub_has = |tags: &[[u8; 4]]| Layout::of(face, b"GSUB").is_some_and(|g| tags.iter().any(|t| g.has_script(t)));
+    let gsub_has = |tags: &[[u8; 4]]| {
+        Layout::of(face, b"GSUB").is_some_and(|g| tags.iter().any(|t| g.has_script(t)))
+    };
     let own = text.chars().find_map(|c| {
         let c = c as u32;
-        indic::Indic::of(c).map(|s| {
-            let (a, b) = s.tags();
-            vec![a, b]
-        })
-        .or_else(|| useng::script(c).map(|t| vec![t]))
+        indic::Indic::of(c)
+            .map(|s| {
+                let (a, b) = s.tags();
+                vec![a, b]
+            })
+            .or_else(|| useng::script(c).map(|t| vec![t]))
     });
     if let Some(tags) = own
         && !gsub_has(&tags)
@@ -2277,13 +2888,14 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
         return Ok(position(&shaper, size, &buf, tag, false, false));
     }
 
-    let (script, script_tag, rtl) = if let Some((tag, rtl)) = text.chars().find_map(|c| joining_script(c as u32)) {
-        (Script::Arabic, tag, rtl)
-    } else if let Some(tag) = text.chars().find_map(|c| plain_rtl_script(c as u32)) {
-        (Script::Hebrew, tag, true)
-    } else {
-        (Script::Simple, *b"latn", false)
-    };
+    let (script, script_tag, rtl) =
+        if let Some((tag, rtl)) = text.chars().find_map(|c| joining_script(c as u32)) {
+            (Script::Arabic, tag, rtl)
+        } else if let Some(tag) = text.chars().find_map(|c| plain_rtl_script(c as u32)) {
+            (Script::Hebrew, tag, true)
+        } else {
+            (Script::Simple, *b"latn", false)
+        };
 
     // characters to glyphs, each its byte offset as its cluster (a mark,
     // in right-to-left text, its letter's)
@@ -2296,11 +2908,16 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
         chars = normalize(face, chars, false);
     } else if script_tag == *b"hebr" {
         // points in their order; a font that cannot place them, its forms with them
-        let places = Layout::of(face, b"GPOS").is_some_and(|g| !g.with_script(*b"hebr").lookups_for(&[b"mark"]).is_empty());
+        let places = Layout::of(face, b"GPOS")
+            .is_some_and(|g| !g.with_script(*b"hebr").lookups_for(&[b"mark"]).is_empty());
         chars = normalize(face, chars, !places);
     }
     let codes: Vec<u32> = chars.iter().map(|c| c.1).collect();
-    let forms = if script == Script::Arabic { joining_forms(&codes) } else { vec![0; codes.len()] };
+    let forms = if script == Script::Arabic {
+        joining_forms(&codes)
+    } else {
+        vec![0; codes.len()]
+    };
 
     // the script of text in other scripts shaped as HarfBuzz's default
     // shaper shapes them (its tag), if any
@@ -2314,14 +2931,20 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
             Script::Simple => false,
         };
         // left-to-right text: marks and the scripts with no shaper of their own too
-        let default = !ours && script == Script::Simple && (is_mark_or_ignorable(c) || default_script(c).is_some());
+        let default = !ours
+            && script == Script::Simple
+            && (is_mark_or_ignorable(c) || default_script(c).is_some());
 
         if !ours && !default && is_mark_or_ignorable(c) {
-            return Err(Unsupported("combining marks, default ignorables or variation selectors"));
+            return Err(Unsupported(
+                "combining marks, default ignorables or variation selectors",
+            ));
         }
 
         if !ours && !default && !is_simple_script(c) {
-            return Err(Unsupported("characters of scripts with shapers of their own"));
+            return Err(Unsupported(
+                "characters of scripts with shapers of their own",
+            ));
         }
 
         if default && other.is_none() {
@@ -2331,21 +2954,45 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
         let hidden = default && is_ignorable(c);
         let glyph = if hidden { space } else { face.glyph_index(c) };
         let cluster = match buf.last() {
-            Some(last) if script != Script::Simple && (is_rtl_mark(c) || ours && joining(c) == b'T' && c != 0x200B) => last.cluster,
+            Some(last)
+                if script != Script::Simple
+                    && (is_rtl_mark(c) || ours && joining(c) == b'T' && c != 0x200B) =>
+            {
+                last.cluster
+            }
             // a mark, a joiner, a variation selector: in its letter's cluster
             Some(last) if default && (is_combining(c) || is_ignorable(c)) => last.cluster,
             _ => offset as u32,
         };
         // no glyph classes of its own: Unicode's non-spacing marks are marks (as HarfBuzz)
-        let class = if !shaper.has_classes() && is_nonspacing(c) { MARK } else { shaper.glyph_class(glyph) };
-        buf.push(Info { glyph, cluster, class, mask: forms[k], hidden, ccc: placement_class(c, ccc(c)), ..Default::default() });
+        let class = if !shaper.has_classes() && is_nonspacing(c) {
+            MARK
+        } else {
+            shaper.glyph_class(glyph)
+        };
+        buf.push(Info {
+            glyph,
+            cluster,
+            class,
+            mask: forms[k],
+            hidden,
+            ccc: placement_class(c, ccc(c)),
+            ..Default::default()
+        });
     }
 
     // as HarfBuzz guesses it: the script of the first letter that has one
     let guessed = text.chars().find_map(|c| {
         let c = c as u32;
         match c {
-            0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0xD6 | 0xD8..=0xF6 | 0xF8..=0x24F | 0x1E00..=0x1EFF => Some(*b"latn"),
+            0x41..=0x5A
+            | 0x61..=0x7A
+            | 0xAA
+            | 0xBA
+            | 0xC0..=0xD6
+            | 0xD8..=0xF6
+            | 0xF8..=0x24F
+            | 0x1E00..=0x1EFF => Some(*b"latn"),
             0x370..=0x373 | 0x376..=0x3FF | 0x1F00..=0x1FFF => Some(*b"grek"),
             0x400..=0x52F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => Some(*b"cyrl"),
             c if is_ignorable(c) || is_combining(c) => None,
@@ -2367,14 +3014,23 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
             for l in gsub.lookups_for(&[b"ccmp", b"locl"]) {
                 shaper.gsub_lookup(&gsub, l, &mut buf)?;
             }
-            let forms: [(&[u8; 4], u8); 4] = [(b"isol", FORM_ISOL), (b"fina", FORM_FINA), (b"medi", FORM_MEDI), (b"init", FORM_INIT)];
+            let forms: [(&[u8; 4], u8); 4] = [
+                (b"isol", FORM_ISOL),
+                (b"fina", FORM_FINA),
+                (b"medi", FORM_MEDI),
+                (b"init", FORM_INIT),
+            ];
             let tags: Vec<&[u8; 4]> = forms.iter().map(|f| f.0).collect();
             for (l, t) in gsub.lookups_tagged(&tags) {
                 let mask = forms.iter().find(|f| *f.0 == t).map(|f| f.1);
                 shaper.gsub_lookup_masked(&gsub, l, &mut buf, mask)?;
             }
             // HarfBuzz's stages: rlig; rclt and calt; mset with the common ligatures
-            for stage in [&[b"rlig"][..], &[b"rclt", b"calt"], &[b"liga", b"clig", b"mset"]] {
+            for stage in [
+                &[b"rlig"][..],
+                &[b"rclt", b"calt"],
+                &[b"liga", b"clig", b"mset"],
+            ] {
                 for l in gsub.lookups_for(stage) {
                     shaper.gsub_lookup(&gsub, l, &mut buf)?;
                 }
@@ -2394,7 +3050,14 @@ pub fn shape(face: &Face, size: &Size, text: &str) -> Result<Vec<GlyphPosition>,
 
 /// Glyphs substituted to glyphs placed: advances, GPOS (or `kern`), marks'
 /// advances taken away, and right-to-left text in visual order.
-fn position(shaper: &Shaper, size: &Size, buf: &[Info], tag: [u8; 4], rtl: bool, fallback: bool) -> Vec<GlyphPosition> {
+fn position(
+    shaper: &Shaper,
+    size: &Size,
+    buf: &[Info],
+    tag: [u8; 4],
+    rtl: bool,
+    fallback: bool,
+) -> Vec<GlyphPosition> {
     let face = shaper.face;
     // advances: hb_ft's, FreeType's unhinted advance in 16.16, rounded
     let xs = size.metrics.x_scale;
@@ -2404,7 +3067,12 @@ fn position(shaper: &Shaper, size: &Size, buf: &[Info], tag: [u8; 4], rtl: bool,
             let (advance, _) = face.h_metrics(info.glyph);
             let advance = if info.hidden { 0 } else { advance };
             let v = mul_div(i64::from(advance), xs, 64);
-            GlyphPosition { glyph: info.glyph, cluster: info.cluster, x_advance: ((v + (1 << 9)) >> 10) as i32, ..Default::default() }
+            GlyphPosition {
+                glyph: info.glyph,
+                cluster: info.cluster,
+                x_advance: ((v + (1 << 9)) >> 10) as i32,
+                ..Default::default()
+            }
         })
         .collect();
 
@@ -2438,7 +3106,9 @@ fn position(shaper: &Shaper, size: &Size, buf: &[Info], tag: [u8; 4], rtl: bool,
     if has_kerx && !(has_gsub && gpos.is_some()) {
         gpos = None;
     }
-    let gpos_kern = gpos.as_ref().is_some_and(|g| !g.lookups_for(&[b"kern"]).is_empty());
+    let gpos_kern = gpos
+        .as_ref()
+        .is_some_and(|g| !g.lookups_for(&[b"kern"]).is_empty());
 
     if let Some(gpos) = &gpos {
         for l in gpos.lookups_for(&GPOS_FEATURES) {
@@ -2449,30 +3119,41 @@ fn position(shaper: &Shaper, size: &Size, buf: &[Info], tag: [u8; 4], rtl: bool,
     // pair kerning (hb_kern_machine_t): each pair's value split, the
     // second half on the right glyph's advance and offset; marks passed
     // over; in visual order where the table reads that way
-    let pairs = |pos: &mut [GlyphPosition], reverse: bool, kern: &dyn Fn(u16, u16) -> Option<i32>| {
-        let order: Vec<usize> = if reverse { (0..buf.len()).rev().collect() } else { (0..buf.len()).collect() };
-        for (n, &i) in order.iter().enumerate() {
-            if buf[i].class == MARK {
-                continue;
+    let pairs =
+        |pos: &mut [GlyphPosition], reverse: bool, kern: &dyn Fn(u16, u16) -> Option<i32>| {
+            let order: Vec<usize> = if reverse {
+                (0..buf.len()).rev().collect()
+            } else {
+                (0..buf.len()).collect()
+            };
+            for (n, &i) in order.iter().enumerate() {
+                if buf[i].class == MARK {
+                    continue;
+                }
+                let Some(&j) = order[n + 1..].iter().find(|&&j| buf[j].class != MARK) else {
+                    break;
+                };
+                let Some(v) = kern(buf[i].glyph, buf[j].glyph) else {
+                    continue;
+                };
+                let v = em(v);
+                if v == 0 {
+                    continue;
+                }
+                let k1 = v >> 1;
+                let k2 = v - k1;
+                pos[i].x_advance += k1;
+                pos[j].x_advance += k2;
+                pos[j].x_offset += k2;
             }
-            let Some(&j) = order[n + 1..].iter().find(|&&j| buf[j].class != MARK) else { break };
-            let Some(v) = kern(buf[i].glyph, buf[j].glyph) else { continue };
-            let v = em(v);
-            if v == 0 {
-                continue;
-            }
-            let k1 = v >> 1;
-            let k2 = v - k1;
-            pos[i].x_advance += k1;
-            pos[j].x_advance += k2;
-            pos[j].x_offset += k2;
-        }
-    };
+        };
 
     // Apple's `kerx`: in place of `kern`
     let kerx = has_kerx && (gpos.is_none() || !gpos_kern);
     if kerx {
-        pairs(&mut pos, aat::kerx_backwards(face) != rtl, &|a, b| aat::kerx_pair(face, a, b));
+        pairs(&mut pos, aat::kerx_backwards(face) != rtl, &|a, b| {
+            aat::kerx_pair(face, a, b)
+        });
         aat::kerx_states(face, buf, &mut pos, rtl, &em);
     }
 
@@ -2485,7 +3166,11 @@ fn position(shaper: &Shaper, size: &Size, buf: &[Info], tag: [u8; 4], rtl: bool,
             }
             // from the pen where the target was (left to right: back over
             // what is between; right to left: on over it and itself)
-            let between: i32 = if rtl { (target + 1..=i).map(|k| pos[k].x_advance).sum() } else { -(target..i).map(|k| pos[k].x_advance).sum::<i32>() };
+            let between: i32 = if rtl {
+                (target + 1..=i).map(|k| pos[k].x_advance).sum()
+            } else {
+                -(target..i).map(|k| pos[k].x_advance).sum::<i32>()
+            };
             pos[i].x_offset = pos[target].x_offset + em(dx) + between;
             pos[i].y_offset = pos[target].y_offset + em(dy);
         }
@@ -2569,15 +3254,28 @@ fn position(shaper: &Shaper, size: &Size, buf: &[Info], tag: [u8; 4], rtl: bool,
 fn default_buffer(shaper: &Shaper, face: &Face, text: &str) -> Vec<Info> {
     let mut buf: Vec<Info> = Vec::with_capacity(text.len());
     // composed and decomposed as the font has the characters (as HarfBuzz always does)
-    let chars = normalize(face, text.char_indices().map(|(o, c)| (o, c as u32)).collect(), false);
+    let chars = normalize(
+        face,
+        text.char_indices().map(|(o, c)| (o, c as u32)).collect(),
+        false,
+    );
     for (offset, c) in chars {
         let glyph = face.glyph_index(c);
-        let mark = ccc(c) != 0 || is_combining(c) || indic::is_mark_char(c) || useng::is_mark_char(c) || c == 0x200D;
+        let mark = ccc(c) != 0
+            || is_combining(c)
+            || indic::is_mark_char(c)
+            || useng::is_mark_char(c)
+            || c == 0x200D;
         let cluster = match buf.last() {
             Some(last) if mark => last.cluster,
             _ => offset as u32,
         };
-        buf.push(Info { glyph, cluster, class: shaper.glyph_class(glyph), ..Default::default() });
+        buf.push(Info {
+            glyph,
+            cluster,
+            class: shaper.glyph_class(glyph),
+            ..Default::default()
+        });
     }
     buf
 }
@@ -2591,19 +3289,40 @@ fn aat_buffer(shaper: &Shaper, face: &Face, text: &str) -> Option<Vec<Info>> {
     face.table(b"morx")?;
     let mut buf: Vec<Info> = Vec::with_capacity(text.len());
     // composed and decomposed as the font has the characters (as HarfBuzz always does)
-    let chars = normalize(face, text.char_indices().map(|(o, c)| (o, c as u32)).collect(), false);
+    let chars = normalize(
+        face,
+        text.char_indices().map(|(o, c)| (o, c as u32)).collect(),
+        false,
+    );
     for (offset, c) in chars {
         let glyph = face.glyph_index(c);
-        let mark = ccc(c) != 0 || is_combining(c) || is_rtl_mark(c) || indic::is_mark_char(c) || is_thai_mark(c) || c == 0x200D;
+        let mark = ccc(c) != 0
+            || is_combining(c)
+            || is_rtl_mark(c)
+            || indic::is_mark_char(c)
+            || is_thai_mark(c)
+            || c == 0x200D;
         let cluster = match buf.last() {
             Some(last) if mark => last.cluster,
             _ => offset as u32,
         };
         // no glyph classes of its own: Unicode's non-spacing marks are marks
-        let class = if !shaper.has_classes() && is_nonspacing(c) { MARK } else { shaper.glyph_class(glyph) };
-        buf.push(Info { glyph, cluster, class, ccc: placement_class(c, ccc(c)), ..Default::default() });
+        let class = if !shaper.has_classes() && is_nonspacing(c) {
+            MARK
+        } else {
+            shaper.glyph_class(glyph)
+        };
+        buf.push(Info {
+            glyph,
+            cluster,
+            class,
+            ccc: placement_class(c, ccc(c)),
+            ..Default::default()
+        });
     }
-    let rtl = text.chars().any(|c| joining_script(c as u32).is_some_and(|s| s.1) || plain_rtl_script(c as u32).is_some());
+    let rtl = text.chars().any(|c| {
+        joining_script(c as u32).is_some_and(|s| s.1) || plain_rtl_script(c as u32).is_some()
+    });
     aat::morx(face, &mut buf, rtl);
     // the glyphs it made take their classes from GDEF
     if shaper.has_classes() {
@@ -2654,8 +3373,18 @@ fn thai_buffer(shaper: &Shaper, face: &Face, text: &str) -> Result<Vec<Info>, Un
 
         for (k, &p) in parts.iter().enumerate() {
             let glyph = face.glyph_index(p);
-            let cluster = if parts.len() > 1 && buf.last().is_some() { buf.last().unwrap().cluster } else { cluster };
-            buf.push(Info { glyph, cluster, class: shaper.glyph_class(glyph), ccc: placement_class(p, ccc(p)), ..Default::default() });
+            let cluster = if parts.len() > 1 && buf.last().is_some() {
+                buf.last().unwrap().cluster
+            } else {
+                cluster
+            };
+            buf.push(Info {
+                glyph,
+                cluster,
+                class: shaper.glyph_class(glyph),
+                ccc: placement_class(p, ccc(p)),
+                ..Default::default()
+            });
             codes.push(p);
 
             // the NIKHAHIT before the marks above that come before it
@@ -2687,16 +3416,30 @@ mod tests {
     #[test]
     fn arabic_letters_join() {
         // lam, ba, kaf: init, medi, fina
-        assert_eq!(joining_forms(&[0x644, 0x628, 0x643]), [FORM_INIT, FORM_MEDI, FORM_FINA]);
+        assert_eq!(
+            joining_forms(&[0x644, 0x628, 0x643]),
+            [FORM_INIT, FORM_MEDI, FORM_FINA]
+        );
         // alef joins only to its right: what follows starts again
-        assert_eq!(joining_forms(&[0x628, 0x627, 0x628]), [FORM_INIT, FORM_FINA, FORM_ISOL]);
+        assert_eq!(
+            joining_forms(&[0x628, 0x627, 0x628]),
+            [FORM_INIT, FORM_FINA, FORM_ISOL]
+        );
         // a mark is passed over
-        assert_eq!(joining_forms(&[0x628, 0x64E, 0x628]), [FORM_INIT, 0, FORM_FINA]);
+        assert_eq!(
+            joining_forms(&[0x628, 0x64E, 0x628]),
+            [FORM_INIT, 0, FORM_FINA]
+        );
     }
 
     #[test]
     fn arabic_is_shaped_right_to_left_in_its_forms() {
-        let Some(f) = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].iter().find_map(|p| face(p)) else {
+        let Some(f) = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p)) else {
             return;
         };
         let size = Size::char_size(&f, 0, i64::from(f.units_per_em) * 64, 72, 72);
@@ -2710,7 +3453,10 @@ mod tests {
         assert_ne!(g[2].glyph, isolated[0], "ba took its initial form");
         // Hebrew: reversed, no forms
         let h = shape(&f, &size, "שלום").unwrap();
-        assert_eq!(h.iter().map(|g| g.cluster).collect::<Vec<_>>(), [6, 4, 2, 0]);
+        assert_eq!(
+            h.iter().map(|g| g.cluster).collect::<Vec<_>>(),
+            [6, 4, 2, 0]
+        );
         // a point under a letter: in its cluster, no advance, placed under it
         let p = shape(&f, &size, "בַּ").unwrap();
         assert!(p.iter().all(|g| g.cluster == 0));
@@ -2723,7 +3469,12 @@ mod tests {
 
     #[test]
     fn devanagari_vowel_signs_and_rephs_move_where_they_are_drawn() {
-        let Some(f) = ["/System/Library/Fonts/Kohinoor.ttc", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"].iter().find_map(|p| face(p)) else {
+        let Some(f) = [
+            "/System/Library/Fonts/Kohinoor.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p)) else {
             return;
         };
         let s = size(&f);
@@ -2745,12 +3496,20 @@ mod tests {
         assert!(g.iter().any(|g| g.glyph == f.glyph_index(0x25CC)), "{g:?}");
         // words keep their own clusters, spaces between
         let g = shape(&f, &s, "नमस्ते दुनिया").unwrap();
-        assert!(g.windows(2).all(|w| w[0].cluster <= w[1].cluster), "clusters in order: {g:?}");
+        assert!(
+            g.windows(2).all(|w| w[0].cluster <= w[1].cluster),
+            "clusters in order: {g:?}"
+        );
     }
 
     #[test]
     fn two_part_vowel_signs_are_split_round_their_consonant() {
-        let Some(f) = ["/System/Library/Fonts/KohinoorBangla.ttc", "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf"].iter().find_map(|p| face(p)) else {
+        let Some(f) = [
+            "/System/Library/Fonts/KohinoorBangla.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p)) else {
             return;
         };
         // কো: E before KA, AA after it
@@ -2762,29 +3521,54 @@ mod tests {
 
     #[test]
     fn khmer_coeng_ro_and_thai_sara_am_are_reordered() {
-        if let Some(f) = ["/System/Library/Fonts/Supplemental/Khmer Sangam MN.ttf", "/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf"].iter().find_map(|p| face(p)) {
+        if let Some(f) = [
+            "/System/Library/Fonts/Supplemental/Khmer Sangam MN.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p))
+        {
             // ស្រ: COENG RO comes before SA
             let g = shape(&f, &size(&f), "ស្រ").unwrap();
             assert_ne!(g[0].glyph, f.glyph_index(0x179F), "{g:?}");
             assert!(g.iter().any(|x| x.glyph == f.glyph_index(0x179F)));
         }
-        if let Some(f) = ["/System/Library/Fonts/ThonburiUI.ttc", "/usr/share/fonts/truetype/tlwg/Garuda.ttf"].iter().find_map(|p| face(p)) {
+        if let Some(f) = [
+            "/System/Library/Fonts/ThonburiUI.ttc",
+            "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p))
+        {
             // น้ำ: NIKHAHIT before the tone mark, SARA AA last, one cluster
             let g = shape(&f, &size(&f), "น้ำ").unwrap();
             // (the font may join NIKHAHIT and the tone mark into one glyph)
             assert_eq!(g.first().map(|g| g.glyph), Some(f.glyph_index(0xE19)));
-            assert_eq!(g.last().map(|g| g.glyph), Some(f.glyph_index(0xE32)), "SARA AA after the marks: {g:?}");
+            assert_eq!(
+                g.last().map(|g| g.glyph),
+                Some(f.glyph_index(0xE32)),
+                "SARA AA after the marks: {g:?}"
+            );
             assert!(g.iter().all(|g| g.cluster == 0));
         }
     }
 
     #[test]
     fn accents_are_composed_where_the_font_has_the_whole_and_myanmar_is_reordered() {
-        if let Some(f) = ["/System/Library/Fonts/Supplemental/Times New Roman.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"].iter().find_map(|p| face(p)) {
+        if let Some(f) = [
+            "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p))
+        {
             let s = size(&f);
             // e and a combining acute: the font's é
             let g = shape(&f, &s, "e\u{301}").unwrap();
-            assert_eq!(g.iter().map(|g| g.glyph).collect::<Vec<_>>(), [f.glyph_index(0xE9)]);
+            assert_eq!(
+                g.iter().map(|g| g.glyph).collect::<Vec<_>>(),
+                [f.glyph_index(0xE9)]
+            );
             // a mark with no composite: its own glyph, in its letter's cluster
             let g = shape(&f, &s, "x\u{303}y").unwrap();
             assert_eq!(g.iter().map(|g| g.cluster).collect::<Vec<_>>(), [0, 0, 3]);
@@ -2792,7 +3576,13 @@ mod tests {
             let g = shape(&f, &s, "a\u{200D}b").unwrap();
             assert_eq!(g[1].x_advance, 0);
         }
-        if let Some(f) = ["/System/Library/Fonts/NotoSansMyanmar.ttc", "/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"].iter().find_map(|p| face(p)) {
+        if let Some(f) = [
+            "/System/Library/Fonts/NotoSansMyanmar.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf",
+        ]
+        .iter()
+        .find_map(|p| face(p))
+        {
             // မြ: the medial Ra drawn before MA, one cluster
             let g = shape(&f, &size(&f), "မြ").unwrap();
             assert_eq!(g.len(), 2, "{g:?}");
@@ -2804,11 +3594,16 @@ mod tests {
     #[test]
     fn apples_own_tables_shape_a_face_that_has_only_them() {
         // Helvetica: an fi ligature by `morx`, kerning by Apple's `kern`
-        let Some(f) = face("/System/Library/Fonts/Helvetica.ttc") else { return };
+        let Some(f) = face("/System/Library/Fonts/Helvetica.ttc") else {
+            return;
+        };
         let s = size(&f);
         let g = shape(&f, &s, "office").unwrap();
         assert_eq!(g.len(), 5, "ffi made one: {g:?}");
-        assert_eq!(g.iter().map(|g| g.cluster).collect::<Vec<_>>(), [0, 1, 2, 4, 5]);
+        assert_eq!(
+            g.iter().map(|g| g.cluster).collect::<Vec<_>>(),
+            [0, 1, 2, 4, 5]
+        );
         let w = shape(&f, &s, "Wa").unwrap();
         assert!(w[1].x_offset < 0, "W and a kerned: {w:?}");
         // Tibetan in Kokonor: stacks made by `morx`
@@ -2821,11 +3616,18 @@ mod tests {
     #[test]
     fn the_universal_engine_moves_vowels_before_their_bases() {
         // Javanese: the vowel sign E (typed after KA) drawn before it
-        let Some(f) = face("/System/Library/Fonts/Supplemental/NotoSansJavanese-Regular.otf") else { return };
+        let Some(f) = face("/System/Library/Fonts/Supplemental/NotoSansJavanese-Regular.otf")
+        else {
+            return;
+        };
         let s = size(&f);
         let g = shape(&f, &s, "ꦏꦺ").unwrap();
         assert_eq!(g.len(), 2, "{g:?}");
-        assert_eq!(g[1].glyph, f.glyph_index(0xA98F), "KA after the vowel sign: {g:?}");
+        assert_eq!(
+            g[1].glyph,
+            f.glyph_index(0xA98F),
+            "KA after the vowel sign: {g:?}"
+        );
         assert!(g.iter().all(|g| g.cluster == 0));
         // a vowel sign alone: on a dotted circle
         let g = shape(&f, &s, "ꦺ").unwrap();
@@ -2837,9 +3639,24 @@ mod tests {
     fn hb(g: &[GlyphPosition]) -> String {
         g.iter()
             .map(|g| {
-                let off = if g.x_offset != 0 || g.y_offset != 0 { format!("@{},{}", (g.x_offset + 32) >> 6, (g.y_offset + 32) >> 6) } else { String::new() };
-                let ya = if g.y_advance != 0 { format!(",{}", (g.y_advance + 32) >> 6) } else { String::new() };
-                format!("{}={}{}+{}{}", g.glyph, g.cluster, off, (g.x_advance + 32) >> 6, ya)
+                let off = if g.x_offset != 0 || g.y_offset != 0 {
+                    format!("@{},{}", (g.x_offset + 32) >> 6, (g.y_offset + 32) >> 6)
+                } else {
+                    String::new()
+                };
+                let ya = if g.y_advance != 0 {
+                    format!(",{}", (g.y_advance + 32) >> 6)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{}={}{}+{}{}",
+                    g.glyph,
+                    g.cluster,
+                    off,
+                    (g.x_advance + 32) >> 6,
+                    ya
+                )
             })
             .collect::<Vec<_>>()
             .join("|")
@@ -2855,13 +3672,22 @@ mod tests {
         // SF Pro bold: HVAR's advances, GPOS kerning's deltas
         if let Some(mut f) = face("/System/Library/Fonts/SFNS.ttf") {
             f.set_variations(&[(*b"wght", 700.0)]);
-            assert_eq!(hb(&shape(&f, &size(&f), "AVAT Wa").unwrap()), "19=0+1238|301=1+1209|19=2+1223|261=3+1232|3=4+405|304=5+1842|588=6+1121");
+            assert_eq!(
+                hb(&shape(&f, &size(&f), "AVAT Wa").unwrap()),
+                "19=0+1238|301=1+1209|19=2+1223|261=3+1232|3=4+405|304=5+1842|588=6+1121"
+            );
         }
         // New York's `trak`: at 12 points unless told, as HarfBuzz
         if let Some(mut f) = face("/System/Library/Fonts/NewYork.ttf") {
-            assert_eq!(hb(&shape(&f, &size(&f), "Wave").unwrap()), "251=0+1863|783=1+892|1111=2+833|845=3+952");
+            assert_eq!(
+                hb(&shape(&f, &size(&f), "Wave").unwrap()),
+                "251=0+1863|783=1+892|1111=2+833|845=3+952"
+            );
             f.point_size = 36.0;
-            assert_eq!(hb(&shape(&f, &size(&f), "Wave").unwrap()), "251=0+1823|783=1+852|1111=2+793|845=3+912");
+            assert_eq!(
+                hb(&shape(&f, &size(&f), "Wave").unwrap()),
+                "251=0+1823|783=1+852|1111=2+793|845=3+912"
+            );
         }
     }
 
@@ -2895,16 +3721,27 @@ mod tests {
         // Noto Nastaliq: the shadda and fatha on the second lam of the
         // lam-lam-heh ligature, the kasra on its heh
         if let Some(got) = shaped("/System/Library/Fonts/NotoNastaliq.ttc", "اللَّهِ") {
-            assert_eq!(got, "44=2@183,70+0|42=2@528,-93+0|51=2@528,-256+0|222=2+802|224=0+330");
+            assert_eq!(
+                got,
+                "44=2@183,70+0|42=2@528,-93+0|51=2@528,-256+0|222=2+802|224=0+330"
+            );
         }
     }
 
     #[test]
     fn vertical_text_takes_its_vertical_forms() {
         // Hiragino: brackets, comma, full stop and the long vowel mark turned, as HarfBuzz has them
-        let Some(f) = face("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc") else { return };
-        let glyphs: Vec<u16> = "「日本、。ー」".chars().map(|c| f.glyph_index(c as u32)).collect();
-        assert_eq!(vertical_forms(&f, &glyphs, *b"hani"), [7911, 3284, 3722, 7887, 7888, 7891, 7912]);
+        let Some(f) = face("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc") else {
+            return;
+        };
+        let glyphs: Vec<u16> = "「日本、。ー」"
+            .chars()
+            .map(|c| f.glyph_index(c as u32))
+            .collect();
+        assert_eq!(
+            vertical_forms(&f, &glyphs, *b"hani"),
+            [7911, 3284, 3722, 7887, 7888, 7891, 7912]
+        );
     }
 
     #[test]
@@ -2919,7 +3756,11 @@ mod tests {
         ];
         for (path, want) in cases {
             let Some(f) = face(path) else { continue };
-            assert_eq!(hb(&shape_vertical(&f, &size(&f), "「日本、。ー」").unwrap()), want, "{path}");
+            assert_eq!(
+                hb(&shape_vertical(&f, &size(&f), "「日本、。ー」").unwrap()),
+                want,
+                "{path}"
+            );
         }
     }
 
@@ -2933,7 +3774,11 @@ mod tests {
         ];
         for (path, text, want) in cases {
             let Some(f) = face(path) else { continue };
-            assert_eq!(hb(&shape_vertical(&f, &size(&f), text).unwrap()), want, "{path}");
+            assert_eq!(
+                hb(&shape_vertical(&f, &size(&f), text).unwrap()),
+                want,
+                "{path}"
+            );
         }
     }
 }

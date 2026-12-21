@@ -10,22 +10,32 @@
 //! base colour (0.85, 0.7, 0.45), IOR 1.4, roughness 0.3.
 mod jade_shapes;
 
-use threers::lights::{Light, PointLight as TPointLight};
-use threers::raytrace::{BackgroundMode, RaytraceRenderer, RaytraceSettings};
-use threers::sdf::Sdf3;
-use threers::{Color, Material, Mesh, Object3D, PerspectiveCamera, PhysicalMaterial, Scene, Vector3};
 use threers::foam::dataset::{fibonacci_sphere, Dataset, View};
 use threers::foam::jade::{Camera, PointLight};
 use threers::foam::V3;
+use threers::lights::{Light, PointLight as TPointLight};
+use threers::raytrace::{BackgroundMode, RaytraceRenderer, RaytraceSettings};
+use threers::sdf::Sdf3;
+use threers::{
+    Color, Material, Mesh, Object3D, PerspectiveCamera, PhysicalMaterial, Scene, Vector3,
+};
 
 pub const SIGMA_T: [f32; 3] = [6.0, 12.0, 30.0];
 pub const BASE: [f32; 3] = [0.85, 0.7, 0.45];
 
 fn main() {
-    let dir = std::env::args().nth(1).unwrap_or_else(|| "out/jade-olat".into());
+    let dir = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "out/jade-olat".into());
     let (w, h) = (96u32, 72u32);
-    let spp: u32 = std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(128);
-    let n_poses: usize = std::env::var("POSES").ok().and_then(|s| s.parse().ok()).unwrap_or(12);
+    let spp: u32 = std::env::var("SPP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(128);
+    let n_poses: usize = std::env::var("POSES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(12);
     let n_lights = 12;
 
     let sdf = |p: Vector3| jade_shapes::soap(V3::new(p.x as f64, p.y as f64, p.z as f64)) as f32;
@@ -38,14 +48,21 @@ fn main() {
     println!("soap mesh: {} triangles", mesh.triangle_count());
     let mut material = PhysicalMaterial::new(Color::new(BASE[0], BASE[1], BASE[2]))
         .with_roughness(0.3)
-        .with_subsurface(1.0, Vector3::new(1.0 / SIGMA_T[0], 1.0 / SIGMA_T[1], 1.0 / SIGMA_T[2]));
+        .with_subsurface(
+            1.0,
+            Vector3::new(1.0 / SIGMA_T[0], 1.0 / SIGMA_T[1], 1.0 / SIGMA_T[2]),
+        );
     material.ior = 1.4;
     material.metalness = 0.0;
     let geometry = mesh.to_geometry();
 
     let center = V3::new(0.0, 0.1, 0.0);
     let lights = fibonacci_sphere(n_lights, 3.5, center);
-    let mut data = Dataset { width: w, height: h, views: Vec::new() };
+    let mut data = Dataset {
+        width: w,
+        height: h,
+        views: Vec::new(),
+    };
     let t0 = std::time::Instant::now();
     for pose in 0..n_poses {
         // Two rings, above and below, offset in azimuth.
@@ -56,13 +73,24 @@ fn main() {
         let fov = 38.0;
         for (li, lp) in lights.iter().enumerate() {
             let mut scene = Scene::new();
-            scene.add(Object3D::mesh(Mesh::new(geometry.clone(), Material::Physical(material.clone()))));
-            let mut l = Object3D::light(Light::Point(TPointLight::new(Color::new(1.0, 1.0, 1.0), 20.0)));
+            scene.add(Object3D::mesh(Mesh::new(
+                geometry.clone(),
+                Material::Physical(material.clone()),
+            )));
+            let mut l = Object3D::light(Light::Point(TPointLight::new(
+                Color::new(1.0, 1.0, 1.0),
+                20.0,
+            )));
             l.position = Vector3::new(lp.x() as f32, lp.y() as f32, lp.z() as f32);
             scene.add(l);
             let mut camera = PerspectiveCamera::new(fov as f32, w as f32 / h as f32, 0.05, 100.0);
-            camera.position = Vector3::new(cam_pos.x() as f32, cam_pos.y() as f32, cam_pos.z() as f32);
-            camera.look_at(Vector3::new(center.x() as f32, center.y() as f32, center.z() as f32));
+            camera.position =
+                Vector3::new(cam_pos.x() as f32, cam_pos.y() as f32, cam_pos.z() as f32);
+            camera.look_at(Vector3::new(
+                center.x() as f32,
+                center.y() as f32,
+                center.z() as f32,
+            ));
             let mut r = RaytraceRenderer::new(w, h);
             // The reference preset: no adaptive sampling, denoiser or
             // indirect clamp, all of which bias rare heavy light such as
@@ -80,7 +108,10 @@ fn main() {
                 camera: Camera::look_at(cam_pos, center, V3::new(0.0, 1.0, 0.0), fov, w, h),
                 target: center,
                 fov_y: fov,
-                light: PointLight { position: *lp, intensity: [20.0; 3] },
+                light: PointLight {
+                    position: *lp,
+                    intensity: [20.0; 3],
+                },
                 rgba,
             });
         }

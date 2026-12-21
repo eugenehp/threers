@@ -49,7 +49,11 @@ impl Default for Autocorrect {
 }
 
 fn ends_word(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '”')
+    c.is_whitespace()
+        || matches!(
+            c,
+            '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '”'
+        )
 }
 
 fn is_word(c: char) -> bool {
@@ -69,7 +73,8 @@ fn same_case(word: &str, like: &str) -> String {
 
 fn capitalized(w: &str) -> String {
     let mut c = w.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+    c.next()
+        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 impl Autocorrect {
@@ -88,7 +93,14 @@ impl Autocorrect {
 
     /// Every correction off (a code editor's).
     pub fn off() -> Autocorrect {
-        Autocorrect { spelling: false, capitalize: false, smart_quotes: false, smart_dashes: false, double_space_period: false, ..Autocorrect::new() }
+        Autocorrect {
+            spelling: false,
+            capitalize: false,
+            smart_quotes: false,
+            smart_dashes: false,
+            double_space_period: false,
+            ..Autocorrect::new()
+        }
     }
 
     fn speller(&mut self) -> &Speller {
@@ -106,13 +118,19 @@ impl Autocorrect {
 
     pub fn suggestions(&mut self, word: &str, n: usize) -> Vec<String> {
         let w = word.replace('’', "'");
-        self.speller().suggestions(&w.to_lowercase(), n).into_iter().map(|s| same_case(&s, word)).collect()
+        self.speller()
+            .suggestions(&w.to_lowercase(), n)
+            .into_iter()
+            .map(|s| same_case(&s, word))
+            .collect()
     }
 
     /// A word no longer marked or corrected.
     pub fn learn(&mut self, word: &str) {
         self.ignored.insert(word.to_lowercase());
-        self.speller.get_or_insert_with(|| Speller::new(true)).add_word(word, 5.0);
+        self.speller
+            .get_or_insert_with(|| Speller::new(true))
+            .add_word(word, 5.0);
     }
 
     /// Nothing to put back: the caret moved on.
@@ -146,7 +164,11 @@ impl Autocorrect {
             return String::new();
         }
         // two spaces after a word, a full stop
-        if self.double_space_period && c == ' ' && b1 == Some(' ') && b2.is_some_and(char::is_alphanumeric) {
+        if self.double_space_period
+            && c == ' '
+            && b1 == Some(' ')
+            && b2.is_some_and(char::is_alphanumeric)
+        {
             let end = doc.replace(Pos::new(p.para, p.off - 1), p, ". ", true);
             doc.set_selection(Selection::caret(end));
             self.last = None;
@@ -161,7 +183,9 @@ impl Autocorrect {
         if self.smart_quotes && (c == '"' || c == '\'') {
             let p = doc.selection().head;
             let (b1, _) = Self::before(doc, p);
-            let opening = b1.is_none_or(|b| b.is_whitespace() || matches!(b, '(' | '[' | '{' | '—' | '–' | '“' | '‘'));
+            let opening = b1.is_none_or(|b| {
+                b.is_whitespace() || matches!(b, '(' | '[' | '{' | '—' | '–' | '“' | '‘')
+            });
             return match (c, opening) {
                 ('"', true) => "“",
                 ('"', false) => "”",
@@ -199,16 +223,28 @@ impl Autocorrect {
         }
         let before = text[..start].chars().next_back();
         // not a word of something else (a path, a number, an address)
-        if before.is_some_and(|c| c.is_ascii_digit() || matches!(c, '_' | '@' | '/' | '\\' | '.' | '#' | '-')) && before != Some('.') {
+        if before.is_some_and(|c| {
+            c.is_ascii_digit() || matches!(c, '_' | '@' | '/' | '\\' | '.' | '#' | '-')
+        }) && before != Some('.')
+        {
             return;
         }
-        if before == Some('.') && text[..start.saturating_sub(1)].chars().next_back().is_some_and(char::is_alphanumeric) {
+        if before == Some('.')
+            && text[..start.saturating_sub(1)]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+        {
             return;
         }
         let mut fix = word.clone();
         if word == "i" && self.capitalize {
             fix = "I".into();
-        } else if self.spelling && word.chars().count() > 1 && !word.chars().skip(1).any(char::is_uppercase) && !self.is_correct(&word) {
+        } else if self.spelling
+            && word.chars().count() > 1
+            && !word.chars().skip(1).any(char::is_uppercase)
+            && !self.is_correct(&word)
+        {
             let lower = word.to_lowercase().replace('’', "'");
             if let Some(f) = self.speller().autocorrect(&lower) {
                 fix = same_case(&f, &word);
@@ -216,26 +252,46 @@ impl Autocorrect {
         }
         // a sentence's first word
         if self.capitalize && fix.chars().next().is_some_and(char::is_lowercase) {
-            let prev = text[..start].trim_end_matches([' ', '\t', '“', '"', '‘', '(']).chars().next_back();
+            let prev = text[..start]
+                .trim_end_matches([' ', '\t', '“', '"', '‘', '('])
+                .chars()
+                .next_back();
             let starts_sentence = prev.is_none_or(|c| matches!(c, '.' | '!' | '?'));
             // after a full stop, not an abbreviation's ("e.g. this")
-            let abbreviation = prev == Some('.') && text[..start].split_whitespace().last().is_some_and(|w| w.matches('.').count() > 1);
+            let abbreviation = prev == Some('.')
+                && text[..start]
+                    .split_whitespace()
+                    .last()
+                    .is_some_and(|w| w.matches('.').count() > 1);
             if starts_sentence && !abbreviation {
                 fix = capitalized(&fix);
             }
         }
         if fix != word {
-            let end = doc.replace(Pos::new(p.para, start), Pos::new(p.para, start + word.len()), &fix, true);
+            let end = doc.replace(
+                Pos::new(p.para, start),
+                Pos::new(p.para, start + word.len()),
+                &fix,
+                true,
+            );
             let after = Pos::new(p.para, end.off + (off - start - word.len()));
             doc.set_selection(Selection::caret(after));
-            self.last = Some(Applied { para: p.para, start, end: after.off, term, original: text[start..off].to_string() });
+            self.last = Some(Applied {
+                para: p.para,
+                start,
+                end: after.off,
+                term,
+                original: text[start..off].to_string(),
+            });
         }
     }
 
     /// Backspace straight after a correction: the word as typed, the
     /// character after it gone. Whether there was one to put back.
     pub fn revert(&mut self, doc: &mut dyn Document) -> bool {
-        let Some(a) = self.last.take() else { return false };
+        let Some(a) = self.last.take() else {
+            return false;
+        };
         let p = doc.selection().head;
         if p != Pos::new(a.para, a.end + a.term) {
             return false;
@@ -284,7 +340,13 @@ impl Autocorrect {
             let start = i;
             let mut end = i;
             for (j, ch) in text[i..].char_indices() {
-                if ch.is_alphabetic() || (ch == '\'' || ch == '’') && text[i + j + ch.len_utf8()..].chars().next().is_some_and(char::is_alphabetic) {
+                if ch.is_alphabetic()
+                    || (ch == '\'' || ch == '’')
+                        && text[i + j + ch.len_utf8()..]
+                            .chars()
+                            .next()
+                            .is_some_and(char::is_alphabetic)
+                {
                     end = i + j + ch.len_utf8();
                 } else {
                     break;
@@ -297,8 +359,19 @@ impl Autocorrect {
             if word.chars().count() < 2
                 || word.chars().all(char::is_uppercase)
                 || word.chars().skip(1).any(char::is_uppercase)
-                || after.is_some_and(|c| c.is_ascii_digit() || c == '_' || c == '@' || c == '.' && text[end + 1..].chars().next().is_some_and(char::is_alphanumeric))
-                || before.is_some_and(|c| c.is_ascii_digit() || matches!(c, '_' | '@' | '/' | '\\' | '.'))
+                || after.is_some_and(|c| {
+                    c.is_ascii_digit()
+                        || c == '_'
+                        || c == '@'
+                        || c == '.'
+                            && text[end + 1..]
+                                .chars()
+                                .next()
+                                .is_some_and(char::is_alphanumeric)
+                })
+                || before.is_some_and(|c| {
+                    c.is_ascii_digit() || matches!(c, '_' | '@' | '/' | '\\' | '.')
+                })
                 || !word.is_ascii() && !word.contains('’')
             {
                 continue;

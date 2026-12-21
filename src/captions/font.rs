@@ -1138,7 +1138,8 @@ impl CaptionFont {
     /// gives its first face).
     pub fn add_ui_fallback_file(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         let bytes = std::fs::read(path)?;
-        Self::add_ui_fallback(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")))
+        Self::add_ui_fallback(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")))
     }
 
     /// Whether faces made by [`ui`](Self::ui) from now on fall back to the
@@ -1188,7 +1189,9 @@ impl CaptionFont {
         if ui_fallbacks(|fb| fb.color.is_some()) {
             return true;
         }
-        let Some(e) = super::color_emoji::ColorGlyphs::system() else { return false };
+        let Some(e) = super::color_emoji::ColorGlyphs::system() else {
+            return false;
+        };
         ui_fallbacks(|fb| fb.color = Some(std::sync::Arc::new(e)));
         true
     }
@@ -1230,7 +1233,11 @@ impl CaptionFont {
         for name in names {
             if let Some(p) = roots.iter().map(|r| r.join(name)).find(|p| p.is_file()) {
                 // one file per script: the first family found of each
-                if name.starts_with("Hiragino") && out.iter().any(|q: &std::path::PathBuf| q.to_string_lossy().contains("Hiragino")) {
+                if name.starts_with("Hiragino")
+                    && out
+                        .iter()
+                        .any(|q: &std::path::PathBuf| q.to_string_lossy().contains("Hiragino"))
+                {
                     continue;
                 }
                 // one file in several roots (Linux's font folders): once
@@ -1255,9 +1262,15 @@ impl CaptionFont {
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|_| "/".into())
                     .join("System/Library/Fonts");
-                ["Core", "CoreAddition", "LanguageSupport", "UnicodeSupport", "AppFonts"]
-                    .map(|d| base.join(d))
-                    .into()
+                [
+                    "Core",
+                    "CoreAddition",
+                    "LanguageSupport",
+                    "UnicodeSupport",
+                    "AppFonts",
+                ]
+                .map(|d| base.join(d))
+                .into()
             }
             _ => Vec::new(),
         }
@@ -1273,14 +1286,23 @@ impl CaptionFont {
                 roots = Self::apple_font_dirs(os);
                 // Apple Symbols has arrows and technical symbols but not the
                 // Dingbats block (✕ ✔ ✚ ❯): Zapf Dingbats has those, in 150 KB.
-                let symbols = ["Apple Symbols.ttf", "AppleSymbols.ttf", "ZapfDingbats.ttf", "CJKSymbolsFallback.ttc"];
+                let symbols = [
+                    "Apple Symbols.ttf",
+                    "AppleSymbols.ttf",
+                    "ZapfDingbats.ttf",
+                    "CJKSymbolsFallback.ttc",
+                ];
                 let east = [
                     "Hiragino Sans GB.ttc",
                     "HiraginoKakuGothic.ttc",
                     "ヒラギノ角ゴシック W3.ttc",
                     "AppleSDGothicNeo.ttc",
                 ];
-                if cjk { symbols.iter().chain(&east).copied().collect() } else { symbols.to_vec() }
+                if cjk {
+                    symbols.iter().chain(&east).copied().collect()
+                } else {
+                    symbols.to_vec()
+                }
             }
             // Segoe UI Symbol: arrows, dingbats, technical, geometric shapes.
             "windows" => {
@@ -1414,7 +1436,11 @@ impl CaptionFont {
     /// that size's shapes and spacing, as CoreText's does. 1 by default. A
     /// fixed [`set_optical_size`](Self::set_optical_size) is kept as given.
     pub fn set_optical_scale(&mut self, scale: f32) {
-        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
         if self.optical_scale == scale {
             return;
         }
@@ -1508,7 +1534,11 @@ impl CaptionFont {
             }
             Face::Color(e) => {
                 let (ascent, descent) = e.metrics(size);
-                FontMetrics { ascent, descent, line_gap: 0.0 }
+                FontMetrics {
+                    ascent,
+                    descent,
+                    line_gap: 0.0,
+                }
             }
             Face::Ttf(face) => {
                 let font = &face.base;
@@ -1591,7 +1621,11 @@ impl CaptionFont {
         if gid == 0 && !c.is_whitespace() && !c.is_control() {
             let key = (c as u32, (size * 4.0).round() as u32);
             self.rastered.entry(key).or_insert_with(|| {
-                let drawn = SYSTEM_RASTERIZER.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r(c, size));
+                let drawn = SYSTEM_RASTERIZER
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .and_then(|r| r(c, size));
                 // (none: the box, and not asked again)
                 drawn.unwrap_or_default()
             });
@@ -1606,7 +1640,9 @@ impl CaptionFont {
     /// has: `f(c, size)` draws one (its coverage, placed as any glyph is),
     /// or `None`. For what the fonts on disk can't give: iOS's Chinese face
     /// keeps its outlines in a form these readers don't take. Process-wide.
-    pub fn set_system_rasterizer(f: impl Fn(char, f32) -> Option<GlyphBitmap> + Send + Sync + 'static) {
+    pub fn set_system_rasterizer(
+        f: impl Fn(char, f32) -> Option<GlyphBitmap> + Send + Sync + 'static,
+    ) {
         *SYSTEM_RASTERIZER.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
     }
 
@@ -1943,7 +1979,9 @@ impl CaptionFont {
             }
             let tag = self.face_for(chars[start]);
             let end = (start + 1..chars.len())
-                .find(|&i| self.face_for(chars[i]) != tag || self.emoji_sequence(&chars[i..]).is_some())
+                .find(|&i| {
+                    self.face_for(chars[i]) != tag || self.emoji_sequence(&chars[i..]).is_some()
+                })
                 .unwrap_or(chars.len());
             let face = if tag == 0 {
                 self
@@ -1965,7 +2003,8 @@ impl CaptionFont {
     /// index (for [`glyph_of`](Self::glyph_of) and
     /// [`advance_of`](Self::advance_of)).
     pub fn emoji_sequence_gid(&self, chars: &[char]) -> Option<(usize, u32)> {
-        self.emoji_sequence(chars).map(|(tag, len, g)| (len, (tag as u32) << FACE_SHIFT | g))
+        self.emoji_sequence(chars)
+            .map(|(tag, len, g)| (len, (tag as u32) << FACE_SHIFT | g))
     }
 
     /// The emoji sequence `chars` start with, if a colour fallback draws
@@ -1980,10 +2019,13 @@ impl CaptionFont {
         if len == 0 {
             return None;
         }
-        self.fallbacks.iter().enumerate().find_map(|(i, f)| match &f.face {
-            Face::Color(e) => e.sequence_glyph(&chars[..len]).map(|g| (i + 1, len, g)),
-            _ => None,
-        })
+        self.fallbacks
+            .iter()
+            .enumerate()
+            .find_map(|(i, f)| match &f.face {
+                Face::Color(e) => e.sequence_glyph(&chars[..len]).map(|g| (i + 1, len, g)),
+                _ => None,
+            })
     }
 
     fn shape_own(&self, chars: &[char], script: &[u8; 4], size: f32) -> Vec<(u32, usize)> {
@@ -2016,8 +2058,18 @@ impl CaptionFont {
     }
 
     /// A stretch shaped (once: then from the cache, `shaped`).
-    fn shape_piece(&self, face: &TtfFace, chars: &[char], script: &[u8; 4], size: f32) -> Vec<(u32, usize)> {
-        let key = (Box::<[char]>::from(chars), *script, (self.optical(size) * 4.0).round() as u32);
+    fn shape_piece(
+        &self,
+        face: &TtfFace,
+        chars: &[char],
+        script: &[u8; 4],
+        size: f32,
+    ) -> Vec<(u32, usize)> {
+        let key = (
+            Box::<[char]>::from(chars),
+            *script,
+            (self.optical(size) * 4.0).round() as u32,
+        );
         {
             let mut cache = self.shaped.lock().unwrap_or_else(|e| e.into_inner());
             let (newer, older) = &mut *cache;
@@ -2977,7 +3029,10 @@ mod tests {
         for (weight, italic) in [(700, false), (400, true), (700, true)] {
             let one = a.styled(weight, italic).expect("styled");
             let two = b.styled(weight, italic).expect("styled");
-            assert!(std::sync::Arc::ptr_eq(&face(&one), &face(&two)), "{weight} {italic}");
+            assert!(
+                std::sync::Arc::ptr_eq(&face(&one), &face(&two)),
+                "{weight} {italic}"
+            );
         }
     }
 
@@ -3553,7 +3608,10 @@ mod tests {
             assert!(!roots.is_empty() && !names.is_empty(), "{os}");
         }
         let (_, mac) = CaptionFont::fallback_candidates("macos", false);
-        assert!(mac.contains(&"ZapfDingbats.ttf"), "the Dingbats block (✕ ✔)");
+        assert!(
+            mac.contains(&"ZapfDingbats.ttf"),
+            "the Dingbats block (✕ ✔)"
+        );
         assert!(CaptionFont::fallback_candidates("wasm", false).1.is_empty());
     }
 
@@ -3564,14 +3622,22 @@ mod tests {
         assert_eq!(CaptionFont::apple_font_dirs("macos").len(), 1);
         for os in ["ios", "tvos", "visionos"] {
             let dirs = CaptionFont::apple_font_dirs(os);
-            assert!(dirs[0].ends_with("System/Library/Fonts/Core"), "{os}: {dirs:?}");
+            assert!(
+                dirs[0].ends_with("System/Library/Fonts/Core"),
+                "{os}: {dirs:?}"
+            );
         }
         assert!(CaptionFont::apple_font_dirs("linux").is_empty());
     }
 
     /// The UI face on every Apple system is a real one, and draws what the
     /// kit does. (On a simulator: `simctl spawn` this test.)
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "visionos"
+    ))]
     #[test]
     fn the_ui_face_on_apple_systems_is_a_real_one() {
         let mut ui = CaptionFont::ui();
@@ -3581,30 +3647,49 @@ mod tests {
         }
         assert!(ui.advance('i', 16.0) < ui.advance('m', 16.0) - 2.0);
         for (weight, italic) in [(700, false), (400, true)] {
-            assert_eq!(ui.styled(weight, italic).unwrap().style(), Some((weight, italic)));
+            assert_eq!(
+                ui.styled(weight, italic).unwrap().style(),
+                Some((weight, italic))
+            );
         }
         // iOS's is SF Pro; the Mac's is not.
         let width = |f: Option<CaptionFont>| f.map(|mut f| f.advance('m', 16.0));
         let mac = cfg!(target_os = "macos");
-        let (same, other) = (width(CaptionFont::try_sf_compact()), width(CaptionFont::try_sf_pro_weight(400)));
+        let (same, other) = (
+            width(CaptionFont::try_sf_compact()),
+            width(CaptionFont::try_sf_pro_weight(400)),
+        );
         let (same, other) = if mac { (same, other) } else { (other, same) };
         assert_eq!(Some(ui.advance('m', 16.0)), same);
         assert_ne!(same, other);
     }
 
     /// Text at 3× has the shapes and spacing of its size in points.
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "visionos"
+    ))]
     #[test]
     fn optical_sizes_can_be_in_points() {
-        let Some(mut font) = CaptionFont::try_sf_pro_weight(400) else { return };
+        let Some(mut font) = CaptionFont::try_sf_pro_weight(400) else {
+            return;
+        };
         let pixels = font.advance('a', 45.0);
         let points = font.advance('a', 15.0) * 3.0;
-        assert!(points > pixels + 0.1, "text cut {points}, display cut {pixels}");
+        assert!(
+            points > pixels + 0.1,
+            "text cut {points}, display cut {pixels}"
+        );
         font.set_optical_scale(3.0);
         assert!((font.advance('a', 45.0) - points).abs() < 1e-2);
         let mut bold = font.styled(700, false).unwrap();
         let mut one = CaptionFont::try_sf_pro_weight(700).unwrap();
-        assert!((bold.advance('a', 45.0) - one.advance('a', 15.0) * 3.0).abs() < 1e-2, "kept by a style");
+        assert!(
+            (bold.advance('a', 45.0) - one.advance('a', 15.0) * 3.0).abs() < 1e-2,
+            "kept by a style"
+        );
         // A wide range of sizes is read at few of them.
         for s in 0..400 {
             font.advance('a', 30.0 + s as f32);
@@ -3623,7 +3708,11 @@ mod tests {
         }
         let ui = CaptionFont::ui();
         for c in "✕✔✓×⚠●○→⌘…".chars() {
-            assert!(ui.has_glyph(c) || ui.fallbacks.iter().any(|f| f.has_glyph(c)), "{c} U+{:04X}", c as u32);
+            assert!(
+                ui.has_glyph(c) || ui.fallbacks.iter().any(|f| f.has_glyph(c)),
+                "{c} U+{:04X}",
+                c as u32
+            );
         }
     }
 

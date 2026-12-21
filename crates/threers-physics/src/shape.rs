@@ -11,9 +11,9 @@
 //! - Cones and cylinders are centred on the origin: a cone of half-height `h`
 //!   has its base at `y = -h` and its apex at `y = +h`.
 
+use crate::heightfield::HeightField;
 use crate::hull::ConvexHull;
 use crate::math::{closest_point_on_segment, try_normalize, Aabb, Isometry, Mat3};
-use crate::heightfield::HeightField;
 use crate::trimesh::TriMesh;
 use std::sync::Arc;
 use threers::core::BufferGeometry;
@@ -192,22 +192,40 @@ impl Shape {
             .filter_map(|k| {
                 let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
                 let r = (1.0 - y * y).max(0.0).sqrt();
-                let d = Vector3::new(r * (golden * k as f32).cos(), y, r * (golden * k as f32).sin());
-                points.iter().copied().max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))
+                let d = Vector3::new(
+                    r * (golden * k as f32).cos(),
+                    y,
+                    r * (golden * k as f32).sin(),
+                );
+                points
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))
             })
             .collect();
-        keep.sort_by(|a, b| (a.x, a.y, a.z).partial_cmp(&(b.x, b.y, b.z)).unwrap_or(std::cmp::Ordering::Equal));
+        keep.sort_by(|a, b| {
+            (a.x, a.y, a.z)
+                .partial_cmp(&(b.x, b.y, b.z))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         keep.dedup_by(|a, b| a.distance_to(*b) < 1e-7);
         Self::convex_hull(&keep)
     }
 
     /// [`Shape::convex_hull_simplified`] of whatever you are drawing.
-    pub fn convex_hull_from_geometry_simplified(geometry: &BufferGeometry, directions: usize) -> Option<Self> {
+    pub fn convex_hull_from_geometry_simplified(
+        geometry: &BufferGeometry,
+        directions: usize,
+    ) -> Option<Self> {
         let pos = geometry.get_attribute("position")?;
         if pos.item_size < 3 {
             return None;
         }
-        let pts: Vec<Vector3> = pos.array.chunks_exact(pos.item_size).map(|c| Vector3::new(c[0], c[1], c[2])).collect();
+        let pts: Vec<Vector3> = pos
+            .array
+            .chunks_exact(pos.item_size)
+            .map(|c| Vector3::new(c[0], c[1], c[2]))
+            .collect();
         Self::convex_hull_simplified(&pts, directions)
     }
 

@@ -51,18 +51,39 @@ fn extent(series: &[Series], n: usize) -> (f32, f32) {
 /// A set's readout rows and what it says to assistive technology: its
 /// median, middle half and count, named for its series if there are
 /// several.
-fn spread_told(bs: &BoxStats, count: usize, series: &[Series], k: usize, paint: Paint, unit: &str) -> (Vec<(Option<Paint>, String, String)>, String) {
+fn spread_told(
+    bs: &BoxStats,
+    count: usize,
+    series: &[Series],
+    k: usize,
+    paint: Paint,
+    unit: &str,
+) -> (Vec<(Option<Paint>, String, String)>, String) {
     let m = series.len();
-    let what = |w: Word| if m > 1 { format!("{} · {}", word(w), series[k].name) } else { word(w) };
+    let what = |w: Word| {
+        if m > 1 {
+            format!("{} · {}", word(w), series[k].name)
+        } else {
+            word(w)
+        }
+    };
     let half = format!("{} – {}", value_label(bs.q1, ""), value_label(bs.q3, unit));
     let rows = vec![
-        ((m > 1).then_some(paint), value_label(bs.median, unit), what(Word::ChartMedian)),
+        (
+            (m > 1).then_some(paint),
+            value_label(bs.median, unit),
+            what(Word::ChartMedian),
+        ),
         (None, half.clone(), what(Word::ChartMiddleHalf)),
         (None, count.to_string(), "n".to_string()),
     ];
     let said = format!(
         "{}{} {}, {} {half}, n {count}",
-        if m > 1 { format!("{}: ", series[k].name) } else { String::new() },
+        if m > 1 {
+            format!("{}: ", series[k].name)
+        } else {
+            String::new()
+        },
         word(Word::ChartMedian),
         value_label(bs.median, unit),
         word(Word::ChartMiddleHalf),
@@ -99,7 +120,10 @@ pub(in crate::charts::plot) fn violin(
     let m = series.len();
     let paints: Vec<Paint> = (0..m).map(|i| Paint::of(series, i)).collect();
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     legend(ui, node, series, &paints, Key::Square);
     let (lo, hi) = extent(series, n);
     let h = st.height;
@@ -118,7 +142,9 @@ pub(in crate::charts::plot) fn violin(
                     if b - a < 1e-9 {
                         return None;
                     }
-                    let at: Vec<f32> = (0..VIOLIN_STEPS).map(|j| a + (b - a) * j as f32 / (VIOLIN_STEPS - 1) as f32).collect();
+                    let at: Vec<f32> = (0..VIOLIN_STEPS)
+                        .map(|j| a + (b - a) * j as f32 / (VIOLIN_STEPS - 1) as f32)
+                        .collect();
                     let d = kde(&s, silverman(&s), &at);
                     Some((at, d))
                 })
@@ -133,7 +159,9 @@ pub(in crate::charts::plot) fn violin(
         .fold(0.0f32, f32::max)
         .max(1e-12);
     let (_, area, marks) = plot_with_axis(ui, node, st.width, h, &y, count, 4.0);
-    let band = ScaleBand::new(n, [0.0, 1.0]).padding_inner(0.2).padding_outer(0.1);
+    let band = ScaleBand::new(n, [0.0, 1.0])
+        .padding_inner(0.2)
+        .padding_outer(0.1);
     let widest = if m == 1 { 64.0 } else { 36.0 };
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, cat) in categories.iter().enumerate() {
@@ -145,7 +173,12 @@ pub(in crate::charts::plot) fn violin(
         let (mut rows, mut said) = (vec![], vec![]);
         let mut shape_top = h;
         for (k, p) in paints.iter().enumerate() {
-            let slot = ui.add_box(b, css(&format!("position: relative; flex-grow: 1; flex-basis: 0px; max-width: {widest}px")));
+            let slot = ui.add_box(
+                b,
+                css(&format!(
+                    "position: relative; flex-grow: 1; flex-basis: 0px; max-width: {widest}px"
+                )),
+            );
             let set = set_of(series, k, i);
             let Some(bs) = stats(&set) else { continue };
             // The shape, as wide as the slot at its densest: its right
@@ -153,13 +186,27 @@ pub(in crate::charts::plot) fn violin(
             if let Some((xs, d)) = &shapes[k][i] {
                 let mut path = String::new();
                 for (j, (x, dd)) in xs.iter().zip(d).enumerate() {
-                    path.push_str(&format!("{}{:.4} {:.2} ", if j == 0 { "M" } else { "L" }, dd / most, y.get(*x)));
+                    path.push_str(&format!(
+                        "{}{:.4} {:.2} ",
+                        if j == 0 { "M" } else { "L" },
+                        dd / most,
+                        y.get(*x)
+                    ));
                 }
                 for (x, dd) in xs.iter().zip(d).rev() {
                     path.push_str(&format!("L{:.4} {:.2} ", -dd / most, y.get(*x)));
                 }
                 path.push('Z');
-                let shape = ui.add_path(slot, css(&format!("position: absolute; left: 0px; top: 0px; width: 100%; height: {h}px")), vec![path], [-1.0, 0.0, 2.0, h], None, true);
+                let shape = ui.add_path(
+                    slot,
+                    css(&format!(
+                        "position: absolute; left: 0px; top: 0px; width: 100%; height: {h}px"
+                    )),
+                    vec![path],
+                    [-1.0, 0.0, 2.0, h],
+                    None,
+                    true,
+                );
                 p.apply(ui, shape, "color");
                 shape_top = shape_top.min(y.get(xs[xs.len() - 1]));
             } else {
@@ -182,15 +229,27 @@ pub(in crate::charts::plot) fn violin(
             rows.extend(r);
             said.push(s);
         }
-        bottom_label(ui, marks, h, band.get(i) + band.bandwidth() / 2.0, band.step(), cat);
+        bottom_label(
+            ui,
+            marks,
+            h,
+            band.get(i) + band.bandwidth() / 2.0,
+            band.step(),
+            cat,
+        );
         let (l, r) = (band.get(i), band.get(i) + band.bandwidth());
         let pad = (band.step() - band.bandwidth()) / 2.0;
         columns.push(column(ui, area, l - pad, r + pad, i == 0, item(cat, &said)));
         at.push((l, r, (shape_top - 12.0).max(0.0)));
-        notes.push(Note { head: cat.clone(), rows });
+        notes.push(Note {
+            head: cat.clone(),
+            rows,
+        });
     }
     let tip = readout(ui, area, top);
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Beeswarm ────────────────────────────────────────────────────────────
@@ -207,7 +266,12 @@ pub(in crate::charts::plot) fn dodge(ys: &[f32], r: f32) -> Vec<f32> {
     for (j, &i) in order.iter().enumerate() {
         let y = ys[i];
         // (placed lowest first: those close enough to touch are the last few)
-        let near: Vec<(f32, f32)> = placed.iter().rev().take_while(|p| (p.1 - y).abs() < 2.0 * r).copied().collect();
+        let near: Vec<(f32, f32)> = placed
+            .iter()
+            .rev()
+            .take_while(|p| (p.1 - y).abs() < 2.0 * r)
+            .copied()
+            .collect();
         let mut cands = vec![0.0f32];
         for p in &near {
             let dy = p.1 - y;
@@ -217,8 +281,15 @@ pub(in crate::charts::plot) fn dodge(ys: &[f32], r: f32) -> Vec<f32> {
         }
         // Nearest the middle first; ties to each side in turn.
         let side = if j % 2 == 0 { 1.0 } else { -1.0 };
-        cands.sort_by(|a, b| a.abs().total_cmp(&b.abs()).then((b * side).total_cmp(&(a * side))));
-        let clear = |x: f32| near.iter().all(|p| (p.0 - x).powi(2) + (p.1 - y).powi(2) >= d2 - 1e-3);
+        cands.sort_by(|a, b| {
+            a.abs()
+                .total_cmp(&b.abs())
+                .then((b * side).total_cmp(&(a * side)))
+        });
+        let clear = |x: f32| {
+            near.iter()
+                .all(|p| (p.0 - x).powi(2) + (p.1 - y).powi(2) >= d2 - 1e-3)
+        };
         let x = cands.into_iter().find(|&x| clear(x)).unwrap_or(0.0);
         xs[i] = x;
         placed.push((x, y));
@@ -241,7 +312,10 @@ pub(in crate::charts::plot) fn beeswarm(
     let paints: Vec<Paint> = (0..m).map(|i| Paint::of(series, i)).collect();
     let w = st.width.unwrap_or(320.0);
     let node = frame(ui, parent, Some(w), false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     legend(ui, node, series, &paints, Key::Dot);
     let (lo, hi) = extent(series, n);
     let h = st.height;
@@ -251,12 +325,26 @@ pub(in crate::charts::plot) fn beeswarm(
     let right = 4.0;
     let aw = w - axis_left(&y, count) - right;
     let (_, area, marks) = plot_with_axis(ui, node, Some(w), h, &y, count, right);
-    let band = ScaleBand::new(n, [0.0, 1.0]).padding_inner(0.1).padding_outer(0.05);
+    let band = ScaleBand::new(n, [0.0, 1.0])
+        .padding_inner(0.1)
+        .padding_outer(0.05);
     let half = band.bandwidth() * aw / m.max(1) as f32 / 2.0;
     // One size for every dot: as big as lets the fullest swarm fit.
     let swarms = |r: f32| -> Vec<Vec<Vec<f32>>> {
         (0..m)
-            .map(|k| (0..n).map(|i| dodge(&set_of(series, k, i).iter().map(|v| y.get(*v)).collect::<Vec<_>>(), r)).collect())
+            .map(|k| {
+                (0..n)
+                    .map(|i| {
+                        dodge(
+                            &set_of(series, k, i)
+                                .iter()
+                                .map(|v| y.get(*v))
+                                .collect::<Vec<_>>(),
+                            r,
+                        )
+                    })
+                    .collect()
+            })
             .collect()
     };
     // (no smaller than 6 pixels across: past that, the fullest swarm's
@@ -296,15 +384,34 @@ pub(in crate::charts::plot) fn beeswarm(
             rows.extend(rs);
             said.push(s);
         }
-        bottom_label(ui, marks, h, band.get(i) + band.bandwidth() / 2.0, band.step(), cat);
+        bottom_label(
+            ui,
+            marks,
+            h,
+            band.get(i) + band.bandwidth() / 2.0,
+            band.step(),
+            cat,
+        );
         let (l, rr) = (band.get(i), band.get(i) + band.bandwidth());
         let pad = (band.step() - band.bandwidth()) / 2.0;
-        columns.push(column(ui, area, l - pad, rr + pad, i == 0, item(cat, &said)));
+        columns.push(column(
+            ui,
+            area,
+            l - pad,
+            rr + pad,
+            i == 0,
+            item(cat, &said),
+        ));
         at.push((l, rr, (highest - 12.0).max(0.0)));
-        notes.push(Note { head: cat.clone(), rows });
+        notes.push(Note {
+            head: cat.clone(),
+            rows,
+        });
     }
     let tip = readout(ui, area, top);
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Ridgeline ───────────────────────────────────────────────────────────
@@ -325,11 +432,26 @@ pub(in crate::charts::plot) fn ridgeline(
     let series = &series[..series.len().min(1)];
     let n = sets_count(categories, series);
     let categories = names(categories, n);
-    let paint = if series.is_empty() { Paint::Token(Token::Accent) } else { Paint::of(series, 0) };
+    let paint = if series.is_empty() {
+        Paint::Token(Token::Accent)
+    } else {
+        Paint::of(series, 0)
+    };
     let w = st.width.unwrap_or(320.0);
     let node = frame(ui, parent, Some(w), false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
-    let sets: Vec<Vec<f32>> = (0..n).map(|i| if series.is_empty() { vec![] } else { set_of(series, 0, i) }).collect();
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
+    let sets: Vec<Vec<f32>> = (0..n)
+        .map(|i| {
+            if series.is_empty() {
+                vec![]
+            } else {
+                set_of(series, 0, i)
+            }
+        })
+        .collect();
     let bws: Vec<f32> = sets.iter().map(|s| silverman(s)).collect();
     // The axis past each set's ends by two bandwidths, where its tails
     // have all but gone.
@@ -345,12 +467,25 @@ pub(in crate::charts::plot) fn ridgeline(
     let left = name_margin(&categories);
     let right = 10.0;
     let aw = w - left - right;
-    let count = if st.ticks == 0 { (aw / 70.0).round().max(2.0) as usize } else { st.ticks };
+    let count = if st.ticks == 0 {
+        (aw / 70.0).round().max(2.0) as usize
+    } else {
+        st.ticks
+    };
     let x = ScaleLinear::new([lo, hi], [0.0, 1.0]).nice(count);
     let [d0, d1] = x.domain();
     let h = st.height;
     let top = 4.0;
-    let (plot, area) = rows_plot(ui, node, &ChartStyle { width: Some(w), ..st.clone() }, left, right);
+    let (plot, area) = rows_plot(
+        ui,
+        node,
+        &ChartStyle {
+            width: Some(w),
+            ..st.clone()
+        },
+        left,
+        right,
+    );
     bottom_axis(ui, area, &x, count, h, top);
     let marks = marks_in(ui, area);
     // Rows a step apart, the first's peak room to rise.
@@ -363,56 +498,124 @@ pub(in crate::charts::plot) fn ridgeline(
         .map(|(s, bw)| {
             let (a, b) = (*s.first()?, *s.last()?);
             let (a, b) = ((a - 2.0 * bw).max(d0), (b + 2.0 * bw).min(d1));
-            let at: Vec<f32> = (0..STEPS).map(|j| a + (b - a) * j as f32 / (STEPS - 1) as f32).collect();
+            let at: Vec<f32> = (0..STEPS)
+                .map(|j| a + (b - a) * j as f32 / (STEPS - 1) as f32)
+                .collect();
             let d = kde(s, *bw, &at);
             Some((at, d))
         })
         .collect();
-    let most = curves.iter().flatten().flat_map(|(_, d)| d.iter().copied()).fold(0.0f32, f32::max).max(1e-12);
+    let most = curves
+        .iter()
+        .flatten()
+        .flat_map(|(_, d)| d.iter().copied())
+        .fold(0.0f32, f32::max)
+        .max(1e-12);
     let rise = |d: f32| d / most * RIDGE_RISE * step;
     let over = super::super::super::over(aw, h);
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, cat) in categories.iter().enumerate() {
         let y0 = base(i);
-        let line = ui.add_box(marks, css(&format!("position: absolute; left: 0px; right: 0px; height: 1px; top: {}px", y0.round())));
+        let line = ui.add_box(
+            marks,
+            css(&format!(
+                "position: absolute; left: 0px; right: 0px; height: 1px; top: {}px",
+                y0.round()
+            )),
+        );
         ui.token_style(line, &[("background", Token::Separator)]);
         row_name(ui, plot, y0 - 6.0, left, cat);
         let Some(bs) = stats(&sets[i]) else {
             columns.push(row(ui, area, y0 - step, step, i == 0, cat.clone()));
             at.push((0.0, 0.0, y0 - step));
-            notes.push(Note { head: cat.clone(), rows: vec![] });
+            notes.push(Note {
+                head: cat.clone(),
+                rows: vec![],
+            });
             continue;
         };
         let mut peak = y0;
         if let Some((xs, d)) = &curves[i] {
             // Each ridge over the one behind it, a line of the surface's
             // colour along its top keeping them apart.
-            let pts: Vec<(f32, f32)> = xs.iter().zip(d).map(|(v, dd)| (x.get(*v) * aw, y0 - rise(*dd))).collect();
+            let pts: Vec<(f32, f32)> = xs
+                .iter()
+                .zip(d)
+                .map(|(v, dd)| (x.get(*v) * aw, y0 - rise(*dd)))
+                .collect();
             peak = pts.iter().map(|p| p.1).fold(y0, f32::min);
             let mut edge = String::new();
             for (j, (px, py)) in pts.iter().enumerate() {
-                edge.push_str(&format!("{}{px:.2} {py:.2} ", if j == 0 { "M" } else { "L" }));
+                edge.push_str(&format!(
+                    "{}{px:.2} {py:.2} ",
+                    if j == 0 { "M" } else { "L" }
+                ));
             }
-            let fill = format!("{edge}L{:.2} {y0:.2} L{:.2} {y0:.2} Z", pts[pts.len() - 1].0, pts[0].0);
-            let f = ui.add_path(marks, over.clone(), vec![fill], [0.0, 0.0, aw, h], None, true);
+            let fill = format!(
+                "{edge}L{:.2} {y0:.2} L{:.2} {y0:.2} Z",
+                pts[pts.len() - 1].0,
+                pts[0].0
+            );
+            let f = ui.add_path(
+                marks,
+                over.clone(),
+                vec![fill],
+                [0.0, 0.0, aw, h],
+                None,
+                true,
+            );
             paint.apply(ui, f, "color");
-            let e = ui.add_path(marks, over.clone(), vec![edge], [0.0, 0.0, aw, h], Some(1.5), false);
+            let e = ui.add_path(
+                marks,
+                over.clone(),
+                vec![edge],
+                [0.0, 0.0, aw, h],
+                Some(1.5),
+                false,
+            );
             ui.token_style(e, &[("color", st.surface)]);
             // The median, up from the row to the curve.
             let dm = kde(&sets[i], bws[i], &[bs.median])[0];
             let xm = x.get(bs.median) * aw;
             let m = format!("M{xm:.2} {y0:.2} L{xm:.2} {:.2}", y0 - rise(dm));
-            let ml = ui.add_path(marks, over.clone(), vec![m], [0.0, 0.0, aw, h], Some(1.5), false);
+            let ml = ui.add_path(
+                marks,
+                over.clone(),
+                vec![m],
+                [0.0, 0.0, aw, h],
+                Some(1.5),
+                false,
+            );
             ui.token_style(ml, &[("color", st.surface)]);
         }
         let (rows, said) = spread_told(&bs, sets[i].len(), series, 0, paint, &st.unit);
-        columns.push(row(ui, area, y0 - step, step, i == 0, item(cat, std::slice::from_ref(&said))));
+        columns.push(row(
+            ui,
+            area,
+            y0 - step,
+            step,
+            i == 0,
+            item(cat, std::slice::from_ref(&said)),
+        ));
         let (l, r) = (x.get(sets[i][0]), x.get(sets[i][sets[i].len() - 1]));
         at.push((l, r, (peak - 4.0).max(0.0)));
-        notes.push(Note { head: cat.clone(), rows });
+        notes.push(Note {
+            head: cat.clone(),
+            rows,
+        });
     }
     let tip = readout(ui, area, 0.0);
-    finish(node, tip, categories, series, vec![paint], st, columns, at, notes)
+    finish(
+        node,
+        tip,
+        categories,
+        series,
+        vec![paint],
+        st,
+        columns,
+        at,
+        notes,
+    )
 }
 
 #[cfg(test)]
@@ -421,7 +624,9 @@ mod tests {
 
     #[test]
     fn dodged_dots_never_overlap() {
-        let ys: Vec<f32> = (0..60).map(|i| 100.0 + ((i * 37) % 23) as f32 * 0.7).collect();
+        let ys: Vec<f32> = (0..60)
+            .map(|i| 100.0 + ((i * 37) % 23) as f32 * 0.7)
+            .collect();
         let r = 4.0;
         let xs = dodge(&ys, r);
         for a in 0..ys.len() {

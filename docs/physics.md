@@ -560,11 +560,11 @@ read or compiled, with an error that names it, never run differently:
   gain type;
 - actuator plugins other than `mujoco.pid`, and sensor plugins other than
   the touch grid;
-- `<frame scale>` with three different factors, a scaled frame that holds
-  a flexcomp, and a scaled `<dcmotor>` (uniform scales, `massscale` and
-  both `scaling` policies are read, with everything that names a scaled
-  element: `frame_scale`, `frame_scale_links`, `frame_scale_actuators`,
-  `frame_scale_assets`);
+- `<frame scale>` with three different factors, and a flexcomp in a
+  scaled frame (uniform scales, `massscale` and both `scaling` policies are
+  read, with everything that names a scaled element: `frame_scale`,
+  `frame_scale_links`, `frame_scale_actuators`, `frame_scale_assets`,
+  `frame_scale_dcmotor`);
 - an attached file whose `<compiler>` reads numbers another way (`angle`,
   `eulerseq`, `autolimits`, `inertiafromgeom`, `inertiagrouprange`,
   `boundmass`, `boundinertia`, the asset directories), whose keyframes give

@@ -24,7 +24,11 @@ fn transforms() -> Vec<Matrix4> {
             let s = 0.6 + 0.4 * (((i * 7 + j * 3) % 5) as f32 / 4.0);
             let q = Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), (i + j) as f32 * 0.3);
             out.push(Matrix4::compose(
-                Vector3::new(i as f32 - GRID as f32 / 2.0, 0.3 * s, j as f32 - GRID as f32 / 2.0),
+                Vector3::new(
+                    i as f32 - GRID as f32 / 2.0,
+                    0.3 * s,
+                    j as f32 - GRID as f32 / 2.0,
+                ),
                 q,
                 Vector3::new(s, s * 0.8, s),
             ));
@@ -34,7 +38,10 @@ fn transforms() -> Vec<Matrix4> {
 }
 
 fn ball_material() -> Material {
-    StandardMaterial::new(Color::from_hex(0xb04030)).with_roughness(0.4).with_metalness(0.0).into()
+    StandardMaterial::new(Color::from_hex(0xb04030))
+        .with_roughness(0.4)
+        .with_metalness(0.0)
+        .into()
 }
 
 fn scene(instanced: bool) -> Scene {
@@ -70,7 +77,10 @@ fn scene(instanced: bool) -> Scene {
     }
     let mut floor = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(40.0, 40.0),
-        StandardMaterial::new(Color::from_hex(0x9a9a9a)).with_roughness(0.3).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x9a9a9a))
+            .with_roughness(0.3)
+            .with_metalness(0.0)
+            .into(),
     ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     s.add(floor);
@@ -125,10 +135,16 @@ fn check(make: impl Fn() -> RaytraceRenderer, backend: &str) {
         total += y.abs() as f64;
     }
     let rel = diff / total;
-    eprintln!("{backend}: instanced against one mesh a sphere: mean difference {:.4}", rel);
+    eprintln!(
+        "{backend}: instanced against one mesh a sphere: mean difference {:.4}",
+        rel
+    );
     // The same paths through the same geometry; what differs is the last
     // bits of each transformed vertex, which can move a sample's path.
-    assert!(rel < 0.02, "{backend}: the instanced field renders {rel:.4} off the copied one");
+    assert!(
+        rel < 0.02,
+        "{backend}: the instanced field renders {rel:.4} off the copied one"
+    );
 }
 
 #[test]
@@ -136,7 +152,13 @@ fn instanced_spheres_render_as_copies_do() {
     check(|| RaytraceRenderer::new(N, N), "cpu");
     if threers::raytrace::gpu::GpuBackend::headless().is_ok() {
         check(
-            || RaytraceRenderer::with_backend(N, N, Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap())),
+            || {
+                RaytraceRenderer::with_backend(
+                    N,
+                    N,
+                    Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap()),
+                )
+            },
             "gpu",
         );
     }
@@ -155,7 +177,10 @@ fn lamps(instanced: bool) -> Scene {
         let sc = 0.3 + 0.8 * (k % 3) as f32;
         Matrix4::compose(
             Vector3::new(i * 1.6 - 2.4, 1.2 + 0.1 * j, j * 1.6 - 2.4),
-            Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), std::f32::consts::FRAC_PI_2 + 0.2 * i),
+            Quaternion::from_axis_angle(
+                Vector3::new(1.0, 0.0, 0.0),
+                std::f32::consts::FRAC_PI_2 + 0.2 * i,
+            ),
             // Uniform: the copies' triangles keep their geometry's
             // proportions, so instanced and copied lamps pick alike.
             Vector3::new(sc, sc, sc),
@@ -166,7 +191,9 @@ fn lamps(instanced: bool) -> Scene {
         .collect();
     let materials: [Material; 2] = [
         Material::Basic(BasicMaterial::new(Color::new(2.0, 2.0, 2.0))),
-        StandardMaterial::new(Color::BLACK).with_emissive(Color::new(0.6, 0.8, 1.0), 3.0).into(),
+        StandardMaterial::new(Color::BLACK)
+            .with_emissive(Color::new(0.6, 0.8, 1.0), 3.0)
+            .into(),
     ];
     // Panels, and balls whose triangles differ in size (the poles' are
     // small), so the pick inside a copy is weighted too.
@@ -188,7 +215,10 @@ fn lamps(instanced: bool) -> Scene {
                 // `instanceColor`): the same, one mesh a lamp.
                 let n = g.get_attribute("position").unwrap().count();
                 let c = tints[k];
-                g.set_attribute("color", threers::core::BufferAttribute::new([c.r, c.g, c.b].repeat(n), 3));
+                g.set_attribute(
+                    "color",
+                    threers::core::BufferAttribute::new([c.r, c.g, c.b].repeat(n), 3),
+                );
                 let mut o = Object3D::mesh(Mesh::new(g, material.clone()));
                 let (p, q, sc) = place(k).decompose();
                 o.position = p;
@@ -201,12 +231,18 @@ fn lamps(instanced: bool) -> Scene {
     // Instanced, emitting nothing: posts between the lamps.
     let mut posts = InstancedMesh::new(BoxGeometry::new(0.15, 0.8, 0.15), ball_material(), 4);
     for k in 0..4 {
-        posts.set_matrix_at(k, Matrix4::translation(Vector3::new(k as f32 * 1.6 - 1.6, 0.4, 0.8)));
+        posts.set_matrix_at(
+            k,
+            Matrix4::translation(Vector3::new(k as f32 * 1.6 - 1.6, 0.4, 0.8)),
+        );
     }
     s.add(Object3D::instanced_mesh(posts));
     let mut floor = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(20.0, 20.0),
-        StandardMaterial::new(Color::from_hex(0xcccccc)).with_roughness(0.15).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0xcccccc))
+            .with_roughness(0.15)
+            .with_metalness(0.0)
+            .into(),
     ));
     // Glossy, so paths that hit a lamp by the BSDF carry much of the light.
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
@@ -231,7 +267,12 @@ fn emitting_instances_stay_instanced() {
     assert_eq!(flat.emissive.len(), flat_entries);
     // Each copy's entries carry its area in the world: scale included.
     let total = |rt: &RaytraceScene| rt.emissive.tris.iter().map(|e| e.area).sum::<f32>();
-    assert!((total(&rt) - total(&flat)).abs() < 1e-3 * total(&flat), "{} vs {}", total(&rt), total(&flat));
+    assert!(
+        (total(&rt) - total(&flat)).abs() < 1e-3 * total(&flat),
+        "{} vs {}",
+        total(&rt),
+        total(&flat)
+    );
 }
 
 /// …and light the scene as the same lamps added one mesh each: by light
@@ -248,7 +289,11 @@ fn emitting_instances_light_as_copies_do() {
     let run = |make: &dyn Fn() -> RaytraceRenderer, backend: &str| {
         let render = |instanced: bool| {
             let mut r = make();
-            r.set_settings(RaytraceSettings { samples_per_pixel: 64, light_tree: false, ..settings() });
+            r.set_settings(RaytraceSettings {
+                samples_per_pixel: 64,
+                light_tree: false,
+                ..settings()
+            });
             r.render_to_hdr(&mut lamps(instanced), &cam)
         };
         let (inst, flat) = (render(true), render(false));
@@ -281,20 +326,38 @@ fn emitting_instances_light_as_copies_do() {
                 total += y;
             }
         }
-        eprintln!("{backend}: mean {a:.4?} instanced, {b:.4?} one mesh a lamp; blocks differ {:.4}", diff / total);
+        eprintln!(
+            "{backend}: mean {a:.4?} instanced, {b:.4?} one mesh a lamp; blocks differ {:.4}",
+            diff / total
+        );
         // The same entries in the same order, so the same random numbers pick
         // the same lamps: the two agree but for the last bits of transformed
         // vertices. A copy whose direct hits took another copy's probability
         // (a wrong MIS weight, which only biases) came out 0.45% off.
         for c in 0..3 {
-            assert!((a[c] - b[c]).abs() < 0.002 * b[c], "{backend}: channel {c}: {} instanced, {} copied", a[c], b[c]);
+            assert!(
+                (a[c] - b[c]).abs() < 0.002 * b[c],
+                "{backend}: channel {c}: {} instanced, {} copied",
+                a[c],
+                b[c]
+            );
         }
-        assert!(diff / total < 0.0015, "{backend}: the instanced lamps light {:.4} off the copied ones", diff / total);
+        assert!(
+            diff / total < 0.0015,
+            "{backend}: the instanced lamps light {:.4} off the copied ones",
+            diff / total
+        );
     };
     run(&|| RaytraceRenderer::new(N, N), "cpu");
     if threers::raytrace::gpu::GpuBackend::headless().is_ok() {
         run(
-            &|| RaytraceRenderer::with_backend(N, N, Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap())),
+            &|| {
+                RaytraceRenderer::with_backend(
+                    N,
+                    N,
+                    Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap()),
+                )
+            },
             "gpu",
         );
     }
@@ -324,7 +387,10 @@ fn instance_colours_tint_each_copy() {
         s.add(l);
         let m: Material = match kind {
             Kind::Unlit => Material::Basic(BasicMaterial::new(Color::new(0.8, 0.8, 0.8))),
-            Kind::Lit => StandardMaterial::new(Color::WHITE).with_roughness(1.0).with_metalness(0.0).into(),
+            Kind::Lit => StandardMaterial::new(Color::WHITE)
+                .with_roughness(1.0)
+                .with_metalness(0.0)
+                .into(),
             Kind::LitEmissive => StandardMaterial::new(Color::WHITE)
                 .with_roughness(1.0)
                 .with_metalness(0.0)
@@ -356,13 +422,25 @@ fn instance_colours_tint_each_copy() {
             // The boxes' fronts, left and right of centre.
             let (left, right) = (px(&hdr, N / 2 - 10, N / 2), px(&hdr, N / 2 + 10, N / 2));
             eprintln!("{backend} {kind:?}: left {left:?}, right {right:?}");
-            assert!(left[0] > right[0] && right[2] > left[2], "{backend} {kind:?}: the copies are not tinted apart");
+            assert!(
+                left[0] > right[0] && right[2] > left[2],
+                "{backend} {kind:?}: the copies are not tinted apart"
+            );
             if kind == Kind::LitEmissive {
                 // White emission on both, untinted, over the tinted diffuse.
-                assert!(left[2] > 0.45 && right[0] > 0.45, "{backend}: the tint reached `emissive`");
+                assert!(
+                    left[2] > 0.45 && right[0] > 0.45,
+                    "{backend}: the tint reached `emissive`"
+                );
             } else {
-                assert!(left[0] > 3.0 * left[2], "{backend} {kind:?}: the left copy is not red: {left:?}");
-                assert!(right[2] > 3.0 * right[0], "{backend} {kind:?}: the right copy is not blue: {right:?}");
+                assert!(
+                    left[0] > 3.0 * left[2],
+                    "{backend} {kind:?}: the left copy is not red: {left:?}"
+                );
+                assert!(
+                    right[2] > 3.0 * right[0],
+                    "{backend} {kind:?}: the right copy is not blue: {right:?}"
+                );
             }
         }
     }
@@ -378,14 +456,23 @@ fn a_tinted_unlit_emitter_lights_in_its_tint() {
     s.background = Color::BLACK;
     let mut panel = PlaneGeometry::new(2.0, 2.0);
     let n = panel.get_attribute("position").unwrap().count();
-    panel.set_attribute("color", threers::core::BufferAttribute::new([1.0, 0.1, 0.1].repeat(n), 3));
-    let mut lamp = Object3D::mesh(Mesh::new(panel, Material::Basic(BasicMaterial::new(Color::WHITE))));
+    panel.set_attribute(
+        "color",
+        threers::core::BufferAttribute::new([1.0, 0.1, 0.1].repeat(n), 3),
+    );
+    let mut lamp = Object3D::mesh(Mesh::new(
+        panel,
+        Material::Basic(BasicMaterial::new(Color::WHITE)),
+    ));
     lamp.rotate_x(std::f32::consts::FRAC_PI_2);
     lamp.position = Vector3::new(0.0, 1.5, 0.0);
     s.add(lamp);
     let mut floor = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(10.0, 10.0),
-        StandardMaterial::new(Color::WHITE).with_roughness(1.0).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::WHITE)
+            .with_roughness(1.0)
+            .with_metalness(0.0)
+            .into(),
     ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     s.add(floor);
@@ -404,7 +491,10 @@ fn a_tinted_unlit_emitter_lights_in_its_tint() {
         let p = [hdr[i], hdr[i + 1], hdr[i + 2]];
         eprintln!("{backend}: floor under a red panel {p:?}");
         assert!(p[0] > 0.01, "{backend}: the panel does not light the floor");
-        assert!(p[0] > 5.0 * p[2], "{backend}: the panel's light is not red: {p:?}");
+        assert!(
+            p[0] > 5.0 * p[2],
+            "{backend}: the panel's light is not red: {p:?}"
+        );
     }
 }
 
@@ -421,7 +511,11 @@ fn emitting_instances_light_as_copies_do_by_the_tree() {
     let run = |make: &dyn Fn() -> RaytraceRenderer, backend: &str| {
         let render = |instanced: bool| {
             let mut r = make();
-            r.set_settings(RaytraceSettings { samples_per_pixel: spp, light_tree: true, ..settings() });
+            r.set_settings(RaytraceSettings {
+                samples_per_pixel: spp,
+                light_tree: true,
+                ..settings()
+            });
             r.render_to_hdr(&mut lamps(instanced), &cam)
         };
         let (inst, flat) = (render(true), render(false));
@@ -439,13 +533,24 @@ fn emitting_instances_light_as_copies_do_by_the_tree() {
         // 0.1 % apart at 1024 and 4096 samples; the wrong-copy MIS weight
         // this guards against was 0.45 %.
         for c in 0..3 {
-            assert!((a[c] - b[c]).abs() < 0.0025 * b[c], "{backend}: channel {c}: {} instanced, {} copied", a[c], b[c]);
+            assert!(
+                (a[c] - b[c]).abs() < 0.0025 * b[c],
+                "{backend}: channel {c}: {} instanced, {} copied",
+                a[c],
+                b[c]
+            );
         }
     };
     run(&|| RaytraceRenderer::new(N, N), "cpu");
     if threers::raytrace::gpu::GpuBackend::headless().is_ok() {
         run(
-            &|| RaytraceRenderer::with_backend(N, N, Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap())),
+            &|| {
+                RaytraceRenderer::with_backend(
+                    N,
+                    N,
+                    Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap()),
+                )
+            },
             "gpu",
         );
     }

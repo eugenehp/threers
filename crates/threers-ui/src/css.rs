@@ -1492,7 +1492,11 @@ pub const KNOWN_PROPERTIES: &[&str] = &[
 #[doc(hidden)]
 pub const fn __known_property(name: &str) -> bool {
     let n = name.as_bytes();
-    let len = if !n.is_empty() && n[n.len() - 1] == b'-' { n.len() - 1 } else { n.len() };
+    let len = if !n.is_empty() && n[n.len() - 1] == b'-' {
+        n.len() - 1
+    } else {
+        n.len()
+    };
     const fn same(a: &[u8], len: usize, b: &[u8]) -> bool {
         if len != b.len() {
             return false;

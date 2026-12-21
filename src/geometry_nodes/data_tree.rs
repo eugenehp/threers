@@ -30,7 +30,9 @@ pub const MAX_ITEMS: usize = 1 << 22;
 impl DataTree {
     /// One branch, `{0}`.
     pub fn list(values: Vec<Value>) -> DataTree {
-        DataTree { branches: vec![(vec![0], values)] }
+        DataTree {
+            branches: vec![(vec![0], values)],
+        }
     }
 
     pub fn item(v: Value) -> DataTree {
@@ -47,7 +49,10 @@ impl DataTree {
 
     /// Every value, branch after branch.
     pub fn flat(&self) -> Vec<Value> {
-        self.branches.iter().flat_map(|b| b.1.iter().copied()).collect()
+        self.branches
+            .iter()
+            .flat_map(|b| b.1.iter().copied())
+            .collect()
     }
 
     fn checked(self) -> Result<DataTree, String> {
@@ -59,24 +64,43 @@ impl DataTree {
 
     /// Grasshopper's path notation: `{0;2}`.
     pub fn path_name(path: &[u32]) -> String {
-        format!("{{{}}}", path.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(";"))
+        format!(
+            "{{{}}}",
+            path.iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(";")
+        )
     }
 }
 
 /// Runs `f` once per matched branch and item of `inputs` (see the module):
 /// `f` takes one item of each input and gives one value.
-pub fn zip_items(inputs: &[&DataTree], f: impl Fn(&[Value]) -> Result<Value, String>) -> Result<DataTree, String> {
+pub fn zip_items(
+    inputs: &[&DataTree],
+    f: impl Fn(&[Value]) -> Result<Value, String>,
+) -> Result<DataTree, String> {
     zip_branches(inputs, |lists| {
         if lists.iter().any(|l| l.is_empty()) {
             return Ok(Vec::new());
         }
         let n = lists.iter().map(|l| l.len()).max().unwrap_or(0);
-        (0..n).map(|j| f(&lists.iter().map(|l| l[j.min(l.len() - 1)]).collect::<Vec<_>>())).collect()
+        (0..n)
+            .map(|j| {
+                f(&lists
+                    .iter()
+                    .map(|l| l[j.min(l.len() - 1)])
+                    .collect::<Vec<_>>())
+            })
+            .collect()
     })
 }
 
 /// Runs `f` once per matched branch of `inputs`, on whole lists.
-pub fn zip_branches(inputs: &[&DataTree], f: impl Fn(&[&[Value]]) -> Result<Vec<Value>, String>) -> Result<DataTree, String> {
+pub fn zip_branches(
+    inputs: &[&DataTree],
+    f: impl Fn(&[&[Value]]) -> Result<Vec<Value>, String>,
+) -> Result<DataTree, String> {
     let Some(most) = inputs.iter().max_by_key(|t| t.branches.len()) else {
         return Ok(DataTree::default());
     };
@@ -84,10 +108,12 @@ pub fn zip_branches(inputs: &[&DataTree], f: impl Fn(&[&[Value]]) -> Result<Vec<
     for (i, (path, _)) in most.branches.iter().enumerate() {
         let lists: Vec<&[Value]> = inputs
             .iter()
-            .map(|t| match t.branches.get(i.min(t.branches.len().saturating_sub(1))) {
-                Some(b) => b.1.as_slice(),
-                None => &[],
-            })
+            .map(
+                |t| match t.branches.get(i.min(t.branches.len().saturating_sub(1))) {
+                    Some(b) => b.1.as_slice(),
+                    None => &[],
+                },
+            )
             .collect();
         out.branches.push((path.clone(), f(&lists)?));
         if out.len() > MAX_ITEMS {
@@ -118,7 +144,13 @@ pub fn flatten(t: &DataTree) -> DataTree {
 /// Simplify: the indices every path shares, taken off the front.
 pub fn simplify(t: &DataTree) -> DataTree {
     if t.branches.len() < 2 {
-        return DataTree { branches: t.branches.iter().map(|(_, v)| (vec![0], v.clone())).collect() };
+        return DataTree {
+            branches: t
+                .branches
+                .iter()
+                .map(|(_, v)| (vec![0], v.clone()))
+                .collect(),
+        };
     }
     let first = &t.branches[0].0;
     let mut common = first.len();
@@ -127,7 +159,13 @@ pub fn simplify(t: &DataTree) -> DataTree {
     }
     let shortest = t.branches.iter().map(|b| b.0.len()).min().unwrap_or(0);
     let cut = common.min(shortest.saturating_sub(1));
-    DataTree { branches: t.branches.iter().map(|(p, v)| (p[cut..].to_vec(), v.clone())).collect() }
+    DataTree {
+        branches: t
+            .branches
+            .iter()
+            .map(|(p, v)| (p[cut..].to_vec(), v.clone()))
+            .collect(),
+    }
 }
 
 /// Partition List: each branch cut into lists of `size`, `{path;k}`.
@@ -150,8 +188,15 @@ pub fn cross_reference(a: &DataTree, b: &DataTree) -> Result<(DataTree, DataTree
     if a.len().saturating_mul(b.len().max(1)) > MAX_ITEMS {
         return Err(format!("a cross reference of more than {MAX_ITEMS} pairs"));
     }
-    let left = zip_branches(&[a, b], |l| Ok(l[0].iter().flat_map(|x| std::iter::repeat_n(*x, l[1].len())).collect()))?;
-    let right = zip_branches(&[a, b], |l| Ok((0..l[0].len()).flat_map(|_| l[1].iter().copied()).collect()))?;
+    let left = zip_branches(&[a, b], |l| {
+        Ok(l[0]
+            .iter()
+            .flat_map(|x| std::iter::repeat_n(*x, l[1].len()))
+            .collect())
+    })?;
+    let right = zip_branches(&[a, b], |l| {
+        Ok((0..l[0].len()).flat_map(|_| l[1].iter().copied()).collect())
+    })?;
     Ok((left, right))
 }
 
@@ -167,7 +212,11 @@ pub fn list_item(t: &DataTree, index: &DataTree, wrap: bool) -> Result<DataTree,
             .iter()
             .map(|i| {
                 let i = i.as_int() as i64;
-                let k = if wrap { i.rem_euclid(n) } else { i.clamp(0, n - 1) };
+                let k = if wrap {
+                    i.rem_euclid(n)
+                } else {
+                    i.clamp(0, n - 1)
+                };
                 items[k as usize]
             })
             .collect())
@@ -186,9 +235,18 @@ pub fn shift(t: &DataTree, by: i64, wrap: bool) -> DataTree {
                 let out = if n == 0 {
                     Vec::new()
                 } else if wrap {
-                    (0..n).map(|j| items[(j + by).rem_euclid(n) as usize]).collect()
+                    (0..n)
+                        .map(|j| items[(j + by).rem_euclid(n) as usize])
+                        .collect()
                 } else {
-                    (0..n).filter_map(|j| items.get((j + by).max(-1) as usize).filter(|_| j + by >= 0).copied()).collect()
+                    (0..n)
+                        .filter_map(|j| {
+                            items
+                                .get((j + by).max(-1) as usize)
+                                .filter(|_| j + by >= 0)
+                                .copied()
+                        })
+                        .collect()
                 };
                 (p.clone(), out)
             })
@@ -197,7 +255,13 @@ pub fn shift(t: &DataTree, by: i64, wrap: bool) -> DataTree {
 }
 
 pub fn reverse(t: &DataTree) -> DataTree {
-    DataTree { branches: t.branches.iter().map(|(p, v)| (p.clone(), v.iter().rev().copied().collect())).collect() }
+    DataTree {
+        branches: t
+            .branches
+            .iter()
+            .map(|(p, v)| (p.clone(), v.iter().rev().copied().collect()))
+            .collect(),
+    }
 }
 
 /// Series: `count` numbers from `start` by `step`, per matched branch.
@@ -213,7 +277,13 @@ pub fn series(start: &DataTree, step: &DataTree, count: &DataTree) -> Result<Dat
         }
         let ints = matches!((s, d), (Value::Int(_), Value::Int(_)));
         Ok((0..n)
-            .map(|k| if ints { Value::Int(s.as_int() + d.as_int() * k as i32) } else { Value::Float(s.as_float() + d.as_float() * k as f32) })
+            .map(|k| {
+                if ints {
+                    Value::Int(s.as_int() + d.as_int() * k as i32)
+                } else {
+                    Value::Float(s.as_float() + d.as_float() * k as f32)
+                }
+            })
             .collect())
     })?
     .checked()
@@ -231,7 +301,9 @@ pub fn range(start: &DataTree, end: &DataTree, steps: &DataTree) -> Result<DataT
             return Err(format!("a range of {n} steps"));
         }
         let (a, b) = (a.as_float(), b.as_float());
-        Ok((0..=n).map(|k| Value::Float(a + (b - a) * k as f32 / n as f32)).collect())
+        Ok((0..=n)
+            .map(|k| Value::Float(a + (b - a) * k as f32 / n as f32))
+            .collect())
     })?
     .checked()
 }
@@ -247,7 +319,9 @@ pub fn math(op: &str, a: &DataTree, b: &DataTree) -> Result<DataTree, String> {
         let vector = matches!(x, Value::Vector(_)) || matches!(y, Value::Vector(_));
         if vector {
             let (p, q) = (x.as_vector(), y.as_vector());
-            let each = |f: fn(f32, f32) -> f32| Value::Vector(Vector3::new(f(p.x, q.x), f(p.y, q.y), f(p.z, q.z)));
+            let each = |f: fn(f32, f32) -> f32| {
+                Value::Vector(Vector3::new(f(p.x, q.x), f(p.y, q.y), f(p.z, q.z)))
+            };
             return Ok(match op.as_str() {
                 "Add" => Value::Vector(p + q),
                 "Subtract" => Value::Vector(p - q),
@@ -289,7 +363,13 @@ pub fn math(op: &str, a: &DataTree, b: &DataTree) -> Result<DataTree, String> {
 
 /// Construct Point: vectors from three trees of numbers.
 pub fn construct_point(x: &DataTree, y: &DataTree, z: &DataTree) -> Result<DataTree, String> {
-    zip_items(&[x, y, z], |v| Ok(Value::Vector(Vector3::new(v[0].as_float(), v[1].as_float(), v[2].as_float()))))
+    zip_items(&[x, y, z], |v| {
+        Ok(Value::Vector(Vector3::new(
+            v[0].as_float(),
+            v[1].as_float(),
+            v[2].as_float(),
+        )))
+    })
 }
 
 /// Deconstruct Point: a tree's vectors as three trees of numbers.
@@ -321,18 +401,32 @@ pub fn points_to_data(g: &Geometry) -> DataTree {
     let mut out = DataTree::default();
     let mut k = 0u32;
     if let Some(c) = &g.curves {
-        let c = super::curve_types::poly(&Geometry::from_curves(c.clone())).curves.clone().unwrap_or_default();
+        let c = super::curve_types::poly(&Geometry::from_curves(c.clone()))
+            .curves
+            .clone()
+            .unwrap_or_default();
         for curve in 0..c.curves_len() {
-            out.branches.push((vec![k], c.points(curve).map(|i| Value::Vector(c.positions[i])).collect()));
+            out.branches.push((
+                vec![k],
+                c.points(curve)
+                    .map(|i| Value::Vector(c.positions[i]))
+                    .collect(),
+            ));
             k += 1;
         }
     }
     if let Some(m) = &g.mesh {
-        out.branches.push((vec![k], m.positions.iter().map(|p| Value::Vector(*p)).collect()));
+        out.branches.push((
+            vec![k],
+            m.positions.iter().map(|p| Value::Vector(*p)).collect(),
+        ));
         k += 1;
     }
     if let Some(p) = &g.points {
-        out.branches.push((vec![k], p.positions.iter().map(|p| Value::Vector(*p)).collect()));
+        out.branches.push((
+            vec![k],
+            p.positions.iter().map(|p| Value::Vector(*p)).collect(),
+        ));
     }
     out
 }
@@ -348,15 +442,22 @@ pub fn data_to_points(t: &DataTree) -> Geometry {
             item.push(j as i32);
         }
     }
-    cloud.attributes.insert("branch".into(), Column::Int(branch.into()));
-    cloud.attributes.insert("item".into(), Column::Int(item.into()));
+    cloud
+        .attributes
+        .insert("branch".into(), Column::Int(branch.into()));
+    cloud
+        .attributes
+        .insert("item".into(), Column::Int(item.into()));
     Geometry::from_points(cloud)
 }
 
 /// A polyline through each branch's vectors (branches of fewer than two
 /// skipped), closed or not.
 pub fn data_to_curves(t: &DataTree, closed: bool) -> Geometry {
-    let mut c = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+    let mut c = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     let mut branch = Vec::new();
     for (b, (_, items)) in t.branches.iter().enumerate() {
         if items.len() < 2 {
@@ -370,7 +471,8 @@ pub fn data_to_curves(t: &DataTree, closed: bool) -> Geometry {
     if branch.is_empty() {
         return Geometry::default();
     }
-    c.curve_attributes.insert("branch".into(), Column::Int(branch.into()));
+    c.curve_attributes
+        .insert("branch".into(), Column::Int(branch.into()));
     Geometry::from_curves(c)
 }
 
@@ -381,10 +483,20 @@ pub fn data_to_attribute(g: &Geometry, t: &DataTree, name: &str, domain: Domain)
     if values.is_empty() {
         return g.clone();
     }
-    let column = |n: usize| Column::from_values(&(0..n).map(|i| values[i.min(values.len() - 1)]).collect::<Vec<_>>());
+    let column = |n: usize| {
+        Column::from_values(
+            &(0..n)
+                .map(|i| values[i.min(values.len() - 1)])
+                .collect::<Vec<_>>(),
+        )
+    };
     let mut g = g.clone();
     if let Some(m) = &mut g.mesh {
-        let d = if matches!(domain, Domain::Face | Domain::Corner) { domain } else { Domain::Point };
+        let d = if matches!(domain, Domain::Face | Domain::Corner) {
+            domain
+        } else {
+            Domain::Point
+        };
         let n = m.domain_size(d);
         if let Some(a) = m.attributes_mut(d) {
             a.insert(name.into(), column(n));
@@ -392,9 +504,11 @@ pub fn data_to_attribute(g: &Geometry, t: &DataTree, name: &str, domain: Domain)
     }
     if let Some(c) = &mut g.curves {
         if domain == Domain::Curve {
-            c.curve_attributes.insert(name.into(), column(c.curves_len()));
+            c.curve_attributes
+                .insert(name.into(), column(c.curves_len()));
         } else {
-            c.point_attributes.insert(name.into(), column(c.positions.len()));
+            c.point_attributes
+                .insert(name.into(), column(c.positions.len()));
         }
     }
     if let Some(p) = &mut g.points {

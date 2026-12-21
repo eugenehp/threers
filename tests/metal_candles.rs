@@ -10,7 +10,9 @@ fn scene(style: FlameStyle) -> (Scene, threers::extras::candle::CandleHandle) {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(0x050403);
     scene.add_light(AmbientLight::new(Color::WHITE, 0.05));
-    let candle = Candle::new(style).with_seed(1.0).add_to(&mut scene, Vector3::new(0.0, 0.0, 0.0));
+    let candle = Candle::new(style)
+        .with_seed(1.0)
+        .add_to(&mut scene, Vector3::new(0.0, 0.0, 0.0));
     candle.update(&mut scene, 2.3);
     (scene, candle)
 }
@@ -59,20 +61,38 @@ fn both_flames_burn_on_metal_as_on_wgpu() {
         let m = metal.render_to_rgba(&mut scene, &camera()).unwrap();
         let (warm, white) = flame_pixels(&m, size);
         assert!(warm > 20, "{style:?}: only {warm} warm flame pixels");
-        assert!(white < warm, "{style:?}: {white} white pixels against {warm} warm: a box, not a flame");
+        assert!(
+            white < warm,
+            "{style:?}: {white} white pixels against {warm} warm: a box, not a flame"
+        );
         if let Some(r) = wgpu.as_mut() {
             let (mut scene, _) = self::scene(style);
             let w = r.render_to_rgba(&mut scene, &camera());
-            let mean = m.iter().zip(&w).map(|(a, b)| (*a as i32 - *b as i32).abs() as f64).sum::<f64>()
+            let mean = m
+                .iter()
+                .zip(&w)
+                .map(|(a, b)| (*a as i32 - *b as i32).abs() as f64)
+                .sum::<f64>()
                 / m.len() as f64;
             if std::env::var_os("CANDLE_PNG").is_some() {
                 std::fs::create_dir_all("out").unwrap();
-                std::fs::write(format!("out/metal_candle_{style:?}.png"), threers::encode_png(size, size, &m)).unwrap();
-                std::fs::write(format!("out/wgpu_candle_{style:?}.png"), threers::encode_png(size, size, &w)).unwrap();
+                std::fs::write(
+                    format!("out/metal_candle_{style:?}.png"),
+                    threers::encode_png(size, size, &m),
+                )
+                .unwrap();
+                std::fs::write(
+                    format!("out/wgpu_candle_{style:?}.png"),
+                    threers::encode_png(size, size, &w),
+                )
+                .unwrap();
             }
             // The realistic flame jitters its march start per pixel; the two
             // backends' hashes agree, their rounding a little less.
-            assert!(mean < 3.0, "{style:?}: Metal and wgpu differ by {mean:.2}/255 on average");
+            assert!(
+                mean < 3.0,
+                "{style:?}: Metal and wgpu differ by {mean:.2}/255 on average"
+            );
         }
     }
 }
@@ -105,13 +125,25 @@ fn a_tinted_flame_burns_in_its_colour() {
         let (mut scene, candle) = scene(style);
         candle.set_flame_color(&mut scene, Color::new(0.2, 0.5, 1.0), 1.0);
         let m = metal.render_to_rgba(&mut scene, &camera()).unwrap();
-        assert!(blue(&m) > 20, "{style:?} on Metal: only {} blue flame pixels", blue(&m));
+        assert!(
+            blue(&m) > 20,
+            "{style:?} on Metal: only {} blue flame pixels",
+            blue(&m)
+        );
         if std::env::var_os("CANDLE_PNG").is_some() {
-            std::fs::write(format!("out/metal_candle_{style:?}_blue.png"), threers::encode_png(size, size, &m)).unwrap();
+            std::fs::write(
+                format!("out/metal_candle_{style:?}_blue.png"),
+                threers::encode_png(size, size, &m),
+            )
+            .unwrap();
         }
         if let Some(r) = wgpu.as_mut() {
             let w = r.render_to_rgba(&mut scene, &camera());
-            assert!(blue(&w) > 20, "{style:?} on wgpu: only {} blue flame pixels", blue(&w));
+            assert!(
+                blue(&w) > 20,
+                "{style:?} on wgpu: only {} blue flame pixels",
+                blue(&w)
+            );
         }
     }
 }

@@ -22,7 +22,9 @@ impl Default for WebMapNavigator {
 impl WebMapNavigator {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WebMapNavigator {
-        WebMapNavigator { inner: MapNavigator::new() }
+        WebMapNavigator {
+            inner: MapNavigator::new(),
+        }
     }
 
     /// Add a surface to the terrain: vertex positions `[x, y, z, …]`.
@@ -42,7 +44,11 @@ impl WebMapNavigator {
     #[wasm_bindgen(js_name = addStation)]
     #[allow(clippy::too_many_arguments)]
     pub fn add_station(&mut self, x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, fov: f64) {
-        self.inner.stations.push(Station { pos: [x, y, z], forward: [fx, fy, fz], fov });
+        self.inner.stations.push(Station {
+            pos: [x, y, z],
+            forward: [fx, fy, fz],
+            fov,
+        });
     }
 
     #[wasm_bindgen(js_name = setViewport)]
@@ -181,7 +187,12 @@ impl WebMapNavigator {
     pub fn fly_over(&mut self, x: f64, z: f64, distance: f64) {
         let n = &self.inner;
         let y = n.terrain.height_at(x, z).unwrap_or(n.ground);
-        let to = n.orbit_pose([x, y, z], distance, n.pose.heading, n.pose.pitch.clamp(-1.55, -0.3));
+        let to = n.orbit_pose(
+            [x, y, z],
+            distance,
+            n.pose.heading,
+            n.pose.pitch.clamp(-1.55, -0.3),
+        );
         self.inner.mode = NavMode::Map;
         self.inner.fly_to(to, 0.9);
     }
@@ -190,9 +201,28 @@ impl WebMapNavigator {
     /// (degrees); `street` puts it in street view at station `station`.
     #[wasm_bindgen(js_name = setPose)]
     #[allow(clippy::too_many_arguments)]
-    pub fn set_pose(&mut self, x: f64, y: f64, z: f64, heading: f64, pitch: f64, fov: f64, street: bool, station: usize) {
-        self.inner.pose = NavPose { pos: [x, y, z], heading, pitch, fov };
-        self.inner.mode = if street { NavMode::Street } else { NavMode::Map };
+    pub fn set_pose(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: f64,
+        heading: f64,
+        pitch: f64,
+        fov: f64,
+        street: bool,
+        station: usize,
+    ) {
+        self.inner.pose = NavPose {
+            pos: [x, y, z],
+            heading,
+            pitch,
+            fov,
+        };
+        self.inner.mode = if street {
+            NavMode::Street
+        } else {
+            NavMode::Map
+        };
         self.inner.current = station;
     }
 
@@ -279,7 +309,10 @@ impl WebMapNavigator {
     /// `[x0, z0, x1, z1]` of the terrain, empty without any.
     #[wasm_bindgen(js_name = terrainBounds)]
     pub fn terrain_bounds(&self) -> Vec<f64> {
-        self.inner.terrain.bounds().map_or(Vec::new(), |b| b.to_vec())
+        self.inner
+            .terrain
+            .bounds()
+            .map_or(Vec::new(), |b| b.to_vec())
     }
 
     /// `[lowest, highest]` surface.
@@ -305,6 +338,8 @@ impl WebMapNavigator {
     /// The nearest station to (x, z) within `within` metres, or −1.
     #[wasm_bindgen(js_name = nearestStation)]
     pub fn nearest_station(&self, x: f64, z: f64, within: f64) -> i32 {
-        self.inner.nearest_station([x, 0.0, z], within).map_or(-1, |i| i as i32)
+        self.inner
+            .nearest_station([x, 0.0, z], within)
+            .map_or(-1, |i| i as i32)
     }
 }

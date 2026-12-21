@@ -125,10 +125,24 @@ fn the_macro_knows_every_property() {
     let body = &src[src.find("pub fn try_apply(").unwrap()..];
     let body = &body[..body[10..].find("\npub fn ").unwrap() + 10];
     let mut missing = vec![];
-    for line in body.lines().filter(|l| l.starts_with("            \"") && l.contains("=>")) {
+    for line in body
+        .lines()
+        .filter(|l| l.starts_with("            \"") && l.contains("=>"))
+    {
         // (the names, not what a guard compares the value with)
-        let arm = line.split("=>").next().unwrap().split(" if ").next().unwrap();
-        for name in arm.split('"').skip(1).step_by(2).filter(|n| !n.starts_with('-')) {
+        let arm = line
+            .split("=>")
+            .next()
+            .unwrap()
+            .split(" if ")
+            .next()
+            .unwrap();
+        for name in arm
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .filter(|n| !n.starts_with('-'))
+        {
             if !__known_property(name) {
                 missing.push(name.to_owned());
             }
@@ -138,10 +152,18 @@ fn the_macro_knows_every_property() {
     // and nothing it knows that the parser does not read: a name of its
     // own, or a side of `margin` or `padding`, or a logical one
     for name in KNOWN_PROPERTIES {
-        let side = name.starts_with("margin-") || name.starts_with("padding-") || name.contains("inline");
-        assert!(side || src.contains(&format!("\"{name}\"")), "{name} is known but never read");
+        let side =
+            name.starts_with("margin-") || name.starts_with("padding-") || name.contains("inline");
+        assert!(
+            side || src.contains(&format!("\"{name}\"")),
+            "{name} is known but never read"
+        );
     }
-    assert!(__known_property("font-size-") && __known_property("margin-inline-start-") && __known_property("border-beam-speed-"));
+    assert!(
+        __known_property("font-size-")
+            && __known_property("margin-inline-start-")
+            && __known_property("border-beam-speed-")
+    );
     assert!(!__known_property("font-sise-") && !__known_property("colour-"));
 }
 

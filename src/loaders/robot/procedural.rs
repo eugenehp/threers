@@ -50,7 +50,10 @@ impl Builtin {
     /// `IsHalfOpen2D`.
     fn half_open(self) -> bool {
         use Builtin::*;
-        !matches!(self, None | Gradient | Checker | Flat | Pyramid | Ramp | Dome)
+        !matches!(
+            self,
+            None | Gradient | Checker | Flat | Pyramid | Ramp | Dome
+        )
     }
 }
 
@@ -70,7 +73,17 @@ pub(super) struct Spec {
 
 impl Default for Spec {
     fn default() -> Self {
-        Spec { frequency: [1.0, 1.0], seed: 0, warp: 0.0, clip: [0.0, 1.0], power: 1.0, levels: 0, softness: 0.0, invert: false, params: Vec::new() }
+        Spec {
+            frequency: [1.0, 1.0],
+            seed: 0,
+            warp: 0.0,
+            clip: [0.0, 1.0],
+            power: 1.0,
+            levels: 0,
+            softness: 0.0,
+            invert: false,
+            params: Vec::new(),
+        }
     }
 }
 
@@ -131,7 +144,11 @@ fn noise_hash(mut x: u32) -> u32 {
 }
 
 fn hash2(ix: u32, iy: u32, seed: u32) -> u32 {
-    noise_hash(ix.wrapping_mul(374761393).wrapping_add(iy.wrapping_mul(668265263)).wrapping_add(seed.wrapping_mul(1442695041)))
+    noise_hash(
+        ix.wrapping_mul(374761393)
+            .wrapping_add(iy.wrapping_mul(668265263))
+            .wrapping_add(seed.wrapping_mul(1442695041)),
+    )
 }
 
 fn hash01(ix: u32, iy: u32, seed: u32) -> f64 {
@@ -143,7 +160,12 @@ fn fade(t: f64) -> f64 {
 }
 
 fn lattice_grad(i: u32, j: u32, k: u32, seed: u32, x: f64, y: f64, z: f64) -> f64 {
-    let h = noise_hash(i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663) ^ k.wrapping_mul(83492791) ^ seed.wrapping_mul(2654435761));
+    let h = noise_hash(
+        i.wrapping_mul(73856093)
+            ^ j.wrapping_mul(19349663)
+            ^ k.wrapping_mul(83492791)
+            ^ seed.wrapping_mul(2654435761),
+    );
     match h % 12 {
         0 => x + y,
         1 => -x + y,
@@ -203,11 +225,30 @@ fn perlin3(x: f64, y: f64, z: f64, px: i64, py: i64, pz: i64, seed: u32) -> f64 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fbm3(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, octaves: i32, gain: f64, lacunarity: f64, seed: u32) -> f64 {
+fn fbm3(
+    x: f64,
+    y: f64,
+    z: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    octaves: i32,
+    gain: f64,
+    lacunarity: f64,
+    seed: u32,
+) -> f64 {
     let (mut sum, mut amplitude, mut total_sq, mut scale) = (0.0, 1.0, 0.0, 1.0);
     for o in 0..octaves.max(0) {
         let per = |p: f64| if p > 0.0 { periodic_int(p * scale) } else { 0 };
-        let n = perlin3(x * scale, y * scale, z * scale, per(px), per(py), per(pz), seed.wrapping_add((o as u32).wrapping_mul(0x9e3779b9)));
+        let n = perlin3(
+            x * scale,
+            y * scale,
+            z * scale,
+            per(px),
+            per(py),
+            per(pz),
+            seed.wrapping_add((o as u32).wrapping_mul(0x9e3779b9)),
+        );
         sum += amplitude * n;
         total_sq += amplitude * amplitude;
         amplitude *= gain;
@@ -223,8 +264,32 @@ fn warp2d(u: &mut f64, v: &mut f64, fx: f64, fy: f64, warp: f64, seed: u32) {
     let wfx = if fx > 0.0 { fx } else { fy };
     let wfy = if fy > 0.0 { fy } else { fx };
     let (px, py) = (periodic_int(wfx) as f64, periodic_int(wfy) as f64);
-    let wx = 2.0 * fbm3(*u * wfx, *v * wfy, 0.0, px, py, 0.0, 3, 0.5, 2.0, seed.wrapping_add(0x85ebca6b)) - 1.0;
-    let wy = 2.0 * fbm3(*u * wfx, *v * wfy, 0.0, px, py, 0.0, 3, 0.5, 2.0, seed.wrapping_add(0xc2b2ae35)) - 1.0;
+    let wx =
+        2.0 * fbm3(
+            *u * wfx,
+            *v * wfy,
+            0.0,
+            px,
+            py,
+            0.0,
+            3,
+            0.5,
+            2.0,
+            seed.wrapping_add(0x85ebca6b),
+        ) - 1.0;
+    let wy =
+        2.0 * fbm3(
+            *u * wfx,
+            *v * wfy,
+            0.0,
+            px,
+            py,
+            0.0,
+            3,
+            0.5,
+            2.0,
+            seed.wrapping_add(0xc2b2ae35),
+        ) - 1.0;
     *u += warp * wx / wfx;
     *v += warp * wy / wfy;
 }
@@ -244,8 +309,16 @@ fn waves(u: f64, v: f64, fx: f64, fy: f64, phx: f64, phy: f64) -> f64 {
 }
 
 fn pyramid(u: f64, v: f64, fx: f64, fy: f64) -> f64 {
-    let sx = if fx > 0.0 { u * fx - (u * fx).floor() } else { 0.5 };
-    let sy = if fy > 0.0 { v * fy - (v * fy).floor() } else { 0.5 };
+    let sx = if fx > 0.0 {
+        u * fx - (u * fx).floor()
+    } else {
+        0.5
+    };
+    let sy = if fy > 0.0 {
+        v * fy - (v * fy).floor()
+    } else {
+        0.5
+    };
     let (a, b) = ((2.0 * sx - 1.0).abs(), (2.0 * sy - 1.0).abs());
     let d = if a < b { b } else { a };
     clamp(1.0 - d, 0.0, 1.0)
@@ -254,9 +327,17 @@ fn pyramid(u: f64, v: f64, fx: f64, fy: f64) -> f64 {
 fn ramp(u: f64, v: f64, fx: f64, fy: f64, sym: f64) -> f64 {
     let coord = if fx > 0.0 { u } else { v };
     let freq = if fx > 0.0 { fx } else { fy };
-    let s = if freq == 1.0 { clamp(coord, 0.0, 1.0) } else { coord * freq - (coord * freq).floor() };
+    let s = if freq == 1.0 {
+        clamp(coord, 0.0, 1.0)
+    } else {
+        coord * freq - (coord * freq).floor()
+    };
     let h = if s <= sym {
-        if sym > 0.0 { s / sym } else { 1.0 }
+        if sym > 0.0 {
+            s / sym
+        } else {
+            1.0
+        }
     } else if sym < 1.0 {
         (1.0 - s) / (1.0 - sym)
     } else {
@@ -266,8 +347,16 @@ fn ramp(u: f64, v: f64, fx: f64, fy: f64, sym: f64) -> f64 {
 }
 
 fn dome(u: f64, v: f64, fx: f64, fy: f64, plateau: f64) -> f64 {
-    let sx = if fx > 0.0 { u * fx - (u * fx).floor() } else { 0.5 };
-    let sy = if fy > 0.0 { v * fy - (v * fy).floor() } else { 0.5 };
+    let sx = if fx > 0.0 {
+        u * fx - (u * fx).floor()
+    } else {
+        0.5
+    };
+    let sy = if fy > 0.0 {
+        v * fy - (v * fy).floor()
+    } else {
+        0.5
+    };
     let r = (2.0 * sx - 1.0).hypot(2.0 * sy - 1.0);
     1.0 - smoothstep(plateau, 1.0, r)
 }
@@ -319,10 +408,18 @@ fn dunes(u: f64, v: f64, fx: f64, fy: f64, angle: f64, sym: f64) -> f64 {
     let freq = if fx > 0.0 { fx } else { fy };
     let a = if fx > 0.0 { u } else { v };
     let b = if fx > 0.0 { v } else { -u };
-    let rx = if angle != 0.0 { a * angle.cos() - b * angle.sin() } else { a };
+    let rx = if angle != 0.0 {
+        a * angle.cos() - b * angle.sin()
+    } else {
+        a
+    };
     let s = rx * freq - (rx * freq).floor();
     let w = if s <= sym {
-        if sym > 0.0 { s / sym } else { 1.0 }
+        if sym > 0.0 {
+            s / sym
+        } else {
+            1.0
+        }
     } else if sym < 1.0 {
         (1.0 - s) / (1.0 - sym)
     } else {
@@ -345,14 +442,31 @@ fn brick(u: f64, v: f64, fx: f64, fy: f64, mortar: f64, variation: f64, seed: u3
     if mortar > 0.0 {
         let mx = mortar;
         let my = 0.49f64.min(mortar * (rows / cols));
-        top = smoothstep(0.0, mx, fxf) * smoothstep(0.0, mx, 1.0 - fxf) * smoothstep(0.0, my, fyf) * smoothstep(0.0, my, 1.0 - fyf);
+        top = smoothstep(0.0, mx, fxf)
+            * smoothstep(0.0, mx, 1.0 - fxf)
+            * smoothstep(0.0, my, fyf)
+            * smoothstep(0.0, my, 1.0 - fyf);
     }
-    let id = hash01(wrap_lattice(ix, px), wrap_lattice(iy, py), seed ^ 0x517cc1b7);
+    let id = hash01(
+        wrap_lattice(ix, px),
+        wrap_lattice(iy, py),
+        seed ^ 0x517cc1b7,
+    );
     top * (1.0 - variation * id)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn craters(u: f64, v: f64, fx: f64, fy: f64, px: i64, py: i64, layers: i32, density: f64, seed: u32) -> f64 {
+fn craters(
+    u: f64,
+    v: f64,
+    fx: f64,
+    fy: f64,
+    px: i64,
+    py: i64,
+    layers: i32,
+    density: f64,
+    seed: u32,
+) -> f64 {
     let (mut h, mut depth, mut scale) = (0.65, 0.36, 1i64);
     for l in 0..layers.max(0) {
         let s = scale as f64;
@@ -379,7 +493,11 @@ fn craters(u: f64, v: f64, fx: f64, fy: f64, px: i64, py: i64, layers: i32, dens
                 if r >= 1.6 {
                     continue;
                 }
-                let bowl = if r < 1.0 { (r * r - 1.0) * (1.0 - 0.18 * (1.0 - r) * (1.0 - r)) } else { 0.0 };
+                let bowl = if r < 1.0 {
+                    (r * r - 1.0) * (1.0 - 0.18 * (1.0 - r) * (1.0 - r))
+                } else {
+                    0.0
+                };
                 let rim_x = r - 1.0;
                 let rim = 0.24 * (-rim_x * rim_x * 9.0).exp();
                 let mut profile = bowl + rim;
@@ -402,7 +520,12 @@ fn uniform(u: f64, v: f64, fx: f64, fy: f64, px: i64, py: i64, seed: u32) -> f64
     let (tx, ty) = (x - ix as f64, y - iy as f64);
     let (i0, i1) = (wrap_lattice(ix, px), wrap_lattice(ix + 1, px));
     let (j0, j1) = (wrap_lattice(iy, py), wrap_lattice(iy + 1, py));
-    let (v00, v10, v01, v11) = (hash01(i0, j0, seed), hash01(i1, j0, seed), hash01(i0, j1, seed), hash01(i1, j1, seed));
+    let (v00, v10, v01, v11) = (
+        hash01(i0, j0, seed),
+        hash01(i1, j0, seed),
+        hash01(i0, j1, seed),
+        hash01(i1, j1, seed),
+    );
     let a = v00 + tx * (v10 - v00);
     let b = v01 + tx * (v11 - v01);
     a + ty * (b - a)
@@ -433,9 +556,17 @@ pub(super) fn scalars(b: Builtin, s: &Spec, w: usize, h: usize, force_inclusive:
     match b {
         Builtin::Gradient => {
             for r in 0..h {
-                let y0 = if h > 1 { 1.0 - 2.0 * r as f64 / (h - 1) as f64 } else { 0.0 };
+                let y0 = if h > 1 {
+                    1.0 - 2.0 * r as f64 / (h - 1) as f64
+                } else {
+                    0.0
+                };
                 for c in 0..w {
-                    let mut x = if w > 1 { 2.0 * c as f64 / (w - 1) as f64 - 1.0 } else { 0.0 };
+                    let mut x = if w > 1 {
+                        2.0 * c as f64 / (w - 1) as f64 - 1.0
+                    } else {
+                        0.0
+                    };
                     let mut y = y0;
                     if s.warp > 0.0 {
                         let (mut u, mut v) = (0.5 * (x + 1.0), 0.5 * (1.0 - y));
@@ -454,7 +585,8 @@ pub(super) fn scalars(b: Builtin, s: &Spec, w: usize, h: usize, force_inclusive:
                 let top = r < h / 2;
                 for c in 0..w {
                     let alt = if s.warp > 0.0 {
-                        let (mut u, mut v) = ((c as f64 + 0.5) / w as f64, (r as f64 + 0.5) / h as f64);
+                        let (mut u, mut v) =
+                            ((c as f64 + 0.5) / w as f64, (r as f64 + 0.5) / h as f64);
                         warp2d(&mut u, &mut v, s.frequency[0], s.frequency[1], s.warp, seed);
                         u -= u.floor();
                         v -= v.floor();
@@ -485,7 +617,11 @@ fn procedural(out: &mut [f32], b: Builtin, s: &Spec, w: usize, h: usize, force_i
     let useed = s.seed as u32;
     let inclusive = force_inclusive || !b.half_open();
     let p = &s.params;
-    let octaves = if b == Perlin { param(p, 0, 4.0) as i32 } else { 0 };
+    let octaves = if b == Perlin {
+        param(p, 0, 4.0) as i32
+    } else {
+        0
+    };
     let gain = param(p, 1, 0.5);
     let lacunarity = param(p, 2, 2.0);
     let p0 = param(p, 0, 0.0);
@@ -497,40 +633,76 @@ fn procedural(out: &mut [f32], b: Builtin, s: &Spec, w: usize, h: usize, force_i
     let sym_dune = param(p, 1, 0.72);
     let mortar = param(p, 0, 0.06);
     let variation = param(p, 1, 0.25);
-    let layers = if b == Craters { param(p, 0, 3.0) as i32 } else { 0 };
+    let layers = if b == Craters {
+        param(p, 0, 3.0) as i32
+    } else {
+        0
+    };
     let density = param(p, 1, 0.6);
-    let sym = inclusive && s.warp == 0.0 && (b == Pyramid || b == Dome || (b == Ramp && sym_ramp == 0.5));
+    let sym =
+        inclusive && s.warp == 0.0 && (b == Pyramid || b == Dome || (b == Ramp && sym_ramp == 0.5));
     for r in 0..h {
         let rs = if sym && py > 0 { r.min(h - 1 - r) } else { r };
         let v0 = if inclusive {
-            if h > 1 { rs as f64 / (h - 1) as f64 } else { 0.5 }
+            if h > 1 {
+                rs as f64 / (h - 1) as f64
+            } else {
+                0.5
+            }
         } else {
             r as f64 / h as f64
         };
         for c in 0..w {
             let cs = if sym && px > 0 { c.min(w - 1 - c) } else { c };
             let mut u = if inclusive {
-                if w > 1 { cs as f64 / (w - 1) as f64 } else { 0.5 }
+                if w > 1 {
+                    cs as f64 / (w - 1) as f64
+                } else {
+                    0.5
+                }
             } else {
                 c as f64 / w as f64
             };
             let mut v = v0;
             warp2d(&mut u, &mut v, fx, fy, s.warp, useed);
             let t = match b {
-                Perlin => fbm3(u * fx, v * fy, 0.0, fx, fy, 0.0, octaves, gain, lacunarity, useed),
+                Perlin => fbm3(
+                    u * fx,
+                    v * fy,
+                    0.0,
+                    fx,
+                    fy,
+                    0.0,
+                    octaves,
+                    gain,
+                    lacunarity,
+                    useed,
+                ),
                 Waves => waves(u, v, fx, fy, p0, p1),
                 Pyramid => pyramid(u, v, fx, fy),
                 Ramp => ramp(u, v, fx, fy, sym_ramp),
                 Dome => dome(u, v, fx, fy, p0),
-                Voronoi => clamp(voronoi(u * fx, v * fy, px, py, jitter, useed).0 * 1.15, 0.0, 1.0),
+                Voronoi => clamp(
+                    voronoi(u * fx, v * fy, px, py, jitter, useed).0 * 1.15,
+                    0.0,
+                    1.0,
+                ),
                 VoronoiEdge => {
                     let (f1, f2, _) = voronoi(u * fx, v * fy, px, py, jitter, useed);
                     let d = f2 - f1;
-                    if vwidth > 0.0 { smoothstep(0.0, vwidth, d) } else { clamp(d, 0.0, 1.0) }
+                    if vwidth > 0.0 {
+                        smoothstep(0.0, vwidth, d)
+                    } else {
+                        clamp(d, 0.0, 1.0)
+                    }
                 }
                 VoronoiCell => {
                     let (f1, f2, id) = voronoi(u * fx, v * fy, px, py, jitter, useed);
-                    if vgap > 0.0 { smoothstep(0.3 * vgap, vgap, f2 - f1) * (0.25 + 0.75 * id) } else { id }
+                    if vgap > 0.0 {
+                        smoothstep(0.3 * vgap, vgap, f2 - f1) * (0.25 + 0.75 * id)
+                    } else {
+                        id
+                    }
                 }
                 Dunes => dunes(u, v, fx, fy, p0, sym_dune),
                 Brick => brick(u, v, fx, fy, mortar, variation, useed),

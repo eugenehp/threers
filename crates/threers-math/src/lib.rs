@@ -11,6 +11,8 @@
 //! code written against that path does not change; depend on this crate
 //! directly for the math alone.
 
+/// ACES 1.0's SDR output transform, held to OpenColorIO's.
+pub mod aces;
 mod box2;
 mod box3;
 mod color;
@@ -20,8 +22,8 @@ mod color_schemes;
 mod color_space;
 mod cylindrical;
 mod density;
-pub mod ellipse;
 pub mod easing;
+pub mod ellipse;
 mod euler;
 /// A flame's flicker and sway, shared by everything near a flame, and a
 /// flicker at a given frequency.
@@ -42,14 +44,12 @@ mod quaternion;
 mod ray;
 mod rng;
 mod scale;
-mod treemap;
 mod sphere;
 mod spherical;
 pub mod srgb;
 pub mod std_sort;
-/// ACES 1.0's SDR output transform, held to OpenColorIO's.
-pub mod aces;
 pub mod tone_mapping;
+mod treemap;
 mod triangle;
 mod triangulate;
 mod vector2;
@@ -80,9 +80,9 @@ pub use scale::{
     tick_step, ticks, ScaleBand, ScaleLinear, ScaleLog, ScalePow,
 };
 pub use sphere::Sphere;
-pub use treemap::squarify;
 pub use spherical::Spherical;
 pub use tone_mapping::{AgxLook, ToneMapping};
+pub use treemap::squarify;
 pub use triangle::Triangle;
 #[doc(hidden)]
 pub use triangulate::open_ring;

@@ -26,7 +26,9 @@
 //! cargo run --release --example geometry_nodes_textures
 //! ```
 
-use threers::geometry_nodes::{nodes, Domain, Field, Geometry, InputKind, NodeTree, TextureKind, TextureOutput};
+use threers::geometry_nodes::{
+    nodes, Domain, Field, Geometry, InputKind, NodeTree, TextureKind, TextureOutput,
+};
 use threers::lights::Light;
 use threers::postprocessing::{EffectComposer, OutputPass, RenderPass};
 use threers::prelude::*;
@@ -44,23 +46,63 @@ fn standard(hex: u32, roughness: f32, metalness: f32) -> StandardMaterial {
 
 fn rock() -> Geometry {
     let ball = nodes::ico_sphere(0.6, 5);
-    let cells = Field::texture(TextureKind::Voronoi, Field::Position, 3.0, 1.0, TextureOutput::Fac);
-    let pushed = nodes::set_position(&ball, &true.into(), None, &Field::Normal.mul(cells.clone().mul(0.18f32)));
-    let ramp = Field::color_ramp(cells, vec![(0.1, [0.25, 0.22, 0.2, 1.0]), (0.5, [0.55, 0.5, 0.42, 1.0]), (0.8, [0.85, 0.8, 0.7, 1.0])]);
+    let cells = Field::texture(
+        TextureKind::Voronoi,
+        Field::Position,
+        3.0,
+        1.0,
+        TextureOutput::Fac,
+    );
+    let pushed = nodes::set_position(
+        &ball,
+        &true.into(),
+        None,
+        &Field::Normal.mul(cells.clone().mul(0.18f32)),
+    );
+    let ramp = Field::color_ramp(
+        cells,
+        vec![
+            (0.1, [0.25, 0.22, 0.2, 1.0]),
+            (0.5, [0.55, 0.5, 0.42, 1.0]),
+            (0.8, [0.85, 0.8, 0.7, 1.0]),
+        ],
+    );
     nodes::store_named_attribute(&pushed, Domain::Point, "color", &ramp)
 }
 
 fn vase() -> Geometry {
-    let spine = nodes::resample_curve(&nodes::curve_line(Vector3::new(0.0, -0.8, 0.0), Vector3::new(0.0, 0.8, 0.0)), 48);
+    let spine = nodes::resample_curve(
+        &nodes::curve_line(Vector3::new(0.0, -0.8, 0.0), Vector3::new(0.0, 0.8, 0.0)),
+        48,
+    );
     let profile = Field::float_curve(
         Field::input(InputKind::SplineFactor),
-        vec![(0.0, 0.45), (0.15, 0.6), (0.45, 0.75), (0.75, 0.32), (0.9, 0.28), (1.0, 0.42)],
+        vec![
+            (0.0, 0.45),
+            (0.15, 0.6),
+            (0.45, 0.75),
+            (0.75, 0.32),
+            (0.9, 0.28),
+            (1.0, 0.42),
+        ],
     );
     let shaped = nodes::set_curve_radius(&spine, &true.into(), &profile);
     let body = nodes::curve_to_mesh(&shaped, Some(&nodes::curve_circle(48, 0.8)), true);
     // Bands up the height: the wave runs along X, so feed it Y.
-    let bands = Field::texture(TextureKind::WaveBands, Field::combine(Field::Position.y(), 0.0.into(), 0.0.into()), 0.8, 0.0, TextureOutput::Fac);
-    let colour = Field::color_ramp(bands, vec![(0.0, [0.15, 0.3, 0.55, 1.0]), (1.0, [0.92, 0.88, 0.78, 1.0])]);
+    let bands = Field::texture(
+        TextureKind::WaveBands,
+        Field::combine(Field::Position.y(), 0.0.into(), 0.0.into()),
+        0.8,
+        0.0,
+        TextureOutput::Fac,
+    );
+    let colour = Field::color_ramp(
+        bands,
+        vec![
+            (0.0, [0.15, 0.3, 0.55, 1.0]),
+            (1.0, [0.92, 0.88, 0.78, 1.0]),
+        ],
+    );
     nodes::store_named_attribute(&body, Domain::Point, "color", &colour)
 }
 
@@ -72,10 +114,18 @@ fn ribbon() -> Geometry {
     let r = nodes::curve_to_mesh(&tilted, Some(&strip), false);
     // Both sides drawn.
     let back = nodes::flip_faces(&r, &true.into());
-    let colour = Field::color_ramp(Field::Position.y().map_range(0.0, 1.5, 0.0, 1.0), vec![(0.0, [0.9, 0.3, 0.3, 1.0]), (1.0, [0.95, 0.8, 0.25, 1.0])]);
+    let colour = Field::color_ramp(
+        Field::Position.y().map_range(0.0, 1.5, 0.0, 1.0),
+        vec![(0.0, [0.9, 0.3, 0.3, 1.0]), (1.0, [0.95, 0.8, 0.25, 1.0])],
+    );
     let g = nodes::join(&[r, back]);
     let g = nodes::store_named_attribute(&g, Domain::Point, "color", &colour);
-    nodes::transform(&g, Vector3::new(0.0, -0.75, 0.0), Vector3::ZERO, Vector3::ONE)
+    nodes::transform(
+        &g,
+        Vector3::new(0.0, -0.75, 0.0),
+        Vector3::ZERO,
+        Vector3::ONE,
+    )
 }
 
 fn badge() -> Geometry {
@@ -83,9 +133,18 @@ fn badge() -> Geometry {
     let round = nodes::fillet_curve(&star, 0.12, 5);
     let flat = nodes::fill_curve(&round);
     let solid = nodes::extrude_mesh(&flat, &true.into(), None, 0.12, false);
-    let colour = Field::switch(Field::attribute("top"), Field::vector(0.95, 0.78, 0.3), Field::vector(0.6, 0.42, 0.15));
+    let colour = Field::switch(
+        Field::attribute("top"),
+        Field::vector(0.95, 0.78, 0.3),
+        Field::vector(0.6, 0.42, 0.15),
+    );
     let g = nodes::store_named_attribute(&solid, Domain::Face, "color", &colour);
-    nodes::transform(&g, Vector3::ZERO, Vector3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0), Vector3::ONE)
+    nodes::transform(
+        &g,
+        Vector3::ZERO,
+        Vector3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        Vector3::ONE,
+    )
 }
 
 fn panels() -> Geometry {
@@ -93,9 +152,20 @@ fn panels() -> Geometry {
     // Pentagons are smaller than hexagons: colour the faces below the mean
     // area (Attribute Statistic) dark.
     let area = Field::input(InputKind::FaceArea);
-    let mean = nodes::attribute_statistic(&dual, Domain::Face, &area, &true.into()).mean.x;
+    let mean = nodes::attribute_statistic(&dual, Domain::Face, &area, &true.into())
+        .mean
+        .x;
     let small = area.lt(mean * 0.92);
-    let coloured = nodes::store_named_attribute(&dual, Domain::Face, "color", &Field::switch(small, Field::vector(0.1, 0.1, 0.12), Field::vector(0.95, 0.95, 0.92)));
+    let coloured = nodes::store_named_attribute(
+        &dual,
+        Domain::Face,
+        "color",
+        &Field::switch(
+            small,
+            Field::vector(0.1, 0.1, 0.12),
+            Field::vector(0.95, 0.95, 0.92),
+        ),
+    );
     let loose = nodes::split_edges(&coloured, &true.into());
     let shrunk = nodes::scale_elements(&loose, &true.into(), &0.9.into(), None);
     nodes::extrude_mesh(&shrunk, &true.into(), None, 0.03, true)
@@ -105,10 +175,19 @@ fn blocks() -> Geometry {
     let mut parts = Vec::new();
     for k in 0..5 {
         let w = 1.0 - k as f32 * 0.15;
-        parts.push(nodes::transform(&nodes::mesh_cube(Vector3::new(w, 0.28, w)), Vector3::new(0.0, -0.75 + k as f32 * 0.3, 0.0), Vector3::new(0.0, k as f32 * 0.3, 0.0), Vector3::ONE));
+        parts.push(nodes::transform(
+            &nodes::mesh_cube(Vector3::new(w, 0.28, w)),
+            Vector3::new(0.0, -0.75 + k as f32 * 0.3, 0.0),
+            Vector3::new(0.0, k as f32 * 0.3, 0.0),
+            Vector3::ONE,
+        ));
     }
     let stack = nodes::join(&parts);
-    let odd = Field::binary(threers::geometry_nodes::Binary::Modulo, Field::input(InputKind::MeshIsland), 2i32.into());
+    let odd = Field::binary(
+        threers::geometry_nodes::Binary::Modulo,
+        Field::input(InputKind::MeshIsland),
+        2i32.into(),
+    );
     nodes::set_material_index(&stack, &true.into(), &odd)
 }
 
@@ -139,9 +218,17 @@ const SPIRES: &str = r#"{
 
 fn spires() -> Geometry {
     let g = NodeTree::from_json(SPIRES).unwrap().evaluate().unwrap();
-    let colour = Field::color_ramp(Field::Position.y().map_range(0.0, 1.2, 0.0, 1.0), vec![(0.0, [0.3, 0.35, 0.6, 1.0]), (1.0, [0.75, 0.85, 1.0, 1.0])]);
+    let colour = Field::color_ramp(
+        Field::Position.y().map_range(0.0, 1.2, 0.0, 1.0),
+        vec![(0.0, [0.3, 0.35, 0.6, 1.0]), (1.0, [0.75, 0.85, 1.0, 1.0])],
+    );
     let g = nodes::store_named_attribute(&g, Domain::Point, "color", &colour);
-    nodes::transform(&g, Vector3::new(0.0, -0.85, 0.0), Vector3::ZERO, Vector3::ONE)
+    nodes::transform(
+        &g,
+        Vector3::new(0.0, -0.85, 0.0),
+        Vector3::ZERO,
+        Vector3::ONE,
+    )
 }
 
 /// Simulation: each frame a bead is added further round and higher; the
@@ -178,18 +265,34 @@ fn beads() -> Geometry {
     for _ in 0..48 {
         g = sim.step(1.0 / 24.0).unwrap();
     }
-    let colour = Field::texture(TextureKind::Voronoi, Field::Position, 6.0, 1.0, TextureOutput::Color);
+    let colour = Field::texture(
+        TextureKind::Voronoi,
+        Field::Position,
+        6.0,
+        1.0,
+        TextureOutput::Color,
+    );
     let g = nodes::store_named_attribute(&g, Domain::Point, "color", &colour);
-    nodes::transform(&g, Vector3::new(0.0, -0.8, 0.0), Vector3::ZERO, Vector3::ONE)
+    nodes::transform(
+        &g,
+        Vector3::new(0.0, -0.8, 0.0),
+        Vector3::ZERO,
+        Vector3::ONE,
+    )
 }
 
 fn main() {
-    let builders: [fn() -> Geometry; 8] = [rock, vase, ribbon, badge, panels, blocks, spires, beads];
+    let builders: [fn() -> Geometry; 8] =
+        [rock, vase, ribbon, badge, panels, blocks, spires, beads];
     let objects: Vec<Geometry> = builders.iter().map(|b| b()).collect();
 
     let mut s = Scene::new();
     s.background = Color::from_hex(0x1b1f27);
-    s.add_light(HemisphereLight::new(Color::from_hex(0xc8d8ff), Color::from_hex(0x2a241c), 0.8));
+    s.add_light(HemisphereLight::new(
+        Color::from_hex(0xc8d8ff),
+        Color::from_hex(0x2a241c),
+        0.8,
+    ));
     let mut sun = DirectionalLight::new(Color::from_hex(0xfff2e0), 2.4);
     sun.cast_shadow = true;
     sun.shadow.camera_size = 14.0;
@@ -197,7 +300,10 @@ fn main() {
     let mut l = Object3D::light(Light::Directional(sun));
     l.position = Vector3::new(-5.0, 9.0, 6.0);
     s.add(l);
-    let mut floor = Object3D::mesh(Mesh::new(PlaneGeometry::new(30.0, 30.0), standard(0x6c6a66, 0.9, 0.0).into()));
+    let mut floor = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(30.0, 30.0),
+        standard(0x6c6a66, 0.9, 0.0).into(),
+    ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     floor.position.y = -0.9;
     floor.receive_shadow = true;
@@ -211,7 +317,10 @@ fn main() {
         } else {
             Mesh::with_materials(
                 std::sync::Arc::new(geometry),
-                vec![std::sync::Arc::new(standard(0x8c8f96, 0.85, 0.0).into()), std::sync::Arc::new(standard(0xd4a24c, 0.35, 0.4).into())],
+                vec![
+                    std::sync::Arc::new(standard(0x8c8f96, 0.85, 0.0).into()),
+                    std::sync::Arc::new(standard(0xd4a24c, 0.35, 0.4).into()),
+                ],
             )
         };
         let mut o = Object3D::mesh(mesh);

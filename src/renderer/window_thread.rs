@@ -69,8 +69,8 @@
 //! The window's renderer must be on the wgpu backend. The native Metal
 //! window cannot leave the main thread.
 
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -213,15 +213,21 @@ impl WindowThread {
     /// runs with the [`ThreadControl`] and returns the handler, and a first
     /// frame is asked for. Fails for a renderer on the native Metal
     /// backend, which must stay on the main thread.
-    pub fn spawn<I, H>(window: Arc<Window>, renderer: WindowRenderer, init: I) -> Result<Self, String>
+    pub fn spawn<I, H>(
+        window: Arc<Window>,
+        renderer: WindowRenderer,
+        init: I,
+    ) -> Result<Self, String>
     where
         I: FnOnce(&mut ThreadControl) -> H + Send + 'static,
         H: FnMut(ThreadEvent, &mut ThreadControl) + 'static,
     {
         if renderer.is_native_metal() {
-            return Err("a window on the native Metal backend can't be drawn on another thread; \
+            return Err(
+                "a window on the native Metal backend can't be drawn on another thread; \
                  use the wgpu backend (unset THREERS_BACKEND)"
-                .into());
+                    .into(),
+            );
         }
         let renderer = SendRenderer(renderer);
         let size = window.inner_size();

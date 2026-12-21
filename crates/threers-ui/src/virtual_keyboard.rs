@@ -81,8 +81,8 @@ mod swipe;
 mod types;
 
 pub use config::{
-    keys, Align, Key, KeyAction, KeyColor, KeyLook, KeySize, KeyboardConfig, KeyboardTheme, Modifier,
-    Page, Placement, ReturnKey,
+    keys, Align, Key, KeyAction, KeyColor, KeyLook, KeySize, KeyboardConfig, KeyboardTheme,
+    Modifier, Page, Placement, ReturnKey,
 };
 pub use context::{current_word, period_shortcut, wants_capital, AutoCapitalize};
 pub use feedback::{Haptic, KeyFeedback, KeyPress, KeySound, PressStyle};
@@ -988,7 +988,10 @@ impl VirtualKeyboard {
                     // as the config has it (a terminal's faster, say)
                     let (hold, every) = {
                         let b = self.board.borrow();
-                        (b.active.repeat_delay.max(0.05), b.active.repeat_interval.max(0.01))
+                        (
+                            b.active.repeat_delay.max(0.05),
+                            b.active.repeat_interval.max(0.01),
+                        )
                     };
                     let id = if repeats {
                         // Every `every`, from `hold` on.
@@ -1369,7 +1372,14 @@ impl VirtualKeyboard {
                 s.flex_shrink = 0.0;
             });
         }
-        let label = ui.add_text(face, if icon.is_some() { String::new() } else { label_text.clone() });
+        let label = ui.add_text(
+            face,
+            if icon.is_some() {
+                String::new()
+            } else {
+                label_text.clone()
+            },
+        );
         if icon.is_some() {
             ui.update_style(label, |s| s.display = Display::None);
         }
@@ -1457,8 +1467,15 @@ impl VirtualKeyboard {
         // a terminal's keyboard: every key that types goes on while held
         // (but letters, while a swipe decoder reads strokes across them)
         let letter = matches!(&key.action, KeyAction::Text(t) if t.chars().count() == 1 && t.chars().all(char::is_alphabetic));
-        let key = if cfg.repeat_typing && matches!(key.action, KeyAction::Text(_)) && !(letter && self.swiping.get()) {
-            Key { repeats: true, alternates: Vec::new(), ..key }
+        let key = if cfg.repeat_typing
+            && matches!(key.action, KeyAction::Text(_))
+            && !(letter && self.swiping.get())
+        {
+            Key {
+                repeats: true,
+                alternates: Vec::new(),
+                ..key
+            }
         } else {
             key
         };
@@ -1662,7 +1679,9 @@ impl VirtualKeyboard {
     /// (then let go); true when they were.
     fn send(&self, keys: impl IntoIterator<Item = String>) -> bool {
         let mods = std::mem::take(&mut self.board.borrow_mut().mods);
-        self.queue.borrow_mut().extend(keys.into_iter().map(|k| (k, mods)));
+        self.queue
+            .borrow_mut()
+            .extend(keys.into_iter().map(|k| (k, mods)));
         mods != KeyModifiers::default()
     }
 
@@ -2356,8 +2375,16 @@ impl VirtualKeyboard {
                 let (x0, y0) = (sheet.x - ox, sheet.y - oy);
                 // (in a window smaller than it, its top left is what shows)
                 let within = |v: f32, least: f32, most: f32| v.min(most).max(least);
-                let nx = within(ox + x - px, panel.x - x0, panel.x + panel.width - sheet.width - x0);
-                let ny = within(oy + y - py, root.y - y0, panel.y + panel.height - sheet.height - y0);
+                let nx = within(
+                    ox + x - px,
+                    panel.x - x0,
+                    panel.x + panel.width - sheet.width - x0,
+                );
+                let ny = within(
+                    oy + y - py,
+                    root.y - y0,
+                    panel.y + panel.height - sheet.height - y0,
+                );
                 {
                     let mut b = self.board.borrow_mut();
                     b.offset = (nx, ny);
@@ -2648,14 +2675,22 @@ impl VirtualKeyboard {
         // finger: each costs its own few pixels, so a long swipe draws as
         // fast as a short one. (Strokes of all of it, stacked, worked out
         // every pixel round it against every piece of it, eight times over.)
-        let length: f32 = pts.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum();
+        let length: f32 = pts
+            .windows(2)
+            .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
+            .sum();
         // each place is under about this many of them
         const OVER: f32 = 4.0;
         let alpha = 1.0 - (1.0 - 0.8 * fade).powf(1.0 / OVER);
         let colour: crate::Rgba = [0.0, 0.48, 1.0, alpha];
         let size = |at: f32| 2.0 + 6.0 * at / length.max(1.0);
         let mut dot = |x: f32, y: f32, d: f32| {
-            let r = crate::Rect { x: x - d / 2.0, y: y - d / 2.0, width: d, height: d };
+            let r = crate::Rect {
+                x: x - d / 2.0,
+                y: y - d / 2.0,
+                width: d,
+                height: d,
+            };
             painter.fill_rounded_rect(r, d / 2.0, d / 2.0, colour);
         };
         let (mut along, mut next) = (0.0f32, 0.0f32);

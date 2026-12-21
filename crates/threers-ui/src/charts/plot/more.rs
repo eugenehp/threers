@@ -25,7 +25,11 @@ pub(super) use extra::{bump, candlestick, marimekko};
 /// How far in a value axis down the left puts its plot: room for `y`'s
 /// widest tick.
 fn axis_left(y: &ScaleLinear, count: usize) -> f32 {
-    tick_texts(&y.ticks(count)).iter().map(|t| text_width(t, 10.0)).fold(0.0, f32::max) + 10.0
+    tick_texts(&y.ticks(count))
+        .iter()
+        .map(|t| text_width(t, 10.0))
+        .fold(0.0, f32::max)
+        + 10.0
 }
 
 /// A plot under `node`, `h` tall, with a value axis down its left from
@@ -50,7 +54,12 @@ fn plot_with_axis(
     });
     for (t, text) in ticks.iter().zip(&texts) {
         let at = y.get(*t).round();
-        let line = ui.add_box(plot, css(&format!("position: absolute; height: 1px; left: {left}px; right: {right}px; top: {at}px")));
+        let line = ui.add_box(
+            plot,
+            css(&format!(
+                "position: absolute; height: 1px; left: {left}px; right: {right}px; top: {at}px"
+            )),
+        );
         ui.token_style(line, &[("background", Token::Separator)]);
         hide(ui, line);
         let tick = ui.add_box(plot, css(&format!("position: absolute; left: 0px; font-size: 10px; text-align: right; top: {}px; width: {}px", at - 6.0, left - 6.0)));
@@ -58,8 +67,16 @@ fn plot_with_axis(
         ui.add_text(tick, text.as_str());
         hide(ui, tick);
     }
-    let area = ui.add_box(plot, css(&format!("position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px")));
-    let marks = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; });
+    let area = ui.add_box(
+        plot,
+        css(&format!(
+            "position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px"
+        )),
+    );
+    let marks = ui.add_box(
+        area,
+        style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; },
+    );
     hide(ui, marks);
     (plot, area, marks)
 }
@@ -88,7 +105,10 @@ fn bottom_label(ui: &mut Ui, marks: NodeId, h: f32, centre: f32, span: f32, text
 /// A target over `[left, right]` across, the area's height: an item to
 /// assistive technology named `name`, the first a Tab stop.
 fn column(ui: &mut Ui, area: NodeId, left: f32, right: f32, first: bool, name: String) -> NodeId {
-    let c = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; border-radius: 4px; });
+    let c = ui.add_box(
+        area,
+        style! { position: absolute; top: 0px; bottom: 0px; border-radius: 4px; },
+    );
     ui.update_style(c, |s| {
         s.left = Length::Percent(left * 100.0);
         s.width = Length::Percent((right - left) * 100.0);
@@ -137,9 +157,13 @@ fn finish(
 // ── Heatmap ─────────────────────────────────────────────────────────────
 
 /// One hue, light to dark: blue's steps 100 to 700.
-const BLUES: [u32; 7] = [0xcde2fb, 0x9ec5f4, 0x6da7ec, 0x3987e5, 0x256abf, 0x184f95, 0x0d366b];
+const BLUES: [u32; 7] = [
+    0xcde2fb, 0x9ec5f4, 0x6da7ec, 0x3987e5, 0x256abf, 0x184f95, 0x0d366b,
+];
 /// Red's, for values under zero.
-const REDS: [u32; 7] = [0xfbd5d4, 0xf4a7a5, 0xec7b79, 0xe34948, 0xc4302f, 0x9f2121, 0x7a1414];
+const REDS: [u32; 7] = [
+    0xfbd5d4, 0xf4a7a5, 0xec7b79, 0xe34948, 0xc4302f, 0x9f2121, 0x7a1414,
+];
 
 /// The colour `t` (0 to 1) of the way along `steps`.
 fn along(steps: &[u32], t: f32) -> Rgba {
@@ -168,7 +192,10 @@ pub(super) fn heatmap(
     let categories = names(categories, n);
     let m = series.len();
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     for k in 0..m {
         for i in 0..n {
@@ -200,14 +227,24 @@ pub(super) fn heatmap(
         }
     };
 
-    let left = (series.iter().map(|s| text_width(&s.name, 11.0)).fold(0.0, f32::max) + 10.0).min(140.0);
+    let left = (series
+        .iter()
+        .map(|s| text_width(&s.name, 11.0))
+        .fold(0.0, f32::max)
+        + 10.0)
+        .min(140.0);
     let (h, top) = (st.height, 2.0);
     let plot = ui.add_box(node, style! { position: relative; });
     ui.update_style(plot, |s| {
         s.height = Length::Px(h);
         s.width = st.width.map_or(Length::Percent(100.0), Length::Px);
     });
-    let area = ui.add_box(plot, css(&format!("position: absolute; top: 0px; bottom: 0px; right: 4px; left: {left}px")));
+    let area = ui.add_box(
+        plot,
+        css(&format!(
+            "position: absolute; top: 0px; bottom: 0px; right: 4px; left: {left}px"
+        )),
+    );
     let rows = ScaleBand::new(m, [top, h - BOTTOM]);
     let cell_w = st.width.map(|w| (w - left - 4.0) / n.max(1) as f32);
     let rh = rows.bandwidth();
@@ -236,7 +273,10 @@ pub(super) fn heatmap(
                     let fits = match st.value_labels {
                         ValueLabels::None => false,
                         ValueLabels::All => true,
-                        ValueLabels::Auto => cell_w.map_or(n <= 10, |w| text_width(&said, 10.0) + 6.0 <= w) && rh >= 14.0,
+                        ValueLabels::Auto => {
+                            cell_w.map_or(n <= 10, |w| text_width(&said, 10.0) + 6.0 <= w)
+                                && rh >= 14.0
+                        }
                     };
                     if fits {
                         let t = ui.add_box(c, css(&format!("color: {ink}")));
@@ -270,14 +310,22 @@ pub(super) fn heatmap(
     let marks = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; pointer-events: none; });
     hide(ui, marks);
     let room = cell_w.unwrap_or(320.0 / n.max(1) as f32);
-    let widest = categories.iter().map(|c| text_width(c, 10.0)).fold(0.0, f32::max);
+    let widest = categories
+        .iter()
+        .map(|c| text_width(c, 10.0))
+        .fold(0.0, f32::max);
     let every = ((widest + 6.0) / room.max(1.0)).ceil().max(1.0) as usize;
     for (i, c) in categories.iter().enumerate().step_by(every) {
         let span = every as f32 / n as f32;
         bottom_label(ui, marks, h, (i as f32 + 0.5) / n as f32, span, c);
     }
     // The key: the colours, lowest to highest.
-    let key = ui.add_box(node, css(&format!("display: flex; align-items: center; gap: 6px; font-size: 10px; padding-left: {left}px")));
+    let key = ui.add_box(
+        node,
+        css(&format!(
+            "display: flex; align-items: center; gap: 6px; font-size: 10px; padding-left: {left}px"
+        )),
+    );
     hide(ui, key);
     let (from, to) = if diverging { (-mag, mag) } else { (lo, hi) };
     let t = ui.add_box(key, style! {});
@@ -295,13 +343,21 @@ pub(super) fn heatmap(
 
     let tip = readout(ui, area, top);
     let paints = (0..m).map(|i| Paint::of(series, i)).collect();
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Histogram ───────────────────────────────────────────────────────────
 
 /// The first series' values counted into bins.
-pub(super) fn histogram(ui: &mut Ui, parent: NodeId, label: &str, series: &[Series], st: &ChartStyle) -> Chart {
+pub(super) fn histogram(
+    ui: &mut Ui,
+    parent: NodeId,
+    label: &str,
+    series: &[Series],
+    st: &ChartStyle,
+) -> Chart {
     let mut values: Vec<f32> = series
         .first()
         .map(|s| s.values.iter().copied().filter(|v| v.is_finite()).collect())
@@ -343,17 +399,29 @@ pub(super) fn histogram(ui: &mut Ui, parent: NodeId, label: &str, series: &[Seri
             (w[0], w[1], n)
         })
         .collect();
-    let range = |b: &(f32, f32, usize)| format!("{} – {}", value_label(b.0, ""), value_label(b.1, ""));
+    let range =
+        |b: &(f32, f32, usize)| format!("{} – {}", value_label(b.0, ""), value_label(b.1, ""));
     let said: Vec<(String, f32)> = bins.iter().map(|b| (range(b), b.2 as f32)).collect();
-    ui.set_semantics(node, Semantics::new(Role::List).label(super::summary(label, &said)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(super::summary(label, &said)),
+    );
 
     let h = st.height;
     let most = bins.iter().map(|b| b.2).max().unwrap_or(1).max(1) as f32;
-    let top = if st.value_labels == ValueLabels::None { 8.0 } else { super::BAR_TOP };
+    let top = if st.value_labels == ValueLabels::None {
+        8.0
+    } else {
+        super::BAR_TOP
+    };
     let ycount = tick_count(st, h - top - BOTTOM);
     let y = ScaleLinear::new([0.0, most], [h - BOTTOM, top]).nice(ycount);
     let (_, area, marks) = plot_with_axis(ui, node, st.width, h, &y, ycount, 6.0);
-    let paint = if series.is_empty() { Paint::Token(Token::Accent) } else { Paint::of(series, 0) };
+    let paint = if series.is_empty() {
+        Paint::Token(Token::Accent)
+    } else {
+        Paint::of(series, 0)
+    };
     let x0 = y.get(0.0).round();
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (j, bin) in bins.iter().enumerate() {
@@ -367,7 +435,13 @@ pub(super) fn histogram(ui: &mut Ui, parent: NodeId, label: &str, series: &[Seri
         });
         paint.apply(ui, bar, "background");
         if bin.2 > 0 && st.value_labels != ValueLabels::None && bins.len() <= 16 {
-            let t = ui.add_box(marks, css(&format!("position: absolute; font-size: 10px; text-align: center; bottom: {}px", h - x0 + tall + 2.0)));
+            let t = ui.add_box(
+                marks,
+                css(&format!(
+                    "position: absolute; font-size: 10px; text-align: center; bottom: {}px",
+                    h - x0 + tall + 2.0
+                )),
+            );
             ui.update_style(t, |s| {
                 s.left = Length::Percent(l * 100.0);
                 s.width = Length::Percent((r - l) * 100.0);
@@ -375,7 +449,14 @@ pub(super) fn histogram(ui: &mut Ui, parent: NodeId, label: &str, series: &[Seri
             ui.token_style(t, &[("color", Token::SecondaryText)]);
             ui.add_text(t, bin.2.to_string());
         }
-        columns.push(column(ui, area, l, r, j == 0, format!("{}, {}", range(bin), bin.2)));
+        columns.push(column(
+            ui,
+            area,
+            l,
+            r,
+            j == 0,
+            format!("{}, {}", range(bin), bin.2),
+        ));
         at.push((l, r, y.get(bin.2 as f32) - 12.0));
         notes.push(Note {
             head: range(bin),
@@ -384,16 +465,34 @@ pub(super) fn histogram(ui: &mut Ui, parent: NodeId, label: &str, series: &[Seri
     }
     // The edges along the bottom, as many as have room.
     let room = st.width.unwrap_or(320.0) / bins.len().max(1) as f32;
-    let widest = edges.iter().map(|e| text_width(&value_label(*e, ""), 10.0)).fold(0.0, f32::max);
+    let widest = edges
+        .iter()
+        .map(|e| text_width(&value_label(*e, ""), 10.0))
+        .fold(0.0, f32::max);
     let every = ((widest + 8.0) / room.max(1.0)).ceil().max(1.0) as usize;
     for e in edges.iter().step_by(every) {
         bottom_label(ui, marks, h, xs.get(*e), 0.3, &value_label(*e, ""));
     }
-    let base = ui.add_box(marks, css(&format!("position: absolute; left: 0px; right: 0px; height: 1px; top: {x0}px")));
+    let base = ui.add_box(
+        marks,
+        css(&format!(
+            "position: absolute; left: 0px; right: 0px; height: 1px; top: {x0}px"
+        )),
+    );
     ui.token_style(base, &[("background", Token::Track)]);
     let tip = readout(ui, area, top);
     let categories = bins.iter().map(range).collect();
-    finish(node, tip, categories, series, vec![paint], st, columns, at, notes)
+    finish(
+        node,
+        tip,
+        categories,
+        series,
+        vec![paint],
+        st,
+        columns,
+        at,
+        notes,
+    )
 }
 
 // ── Waterfall ───────────────────────────────────────────────────────────
@@ -410,7 +509,10 @@ pub(super) fn waterfall(
 ) -> Chart {
     let n = count_of(categories, series);
     let mut names = names(categories, n);
-    let first = series.first().cloned().unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
+    let first = series
+        .first()
+        .cloned()
+        .unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
     // Each step from and to; the total from zero.
     let mut steps: Vec<(f32, f32, bool)> = vec![];
     let mut run = 0.0;
@@ -424,8 +526,15 @@ pub(super) fn waterfall(
         names.push(word(Word::ChartTotal));
     }
     let node = frame(ui, parent, st.width, false);
-    let said: Vec<(String, f32)> = names.iter().zip(&steps).map(|(c, s)| (c.clone(), s.1 - s.0)).collect();
-    ui.set_semantics(node, Semantics::new(Role::List).label(super::summary(label, &said)));
+    let said: Vec<(String, f32)> = names
+        .iter()
+        .zip(&steps)
+        .map(|(c, s)| (c.clone(), s.1 - s.0))
+        .collect();
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(super::summary(label, &said)),
+    );
     let (mut lo, mut hi) = (0.0f32, 0.0f32);
     for s in &steps {
         (lo, hi) = (lo.min(s.0.min(s.1)), hi.max(s.0.max(s.1)));
@@ -442,7 +551,9 @@ pub(super) fn waterfall(
     let gain = Paint::Pair(hex(PALETTE[0].0), hex(PALETTE[0].1));
     let loss = Paint::Pair(hex(PALETTE[7].0), hex(PALETTE[7].1));
     let total = Paint::Pair(hex(0x7d7c77), hex(0x8f8e88));
-    let band = ScaleBand::new(steps.len(), [0.0, 1.0]).padding_inner(0.25).padding_outer(0.12);
+    let band = ScaleBand::new(steps.len(), [0.0, 1.0])
+        .padding_inner(0.25)
+        .padding_outer(0.12);
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, &(from, to, is_total)) in steps.iter().enumerate() {
         let b = ui.add_box(marks, style! { position: absolute; top: 0px; bottom: 0px; display: flex; justify-content: center; });
@@ -450,15 +561,27 @@ pub(super) fn waterfall(
             s.left = Length::Percent(band.get(i) * 100.0);
             s.width = Length::Percent(band.bandwidth() * 100.0);
         });
-        let slot = ui.add_box(b, style! { position: relative; flex-grow: 1; max-width: 32px; });
+        let slot = ui.add_box(
+            b,
+            style! { position: relative; flex-grow: 1; max-width: 32px; },
+        );
         let (y0, y1) = (y.get(from).round(), y.get(to).round());
-        let bar = ui.add_box(slot, style! { position: absolute; left: 0px; right: 0px; border-radius: 2px; });
+        let bar = ui.add_box(
+            slot,
+            style! { position: absolute; left: 0px; right: 0px; border-radius: 2px; },
+        );
         ui.update_style(bar, |s| {
             s.top = Length::Px(y0.min(y1));
             s.height = Length::Px((y0 - y1).abs().max(1.0));
         });
         let up = to >= from;
-        let paint = if is_total { total } else if up { gain } else { loss };
+        let paint = if is_total {
+            total
+        } else if up {
+            gain
+        } else {
+            loss
+        };
         paint.apply(ui, bar, "background");
         let change = to - from;
         let signed = if is_total {
@@ -483,7 +606,10 @@ pub(super) fn waterfall(
         }
         // A line from its end to where the next starts.
         if i + 1 < steps.len() && !steps[i + 1].2 {
-            let c = ui.add_box(marks, css(&format!("position: absolute; height: 1px; top: {y1}px")));
+            let c = ui.add_box(
+                marks,
+                css(&format!("position: absolute; height: 1px; top: {y1}px")),
+            );
             ui.update_style(c, |s| {
                 s.left = Length::Percent((band.get(i) + band.bandwidth() / 2.0) * 100.0);
                 s.width = Length::Percent(band.step() * 100.0);
@@ -491,13 +617,24 @@ pub(super) fn waterfall(
             ui.token_style(c, &[("background", Token::Track)]);
         }
         let name = &names[i];
-        bottom_label(ui, marks, h, band.get(i) + band.bandwidth() / 2.0, band.step(), name);
+        bottom_label(
+            ui,
+            marks,
+            h,
+            band.get(i) + band.bandwidth() / 2.0,
+            band.step(),
+            name,
+        );
         let (l, r) = (band.get(i), band.get(i) + band.bandwidth());
         let pad = (band.step() - band.bandwidth()) / 2.0;
         let item = if is_total {
             format!("{name}, {signed}")
         } else {
-            format!("{name}, {signed}, {} {}", word(Word::ChartTotal), value_label(to, &st.unit))
+            format!(
+                "{name}, {signed}, {} {}",
+                word(Word::ChartTotal),
+                value_label(to, &st.unit)
+            )
         };
         columns.push(column(ui, area, l - pad, r + pad, i == 0, item));
         at.push((l, r, y0.min(y1)));
@@ -505,12 +642,31 @@ pub(super) fn waterfall(
         if !is_total {
             rows.push((None, value_label(to, &st.unit), word(Word::ChartTotal)));
         }
-        notes.push(Note { head: name.clone(), rows });
+        notes.push(Note {
+            head: name.clone(),
+            rows,
+        });
     }
-    let base = ui.add_box(marks, css(&format!("position: absolute; left: 0px; right: 0px; height: 1px; top: {}px", y.get(0.0).round())));
+    let base = ui.add_box(
+        marks,
+        css(&format!(
+            "position: absolute; left: 0px; right: 0px; height: 1px; top: {}px",
+            y.get(0.0).round()
+        )),
+    );
     ui.token_style(base, &[("background", Token::Track)]);
     let tip = readout(ui, area, top);
-    finish(node, tip, names, series, vec![gain, loss, total], st, columns, at, notes)
+    finish(
+        node,
+        tip,
+        names,
+        series,
+        vec![gain, loss, total],
+        st,
+        columns,
+        at,
+        notes,
+    )
 }
 
 // ── Box plot ────────────────────────────────────────────────────────────
@@ -547,8 +703,19 @@ pub(super) fn stats(values: &[f32]) -> Option<BoxStats> {
     let (q1, median, q3) = (quantile(&v, 0.25), quantile(&v, 0.5), quantile(&v, 0.75));
     let reach = 1.5 * (q3 - q1);
     let low = v.iter().copied().find(|&x| x >= q1 - reach).unwrap_or(q1);
-    let high = v.iter().rev().copied().find(|&x| x <= q3 + reach).unwrap_or(q3);
-    Some(BoxStats { q1, median, q3, low, high })
+    let high = v
+        .iter()
+        .rev()
+        .copied()
+        .find(|&x| x <= q3 + reach)
+        .unwrap_or(q3);
+    Some(BoxStats {
+        q1,
+        median,
+        q3,
+        low,
+        high,
+    })
 }
 
 /// Each category's samples, a box per series.
@@ -561,12 +728,20 @@ pub(super) fn box_plot(
     st: &ChartStyle,
 ) -> Chart {
     let sets = |k: usize| series[k].samples.clone().unwrap_or_default();
-    let n = series.iter().map(|s| s.samples.as_ref().map_or(0, |v| v.len())).max().unwrap_or(0).max(categories.len());
+    let n = series
+        .iter()
+        .map(|s| s.samples.as_ref().map_or(0, |v| v.len()))
+        .max()
+        .unwrap_or(0)
+        .max(categories.len());
     let categories = names(categories, n);
     let m = series.len();
     let paints: Vec<Paint> = (0..m).map(|i| Paint::of(series, i)).collect();
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     legend(ui, node, series, &paints, Key::Square);
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     for k in 0..m {
@@ -587,7 +762,9 @@ pub(super) fn box_plot(
     let count = tick_count(st, h - top - BOTTOM);
     let y = ScaleLinear::new([lo, hi], [h - BOTTOM, top]).nice(count);
     let (_, area, marks) = plot_with_axis(ui, node, st.width, h, &y, count, 4.0);
-    let band = ScaleBand::new(n, [0.0, 1.0]).padding_inner(0.3).padding_outer(0.15);
+    let band = ScaleBand::new(n, [0.0, 1.0])
+        .padding_inner(0.3)
+        .padding_outer(0.15);
     let widest = if m == 1 { 28.0 } else { 18.0 };
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, cat) in categories.iter().enumerate() {
@@ -600,40 +777,88 @@ pub(super) fn box_plot(
         let mut said = vec![];
         let mut box_top = h;
         for k in 0..m {
-            let slot = ui.add_box(b, css(&format!("position: relative; flex-grow: 1; flex-basis: 0px; max-width: {widest}px")));
+            let slot = ui.add_box(
+                b,
+                css(&format!(
+                    "position: relative; flex-grow: 1; flex-basis: 0px; max-width: {widest}px"
+                )),
+            );
             let set = sets(k).get(i).cloned().unwrap_or_default();
             let Some(bs) = stats(&set) else { continue };
             let p = paints[k];
-            let (yh, yl, y3, y1, ym) = (y.get(bs.high), y.get(bs.low), y.get(bs.q3), y.get(bs.q1), y.get(bs.median));
+            let (yh, yl, y3, y1, ym) = (
+                y.get(bs.high),
+                y.get(bs.low),
+                y.get(bs.q3),
+                y.get(bs.q1),
+                y.get(bs.median),
+            );
             box_top = box_top.min(yh);
             // The whisker, its caps, the box and the median across it.
             let whisker = ui.add_box(slot, css(&format!("position: absolute; left: 50%; width: 1px; margin-left: -0.5px; top: {yh}px; height: {}px", (yl - yh).max(1.0))));
             p.apply(ui, whisker, "background");
             for cap in [yh, yl] {
-                let c = ui.add_box(slot, css(&format!("position: absolute; left: 25%; right: 25%; height: 1px; top: {cap}px")));
+                let c = ui.add_box(
+                    slot,
+                    css(&format!(
+                        "position: absolute; left: 25%; right: 25%; height: 1px; top: {cap}px"
+                    )),
+                );
                 p.apply(ui, c, "background");
             }
             let bx = ui.add_box(slot, css(&format!("position: absolute; left: 0px; right: 0px; border-radius: 3px; top: {y3}px; height: {}px", (y1 - y3).max(2.0))));
             p.apply(ui, bx, "background");
-            let med = ui.add_box(slot, css(&format!("position: absolute; left: 0px; right: 0px; height: 2px; top: {}px", ym - 1.0)));
+            let med = ui.add_box(
+                slot,
+                css(&format!(
+                    "position: absolute; left: 0px; right: 0px; height: 2px; top: {}px",
+                    ym - 1.0
+                )),
+            );
             ui.token_style(med, &[("background", st.surface)]);
             // What lies beyond the whiskers, a ring each.
-            let outside: Vec<f32> = set.iter().copied().filter(|v| v.is_finite() && (*v < bs.low || *v > bs.high)).collect();
+            let outside: Vec<f32> = set
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite() && (*v < bs.low || *v > bs.high))
+                .collect();
             for o in &outside {
                 let d = ui.add_box(slot, css(&format!("position: absolute; left: 50%; width: 4px; height: 4px; margin-left: -3px; border-width: 1px; border-radius: 3px; top: {}px", y.get(*o) - 3.0)));
                 p.apply(ui, d, "border-color");
                 box_top = box_top.min(y.get(*o));
             }
             let key = (m > 1).then_some(p);
-            let what = |w: Word| if m > 1 { format!("{} · {}", word(w), series[k].name) } else { word(w) };
+            let what = |w: Word| {
+                if m > 1 {
+                    format!("{} · {}", word(w), series[k].name)
+                } else {
+                    word(w)
+                }
+            };
             let range = word(Word::ChartRange)
                 .replace("{max}", &value_label(bs.high, &st.unit))
                 .replace("{min}", &value_label(bs.low, &st.unit));
-            rows.push((key, value_label(bs.median, &st.unit), what(Word::ChartMedian)));
-            rows.push((None, format!("{} – {}", value_label(bs.q1, ""), value_label(bs.q3, &st.unit)), what(Word::ChartMiddleHalf)));
+            rows.push((
+                key,
+                value_label(bs.median, &st.unit),
+                what(Word::ChartMedian),
+            ));
+            rows.push((
+                None,
+                format!(
+                    "{} – {}",
+                    value_label(bs.q1, ""),
+                    value_label(bs.q3, &st.unit)
+                ),
+                what(Word::ChartMiddleHalf),
+            ));
             said.push(format!(
                 "{}{} {}, {} {} – {}, {range}",
-                if m > 1 { format!("{}: ", series[k].name) } else { String::new() },
+                if m > 1 {
+                    format!("{}: ", series[k].name)
+                } else {
+                    String::new()
+                },
                 word(Word::ChartMedian),
                 value_label(bs.median, &st.unit),
                 word(Word::ChartMiddleHalf),
@@ -641,16 +866,32 @@ pub(super) fn box_plot(
                 value_label(bs.q3, &st.unit),
             ));
         }
-        bottom_label(ui, marks, h, band.get(i) + band.bandwidth() / 2.0, band.step(), cat);
+        bottom_label(
+            ui,
+            marks,
+            h,
+            band.get(i) + band.bandwidth() / 2.0,
+            band.step(),
+            cat,
+        );
         let (l, r) = (band.get(i), band.get(i) + band.bandwidth());
         let pad = (band.step() - band.bandwidth()) / 2.0;
-        let name = if cat.is_empty() { said.join("; ") } else { format!("{cat}: {}", said.join("; ")) };
+        let name = if cat.is_empty() {
+            said.join("; ")
+        } else {
+            format!("{cat}: {}", said.join("; "))
+        };
         columns.push(column(ui, area, l - pad, r + pad, i == 0, name));
         at.push((l, r, (box_top - 12.0).max(0.0)));
-        notes.push(Note { head: cat.clone(), rows });
+        notes.push(Note {
+            head: cat.clone(),
+            rows,
+        });
     }
     let tip = readout(ui, area, top);
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Dumbbell ────────────────────────────────────────────────────────────
@@ -669,7 +910,10 @@ pub(super) fn dumbbell(
     let categories = names(categories, n);
     let paints: Vec<Paint> = (0..series.len()).map(|i| Paint::of(series, i)).collect();
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     legend(ui, node, series, &paints, Key::Dot);
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     for (k, _) in series.iter().enumerate() {
@@ -686,7 +930,12 @@ pub(super) fn dumbbell(
         (lo, hi) = (lo - 1.0, hi + 1.0);
     }
     // (the gap is the point: the scale needs no zero)
-    let left = (categories.iter().map(|c| text_width(c, 11.0)).fold(0.0, f32::max) + 10.0).min(160.0);
+    let left = (categories
+        .iter()
+        .map(|c| text_width(c, 11.0))
+        .fold(0.0, f32::max)
+        + 10.0)
+        .min(160.0);
     let (h, top, right) = (st.height, 4.0, 10.0);
     let area_width = st.width.map(|w| w - left - right);
     let count = if st.ticks == 0 {
@@ -701,20 +950,40 @@ pub(super) fn dumbbell(
         s.height = Length::Px(h);
         s.width = st.width.map_or(Length::Percent(100.0), Length::Px);
     });
-    let area = ui.add_box(plot, css(&format!("position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px")));
+    let area = ui.add_box(
+        plot,
+        css(&format!(
+            "position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px"
+        )),
+    );
     for (t, text) in ticks.iter().zip(tick_texts(&ticks)) {
         let at = x.get(*t);
-        let line = ui.add_box(area, css(&format!("position: absolute; width: 1px; top: {top}px; height: {}px", h - top - BOTTOM)));
+        let line = ui.add_box(
+            area,
+            css(&format!(
+                "position: absolute; width: 1px; top: {top}px; height: {}px",
+                h - top - BOTTOM
+            )),
+        );
         ui.update_style(line, |s| s.left = Length::Percent(at * 100.0));
         ui.token_style(line, &[("background", Token::Separator)]);
         hide(ui, line);
-        let tick = ui.add_box(area, css(&format!("position: absolute; width: 60px; font-size: 10px; text-align: center; top: {}px", h - BOTTOM + 5.0)));
+        let tick = ui.add_box(
+            area,
+            css(&format!(
+                "position: absolute; width: 60px; font-size: 10px; text-align: center; top: {}px",
+                h - BOTTOM + 5.0
+            )),
+        );
         ui.update_style(tick, |s| s.left = Length::PercentPlus(at * 100.0, -30.0));
         ui.token_style(tick, &[("color", Token::SecondaryText)]);
         ui.add_text(tick, text);
         hide(ui, tick);
     }
-    let marks = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; });
+    let marks = ui.add_box(
+        area,
+        style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; },
+    );
     hide(ui, marks);
     let rows = ScaleBand::new(n, [top, h - BOTTOM]).padding(0.2);
     let want = st.value_labels != ValueLabels::None;
@@ -723,9 +992,18 @@ pub(super) fn dumbbell(
         let mid = (rows.get(i) + rows.bandwidth() / 2.0).round();
         let vals: Vec<Option<f32>> = (0..series.len()).map(|k| value_of(series, k, i)).collect();
         let xs: Vec<f32> = vals.iter().flatten().map(|v| x.get(*v)).collect();
-        let (a, b) = (xs.iter().copied().fold(1.0, f32::min), xs.iter().copied().fold(0.0, f32::max));
+        let (a, b) = (
+            xs.iter().copied().fold(1.0, f32::min),
+            xs.iter().copied().fold(0.0, f32::max),
+        );
         if xs.len() == 2 {
-            let line = ui.add_box(marks, css(&format!("position: absolute; height: 2px; top: {}px", mid - 1.0)));
+            let line = ui.add_box(
+                marks,
+                css(&format!(
+                    "position: absolute; height: 2px; top: {}px",
+                    mid - 1.0
+                )),
+            );
             ui.update_style(line, |s| {
                 s.left = Length::Percent(a * 100.0);
                 s.width = Length::Percent((b - a) * 100.0);
@@ -743,7 +1021,13 @@ pub(super) fn dumbbell(
             // higher.
             if want {
                 let lower = xs.len() == 2 && (p - a).abs() < 1e-6 && (b - a) > 1e-6;
-                let t = ui.add_box(marks, css(&format!("position: absolute; font-size: 10px; white-space: nowrap; top: {}px", mid - 6.0)));
+                let t = ui.add_box(
+                    marks,
+                    css(&format!(
+                        "position: absolute; font-size: 10px; white-space: nowrap; top: {}px",
+                        mid - 6.0
+                    )),
+                );
                 ui.update_style(t, |s| {
                     if lower {
                         s.right = Length::PercentPlus((1.0 - p) * 100.0, 9.0);
@@ -760,7 +1044,10 @@ pub(super) fn dumbbell(
         ui.add_text(name, cat.as_str());
         hide(ui, name);
         // The row, a target.
-        let c = ui.add_box(area, style! { position: absolute; left: -4px; right: 0px; border-radius: 4px; });
+        let c = ui.add_box(
+            area,
+            style! { position: absolute; left: -4px; right: 0px; border-radius: 4px; },
+        );
         ui.update_style(c, |s| {
             s.top = Length::Px(rows.get(i) - (rows.step() - rows.bandwidth()) / 2.0);
             s.height = Length::Px(rows.step());
@@ -778,18 +1065,33 @@ pub(super) fn dumbbell(
         let mut rows_said: Vec<(Option<Paint>, String, String)> = vals
             .iter()
             .enumerate()
-            .filter_map(|(k, v)| Some((Some(paints[k]), value_label((*v)?, &st.unit), series[k].name.clone())))
+            .filter_map(|(k, v)| {
+                Some((
+                    Some(paints[k]),
+                    value_label((*v)?, &st.unit),
+                    series[k].name.clone(),
+                ))
+            })
             .collect();
         // And the gap, from the first to the second.
         if let [Some(p), Some(q)] = vals[..] {
             let d = q - p;
             let sign = if d > 0.0 { "+" } else { "" };
-            rows_said.push((None, format!("{sign}{}", value_label(d, &st.unit)), String::new()));
+            rows_said.push((
+                None,
+                format!("{sign}{}", value_label(d, &st.unit)),
+                String::new(),
+            ));
         }
-        notes.push(Note { head: cat.clone(), rows: rows_said });
+        notes.push(Note {
+            head: cat.clone(),
+            rows: rows_said,
+        });
     }
     let tip = readout(ui, area, top);
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Treemap ─────────────────────────────────────────────────────────────
@@ -803,18 +1105,35 @@ pub(super) fn treemap(
     series: &[Series],
     st: &ChartStyle,
 ) -> Chart {
-    let first = series.first().cloned().unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
+    let first = series
+        .first()
+        .cloned()
+        .unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
     let n = first.values.len().max(categories.len());
     let categories = names(categories, n);
     let values: Vec<f32> = (0..n)
-        .map(|i| first.values.get(i).copied().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0))
+        .map(|i| {
+            first
+                .values
+                .get(i)
+                .copied()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0)
+        })
         .collect();
     let total: f32 = values.iter().sum();
     let most = values.iter().copied().fold(0.0, f32::max).max(1e-6);
     let (w, h) = (st.width.unwrap_or(320.0), st.height);
     let node = frame(ui, parent, Some(w), false);
-    let said: Vec<(String, f32)> = categories.iter().cloned().zip(values.iter().copied()).collect();
-    ui.set_semantics(node, Semantics::new(Role::List).label(super::summary(label, &said)));
+    let said: Vec<(String, f32)> = categories
+        .iter()
+        .cloned()
+        .zip(values.iter().copied())
+        .collect();
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(super::summary(label, &said)),
+    );
     let plot = ui.add_box(node, style! { position: relative; });
     ui.update_style(plot, |s| {
         s.width = Length::Px(w);
@@ -841,12 +1160,25 @@ pub(super) fn treemap(
         let v = value_label(values[i], &st.unit);
         let pct = format!("{:.0}%", share(values[i]));
         // Its name, and its value under it, where they fit whole.
-        if st.value_labels != ValueLabels::None && t[2] - 14.0 >= text_width(name, 11.0) && t[3] >= 22.0 {
-            let a = ui.add_box(tile, css(&format!("font-size: 11px; font-weight: 600; white-space: nowrap; color: {ink}")));
+        if st.value_labels != ValueLabels::None
+            && t[2] - 14.0 >= text_width(name, 11.0)
+            && t[3] >= 22.0
+        {
+            let a = ui.add_box(
+                tile,
+                css(&format!(
+                    "font-size: 11px; font-weight: 600; white-space: nowrap; color: {ink}"
+                )),
+            );
             ui.add_text(a, name.as_str());
             hide(ui, a);
             if t[3] >= 38.0 && t[2] - 14.0 >= text_width(&v, 10.0) {
-                let b = ui.add_box(tile, css(&format!("font-size: 10px; white-space: nowrap; color: {ink}")));
+                let b = ui.add_box(
+                    tile,
+                    css(&format!(
+                        "font-size: 10px; white-space: nowrap; color: {ink}"
+                    )),
+                );
                 ui.add_text(b, v.as_str());
                 hide(ui, b);
             }
@@ -865,15 +1197,25 @@ pub(super) fn treemap(
         });
     }
     let tip = readout(ui, plot, 0.0);
-    let kept: Vec<String> = (0..n).filter(|&i| values[i] > 0.0).map(|i| categories[i].clone()).collect();
-    let paint = if series.is_empty() { Paint::Token(Token::Accent) } else { Paint::of(series, 0) };
+    let kept: Vec<String> = (0..n)
+        .filter(|&i| values[i] > 0.0)
+        .map(|i| categories[i].clone())
+        .collect();
+    let paint = if series.is_empty() {
+        Paint::Token(Token::Accent)
+    } else {
+        Paint::of(series, 0)
+    };
     finish(node, tip, kept, series, vec![paint], st, columns, at, notes)
 }
 
 /// A row's target across the area, `top` and `tall` in pixels: an item to
 /// assistive technology named `name`, the first a Tab stop.
 fn row(ui: &mut Ui, area: NodeId, top: f32, tall: f32, first: bool, name: String) -> NodeId {
-    let c = ui.add_box(area, style! { position: absolute; left: -4px; right: 0px; border-radius: 4px; });
+    let c = ui.add_box(
+        area,
+        style! { position: absolute; left: -4px; right: 0px; border-radius: 4px; },
+    );
     ui.update_style(c, |s| {
         s.top = Length::Px(top);
         s.height = Length::Px(tall);
@@ -903,11 +1245,23 @@ fn bottom_axis(ui: &mut Ui, area: NodeId, x: &ScaleLinear, count: usize, h: f32,
     let ticks = x.ticks(count);
     for (t, text) in ticks.iter().zip(tick_texts(&ticks)) {
         let at = x.get(*t);
-        let line = ui.add_box(area, css(&format!("position: absolute; width: 1px; top: {top}px; height: {}px", h - top - BOTTOM)));
+        let line = ui.add_box(
+            area,
+            css(&format!(
+                "position: absolute; width: 1px; top: {top}px; height: {}px",
+                h - top - BOTTOM
+            )),
+        );
         ui.update_style(line, |s| s.left = Length::Percent(at * 100.0));
         ui.token_style(line, &[("background", Token::Separator)]);
         hide(ui, line);
-        let tick = ui.add_box(area, css(&format!("position: absolute; width: 60px; font-size: 10px; text-align: center; top: {}px", h - BOTTOM + 5.0)));
+        let tick = ui.add_box(
+            area,
+            css(&format!(
+                "position: absolute; width: 60px; font-size: 10px; text-align: center; top: {}px",
+                h - BOTTOM + 5.0
+            )),
+        );
         ui.update_style(tick, |s| s.left = Length::PercentPlus(at * 100.0, -30.0));
         ui.token_style(tick, &[("color", Token::SecondaryText)]);
         ui.add_text(tick, text);
@@ -917,25 +1271,44 @@ fn bottom_axis(ui: &mut Ui, area: NodeId, x: &ScaleLinear, count: usize, h: f32,
 
 /// A plot as tall as `st` says under `node`, rows' names in a margin
 /// `left` wide, and the area right of it.
-fn rows_plot(ui: &mut Ui, node: NodeId, st: &ChartStyle, left: f32, right: f32) -> (NodeId, NodeId) {
+fn rows_plot(
+    ui: &mut Ui,
+    node: NodeId,
+    st: &ChartStyle,
+    left: f32,
+    right: f32,
+) -> (NodeId, NodeId) {
     let plot = ui.add_box(node, style! { position: relative; });
     ui.update_style(plot, |s| {
         s.height = Length::Px(st.height);
         s.width = st.width.map_or(Length::Percent(100.0), Length::Px);
     });
-    let area = ui.add_box(plot, css(&format!("position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px")));
+    let area = ui.add_box(
+        plot,
+        css(&format!(
+            "position: absolute; top: 0px; bottom: 0px; left: {left}px; right: {right}px"
+        )),
+    );
     (plot, area)
 }
 
 fn marks_in(ui: &mut Ui, area: NodeId) -> NodeId {
-    let marks = ui.add_box(area, style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; });
+    let marks = ui.add_box(
+        area,
+        style! { position: absolute; top: 0px; bottom: 0px; left: 0px; right: 0px; },
+    );
     hide(ui, marks);
     marks
 }
 
 /// The widest of `names` at 11 pixels, and room, at most 160.
 fn name_margin(names: &[String]) -> f32 {
-    (names.iter().map(|c| text_width(c, 11.0)).fold(0.0, f32::max) + 10.0).min(160.0)
+    (names
+        .iter()
+        .map(|c| text_width(c, 11.0))
+        .fold(0.0, f32::max)
+        + 10.0)
+        .min(160.0)
 }
 
 // ── Funnel ──────────────────────────────────────────────────────────────
@@ -949,13 +1322,33 @@ pub(super) fn funnel(
     series: &[Series],
     st: &ChartStyle,
 ) -> Chart {
-    let first = series.first().cloned().unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
+    let first = series
+        .first()
+        .cloned()
+        .unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
     let n = first.values.len().max(categories.len());
     let categories = names(categories, n);
-    let values: Vec<f32> = (0..n).map(|i| first.values.get(i).copied().filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0)).collect();
+    let values: Vec<f32> = (0..n)
+        .map(|i| {
+            first
+                .values
+                .get(i)
+                .copied()
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+                .max(0.0)
+        })
+        .collect();
     let node = frame(ui, parent, st.width, false);
-    let said: Vec<(String, f32)> = categories.iter().cloned().zip(values.iter().copied()).collect();
-    ui.set_semantics(node, Semantics::new(Role::List).label(super::summary(label, &said)));
+    let said: Vec<(String, f32)> = categories
+        .iter()
+        .cloned()
+        .zip(values.iter().copied())
+        .collect();
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(super::summary(label, &said)),
+    );
     let most = values.iter().copied().fold(0.0, f32::max).max(1e-6);
     let left = name_margin(&categories);
     // Each stage's share of the one before, at the right.
@@ -964,7 +1357,11 @@ pub(super) fn funnel(
     let marks = marks_in(ui, area);
     let h = st.height;
     let rows = ScaleBand::new(n, [0.0, h]).padding_inner(0.12);
-    let paint = if series.is_empty() { Paint::Token(Token::Accent) } else { Paint::of(series, 0) };
+    let paint = if series.is_empty() {
+        Paint::Token(Token::Accent)
+    } else {
+        Paint::of(series, 0)
+    };
     let pct = |a: f32, b: f32| if b > 0.0 { a / b * 100.0 } else { 0.0 };
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, cat) in categories.iter().enumerate() {
@@ -980,15 +1377,25 @@ pub(super) fn funnel(
         paint.apply(ui, bar, "background");
         let v = value_label(values[i], &st.unit);
         // Its value on it where it fits whole, else beside it.
-        let fits = st.width.is_some_and(|w| (w - left - right) * f >= text_width(&v, 11.0) + 10.0);
+        let fits = st
+            .width
+            .is_some_and(|w| (w - left - right) * f >= text_width(&v, 11.0) + 10.0);
         if st.value_labels != ValueLabels::None {
             if fits {
                 let t = ui.add_box(bar, style! {});
                 ui.token_style(t, &[("color", Token::OnAccent)]);
                 ui.add_text(t, v.as_str());
             } else {
-                let t = ui.add_box(marks, css(&format!("position: absolute; font-size: 10px; top: {}px", mid - 6.0)));
-                ui.update_style(t, |s| s.left = Length::PercentPlus((1.0 + f) / 2.0 * 100.0, 6.0));
+                let t = ui.add_box(
+                    marks,
+                    css(&format!(
+                        "position: absolute; font-size: 10px; top: {}px",
+                        mid - 6.0
+                    )),
+                );
+                ui.update_style(t, |s| {
+                    s.left = Length::PercentPlus((1.0 + f) / 2.0 * 100.0, 6.0)
+                });
                 ui.token_style(t, &[("color", Token::SecondaryText)]);
                 ui.add_text(t, v.as_str());
             }
@@ -1003,16 +1410,50 @@ pub(super) fn funnel(
             hide(ui, t);
             rows_said.push((None, step, format!("{} → {cat}", categories[i - 1])));
             if i > 1 {
-                rows_said.push((None, format!("{:.0}%", pct(values[i], values[0])), format!("{} → {cat}", categories[0])));
+                rows_said.push((
+                    None,
+                    format!("{:.0}%", pct(values[i], values[0])),
+                    format!("{} → {cat}", categories[0]),
+                ));
             }
         }
-        let item = rows_said.iter().map(|r| if r.2.is_empty() { r.1.clone() } else { format!("{} {}", r.1, r.2) }).collect::<Vec<_>>().join(", ");
-        columns.push(row(ui, area, top - rows.step() * 0.06, rows.step(), i == 0, format!("{cat}, {item}")));
+        let item = rows_said
+            .iter()
+            .map(|r| {
+                if r.2.is_empty() {
+                    r.1.clone()
+                } else {
+                    format!("{} {}", r.1, r.2)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        columns.push(row(
+            ui,
+            area,
+            top - rows.step() * 0.06,
+            rows.step(),
+            i == 0,
+            format!("{cat}, {item}"),
+        ));
         at.push(((1.0 - f) / 2.0, (1.0 + f) / 2.0, top));
-        notes.push(Note { head: cat.clone(), rows: rows_said });
+        notes.push(Note {
+            head: cat.clone(),
+            rows: rows_said,
+        });
     }
     let tip = readout(ui, area, 0.0);
-    finish(node, tip, categories, series, vec![paint], st, columns, at, notes)
+    finish(
+        node,
+        tip,
+        categories,
+        series,
+        vec![paint],
+        st,
+        columns,
+        at,
+        notes,
+    )
 }
 
 // ── Bullet ──────────────────────────────────────────────────────────────
@@ -1030,8 +1471,17 @@ pub(super) fn bullet(
     let n = count_of(categories, series);
     let categories = names(categories, n);
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
-    let value = |k: usize, i: usize| if k < series.len() { value_of(series, k, i) } else { None };
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
+    let value = |k: usize, i: usize| {
+        if k < series.len() {
+            value_of(series, k, i)
+        } else {
+            None
+        }
+    };
     let mut hi = 0.0f32;
     for i in 0..n {
         for k in 0..2 {
@@ -1044,7 +1494,8 @@ pub(super) fn bullet(
     let left = name_margin(&categories);
     let right = 10.0;
     let count = if st.ticks == 0 {
-        st.width.map_or(5, |w| ((w - left - right) / 70.0).round().max(2.0) as usize)
+        st.width
+            .map_or(5, |w| ((w - left - right) / 70.0).round().max(2.0) as usize)
     } else {
         st.ticks
     };
@@ -1054,7 +1505,11 @@ pub(super) fn bullet(
     bottom_axis(ui, area, &x, count, h, 4.0);
     let marks = marks_in(ui, area);
     let rows = ScaleBand::new(n, [4.0, h - BOTTOM]).padding(0.25);
-    let bar = if series.is_empty() { Paint::Token(Token::Accent) } else { Paint::of(&series[..1], 0) };
+    let bar = if series.is_empty() {
+        Paint::Token(Token::Accent)
+    } else {
+        Paint::of(&series[..1], 0)
+    };
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, cat) in categories.iter().enumerate() {
         let (top, tall) = (rows.get(i), rows.bandwidth());
@@ -1087,16 +1542,47 @@ pub(super) fn bullet(
         if let (Some(v), Some(t)) = (v, target) {
             let d = v - t;
             let sign = if d > 0.0 { "+" } else { "" };
-            rows_said.push((None, format!("{sign}{}", value_label(d, &st.unit)), String::new()));
+            rows_said.push((
+                None,
+                format!("{sign}{}", value_label(d, &st.unit)),
+                String::new(),
+            ));
         }
-        let item = rows_said.iter().map(|r| format!("{} {}", r.2, r.1)).collect::<Vec<_>>().join(", ");
-        columns.push(row(ui, area, top - (rows.step() - tall) / 2.0, rows.step(), i == 0, format!("{cat}: {item}")));
-        let end = v.into_iter().chain(target).fold(0.0f32, |m, a| m.max(x.get(a)));
+        let item = rows_said
+            .iter()
+            .map(|r| format!("{} {}", r.2, r.1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        columns.push(row(
+            ui,
+            area,
+            top - (rows.step() - tall) / 2.0,
+            rows.step(),
+            i == 0,
+            format!("{cat}: {item}"),
+        ));
+        let end = v
+            .into_iter()
+            .chain(target)
+            .fold(0.0f32, |m, a| m.max(x.get(a)));
         at.push((0.0, end, top));
-        notes.push(Note { head: cat.clone(), rows: rows_said });
+        notes.push(Note {
+            head: cat.clone(),
+            rows: rows_said,
+        });
     }
     let tip = readout(ui, area, 0.0);
-    finish(node, tip, categories, series, vec![bar], st, columns, at, notes)
+    finish(
+        node,
+        tip,
+        categories,
+        series,
+        vec![bar],
+        st,
+        columns,
+        at,
+        notes,
+    )
 }
 
 // ── Range bars ──────────────────────────────────────────────────────────
@@ -1116,7 +1602,11 @@ pub(super) fn range_bars(
     let paints: Vec<Paint> = (0..series.len()).map(|i| Paint::of(series, i)).collect();
     let span = |k: usize, i: usize| -> Option<(f32, f32)> {
         let a = value_of(series, k, i)?;
-        let b = series[k].ends.as_ref().and_then(|e| e.get(i).copied()).filter(|v| v.is_finite())?;
+        let b = series[k]
+            .ends
+            .as_ref()
+            .and_then(|e| e.get(i).copied())
+            .filter(|v| v.is_finite())?;
         Some((a.min(b), a.max(b)))
     };
     let node = frame(ui, parent, st.width, false);
@@ -1125,14 +1615,25 @@ pub(super) fn range_bars(
             let parts: Vec<String> = (0..series.len())
                 .filter_map(|k| {
                     let (a, b) = span(k, i)?;
-                    let what = if series.len() > 1 { format!("{} ", series[k].name) } else { String::new() };
-                    Some(format!("{what}{} – {}", value_label(a, ""), value_label(b, &st.unit)))
+                    let what = if series.len() > 1 {
+                        format!("{} ", series[k].name)
+                    } else {
+                        String::new()
+                    };
+                    Some(format!(
+                        "{what}{} – {}",
+                        value_label(a, ""),
+                        value_label(b, &st.unit)
+                    ))
                 })
                 .collect();
             format!("{}: {}", categories[i], parts.join(", "))
         })
         .collect();
-    ui.set_semantics(node, Semantics::new(Role::List).label(format!("{label}. {}.", said.join("; "))));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(format!("{label}. {}.", said.join("; "))),
+    );
     legend(ui, node, series, &paints, Key::Square);
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     for k in 0..series.len() {
@@ -1151,7 +1652,8 @@ pub(super) fn range_bars(
     let left = name_margin(&categories);
     let right = 10.0;
     let count = if st.ticks == 0 {
-        st.width.map_or(5, |w| ((w - left - right) / 70.0).round().max(2.0) as usize)
+        st.width
+            .map_or(5, |w| ((w - left - right) / 70.0).round().max(2.0) as usize)
     } else {
         st.ticks
     };
@@ -1162,7 +1664,11 @@ pub(super) fn range_bars(
     let marks = marks_in(ui, area);
     let rows = ScaleBand::new(n, [4.0, h - BOTTOM]).padding(0.2);
     let gap = 2.0;
-    let thick = ((rows.bandwidth() - gap * (m - 1) as f32) / m as f32).min(if m == 1 { 20.0 } else { 14.0 });
+    let thick = ((rows.bandwidth() - gap * (m - 1) as f32) / m as f32).min(if m == 1 {
+        20.0
+    } else {
+        14.0
+    });
     let group = thick * m as f32 + gap * (m - 1) as f32;
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, cat) in categories.iter().enumerate() {
@@ -1174,7 +1680,13 @@ pub(super) fn range_bars(
             let Some((a, b)) = span(k, i) else { continue };
             let (xa, xb) = (x.get(a), x.get(b));
             (l, r) = (l.min(xa), r.max(xb));
-            let bar = ui.add_box(marks, css(&format!("position: absolute; border-radius: 4px; top: {}px; height: {thick}px", y0 + k as f32 * (thick + gap))));
+            let bar = ui.add_box(
+                marks,
+                css(&format!(
+                    "position: absolute; border-radius: 4px; top: {}px; height: {thick}px",
+                    y0 + k as f32 * (thick + gap)
+                )),
+            );
             ui.update_style(bar, |s| {
                 s.left = Length::Percent(xa * 100.0);
                 s.width = Length::Percent((xb - xa) * 100.0);
@@ -1182,17 +1694,37 @@ pub(super) fn range_bars(
             });
             paint.apply(ui, bar, "background");
             let key = (series.len() > 1).then_some(*paint);
-            let what = if series.len() > 1 { series[k].name.clone() } else { String::new() };
-            rows_said.push((key, format!("{} – {}", value_label(a, ""), value_label(b, &st.unit)), what));
+            let what = if series.len() > 1 {
+                series[k].name.clone()
+            } else {
+                String::new()
+            };
+            rows_said.push((
+                key,
+                format!("{} – {}", value_label(a, ""), value_label(b, &st.unit)),
+                what,
+            ));
             rows_said.push((None, value_label(b - a, &st.unit), "Δ".to_string()));
         }
         row_name(ui, plot, mid, left, cat);
-        columns.push(row(ui, area, rows.get(i) - (rows.step() - rows.bandwidth()) / 2.0, rows.step(), i == 0, said[i].clone()));
+        columns.push(row(
+            ui,
+            area,
+            rows.get(i) - (rows.step() - rows.bandwidth()) / 2.0,
+            rows.step(),
+            i == 0,
+            said[i].clone(),
+        ));
         at.push((l.min(r), r, mid - 12.0));
-        notes.push(Note { head: cat.clone(), rows: rows_said });
+        notes.push(Note {
+            head: cat.clone(),
+            rows: rows_said,
+        });
     }
     let tip = readout(ui, area, 0.0);
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Radar ───────────────────────────────────────────────────────────────
@@ -1210,7 +1742,10 @@ pub(super) fn radar(
     let categories = names(categories, n);
     let paints: Vec<Paint> = (0..series.len()).map(|i| Paint::of(series, i)).collect();
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     legend(ui, node, series, &paints, Key::Square);
     let mut hi = 0.0f32;
     for k in 0..series.len() {
@@ -1255,14 +1790,28 @@ pub(super) fn radar(
         let (x, y) = point(i, radius);
         grid.push(format!("M{c:.2} {c:.2} L{x:.2} {y:.2}"));
     }
-    let g = ui.add_path(ring, over(size), grid, [0.0, 0.0, size, size], Some(1.0), false);
+    let g = ui.add_path(
+        ring,
+        over(size),
+        grid,
+        [0.0, 0.0, size, size],
+        Some(1.0),
+        false,
+    );
     ui.token_style(g, &[("color", Token::Separator)]);
     hide(ui, g);
     // The outermost ring's value, up the first spoke: the rest follow.
     let texts = tick_texts(&ticks);
     for (t, text) in ticks.iter().zip(texts).rev().take(1) {
         let (_, y) = point(0, r.get(*t));
-        let b = ui.add_box(ring, css(&format!("position: absolute; font-size: 9px; left: {}px; top: {}px", c + 3.0, y - 6.0)));
+        let b = ui.add_box(
+            ring,
+            css(&format!(
+                "position: absolute; font-size: 9px; left: {}px; top: {}px",
+                c + 3.0,
+                y - 6.0
+            )),
+        );
         ui.token_style(b, &[("color", Token::SecondaryText)]);
         ui.add_text(b, text);
         hide(ui, b);
@@ -1271,8 +1820,20 @@ pub(super) fn radar(
     for (i, cat) in categories.iter().enumerate() {
         let (x, y) = point(i, radius + 8.0);
         let dx = x - c;
-        let (lft, w) = if dx.abs() < 4.0 { (x - 40.0, 80.0) } else if dx > 0.0 { (x, 80.0) } else { (x - 80.0, 80.0) };
-        let align = if dx.abs() < 4.0 { "center" } else if dx > 0.0 { "left" } else { "right" };
+        let (lft, w) = if dx.abs() < 4.0 {
+            (x - 40.0, 80.0)
+        } else if dx > 0.0 {
+            (x, 80.0)
+        } else {
+            (x - 80.0, 80.0)
+        };
+        let align = if dx.abs() < 4.0 {
+            "center"
+        } else if dx > 0.0 {
+            "left"
+        } else {
+            "right"
+        };
         let b = ui.add_box(ring, css(&format!("position: absolute; font-size: 10px; white-space: nowrap; text-align: {align}; left: {lft}px; width: {w}px; top: {}px", y - 6.0)));
         ui.token_style(b, &[("color", Token::SecondaryText)]);
         ui.add_text(b, cat.as_str());
@@ -1281,28 +1842,55 @@ pub(super) fn radar(
     // Each series' shape, washed inside.
     let mut at = vec![];
     for (k, p) in paints.iter().enumerate() {
-        let pts: Vec<Option<(f32, f32)>> = (0..n).map(|i| value_of(series, k, i).map(|v| point(i, r.get(v.max(0.0))))).collect();
+        let pts: Vec<Option<(f32, f32)>> = (0..n)
+            .map(|i| value_of(series, k, i).map(|v| point(i, r.get(v.max(0.0)))))
+            .collect();
         let mut d = String::new();
         for (j, q) in pts.iter().map(|q| q.unwrap_or((c, c))).enumerate() {
-            d.push_str(&format!("{}{:.2} {:.2} ", if j == 0 { "M" } else { "L" }, q.0, q.1));
+            d.push_str(&format!(
+                "{}{:.2} {:.2} ",
+                if j == 0 { "M" } else { "L" },
+                q.0,
+                q.1
+            ));
         }
         d.push('Z');
-        let fill = ui.add_path(ring, over(size), vec![d.clone()], [0.0, 0.0, size, size], None, true);
+        let fill = ui.add_path(
+            ring,
+            over(size),
+            vec![d.clone()],
+            [0.0, 0.0, size, size],
+            None,
+            true,
+        );
         p.apply(ui, fill, "color");
         ui.update_style(fill, |s| s.opacity = 0.15);
         hide(ui, fill);
-        let line = ui.add_path(ring, over(size), vec![d], [0.0, 0.0, size, size], Some(2.0), false);
+        let line = ui.add_path(
+            ring,
+            over(size),
+            vec![d],
+            [0.0, 0.0, size, size],
+            Some(2.0),
+            false,
+        );
         p.apply(ui, line, "color");
         hide(ui, line);
         at.push(pts);
     }
-    let dots: Vec<NodeId> = paints.iter().map(|p| super::dot(ui, ring, *p, st.surface)).collect();
+    let dots: Vec<NodeId> = paints
+        .iter()
+        .map(|p| super::dot(ui, ring, *p, st.surface))
+        .collect();
     for &d in &dots {
         hide(ui, d);
     }
     // The axes' names are the targets, from the keyboard; the pointer
     // finds an axis by its angle on the ring.
-    let key = ui.add_box(node, style! { display: flex; flex-wrap: wrap; gap: 2px 4px; font-size: 10px; });
+    let key = ui.add_box(
+        node,
+        style! { display: flex; flex-wrap: wrap; gap: 2px 4px; font-size: 10px; },
+    );
     let mut columns = vec![];
     for i in 0..n {
         let item = ui.add_box(key, style! { padding: 1px 4px; border-radius: 3px; });
@@ -1332,7 +1920,13 @@ pub(super) fn radar(
             unit: st.unit.clone(),
             kind: st.kind,
             columns,
-            place: Place::Radial { ring, size, radius, dots, at },
+            place: Place::Radial {
+                ring,
+                size,
+                radius,
+                dots,
+                at,
+            },
             tip,
             shown: Cell::new(None),
             parts: vec![],
@@ -1389,20 +1983,36 @@ pub(super) fn waffle(
     series: &[Series],
     st: &ChartStyle,
 ) -> Chart {
-    let first = series.first().cloned().unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
+    let first = series
+        .first()
+        .cloned()
+        .unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
     let n = first.values.len().max(categories.len());
     let raw: Vec<(String, f32)> = (0..n)
         .map(|i| {
-            let v = first.values.get(i).copied().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
-            (categories.get(i).map_or(String::new(), |c| c.to_string()), v)
+            let v = first
+                .values
+                .get(i)
+                .copied()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0);
+            (
+                categories.get(i).map_or(String::new(), |c| c.to_string()),
+                v,
+            )
         })
         .collect();
     let (parts, other) = fold(raw);
     let total: f32 = parts.iter().map(|p| p.1).sum();
     let counts = shares(&parts.iter().map(|p| p.1).collect::<Vec<_>>(), 100);
-    let paints: Vec<Paint> = (0..parts.len()).map(|i| super::slice_paint(i, other && i == parts.len() - 1)).collect();
+    let paints: Vec<Paint> = (0..parts.len())
+        .map(|i| super::slice_paint(i, other && i == parts.len() - 1))
+        .collect();
     let node = frame(ui, parent, st.width, true);
-    ui.set_semantics(node, Semantics::new(Role::List).label(super::summary(label, &parts)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(super::summary(label, &parts)),
+    );
     let size = st.height;
     let gap = 2.0;
     let cell = (size - 9.0 * gap) / 10.0;
@@ -1416,7 +2026,10 @@ pub(super) fn waffle(
     let mut j = 0;
     for (k, &c) in counts.iter().enumerate() {
         for _ in 0..c {
-            let (x, y) = ((j % 10) as f32 * (cell + gap), (j / 10) as f32 * (cell + gap));
+            let (x, y) = (
+                (j % 10) as f32 * (cell + gap),
+                (j / 10) as f32 * (cell + gap),
+            );
             let sq = ui.add_box(grid, css(&format!("position: absolute; border-radius: 2px; left: {x}px; top: {y}px; width: {cell}px; height: {cell}px")));
             paints[k].apply(ui, sq, "background");
             hide(ui, sq);
@@ -1425,13 +2038,19 @@ pub(super) fn waffle(
         }
     }
     let pct = |v: f32| if total > 0.0 { v / total * 100.0 } else { 0.0 };
-    let key = ui.add_box(node, style! { display: flex; flex-direction: column; gap: 2px; font-size: 12px; });
+    let key = ui.add_box(
+        node,
+        style! { display: flex; flex-direction: column; gap: 2px; font-size: 12px; },
+    );
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (i, (name, v)) in parts.iter().enumerate() {
         let item = ui.add_box(key, style! { display: flex; align-items: center; gap: 8px; padding: 2px 6px; border-radius: 4px; });
         ui.set_hover_style(item, "background: rgba(128, 128, 128, 0.12)");
         ui.focus_visible_style(item, "background: rgba(128, 128, 128, 0.16)");
-        let sw = ui.add_box(item, style! { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; });
+        let sw = ui.add_box(
+            item,
+            style! { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; },
+        );
         paints[i].apply(ui, sw, "background");
         let t = ui.add_box(item, style! {});
         ui.token_style(t, &[("color", Token::Text)]);
@@ -1486,26 +2105,46 @@ pub(super) fn calendar(
     series: &[Series],
     st: &ChartStyle,
 ) -> Chart {
-    let first = series.first().cloned().unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
+    let first = series
+        .first()
+        .cloned()
+        .unwrap_or_else(|| Series::new(label, Vec::<f32>::new()));
     let days = first.values.len();
     let offset = st.first_weekday % 7;
     let weeks = (days + offset).div_ceil(7).max(1);
-    let finite: Vec<f32> = first.values.iter().copied().filter(|v| v.is_finite()).collect();
+    let finite: Vec<f32> = first
+        .values
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
     let (lo, hi) = (
         finite.iter().copied().fold(f32::INFINITY, f32::min),
         finite.iter().copied().fold(f32::NEG_INFINITY, f32::max),
     );
-    let (lo, hi) = if lo.is_finite() { (lo.min(0.0), hi) } else { (0.0, 1.0) };
+    let (lo, hi) = if lo.is_finite() {
+        (lo.min(0.0), hi)
+    } else {
+        (0.0, 1.0)
+    };
     let node = frame(ui, parent, st.width, false);
     let range = word(Word::ChartRange)
         .replace("{max}", &value_label(hi, &st.unit))
         .replace("{min}", &value_label(lo, &st.unit));
-    ui.set_semantics(node, Semantics::new(Role::List).label(format!("{label}. {range}.")));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(format!("{label}. {range}.")),
+    );
     // Squares as big as the height allows, and the width, if it is given;
     // small ones a pixel apart.
     let fit = |gap: f32| {
         let by_h = (st.height - 6.0 * gap) / 7.0;
-        st.width.map_or(by_h, |w| by_h.min((w - (weeks - 1) as f32 * gap) / weeks as f32)).floor().max(3.0)
+        st.width
+            .map_or(by_h, |w| {
+                by_h.min((w - (weeks - 1) as f32 * gap) / weeks as f32)
+            })
+            .floor()
+            .max(3.0)
     };
     let gap = if fit(2.0) < 9.0 { 1.0 } else { 2.0 };
     let cell = fit(gap);
@@ -1518,7 +2157,10 @@ pub(super) fn calendar(
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     for (d, v) in first.values.iter().enumerate() {
         let slot = d + offset;
-        let (x, y) = ((slot / 7) as f32 * (cell + gap), (slot % 7) as f32 * (cell + gap));
+        let (x, y) = (
+            (slot / 7) as f32 * (cell + gap),
+            (slot % 7) as f32 * (cell + gap),
+        );
         let sq = ui.add_box(grid, css(&format!("position: absolute; border-radius: 2px; left: {x}px; top: {y}px; width: {cell}px; height: {cell}px")));
         // Nothing, or none: the ground's line colour; the rest one hue.
         match Some(*v).filter(|v| v.is_finite() && *v > lo) {
@@ -1530,8 +2172,14 @@ pub(super) fn calendar(
         }
         ui.set_hover_style(sq, "opacity: 0.7");
         ui.focus_visible_style(sq, "opacity: 0.6");
-        let name = categories.get(d).map_or_else(|| format!("{}", d + 1), |c| c.to_string());
-        let said = if v.is_finite() { value_label(*v, &st.unit) } else { "–".into() };
+        let name = categories
+            .get(d)
+            .map_or_else(|| format!("{}", d + 1), |c| c.to_string());
+        let said = if v.is_finite() {
+            value_label(*v, &st.unit)
+        } else {
+            "–".into()
+        };
         ui.set_semantics(
             sq,
             Semantics::new(Role::ListItem)
@@ -1546,30 +2194,67 @@ pub(super) fn calendar(
         });
     }
     // The key: from none to the most.
-    let key = ui.add_box(node, style! { display: flex; align-items: center; gap: 6px; font-size: 10px; });
+    let key = ui.add_box(
+        node,
+        style! { display: flex; align-items: center; gap: 6px; font-size: 10px; },
+    );
     hide(ui, key);
     let t = ui.add_box(key, style! {});
     ui.token_style(t, &[("color", Token::SecondaryText)]);
     ui.add_text(t, value_label(lo, ""));
     let strip = ui.add_box(key, style! { display: flex; gap: 2px; });
-    let empty = ui.add_box(strip, style! { width: 10px; height: 10px; border-radius: 2px; });
+    let empty = ui.add_box(
+        strip,
+        style! { width: 10px; height: 10px; border-radius: 2px; },
+    );
     ui.token_style(empty, &[("background", Token::Separator)]);
     for j in 0..4 {
-        let sw = ui.add_box(strip, style! { width: 10px; height: 10px; border-radius: 2px; });
-        ui.update_style(sw, |s| s.background = Some(along(&BLUES, 0.1 + 0.9 * (j as f32 + 1.0) / 4.0)));
+        let sw = ui.add_box(
+            strip,
+            style! { width: 10px; height: 10px; border-radius: 2px; },
+        );
+        ui.update_style(sw, |s| {
+            s.background = Some(along(&BLUES, 0.1 + 0.9 * (j as f32 + 1.0) / 4.0))
+        });
     }
     let t = ui.add_box(key, style! {});
     ui.token_style(t, &[("color", Token::SecondaryText)]);
     ui.add_text(t, value_label(hi, ""));
     let tip = readout(ui, grid, 0.0);
-    let names = (0..days).map(|d| categories.get(d).map_or_else(|| format!("{}", d + 1), |c| c.to_string())).collect();
-    let paint = if series.is_empty() { Paint::Token(Token::Accent) } else { Paint::of(series, 0) };
-    finish(node, tip, names, series, vec![paint], st, columns, at, notes)
+    let names = (0..days)
+        .map(|d| {
+            categories
+                .get(d)
+                .map_or_else(|| format!("{}", d + 1), |c| c.to_string())
+        })
+        .collect();
+    let paint = if series.is_empty() {
+        Paint::Token(Token::Accent)
+    } else {
+        Paint::of(series, 0)
+    };
+    finish(
+        node,
+        tip,
+        names,
+        series,
+        vec![paint],
+        st,
+        columns,
+        at,
+        notes,
+    )
 }
 
 /// Targets for categories round a ring, from the keyboard: the pointer
 /// finds them by angle. Invisible, a pixel each.
-fn ring_targets(ui: &mut Ui, node: NodeId, categories: &[String], series: &[Series], unit: &str) -> Vec<NodeId> {
+fn ring_targets(
+    ui: &mut Ui,
+    node: NodeId,
+    categories: &[String],
+    series: &[Series],
+    unit: &str,
+) -> Vec<NodeId> {
     let key = ui.add_box(node, style! { display: flex; });
     (0..categories.len())
         .map(|i| {
@@ -1600,10 +2285,16 @@ pub(super) fn rose(
     let categories = names(categories, n);
     let paints: Vec<Paint> = (0..series.len()).map(|i| Paint::of(series, i)).collect();
     let node = frame(ui, parent, st.width, false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     legend(ui, node, series, &paints, Key::Square);
     let part = |k: usize, i: usize| value_of(series, k, i).unwrap_or(0.0).max(0.0);
-    let most = (0..n).map(|i| (0..series.len()).map(|k| part(k, i)).sum::<f32>()).fold(0.0, f32::max).max(1e-6);
+    let most = (0..n)
+        .map(|i| (0..series.len()).map(|k| part(k, i)).sum::<f32>())
+        .fold(0.0, f32::max)
+        .max(1e-6);
     let size = st.height;
     let c = size / 2.0;
     let radius = c - 26.0;
@@ -1623,13 +2314,23 @@ pub(super) fn rose(
         .map(|&t| super::sector(c, rad(t), rad(t) - 0.01, 0.0, 1.0))
         .collect();
     if !rings.is_empty() {
-        let g = ui.add_path(ring, over(size), rings, [0.0, 0.0, size, size], Some(1.0), false);
+        let g = ui.add_path(
+            ring,
+            over(size),
+            rings,
+            [0.0, 0.0, size, size],
+            Some(1.0),
+            false,
+        );
         ui.token_style(g, &[("color", Token::Separator)]);
         hide(ui, g);
     }
     let pad = 0.004;
     for (i, cat) in categories.iter().enumerate() {
-        let (a0, a1) = ((i as f32 - 0.5) / n as f32 + pad, (i as f32 + 0.5) / n as f32 - pad);
+        let (a0, a1) = (
+            (i as f32 - 0.5) / n as f32 + pad,
+            (i as f32 + 0.5) / n as f32 - pad,
+        );
         let mut sum = 0.0;
         for (k, p) in paints.iter().enumerate() {
             let v = part(k, i);
@@ -1638,7 +2339,14 @@ pub(super) fn rose(
             }
             let (r0, r1) = (rad(sum), rad(sum + v));
             sum += v;
-            let w = ui.add_path(ring, over(size), vec![super::sector(c, r1, r0, a0, a1)], [0.0, 0.0, size, size], None, true);
+            let w = ui.add_path(
+                ring,
+                over(size),
+                vec![super::sector(c, r1, r0, a0, a1)],
+                [0.0, 0.0, size, size],
+                None,
+                true,
+            );
             p.apply(ui, w, "color");
             hide(ui, w);
         }
@@ -1646,7 +2354,13 @@ pub(super) fn rose(
         let a = i as f32 / n as f32 * std::f32::consts::TAU;
         let (x, y) = (c + (radius + 10.0) * a.sin(), c - (radius + 10.0) * a.cos());
         let dx = x - c;
-        let (lft, align) = if dx.abs() < 4.0 { (x - 40.0, "center") } else if dx > 0.0 { (x, "left") } else { (x - 80.0, "right") };
+        let (lft, align) = if dx.abs() < 4.0 {
+            (x - 40.0, "center")
+        } else if dx > 0.0 {
+            (x, "left")
+        } else {
+            (x - 80.0, "right")
+        };
         let b = ui.add_box(ring, css(&format!("position: absolute; font-size: 10px; white-space: nowrap; width: 80px; text-align: {align}; left: {lft}px; top: {}px", y - 6.0)));
         ui.token_style(b, &[("color", Token::SecondaryText)]);
         ui.add_text(b, cat.as_str());
@@ -1663,7 +2377,13 @@ pub(super) fn rose(
             unit: st.unit.clone(),
             kind: st.kind,
             columns,
-            place: Place::Radial { ring, size, radius, dots: vec![], at: vec![] },
+            place: Place::Radial {
+                ring,
+                size,
+                radius,
+                dots: vec![],
+                at: vec![],
+            },
             tip,
             shown: Cell::new(None),
             parts: vec![],
@@ -1704,7 +2424,10 @@ pub(super) fn slope(
     let w = st.width.unwrap_or(320.0);
     let h = st.height;
     let node = frame(ui, parent, Some(w), false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &categories, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &categories, series)),
+    );
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     for k in 0..series.len() {
         for i in 0..2 {
@@ -1733,11 +2456,20 @@ pub(super) fn slope(
         ui.token_style(t, &[("color", Token::Text)]);
         ui.add_text(t, categories[i].as_str());
         hide(ui, t);
-        let l = ui.add_box(plot, css(&format!("position: absolute; width: 1px; top: {top}px; bottom: 0px; left: {}px", x * w)));
+        let l = ui.add_box(
+            plot,
+            css(&format!(
+                "position: absolute; width: 1px; top: {top}px; bottom: 0px; left: {}px",
+                x * w
+            )),
+        );
         ui.token_style(l, &[("background", Token::Separator)]);
         hide(ui, l);
     }
-    let marks = ui.add_box(plot, style! { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; });
+    let marks = ui.add_box(
+        plot,
+        style! { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px; },
+    );
     hide(ui, marks);
     let pair = |k: usize| Some((value_of(series, k, 0)?, value_of(series, k, 1)?));
     let mut left_at: Vec<(usize, f32)> = vec![];
@@ -1746,7 +2478,14 @@ pub(super) fn slope(
         let Some((a, b)) = pair(k) else { continue };
         let (ya, yb) = (y.get(a), y.get(b));
         let d = format!("M{:.2} {ya:.2} L{:.2} {yb:.2}", xa * w, xb * w);
-        let line = ui.add_path(marks, super::super::over(w, h), vec![d], [0.0, 0.0, w, h], Some(2.0), false);
+        let line = ui.add_path(
+            marks,
+            super::super::over(w, h),
+            vec![d],
+            [0.0, 0.0, w, h],
+            Some(2.0),
+            false,
+        );
         p.apply(ui, line, "color");
         for (x, yy) in [(xa, ya), (xb, yb)] {
             let dot = super::dot(ui, marks, *p, st.surface);
@@ -1766,7 +2505,10 @@ pub(super) fn slope(
         let (a, _) = pair(k).unwrap_or_default();
         let t = ui.add_box(marks, css(&format!("position: absolute; font-size: 10px; text-align: right; white-space: nowrap; overflow: hidden; left: 0px; top: {}px; width: {}px", at - 6.0, xa * w - 10.0)));
         ui.token_style(t, &[("color", Token::SecondaryText)]);
-        ui.add_text(t, format!("{}  {}", series[k].name, value_label(a, &st.unit)));
+        ui.add_text(
+            t,
+            format!("{}  {}", series[k].name, value_label(a, &st.unit)),
+        );
     }
     let (mut columns, mut at, mut notes) = (vec![], vec![], vec![]);
     let mut by_series: Vec<(usize, f32)> = right_at.clone();
@@ -1776,7 +2518,10 @@ pub(super) fn slope(
         // The right label is the line's target.
         let t = ui.add_box(plot, css(&format!("position: absolute; font-size: 10px; white-space: nowrap; overflow: hidden; padding: 0px 3px; border-radius: 3px; top: {}px; left: {}px; width: {}px", ly - 7.0, xb * w + 7.0, (1.0 - xb) * w - 8.0)));
         ui.token_style(t, &[("color", Token::SecondaryText)]);
-        ui.add_text(t, format!("{}  {}", value_label(b, &st.unit), series[k].name));
+        ui.add_text(
+            t,
+            format!("{}  {}", value_label(b, &st.unit), series[k].name),
+        );
         ui.set_hover_style(t, "background: rgba(128, 128, 128, 0.14)");
         ui.focus_visible_style(t, "background: rgba(128, 128, 128, 0.18)");
         let d = b - a;
@@ -1800,14 +2545,20 @@ pub(super) fn slope(
         notes.push(Note {
             head: series[k].name.clone(),
             rows: vec![
-                (Some(paints[k]), value_label(a, &st.unit), categories[0].clone()),
+                (
+                    Some(paints[k]),
+                    value_label(a, &st.unit),
+                    categories[0].clone(),
+                ),
                 (None, value_label(b, &st.unit), categories[1].clone()),
                 (None, change, String::new()),
             ],
         });
     }
     let tip = readout(ui, plot, 0.0);
-    finish(node, tip, categories, series, paints, st, columns, at, notes)
+    finish(
+        node, tip, categories, series, paints, st, columns, at, notes,
+    )
 }
 
 // ── Small multiples ─────────────────────────────────────────────────────
@@ -1825,7 +2576,10 @@ pub(super) fn small_multiples(
     let names_all = names(categories, n);
     let w = st.width.unwrap_or(320.0);
     let node = frame(ui, parent, Some(w), false);
-    ui.set_semantics(node, Semantics::new(Role::List).label(said_of(label, &names_all, series)));
+    ui.set_semantics(
+        node,
+        Semantics::new(Role::List).label(said_of(label, &names_all, series)),
+    );
     // One scale for all, so their heights compare.
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     for (k, s) in series.iter().enumerate() {
@@ -1844,12 +2598,25 @@ pub(super) fn small_multiples(
     let cols = if w >= 480.0 { 3 } else { 2 };
     let gap = 14.0;
     let panel = ((w - gap * (cols - 1) as f32) / cols as f32).floor();
-    let grid = ui.add_box(node, css(&format!("display: flex; flex-wrap: wrap; gap: 12px {gap}px")));
+    let grid = ui.add_box(
+        node,
+        css(&format!(
+            "display: flex; flex-wrap: wrap; gap: 12px {gap}px"
+        )),
+    );
     let mut parts = vec![];
     for (k, s) in series.iter().enumerate() {
-        let cell = ui.add_box(grid, css(&format!("display: flex; flex-direction: column; gap: 2px; width: {panel}px")));
+        let cell = ui.add_box(
+            grid,
+            css(&format!(
+                "display: flex; flex-direction: column; gap: 2px; width: {panel}px"
+            )),
+        );
         // Its name, and its last value.
-        let head = ui.add_box(cell, style! { display: flex; justify-content: space-between; font-size: 11px; });
+        let head = ui.add_box(
+            cell,
+            style! { display: flex; justify-content: space-between; font-size: 11px; },
+        );
         hide(ui, head);
         let t = ui.add_box(head, style! {});
         ui.token_style(t, &[("color", Token::SecondaryText)]);
@@ -1887,7 +2654,10 @@ pub(super) fn small_multiples(
             unit: st.unit.clone(),
             kind: st.kind,
             columns: vec![],
-            place: Place::At { at: vec![], notes: vec![] },
+            place: Place::At {
+                at: vec![],
+                notes: vec![],
+            },
             tip,
             shown: Cell::new(None),
             parts,

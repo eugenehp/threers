@@ -14,9 +14,24 @@
 
 include!("../examples/whiteboard_app.inc");
 
-const CMD: Mods = Mods { shift: false, control: false, alt: false, meta: true };
-const CMD_SHIFT: Mods = Mods { shift: true, control: false, alt: false, meta: true };
-const NONE: Mods = Mods { shift: false, control: false, alt: false, meta: false };
+const CMD: Mods = Mods {
+    shift: false,
+    control: false,
+    alt: false,
+    meta: true,
+};
+const CMD_SHIFT: Mods = Mods {
+    shift: true,
+    control: false,
+    alt: false,
+    meta: true,
+};
+const NONE: Mods = Mods {
+    shift: false,
+    control: false,
+    alt: false,
+    meta: false,
+};
 
 /// An empty board in a 1200×800 window at one pixel to the point.
 fn board() -> App {
@@ -26,7 +41,12 @@ fn board() -> App {
 }
 
 fn press(app: &mut App, x: f32, y: f32, clicks: u32) {
-    app.event(&Input::Press { x, y, clicks, mods: NONE });
+    app.event(&Input::Press {
+        x,
+        y,
+        clicks,
+        mods: NONE,
+    });
 }
 
 fn release(app: &mut App, x: f32, y: f32) {
@@ -36,14 +56,21 @@ fn release(app: &mut App, x: f32, y: f32) {
 /// Press, move through the midpoint, and let go.
 fn drag(app: &mut App, from: (f32, f32), to: (f32, f32)) {
     press(app, from.0, from.1, 1);
-    app.event(&Input::Move { x: (from.0 + to.0) * 0.5, y: (from.1 + to.1) * 0.5 });
+    app.event(&Input::Move {
+        x: (from.0 + to.0) * 0.5,
+        y: (from.1 + to.1) * 0.5,
+    });
     app.event(&Input::Move { x: to.0, y: to.1 });
     release(app, to.0, to.1);
 }
 
 fn key(app: &mut App, key: &str, mods: Mods) {
     let text = (key.chars().count() == 1).then(|| key.to_string());
-    app.event(&Input::Key { key: key.into(), text, mods });
+    app.event(&Input::Key {
+        key: key.into(),
+        text,
+        mods,
+    });
 }
 
 fn el(app: &App, id: u64) -> Element {
@@ -73,7 +100,10 @@ fn a_drag_draws_a_shape_and_hands_back_the_selection_tool() {
     assert_eq!(app.tool, Tool::Rectangle);
     drag(&mut app, (400.0, 200.0), (560.0, 300.0));
     let r = el(&app, app.selected[0]);
-    assert_eq!((r.kind, r.x, r.y, r.w, r.h), (Kind::Rectangle, 400.0, 200.0, 160.0, 100.0));
+    assert_eq!(
+        (r.kind, r.x, r.y, r.w, r.h),
+        (Kind::Rectangle, 400.0, 200.0, 160.0, 100.0)
+    );
     assert_eq!(app.tool, Tool::Select);
     // A click with a shape tool draws nothing.
     key(&mut app, "d", NONE);
@@ -86,8 +116,16 @@ fn an_arrow_attaches_at_both_ends_and_follows_its_shapes() {
     let (mut app, rect, ellipse, arrow) = flowchart();
     let a = el(&app, arrow);
     assert_eq!((a.start_bind, a.end_bind), (Some(rect), Some(ellipse)));
-    assert!((a.start().x - (560.0 + GAP)).abs() < 0.5, "starts on the rectangle's right side: {:?}", a.start());
-    assert!((a.end().x - (800.0 - GAP)).abs() < 2.0, "ends at the ellipse's left side: {:?}", a.end());
+    assert!(
+        (a.start().x - (560.0 + GAP)).abs() < 0.5,
+        "starts on the rectangle's right side: {:?}",
+        a.start()
+    );
+    assert!(
+        (a.end().x - (800.0 - GAP)).abs() < 2.0,
+        "ends at the ellipse's left side: {:?}",
+        a.end()
+    );
 
     // An unfilled shape is picked up by its outline.
     let start = a.start();
@@ -99,7 +137,11 @@ fn an_arrow_attaches_at_both_ends_and_follows_its_shapes() {
 
     key(&mut app, "z", CMD);
     assert_eq!(el(&app, rect).y, 200.0);
-    assert_eq!(el(&app, arrow).start(), start, "undo puts the arrow back too");
+    assert_eq!(
+        el(&app, arrow).start(),
+        start,
+        "undo puts the arrow back too"
+    );
     key(&mut app, "z", CMD_SHIFT);
     assert_eq!(el(&app, rect).y, 400.0, "redo");
 }
@@ -193,7 +235,11 @@ fn moving_keeps_the_painted_canvas() {
 fn a_box_selects_and_duplicates_keep_their_arrows_attached() {
     let (mut app, _, _, _) = flowchart();
     drag(&mut app, (300.0, 100.0), (1100.0, 700.0));
-    let top_level = app.elements.iter().filter(|e| !e.deleted && e.container.is_none()).count();
+    let top_level = app
+        .elements
+        .iter()
+        .filter(|e| !e.deleted && e.container.is_none())
+        .count();
     assert_eq!(app.selected.len(), top_level);
     key(&mut app, "d", CMD);
     assert_eq!(app.selected.len(), top_level);
@@ -203,8 +249,12 @@ fn a_box_selects_and_duplicates_keep_their_arrows_attached() {
         .map(|&id| el(&app, id))
         .find(|e| e.kind == Kind::Arrow)
         .unwrap();
-    assert!(copied_arrow.start_bind.is_some_and(|b| app.selected.contains(&b)));
-    assert!(copied_arrow.end_bind.is_some_and(|b| app.selected.contains(&b)));
+    assert!(copied_arrow
+        .start_bind
+        .is_some_and(|b| app.selected.contains(&b)));
+    assert!(copied_arrow
+        .end_bind
+        .is_some_and(|b| app.selected.contains(&b)));
 }
 
 #[test]
@@ -212,13 +262,25 @@ fn files_round_trip_exactly_and_go_through_the_outbox() {
     let mut app = board();
     app.demo();
     let saved = save_text(&app.elements);
-    let live: Vec<Element> = app.elements.iter().filter(|e| !e.deleted).cloned().collect();
+    let live: Vec<Element> = app
+        .elements
+        .iter()
+        .filter(|e| !e.deleted)
+        .cloned()
+        .collect();
     assert_eq!(load_text(&saved).unwrap(), live);
 
     let png = app.render_png().unwrap();
     assert_eq!(png_text(&png, PNG_KEY).as_deref(), Some(saved.as_str()));
-    assert_eq!(load_bytes("renamed.dat", &png).unwrap(), live, "a PNG is known by its signature");
-    assert!(threers::utils::png::decode_png(&png).is_ok(), "and is still a PNG");
+    assert_eq!(
+        load_bytes("renamed.dat", &png).unwrap(),
+        live,
+        "a PNG is known by its signature"
+    );
+    assert!(
+        threers::utils::png::decode_png(&png).is_ok(),
+        "and is still a PNG"
+    );
 
     key(&mut app, "s", CMD);
     key(&mut app, "e", CMD);
@@ -244,29 +306,54 @@ fn at_device_scale_two() {
         .find(|i| i.action == UiAction::Tool(Tool::Rectangle))
         .unwrap()
         .rect;
-    assert!(button[2] >= 70.0, "the buttons are sized in points: {button:?}");
-    press(&mut app, button[0] + button[2] * 0.5, button[1] + button[3] * 0.5, 1);
-    release(&mut app, button[0] + button[2] * 0.5, button[1] + button[3] * 0.5);
-    assert_eq!(app.tool, Tool::Rectangle, "a click on the toolbar picks the tool");
+    assert!(
+        button[2] >= 70.0,
+        "the buttons are sized in points: {button:?}"
+    );
+    press(
+        &mut app,
+        button[0] + button[2] * 0.5,
+        button[1] + button[3] * 0.5,
+        1,
+    );
+    release(
+        &mut app,
+        button[0] + button[2] * 0.5,
+        button[1] + button[3] * 0.5,
+    );
+    assert_eq!(
+        app.tool,
+        Tool::Rectangle,
+        "a click on the toolbar picks the tool"
+    );
 
     drag(&mut app, (800.0, 400.0), (1120.0, 600.0));
     let id = app.selected[0];
     let r = el(&app, id);
-    assert_eq!((r.x, r.y, r.w, r.h), (400.0, 200.0, 160.0, 100.0), "a drag is measured in points");
+    assert_eq!(
+        (r.x, r.y, r.w, r.h),
+        (400.0, 200.0, 160.0, 100.0),
+        "a drag is measured in points"
+    );
 
     // The bottom-right handle sits 4 points out from the corner.
     let corner = (1120.0 + 8.0, 600.0 + 8.0);
     assert!(app.handle_at(Vector2::new(corner.0, corner.1)).is_some());
     drag(&mut app, corner, (corner.0 + 80.0, corner.1 + 40.0));
     let r = el(&app, id);
-    assert_eq!((r.x, r.y, r.w, r.h), (400.0, 200.0, 200.0, 120.0), "resized by its handle");
+    assert_eq!(
+        (r.x, r.y, r.w, r.h),
+        (400.0, 200.0, 200.0, 120.0),
+        "resized by its handle"
+    );
 
     // Painted where it is: ink on the outline, none inside or outside it.
     let mut ov = Overlay::new(2400, 1600);
     app.selected.clear();
     app.draw(&mut ov);
     let alpha = |x: u32, y: u32| ov.pixels()[((y * 2400 + x) * 4 + 3) as usize];
-    let ink_near = |x: u32, y: u32| (x - 4..=x + 4).any(|x| (y - 4..=y + 4).any(|y| alpha(x, y) > 0));
+    let ink_near =
+        |x: u32, y: u32| (x - 4..=x + 4).any(|x| (y - 4..=y + 4).any(|y| alpha(x, y) > 0));
     assert!(ink_near(800, 500), "the left side");
     assert!(ink_near(1200, 500), "the right side");
     assert!(ink_near(1000, 400), "the top");
@@ -317,23 +404,35 @@ fn assert_fits(app: &App, what: &str) {
     let layout = app.ui_layout();
     let (w, h) = (app.size.0 as f32, app.size.1 as f32);
     for r in &layout.panels {
-        assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h, "{what}: a panel off screen {r:?}");
+        assert!(
+            r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h,
+            "{what}: a panel off screen {r:?}"
+        );
     }
     for (i, a) in layout.items.iter().enumerate() {
         let r = a.rect;
         assert!(
-            layout.panels.iter().any(|p| r[0] >= p[0] && r[1] >= p[1] && r[0] + r[2] <= p[0] + p[2] && r[1] + r[3] <= p[1] + p[3]),
+            layout.panels.iter().any(|p| r[0] >= p[0]
+                && r[1] >= p[1]
+                && r[0] + r[2] <= p[0] + p[2]
+                && r[1] + r[3] <= p[1] + p[3]),
             "{what}: a button outside every panel {r:?}"
         );
         for b in &layout.items[i + 1..] {
             let s = b.rect;
-            let apart = r[0] + r[2] <= s[0] || s[0] + s[2] <= r[0] || r[1] + r[3] <= s[1] || s[1] + s[3] <= r[1];
+            let apart = r[0] + r[2] <= s[0]
+                || s[0] + s[2] <= r[0]
+                || r[1] + r[3] <= s[1]
+                || s[1] + s[3] <= r[1];
             assert!(apart, "{what}: buttons overlap {r:?} {s:?}");
         }
     }
     for (i, a) in layout.panels.iter().enumerate() {
         for b in &layout.panels[i + 1..] {
-            let apart = a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
+            let apart = a[0] + a[2] <= b[0]
+                || b[0] + b[2] <= a[0]
+                || a[1] + a[3] <= b[1]
+                || b[1] + b[3] <= a[1];
             assert!(apart, "{what}: panels overlap {a:?} {b:?}");
         }
     }
@@ -352,24 +451,42 @@ fn a_phone_gets_the_tools_at_the_bottom_and_the_style_on_request() {
         app.demo();
         assert!(app.compact(), "{what}");
         let bar = app.ui_layout().panels[0];
-        assert!(bar[1] > app.size.1 as f32 * 0.5, "{what}: the tools along the bottom");
+        assert!(
+            bar[1] > app.size.1 as f32 * 0.5,
+            "{what}: the tools along the bottom"
+        );
         let tool = app.ui_layout().items[0].rect;
-        assert!(tool[2] >= 28.0 * sf as f32, "{what}: buttons a finger can hit {tool:?}");
+        assert!(
+            tool[2] >= 28.0 * sf as f32,
+            "{what}: buttons a finger can hit {tool:?}"
+        );
         assert_fits(&app, &what);
-        assert!(!app.ui_layout().items.iter().any(|i| matches!(i.action, UiAction::Stroke(_))), "{what}: no style panel yet");
+        assert!(
+            !app.ui_layout()
+                .items
+                .iter()
+                .any(|i| matches!(i.action, UiAction::Stroke(_))),
+            "{what}: no style panel yet"
+        );
 
         tap(&mut app, UiAction::Command(Command::Style));
         assert!(app.style_open);
         assert_fits(&app, &format!("{what}, style open"));
         tap(&mut app, UiAction::Stroke(STROKES[1]));
-        assert_eq!(app.style.stroke, STROKES[1], "{what}: a swatch picks the colour");
+        assert_eq!(
+            app.style.stroke, STROKES[1],
+            "{what}: a swatch picks the colour"
+        );
 
         app.selected = vec![app.elements[0].id];
         assert_fits(&app, &format!("{what}, with a selection"));
         // (a page's menu: Open… and Upload font… too)
         app.can_open = true;
         tap(&mut app, UiAction::Command(Command::Menu));
-        assert!(app.menu_open && !app.style_open, "{what}: the menu takes the sheet's place");
+        assert!(
+            app.menu_open && !app.style_open,
+            "{what}: the menu takes the sheet's place"
+        );
         assert_fits(&app, &format!("{what}, menu open"));
     }
     // The wide layout's shortest window holds the style panel with an
@@ -420,7 +537,10 @@ fn the_menu_saves_and_exports_and_a_press_elsewhere_closes_it() {
         assert_eq!(app.outbox.last().unwrap().0, name);
     }
     assert!(
-        !app.ui_layout().items.iter().any(|i| i.action == UiAction::Command(Command::Open)),
+        !app.ui_layout()
+            .items
+            .iter()
+            .any(|i| i.action == UiAction::Command(Command::Open)),
         "no Open… where the host has no file picker"
     );
     app.can_open = true;
@@ -441,7 +561,12 @@ fn the_menu_saves_and_exports_and_a_press_elsewhere_closes_it() {
 fn svg_and_pdf_exports_open_again_as_the_board() {
     let mut app = board();
     app.demo();
-    let live: Vec<Element> = app.elements.iter().filter(|e| !e.deleted).cloned().collect();
+    let live: Vec<Element> = app
+        .elements
+        .iter()
+        .filter(|e| !e.deleted)
+        .cloned()
+        .collect();
     let svg = app.render_svg().unwrap();
     assert!(svg.starts_with("<svg ") && svg.trim_end().ends_with("</svg>"));
     assert!(svg.matches("<path ").count() >= live.iter().filter(|e| e.kind != Kind::Text).count());
@@ -449,18 +574,35 @@ fn svg_and_pdf_exports_open_again_as_the_board() {
 
     let pdf = app.render_pdf().unwrap();
     assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
-    assert_eq!(load_bytes("renamed.dat", &pdf).unwrap(), live, "a PDF is known by its signature");
+    assert_eq!(
+        load_bytes("renamed.dat", &pdf).unwrap(),
+        live,
+        "a PDF is known by its signature"
+    );
     // Every cross-reference entry points at its object.
     // Offsets are in bytes, and the second line is binary.
     let xref = pdf.windows(6).rposition(|w| w == b"\nxref\n").unwrap() + 1;
     let table = std::str::from_utf8(&pdf[xref..]).unwrap();
-    for (n, entry) in table.lines().skip(3).take_while(|l| l.ends_with(" n ")).enumerate() {
+    for (n, entry) in table
+        .lines()
+        .skip(3)
+        .take_while(|l| l.ends_with(" n "))
+        .enumerate()
+    {
         let at: usize = entry[..10].parse().unwrap();
-        assert!(pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()), "object {}", n + 1);
+        assert!(
+            pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()),
+            "object {}",
+            n + 1
+        );
     }
     assert!(table.contains(&format!("startxref\n{xref}\n")));
     assert_eq!(pdf_string("a(b)\\ é→"), "a\\(b\\)\\\\ \\351?");
-    assert_eq!(pdf_string("“—”…€"), "\\223\\227\\224\\205\\200", "Windows-1252's own");
+    assert_eq!(
+        pdf_string("“—”…€"),
+        "\\223\\227\\224\\205\\200",
+        "Windows-1252's own"
+    );
 }
 
 /// The exports put a line of text where the overlay does.
@@ -476,7 +618,10 @@ fn the_exported_baseline_is_the_overlays() {
         .find(|&y| (0..300u32).any(|x| ov.pixels()[((y * 300 + x) * 4 + 3) as usize] > 128))
         .unwrap() as f32
         + 1.0;
-    assert!((bottom - BASELINE * 100.0).abs() < 2.0, "the baseline is at {bottom} of 100");
+    assert!(
+        (bottom - BASELINE * 100.0).abs() < 2.0,
+        "the baseline is at {bottom} of 100"
+    );
 }
 
 #[test]
@@ -494,7 +639,10 @@ fn a_second_finger_calls_off_the_gesture_under_way() {
     app.tool = Tool::Select;
     press(&mut app, 400.0, 250.0, 1);
     app.event(&Input::Move { x: 300.0, y: 450.0 });
-    assert_ne!(el(&app, rect).x, board.iter().find(|e| e.id == rect).unwrap().x);
+    assert_ne!(
+        el(&app, rect).x,
+        board.iter().find(|e| e.id == rect).unwrap().x
+    );
     app.event(&Input::Cancel);
     release(&mut app, 300.0, 450.0);
     assert_eq!(app.elements, board, "a move goes back");
@@ -512,7 +660,11 @@ fn a_text_field_types_into_a_label() {
     app.set_editing_text("héllo\tthere\nworld", 1, "héllo\tthere".chars().count());
     let (text, anchor, caret) = app.editing_text().unwrap();
     assert_eq!(text, "héllothere\nworld");
-    assert_eq!((anchor, caret), (1, "héllothere".chars().count()), "the selection keeps its place without the tab");
+    assert_eq!(
+        (anchor, caret),
+        (1, "héllothere".chars().count()),
+        "the selection keeps its place without the tab"
+    );
     let label = app.label_of(rect).unwrap();
     assert_eq!(el(&app, label).text, text);
     key(&mut app, "Escape", NONE);
@@ -539,7 +691,10 @@ fn at(layout: &TextLayout, i: usize) -> (f32, f32) {
 #[test]
 fn the_mouse_moves_the_caret_and_selects_in_the_text() {
     let (mut app, _, layout) = typing();
-    let sel = |app: &App| { let (_, a, c) = app.editing_text().unwrap(); (a, c) };
+    let sel = |app: &App| {
+        let (_, a, c) = app.editing_text().unwrap();
+        (a, c)
+    };
     // A click between "one" and " two" puts the caret there.
     let (x, y) = at(&layout, 3);
     press(&mut app, x, y, 1);
@@ -558,7 +713,15 @@ fn the_mouse_moves_the_caret_and_selects_in_the_text() {
     assert_eq!(sel(&app), (4, 7), "the word \"two\"");
     // Shift-click extends.
     let (x, y) = at(&layout, 1);
-    app.event(&Input::Press { x, y, clicks: 1, mods: Mods { shift: true, ..NONE } });
+    app.event(&Input::Press {
+        x,
+        y,
+        clicks: 1,
+        mods: Mods {
+            shift: true,
+            ..NONE
+        },
+    });
     release(&mut app, x, y);
     assert_eq!(sel(&app).1, 1);
     // Still typing: the press stayed in the text.
@@ -569,8 +732,14 @@ fn the_mouse_moves_the_caret_and_selects_in_the_text() {
 fn keys_move_select_delete_cut_copy_and_paste() {
     let (mut app, rect, _) = typing();
     let text = |app: &App| app.editing_text().unwrap().0;
-    let sel = |app: &App| { let (_, a, c) = app.editing_text().unwrap(); (a, c) };
-    let shift = Mods { shift: true, ..NONE };
+    let sel = |app: &App| {
+        let (_, a, c) = app.editing_text().unwrap();
+        (a, c)
+    };
+    let shift = Mods {
+        shift: true,
+        ..NONE
+    };
     let word = Mods { alt: true, ..NONE };
     // Up a line, from the end of "three" to the end of "one two" or before.
     key(&mut app, "ArrowUp", NONE);
@@ -586,7 +755,15 @@ fn keys_move_select_delete_cut_copy_and_paste() {
     key(&mut app, "z", CMD);
     assert_eq!(text(&app), "one two\nthree");
     // A word back with the shift held selects "three"; cut takes it.
-    key(&mut app, "ArrowLeft", Mods { shift: true, alt: true, ..NONE });
+    key(
+        &mut app,
+        "ArrowLeft",
+        Mods {
+            shift: true,
+            alt: true,
+            ..NONE
+        },
+    );
     assert_eq!(sel(&app), (13, 8));
     key(&mut app, "x", CMD);
     assert_eq!(text(&app), "one two\n");
@@ -606,7 +783,10 @@ fn keys_move_select_delete_cut_copy_and_paste() {
 fn a_finger_taps_the_caret_selects_a_word_and_uses_the_edit_menu() {
     let (mut app, _, layout) = typing();
     app.touch = true;
-    let sel = |app: &App| { let (_, a, c) = app.editing_text().unwrap(); (a, c) };
+    let sel = |app: &App| {
+        let (_, a, c) = app.editing_text().unwrap();
+        (a, c)
+    };
     let tap = |app: &mut App, (x, y): (f32, f32), t: f32| {
         app.now = t;
         press(app, x, y, 1);
@@ -622,22 +802,46 @@ fn a_finger_taps_the_caret_selects_a_word_and_uses_the_edit_menu() {
     assert_eq!(sel(&app), (4, 7));
     let menu = app.edit_menu();
     let actions: Vec<EditAction> = menu.iter().map(|m| m.1).collect();
-    assert_eq!(actions, [EditAction::Cut, EditAction::Copy, EditAction::Paste, EditAction::SelectAll]);
+    assert_eq!(
+        actions,
+        [
+            EditAction::Cut,
+            EditAction::Copy,
+            EditAction::Paste,
+            EditAction::SelectAll
+        ]
+    );
     assert!(menu[0].0[3] <= layout.caret(4).y, "above the line");
     // Copy from the menu: to a host's clipboard, if it has one.
     app.host_clipboard = true;
     let copy = menu[1].0;
-    tap(&mut app, ((copy[0] + copy[2]) * 0.5, (copy[1] + copy[3]) * 0.5), 12.0);
+    tap(
+        &mut app,
+        ((copy[0] + copy[2]) * 0.5, (copy[1] + copy[3]) * 0.5),
+        12.0,
+    );
     assert_eq!(app.clipboard_out.take().as_deref(), Some("two"));
-    assert!(app.editing.is_some(), "a choice in the menu leaves the typing on");
+    assert!(
+        app.editing.is_some(),
+        "a choice in the menu leaves the typing on"
+    );
     // Paste asks the host, which pastes back.
     // (at the start of "three": a label's lines are centred, and the end
     // of "three" sits under the selection's end handle, which a finger
     // there would take)
     tap(&mut app, at(&layout, 8), 13.0);
     tap(&mut app, at(&layout, 8), 14.0);
-    let paste = app.edit_menu().into_iter().find(|m| m.1 == EditAction::Paste).expect("paste at a caret").0;
-    tap(&mut app, ((paste[0] + paste[2]) * 0.5, (paste[1] + paste[3]) * 0.5), 15.0);
+    let paste = app
+        .edit_menu()
+        .into_iter()
+        .find(|m| m.1 == EditAction::Paste)
+        .expect("paste at a caret")
+        .0;
+    tap(
+        &mut app,
+        ((paste[0] + paste[2]) * 0.5, (paste[1] + paste[3]) * 0.5),
+        15.0,
+    );
     assert!(std::mem::take(&mut app.paste_requested));
     app.paste(" more");
     assert_eq!(app.editing_text().unwrap().0, "one two\n morethree");
@@ -652,7 +856,10 @@ fn a_finger_gets_bigger_targets() {
     app.selected = vec![rect];
     // The rectangle's bottom-right handle is at (564, 304).
     let near = Vector2::new(564.0 + 14.0, 304.0 + 10.0);
-    assert!(app.handle_at(near).is_none(), "a mouse must be on the handle");
+    assert!(
+        app.handle_at(near).is_none(),
+        "a mouse must be on the handle"
+    );
     app.touch = true;
     assert!(app.handle_at(near).is_some(), "a finger only near it");
 }
@@ -664,11 +871,17 @@ fn the_dark_theme_turns_lightness_over_and_keeps_hue() {
         assert_eq!(themed(c, false), c, "light is as picked");
     }
     let [r, g, b] = rgb(themed(INK, true));
-    assert!(r > 200 && r == g && g == b, "ink goes light grey: {r} {g} {b}");
+    assert!(
+        r > 200 && r == g && g == b,
+        "ink goes light grey: {r} {g} {b}"
+    );
     let [r, g, b] = rgb(themed(0xffffff, true));
     assert!(r < 30 && r == g && g == b, "white goes near black");
     let [r, g, b] = rgb(themed(0xa5d8ff, true));
-    assert!(b > g && g > r && b < 140, "a pale blue fill goes deep blue: {r} {g} {b}");
+    assert!(
+        b > g && g > r && b < 140,
+        "a pale blue fill goes deep blue: {r} {g} {b}"
+    );
     let [r, g, b] = rgb(themed(0xe03131, true));
     assert!(r > 2 * g && r > 2 * b, "red stays red: {r} {g} {b}");
 }
@@ -712,7 +925,11 @@ fn every_fill_saves_and_draws_inside_its_shape() {
         app.add(el);
     }
     let live: Vec<Element> = app.elements.clone();
-    assert_eq!(load_text(&save_text(&live)).unwrap(), live, "every fill by its name");
+    assert_eq!(
+        load_text(&save_text(&live)).unwrap(),
+        live,
+        "every fill by its name"
+    );
     for el in &live {
         let shape = build_shape(el);
         if el.fill == Fill::Solid {
@@ -731,8 +948,16 @@ fn every_fill_saves_and_draws_inside_its_shape() {
         }
     }
     let dots = build_shape(&live[3]);
-    assert!(dots.hatch.iter().all(|l| l.len() == 2 && l[0].distance_to(l[1]) < 0.1), "dots are dots");
-    assert!(dots.hatch_weight > build_shape(&live[0]).hatch_weight, "drawn heavier than lines");
+    assert!(
+        dots.hatch
+            .iter()
+            .all(|l| l.len() == 2 && l[0].distance_to(l[1]) < 0.1),
+        "dots are dots"
+    );
+    assert!(
+        dots.hatch_weight > build_shape(&live[0]).hatch_weight,
+        "drawn heavier than lines"
+    );
 }
 
 #[test]
@@ -745,7 +970,11 @@ fn a_drag_lifts_what_moves_and_leaves_what_bends_live() {
         app.label_of(rect).unwrap()
     };
     let text = label(&mut app);
-    let set = |ids: &[u64]| ids.iter().copied().collect::<std::collections::HashSet<u64>>();
+    let set = |ids: &[u64]| {
+        ids.iter()
+            .copied()
+            .collect::<std::collections::HashSet<u64>>()
+    };
 
     // One shape: it and its label go up; the arrow to the other bends.
     app.selected = vec![rect];
@@ -755,7 +984,10 @@ fn a_drag_lifts_what_moves_and_leaves_what_bends_live() {
     // Both ends: the arrow goes up with them.
     app.selected = vec![rect, ellipse];
     app.lift();
-    assert_eq!(app.layer, Some((set(&[rect, text, ellipse, arrow]), set(&[]))));
+    assert_eq!(
+        app.layer,
+        Some((set(&[rect, text, ellipse, arrow]), set(&[])))
+    );
 
     // The arrow alone, pinned at both ends: it is all that moves, and bends.
     app.selected = vec![arrow];
@@ -773,7 +1005,8 @@ fn a_drag_lifts_what_moves_and_leaves_what_bends_live() {
         app.pass = Pass::All;
         let alpha = |x: u32, y: u32| ov.pixels()[((y * 1200 + x) * 4 + 3) as usize];
         // The rectangle's left side, the ellipse's left side, the arrow's middle.
-        let near = |x: u32, y: u32| (x - 3..=x + 3).any(|x| (y - 3..=y + 3).any(|y| alpha(x, y) > 0));
+        let near =
+            |x: u32, y: u32| (x - 3..=x + 3).any(|x| (y - 3..=y + 3).any(|y| alpha(x, y) > 0));
         [near(400, 250), near(800, 260), near(680, 255)]
     };
     assert_eq!(ink(&mut app, Pass::Base), [false, true, false]);
@@ -797,31 +1030,53 @@ fn an_arrow_bends_at_its_middle_and_its_bend_stays_as_its_shapes_move() {
     let a = el(&app, arrow);
     assert_eq!(a.points.len(), 3);
     let bend = a.origin() + a.points[1];
-    assert!((bend - Vector2::new(mid.x, mid.y - 120.0)).length() < 0.5, "the bend is where it was let go: {bend:?}");
-    assert_eq!((a.start_bind, a.end_bind), (Some(rect), a.end_bind), "still attached");
+    assert!(
+        (bend - Vector2::new(mid.x, mid.y - 120.0)).length() < 0.5,
+        "the bend is where it was let go: {bend:?}"
+    );
+    assert_eq!(
+        (a.start_bind, a.end_bind),
+        (Some(rect), a.end_bind),
+        "still attached"
+    );
     // The curve passes through the bend, and the box it covers holds it.
     let (lo, hi) = a.bounds();
     assert!(lo.y <= bend.y + 0.5 && hi.y >= bend.y - 0.5);
-    let near = path_curve(&a).iter().map(|&p| (a.origin() + p).distance_to(bend)).fold(f32::MAX, f32::min);
+    let near = path_curve(&a)
+        .iter()
+        .map(|&p| (a.origin() + p).distance_to(bend))
+        .fold(f32::MAX, f32::min);
     assert!(near < 1.0, "the curve goes through the bend");
     // Its ends aim at the bend: the arrow leaves the rectangle upwards.
     let start = a.start();
-    assert!(start.y < 250.0, "leaves the rectangle towards the bend: {start:?}");
+    assert!(
+        start.y < 250.0,
+        "leaves the rectangle towards the bend: {start:?}"
+    );
 
     // The rectangle moves: its end follows it, the bend stays put.
     app.selected = vec![rect];
     drag(&mut app, (480.0, 202.0), (480.0, 402.0));
     let moved = el(&app, arrow);
     let bend2 = moved.origin() + moved.points[1];
-    assert!((bend2 - bend).length() < 0.01, "the bend stays: {bend:?} -> {bend2:?}");
-    assert!(moved.start().y > start.y + 100.0, "the end went with the rectangle");
+    assert!(
+        (bend2 - bend).length() < 0.01,
+        "the bend stays: {bend:?} -> {bend2:?}"
+    );
+    assert!(
+        moved.start().y > start.y + 100.0,
+        "the end went with the rectangle"
+    );
     assert_eq!(moved.points.len(), 3);
     // Moved with both its shapes, the arrow takes its bend along.
     app.selected = vec![rect, el(&app, arrow).end_bind.unwrap()];
     drag(&mut app, (480.0, 402.0), (480.0, 452.0));
     let along = el(&app, arrow);
     let bend3 = along.origin() + along.points[1];
-    assert!((bend3 - bend2 - Vector2::new(0.0, 50.0)).length() < 0.01, "carried along: {bend2:?} -> {bend3:?}");
+    assert!(
+        (bend3 - bend2 - Vector2::new(0.0, 50.0)).length() < 0.01,
+        "carried along: {bend2:?} -> {bend3:?}"
+    );
     let bend2 = bend3;
 
     // Two clicks on the bend take it out.
@@ -837,14 +1092,24 @@ fn an_arrow_bends_at_its_middle_and_its_bend_stays_as_its_shapes_move() {
 fn arrowheads_save_draw_and_come_from_the_panel() {
     let (mut app, _, _, arrow) = flowchart();
     app.selected = vec![arrow];
-    assert!(app.ui_layout().items.iter().any(|i| matches!(i.action, UiAction::Heads(_))), "offered for an arrow");
+    assert!(
+        app.ui_layout()
+            .items
+            .iter()
+            .any(|i| matches!(i.action, UiAction::Heads(_))),
+        "offered for an arrow"
+    );
     for heads in HEADS {
         tap(&mut app, UiAction::Heads(heads));
         let a = el(&app, arrow);
         assert_eq!(a.heads, heads);
         let shape = build_shape(&a);
         let filled = !shape.ink.is_empty();
-        assert_eq!(filled, matches!(heads, Heads::Triangle | Heads::Dot), "{heads:?} filled");
+        assert_eq!(
+            filled,
+            matches!(heads, Heads::Triangle | Heads::Dot),
+            "{heads:?} filled"
+        );
         // The line twice over, and the head's strokes.
         let strokes = shape.strokes.len();
         let expect = match heads {
@@ -854,7 +1119,14 @@ fn arrowheads_save_draw_and_come_from_the_panel() {
             Heads::Dot | Heads::None => 2,
         };
         assert_eq!(strokes, expect, "{heads:?}");
-        assert_eq!(load_text(&save_text(&app.elements)).unwrap(), app.elements.iter().filter(|e| !e.deleted).cloned().collect::<Vec<_>>());
+        assert_eq!(
+            load_text(&save_text(&app.elements)).unwrap(),
+            app.elements
+                .iter()
+                .filter(|e| !e.deleted)
+                .cloned()
+                .collect::<Vec<_>>()
+        );
     }
     // An old file, without the heads, routing and anchors, gets each kind's own.
     let saved = save_text(&app.elements);
@@ -863,15 +1135,26 @@ fn arrowheads_save_draw_and_come_from_the_panel() {
         .map(|l| {
             let cols: Vec<&str> = l.split('\t').collect();
             // the 19 columns before heads, routing and anchors
-            if cols.len() > 19 { cols[..19].join("\t") + "\n" } else { format!("{l}\n") }
+            if cols.len() > 19 {
+                cols[..19].join("\t") + "\n"
+            } else {
+                format!("{l}\n")
+            }
         })
         .collect();
     let loaded = load_text(&old).unwrap();
-    assert_eq!(loaded.iter().find(|e| e.id == arrow).unwrap().heads, Heads::Arrow);
+    assert_eq!(
+        loaded.iter().find(|e| e.id == arrow).unwrap().heads,
+        Heads::Arrow
+    );
     // Not offered with nothing that has them.
     app.selected.clear();
     app.tool = Tool::Rectangle;
-    assert!(!app.ui_layout().items.iter().any(|i| matches!(i.action, UiAction::Heads(_))));
+    assert!(!app
+        .ui_layout()
+        .items
+        .iter()
+        .any(|i| matches!(i.action, UiAction::Heads(_))));
 }
 
 #[test]
@@ -881,7 +1164,10 @@ fn a_pencil_stroke_tapers_to_its_ends() {
     press(&mut app, 300.0, 300.0, 1);
     for i in 1..=60 {
         let x = 300.0 + i as f32 * 8.0;
-        app.event(&Input::Move { x, y: 300.0 + (x * 0.03).sin() * 40.0 });
+        app.event(&Input::Move {
+            x,
+            y: 300.0 + (x * 0.03).sin() * 40.0,
+        });
     }
     release(&mut app, 780.0, 300.0 + (780.0f32 * 0.03).sin() * 40.0);
     let id = app.selected[0];
@@ -889,14 +1175,20 @@ fn a_pencil_stroke_tapers_to_its_ends() {
     assert!(shape.strokes.is_empty() && shape.brush.len() > 60);
     let widths: Vec<f32> = shape.brush.iter().map(|b| b.1).collect();
     let middle = widths[widths.len() / 2];
-    assert!(widths[0] < middle * 0.5 && *widths.last().unwrap() < middle * 0.5, "thin at its ends: {widths:?}");
+    assert!(
+        widths[0] < middle * 0.5 && *widths.last().unwrap() < middle * 0.5,
+        "thin at its ends: {widths:?}"
+    );
     // Drawn: ink along the middle, none far off it.
     let mut ov = Overlay::new(1200, 800);
     app.selected.clear();
     app.draw(&mut ov);
     let alpha = |x: u32, y: u32| ov.pixels()[((y * 1200 + x) * 4 + 3) as usize];
     let y = (300.0 + (540.0f32 * 0.03).sin() * 40.0).round() as u32;
-    assert!((y - 2..=y + 2).any(|y| alpha(540, y) > 200), "solid along its middle");
+    assert!(
+        (y - 2..=y + 2).any(|y| alpha(540, y) > 200),
+        "solid along its middle"
+    );
     assert_eq!(alpha(540, y + 30), 0);
     // And exported: an SVG line a stretch, a PDF stroke a stretch.
     let svg = app.render_svg().unwrap();
@@ -905,25 +1197,48 @@ fn a_pencil_stroke_tapers_to_its_ends() {
 
 /// Each stretch of `el`'s path, in board units.
 fn stretches(el: &Element) -> Vec<(Vector2, Vector2)> {
-    el.points.windows(2).map(|w| (el.origin() + w[0], el.origin() + w[1])).collect()
+    el.points
+        .windows(2)
+        .map(|w| (el.origin() + w[0], el.origin() + w[1]))
+        .collect()
 }
 
 fn square(el: &Element) -> bool {
-    stretches(el).iter().all(|(a, b)| (a.x - b.x).abs() < 1e-3 || (a.y - b.y).abs() < 1e-3)
+    stretches(el)
+        .iter()
+        .all(|(a, b)| (a.x - b.x).abs() < 1e-3 || (a.y - b.y).abs() < 1e-3)
 }
 
 #[test]
 fn an_elbow_arrow_runs_in_right_angles_from_side_to_side() {
     let (mut app, rect, ellipse, arrow) = flowchart();
     app.selected = vec![arrow];
-    assert!(app.ui_layout().items.iter().any(|i| i.action == UiAction::Elbow(true)), "offered for an arrow");
+    assert!(
+        app.ui_layout()
+            .items
+            .iter()
+            .any(|i| i.action == UiAction::Elbow(true)),
+        "offered for an arrow"
+    );
     tap(&mut app, UiAction::Elbow(true));
     let a = el(&app, arrow);
     assert!(a.elbow && square(&a), "right angles: {:?}", a.points);
-    assert_eq!((a.start_bind, a.end_bind), (Some(rect), Some(ellipse)), "still attached");
+    assert_eq!(
+        (a.start_bind, a.end_bind),
+        (Some(rect), Some(ellipse)),
+        "still attached"
+    );
     // Out of the rectangle's right side (560, 250), into the ellipse's left (800, 260).
-    assert!((a.start() - Vector2::new(560.0 + GAP, 250.0)).length() < 0.01, "{:?}", a.start());
-    assert!((a.end() - Vector2::new(800.0 - GAP, 260.0)).length() < 0.01, "{:?}", a.end());
+    assert!(
+        (a.start() - Vector2::new(560.0 + GAP, 250.0)).length() < 0.01,
+        "{:?}",
+        a.start()
+    );
+    assert!(
+        (a.end() - Vector2::new(800.0 - GAP, 260.0)).length() < 0.01,
+        "{:?}",
+        a.end()
+    );
     assert_eq!(a.points.len(), 4, "a Z: across, down, across");
     // Only its ends as handles.
     assert_eq!(app.handles(&a).len(), 2);
@@ -944,10 +1259,18 @@ fn an_elbow_arrow_runs_in_right_angles_from_side_to_side() {
         }
         for (lo, hi) in boxes {
             let (x0, x1, y0, y1) = (p.x.min(q.x), p.x.max(q.x), p.y.min(q.y), p.y.max(q.y));
-            assert!(!(x1 > lo.x && x0 < hi.x && y1 > lo.y && y0 < hi.y), "stretch {i} through a shape: {:?}", a.points);
+            assert!(
+                !(x1 > lo.x && x0 < hi.x && y1 > lo.y && y0 < hi.y),
+                "stretch {i} through a shape: {:?}",
+                a.points
+            );
         }
     }
-    assert!(a.start().y > 300.0 - 1.0, "leaves the rectangle from below: {:?}", a.start());
+    assert!(
+        a.start().y > 300.0 - 1.0,
+        "leaves the rectangle from below: {:?}",
+        a.start()
+    );
     // Its head points the way the last stretch runs.
     let curve = path_curve(&a);
     let last = curve[curve.len() - 1] - curve[curve.len() - 2];
@@ -969,8 +1292,15 @@ fn an_elbow_drawn_free_turns_once_or_twice() {
     key(&mut app, "a", NONE);
     drag(&mut app, (300.0, 200.0), (700.0, 500.0));
     let a = el(&app, app.selected[0]);
-    assert!(a.elbow && square(&a) && a.points.len() == 4, "a Z between free ends: {:?}", a.points);
-    assert!((a.end() - Vector2::new(700.0, 500.0)).length() < 0.01, "ends where it was let go");
+    assert!(
+        a.elbow && square(&a) && a.points.len() == 4,
+        "a Z between free ends: {:?}",
+        a.points
+    );
+    assert!(
+        (a.end() - Vector2::new(700.0, 500.0)).length() < 0.01,
+        "ends where it was let go"
+    );
     // Straight across: one stretch.
     key(&mut app, "a", NONE);
     drag(&mut app, (300.0, 650.0), (700.0, 650.0));
@@ -980,7 +1310,11 @@ fn an_elbow_drawn_free_turns_once_or_twice() {
     let end = el(&app, id).end();
     drag(&mut app, (end.x, end.y), (500.0, 750.0));
     let a = el(&app, id);
-    assert!(square(&a) && (a.end() - Vector2::new(500.0, 750.0)).length() < 0.01, "{:?}", a.points);
+    assert!(
+        square(&a) && (a.end() - Vector2::new(500.0, 750.0)).length() < 0.01,
+        "{:?}",
+        a.points
+    );
 }
 
 #[test]
@@ -1003,13 +1337,21 @@ fn a_bent_line_moves_when_dragged_by_its_body() {
     let curve = path_curve(&before);
     // (12 samples a stretch: the 3rd is a quarter of the first)
     let on = before.origin() + curve[3];
-    assert!(app.handle_at(on).is_none(), "the line itself, not a handle, at {on:?}");
+    assert!(
+        app.handle_at(on).is_none(),
+        "the line itself, not a handle, at {on:?}"
+    );
     drag(&mut app, (on.x, on.y), (on.x + 50.0, on.y + 30.0));
     let after = el(&app, id);
     assert_eq!(after.points, before.points, "moved, not reshaped");
     assert!((after.origin() - before.origin() - Vector2::new(50.0, 30.0)).length() < 0.01);
     // Right on a stretch's middle, it still bends.
-    let mids: Vec<Vector2> = app.handles(&after).into_iter().filter(|h| matches!(h.0, Handle::Mid(_))).map(|h| h.1).collect();
+    let mids: Vec<Vector2> = app
+        .handles(&after)
+        .into_iter()
+        .filter(|h| matches!(h.0, Handle::Mid(_)))
+        .map(|h| h.1)
+        .collect();
     assert!(!mids.is_empty(), "long stretches keep their middles");
     let m = mids[0];
     drag(&mut app, (m.x, m.y), (m.x, m.y + 40.0));
@@ -1030,10 +1372,24 @@ fn an_arrow_snaps_to_a_side_and_stays_on_it() {
     drag(&mut app, (476.0, 304.0), (884.0, 195.0));
     let id = app.selected[0];
     let a = el(&app, id);
-    assert_eq!((a.start_bind, a.start_anchor), (Some(rect), Some([0.5, 1.0])));
-    assert_eq!((a.end_bind, a.end_anchor), (Some(ellipse), Some([0.5, 0.0])));
-    assert!((a.start() - Vector2::new(480.0, 300.0 + GAP)).length() < 0.01, "{:?}", a.start());
-    assert!((a.end() - Vector2::new(880.0, 200.0 - GAP)).length() < 0.01, "{:?}", a.end());
+    assert_eq!(
+        (a.start_bind, a.start_anchor),
+        (Some(rect), Some([0.5, 1.0]))
+    );
+    assert_eq!(
+        (a.end_bind, a.end_anchor),
+        (Some(ellipse), Some([0.5, 0.0]))
+    );
+    assert!(
+        (a.start() - Vector2::new(480.0, 300.0 + GAP)).length() < 0.01,
+        "{:?}",
+        a.start()
+    );
+    assert!(
+        (a.end() - Vector2::new(880.0, 200.0 - GAP)).length() < 0.01,
+        "{:?}",
+        a.end()
+    );
 
     // The ellipse moves below and left of the rectangle: the end stays on
     // its top, where by itself it would go to the side facing the start.
@@ -1044,7 +1400,11 @@ fn an_arrow_snaps_to_a_side_and_stays_on_it() {
     assert!(el(&app, ellipse).center().x < 400.0, "the ellipse moved");
     let a = el(&app, id);
     let e = el(&app, ellipse);
-    assert!((a.end() - Vector2::new(e.center().x, e.y - GAP)).length() < 0.01, "still on its top: {:?}", a.end());
+    assert!(
+        (a.end() - Vector2::new(e.center().x, e.y - GAP)).length() < 0.01,
+        "still on its top: {:?}",
+        a.end()
+    );
 
     // An elbow leaves square to the side it is held on: down from the
     // rectangle's bottom, down into the ellipse's top.
@@ -1053,14 +1413,23 @@ fn an_arrow_snaps_to_a_side_and_stays_on_it() {
     let a = el(&app, id);
     assert!(a.elbow && a.start_anchor.is_some(), "anchors kept");
     let pts: Vec<Vector2> = a.points.iter().map(|&p| a.origin() + p).collect();
-    assert!((pts[1].x - pts[0].x).abs() < 1e-3 && pts[1].y > pts[0].y, "leaves downwards: {pts:?}");
+    assert!(
+        (pts[1].x - pts[0].x).abs() < 1e-3 && pts[1].y > pts[0].y,
+        "leaves downwards: {pts:?}"
+    );
     let n = pts.len();
-    assert!((pts[n - 1].x - pts[n - 2].x).abs() < 1e-3 && pts[n - 1].y > pts[n - 2].y, "arrives downwards: {pts:?}");
+    assert!(
+        (pts[n - 1].x - pts[n - 2].x).abs() < 1e-3 && pts[n - 1].y > pts[n - 2].y,
+        "arrives downwards: {pts:?}"
+    );
 
     // Saved and read back held where they are.
     let read = load_text(&save_text(&app.elements)).unwrap();
     let r = read.iter().find(|e| e.id == id).unwrap();
-    assert_eq!((r.start_anchor, r.end_anchor), (Some([0.5, 1.0]), Some([0.5, 0.0])));
+    assert_eq!(
+        (r.start_anchor, r.end_anchor),
+        (Some([0.5, 1.0]), Some([0.5, 0.0]))
+    );
 
     // An end dragged off its connector into the open: free, and unheld.
     let end = el(&app, id).end();
@@ -1085,7 +1454,11 @@ fn an_arrow_snaps_to_a_corner_and_leaves_it_straight_out() {
         assert_eq!(points.len(), 8);
         for a in points {
             let d = outline_distance(&e, connector_point(&e, a));
-            assert!(d.abs() < 0.5, "{:?} connector {a:?} on its outline ({d})", e.kind);
+            assert!(
+                d.abs() < 0.5,
+                "{:?} connector {a:?} on its outline ({d})",
+                e.kind
+            );
         }
     }
     // From the rectangle's bottom-right corner (560, 300) to the ellipse's
@@ -1093,21 +1466,36 @@ fn an_arrow_snaps_to_a_corner_and_leaves_it_straight_out() {
     key(&mut app, "a", NONE);
     let e = el(&app, ellipse);
     let lower_left = connector_point(&e, connectors(&e)[6]);
-    drag(&mut app, (562.0, 302.0), (lower_left.x - 3.0, lower_left.y + 3.0));
+    drag(
+        &mut app,
+        (562.0, 302.0),
+        (lower_left.x - 3.0, lower_left.y + 3.0),
+    );
     let id = app.selected[0];
     let a = el(&app, id);
-    assert_eq!((a.start_bind, a.start_anchor), (Some(rect), Some([1.0, 1.0])));
+    assert_eq!(
+        (a.start_bind, a.start_anchor),
+        (Some(rect), Some([1.0, 1.0]))
+    );
     assert_eq!(a.end_bind, Some(ellipse));
     // Out of the corner diagonally, GAP away.
     let diag = Vector2::new(1.0, 1.0) * (GAP / 2f32.sqrt());
-    assert!((a.start() - (Vector2::new(560.0, 300.0) + diag)).length() < 0.05, "{:?}", a.start());
+    assert!(
+        (a.start() - (Vector2::new(560.0, 300.0) + diag)).length() < 0.05,
+        "{:?}",
+        a.start()
+    );
     // Off the ellipse square to its curve there: further from the centre.
     let c = e.center();
     // (an ellipse's normal there: its distance's slope, (x/rx², y/ry²))
     let q = lower_left - c;
     let n = Vector2::new(q.x / (80.0 * 80.0), q.y / (60.0 * 60.0));
     let n = n * (1.0 / n.length());
-    assert!((a.end() - (lower_left + n * GAP)).length() < 0.05, "{:?}", a.end());
+    assert!(
+        (a.end() - (lower_left + n * GAP)).length() < 0.05,
+        "{:?}",
+        a.end()
+    );
     assert!(a.end().distance_to(c) > lower_left.distance_to(c));
     // An elbow from the corner leaves along one of the corner's sides, and
     // the one that heads towards the ellipse (right).
@@ -1115,9 +1503,15 @@ fn an_arrow_snaps_to_a_corner_and_leaves_it_straight_out() {
     tap(&mut app, UiAction::Elbow(true));
     let a = el(&app, id);
     let p: Vec<Vector2> = a.points.iter().map(|&q| a.origin() + q).collect();
-    assert!((p[1].y - p[0].y).abs() < 1e-3 && p[1].x > p[0].x, "leaves rightwards: {p:?}");
+    assert!(
+        (p[1].y - p[0].y).abs() < 1e-3 && p[1].x > p[0].x,
+        "leaves rightwards: {p:?}"
+    );
     for w in p.windows(2) {
-        assert!((w[0].x - w[1].x).abs() < 1e-3 || (w[0].y - w[1].y).abs() < 1e-3, "right angles: {p:?}");
+        assert!(
+            (w[0].x - w[1].x).abs() < 1e-3 || (w[0].y - w[1].y).abs() < 1e-3,
+            "right angles: {p:?}"
+        );
     }
     // A diamond's corners are its sides' middles; its extra points sit on its edges.
     let mut d = app.new_element(Kind::Diamond, Vector2::new(300.0, 500.0));
@@ -1149,8 +1543,14 @@ fn an_arrow_takes_a_label_at_its_middle_that_goes_with_it() {
     type_label(&mut app, "yes");
     let label = app.label_of(arrow).expect("the arrow's label");
     let middle = path_middle(&el(&app, arrow));
-    assert!((el(&app, label).center() - middle).length() < 0.01, "centred halfway along");
-    assert!(el(&app, arrow).end_bind.is_some(), "a click on an arrow leaves it attached");
+    assert!(
+        (el(&app, label).center() - middle).length() < 0.01,
+        "centred halfway along"
+    );
+    assert!(
+        el(&app, arrow).end_bind.is_some(),
+        "a click on an arrow leaves it attached"
+    );
     // A press on the label takes the arrow.
     let c = el(&app, label).center();
     app.selected.clear();
@@ -1162,10 +1562,16 @@ fn an_arrow_takes_a_label_at_its_middle_that_goes_with_it() {
     drag(&mut app, (880.0, 319.0), (880.0, 619.0));
     let middle2 = path_middle(&el(&app, arrow));
     assert!((middle2 - middle).length() > 50.0);
-    assert!((el(&app, label).center() - middle2).length() < 0.01, "still halfway along");
+    assert!(
+        (el(&app, label).center() - middle2).length() < 0.01,
+        "still halfway along"
+    );
     // Drawn on a patch of paper, in the picture and the exports.
     let svg = app.render_svg().unwrap();
-    assert!(svg.contains(&format!("fill=\"#{PAPER:06x}\"/>\n<text")), "a paper patch under it");
+    assert!(
+        svg.contains(&format!("fill=\"#{PAPER:06x}\"/>\n<text")),
+        "a paper patch under it"
+    );
     // The arrow goes, its label with it.
     app.selected = vec![arrow];
     key(&mut app, "Delete", NONE);
@@ -1187,31 +1593,51 @@ fn arrows_snap_to_the_connectors_of_labels() {
     drag(&mut app, (480.0, 600.0), (right.x + 3.0, right.y + 2.0));
     let id = app.selected[0];
     let a = el(&app, id);
-    assert_eq!((a.end_bind, a.end_anchor), (Some(go), Some([1.0, 0.5])), "held to the label");
+    assert_eq!(
+        (a.end_bind, a.end_anchor),
+        (Some(go), Some([1.0, 0.5])),
+        "held to the label"
+    );
     assert!((a.end() - (right + Vector2::new(GAP, 0.0))).length() < 0.01);
     // The rectangle moves: its label with it, and the arrow's end with that.
     app.selected = vec![rect];
     drag(&mut app, (401.0, 250.0), (401.0, 150.0));
     let moved = connector_point(&el(&app, go), [1.0, 0.5]);
-    assert!((moved.y - right.y + 100.0).abs() < 0.01, "the label moved with its shape");
-    assert!((el(&app, id).end() - (moved + Vector2::new(GAP, 0.0))).length() < 0.01, "and the arrow's end with it");
+    assert!(
+        (moved.y - right.y + 100.0).abs() < 0.01,
+        "the label moved with its shape"
+    );
+    assert!(
+        (el(&app, id).end() - (moved + Vector2::new(GAP, 0.0))).length() < 0.01,
+        "and the arrow's end with it"
+    );
 
     // An arrow's label is held to as well, but never by the arrow itself.
     app.selected = vec![arrow];
     key(&mut app, "Enter", NONE);
     type_label(&mut app, "then");
     let then = app.label_of(arrow).unwrap();
-    assert!(!app.connects(&el(&app, then), arrow), "not to its own label");
+    assert!(
+        !app.connects(&el(&app, then), arrow),
+        "not to its own label"
+    );
     assert!(app.connects(&el(&app, then), id), "another arrow's, yes");
     let top = connector_point(&el(&app, then), [0.5, 0.0]);
     key(&mut app, "a", NONE);
     // (from below and to the right, clear of the toolbar)
-    drag(&mut app, (top.x + 200.0, top.y + 300.0), (top.x + 1.0, top.y - 2.0));
+    drag(
+        &mut app,
+        (top.x + 200.0, top.y + 300.0),
+        (top.x + 1.0, top.y - 2.0),
+    );
     let b = el(&app, app.selected[0]);
     assert_eq!((b.end_bind, b.end_anchor), (Some(then), Some([0.5, 0.0])));
     // Saved and read back held to the label.
     let read = load_text(&save_text(&app.elements)).unwrap();
-    assert_eq!(read.iter().find(|e| e.id == b.id).unwrap().end_bind, Some(then));
+    assert_eq!(
+        read.iter().find(|e| e.id == b.id).unwrap().end_bind,
+        Some(then)
+    );
 }
 
 #[test]
@@ -1223,10 +1649,19 @@ fn labels_take_a_size_emphasis_and_alignment_from_the_panel() {
     let label = app.label_of(rect).unwrap();
     // Offered with the shape selected, for its label.
     app.selected = vec![rect];
-    let offered = |app: &App| app.ui_layout().items.iter().any(|i| matches!(i.action, UiAction::Text(_)));
+    let offered = |app: &App| {
+        app.ui_layout()
+            .items
+            .iter()
+            .any(|i| matches!(i.action, UiAction::Text(_)))
+    };
     assert!(offered(&app));
     let before = el(&app, label);
-    assert_eq!((before.align, before.bold), (Align::Center, false), "a label starts centred and regular");
+    assert_eq!(
+        (before.align, before.bold),
+        (Align::Center, false),
+        "a label starts centred and regular"
+    );
 
     tap(&mut app, UiAction::Text(TextFlag::Bold));
     tap(&mut app, UiAction::Text(TextFlag::Italic));
@@ -1235,8 +1670,14 @@ fn labels_take_a_size_emphasis_and_alignment_from_the_panel() {
     tap(&mut app, UiAction::Align(Align::Right));
     let l = el(&app, label);
     assert!(l.bold && l.italic && l.underline && l.font_size == 28.0 && l.align == Align::Right);
-    assert!(l.w > before.w * 1.3 && l.h > before.h * 1.3, "laid out again at its new size");
-    assert!(app.active(UiAction::Text(TextFlag::Bold)), "the panel shows it");
+    assert!(
+        l.w > before.w * 1.3 && l.h > before.h * 1.3,
+        "laid out again at its new size"
+    );
+    assert!(
+        app.active(UiAction::Text(TextFlag::Bold)),
+        "the panel shows it"
+    );
     // Turned off again by the same button.
     tap(&mut app, UiAction::Text(TextFlag::Italic));
     assert!(!el(&app, label).italic);
@@ -1248,14 +1689,23 @@ fn labels_take_a_size_emphasis_and_alignment_from_the_panel() {
     app.editing = Some(Editing::new(label, &el(&app, label).text, 1.0));
     let layout = app.text_layout(label).unwrap();
     let (first_end, second_end) = (layout.caret(17).x, layout.caret(23).x);
-    assert!((first_end - second_end).abs() < 1.0, "{first_end} vs {second_end}");
-    assert!(layout.caret(18).x > layout.caret(0).x + 50.0, "the short line starts further in");
+    assert!(
+        (first_end - second_end).abs() < 1.0,
+        "{first_end} vs {second_end}"
+    );
+    assert!(
+        layout.caret(18).x > layout.caret(0).x + 50.0,
+        "the short line starts further in"
+    );
     // While typing, the panel formats the text and the typing goes on.
     tap(&mut app, UiAction::Align(Align::Left));
     assert!(app.editing.is_some(), "still typing");
     assert_eq!(el(&app, label).align, Align::Left);
     let layout = app.text_layout(label).unwrap();
-    assert!((layout.caret(18).x - layout.caret(0).x).abs() < 0.5, "both lines start at the left");
+    assert!(
+        (layout.caret(18).x - layout.caret(0).x).abs() < 0.5,
+        "both lines start at the left"
+    );
     key(&mut app, "Escape", NONE);
 
     // Saved, read back, and exported as formatted.
@@ -1265,7 +1715,10 @@ fn labels_take_a_size_emphasis_and_alignment_from_the_panel() {
     let svg = app.render_svg().unwrap();
     assert!(svg.contains(r#"font-weight="bold" font-style="italic" text-decoration="underline""#));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
-    assert!(pdf.contains(&format!("{} 28 Tf", pdf_font(&pdf, "Helvetica-BoldOblique"))));
+    assert!(pdf.contains(&format!(
+        "{} 28 Tf",
+        pdf_font(&pdf, "Helvetica-BoldOblique")
+    )));
     // And drawn heavier than regular text.
     let ink = |app: &mut App| {
         let mut ov = Overlay::new(1200, 800);
@@ -1293,8 +1746,18 @@ fn the_style_sheet_fits_a_phone_on_its_side_with_every_row() {
         app.touch = true;
         app.demo();
         // A labelled shape and an arrow selected: text and arrow rows both.
-        let shape = app.elements.iter().find(|e| e.kind.is_box() && app.label_of(e.id).is_some()).unwrap().id;
-        let arrow_id = app.elements.iter().find(|e| e.kind == Kind::Arrow).unwrap().id;
+        let shape = app
+            .elements
+            .iter()
+            .find(|e| e.kind.is_box() && app.label_of(e.id).is_some())
+            .unwrap()
+            .id;
+        let arrow_id = app
+            .elements
+            .iter()
+            .find(|e| e.kind == Kind::Arrow)
+            .unwrap()
+            .id;
         app.selected = vec![shape, arrow_id];
         app.style_open = true;
         // A page's: the Font row's "+" too.
@@ -1312,7 +1775,13 @@ fn a_label_takes_a_font_the_host_gives() {
     type_label(&mut app, "Hello there");
     let label = app.label_of(rect).unwrap();
     app.selected = vec![rect];
-    assert!(app.ui_layout().items.iter().any(|i| i.action == UiAction::Family(Family::Serif)), "offered");
+    assert!(
+        app.ui_layout()
+            .items
+            .iter()
+            .any(|i| i.action == UiAction::Family(Family::Serif)),
+        "offered"
+    );
     let sans = el(&app, label).w;
     tap(&mut app, UiAction::Family(Family::Serif));
     assert_eq!(el(&app, label).family, Family::Serif);
@@ -1326,18 +1795,34 @@ fn a_label_takes_a_font_the_host_gives() {
     // Given one (the repo's DejaVu Sans stands in: it measures unlike the
     // UI face), the label is measured and drawn in it.
     let bytes = std::fs::read("src/openscad/DejaVuSans.ttf").unwrap();
-    app.set_face(Family::Serif, threers::captions::CaptionFont::from_family_files(&bytes, None, None, None).unwrap());
+    app.set_face(
+        Family::Serif,
+        threers::captions::CaptionFont::from_family_files(&bytes, None, None, None).unwrap(),
+    );
     assert!(app.wanted_faces().is_empty());
     let given = el(&app, label);
-    assert!((given.w - sans).abs() > 1.0, "laid out again in it: {sans} -> {}", given.w);
-    assert!((given.center() - el(&app, rect).center()).length() < 0.01, "still centred");
+    assert!(
+        (given.w - sans).abs() > 1.0,
+        "laid out again in it: {sans} -> {}",
+        given.w
+    );
+    assert!(
+        (given.center() - el(&app, rect).center()).length() < 0.01,
+        "still centred"
+    );
     let mut ov = Overlay::new(1200, 800);
     app.draw(&mut ov);
     assert_ne!(ov.pixels(), &before[..], "drawn again in it");
     // Saved, and exported by family.
     let read = load_text(&save_text(&app.elements)).unwrap();
-    assert_eq!(read.iter().find(|e| e.id == label).unwrap().family, Family::Serif);
-    assert!(app.render_svg().unwrap().contains(&format!("font-family=\"{}\"", Family::Serif.css())));
+    assert_eq!(
+        read.iter().find(|e| e.id == label).unwrap().family,
+        Family::Serif
+    );
+    assert!(app
+        .render_svg()
+        .unwrap()
+        .contains(&format!("font-family=\"{}\"", Family::Serif.css())));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
     assert!(pdf.contains(&format!("{} 20 Tf", pdf_font(&pdf, "Times-Roman"))));
     // Bold serif is Times-Bold.
@@ -1361,7 +1846,10 @@ fn an_uploaded_font_joins_the_font_row_and_the_board_file() {
     app.can_open = true;
     assert!(has(&app, UiAction::AddFont));
     tap(&mut app, UiAction::AddFont);
-    assert!(std::mem::take(&mut app.font_requested), "asks the host for a file");
+    assert!(
+        std::mem::take(&mut app.font_requested),
+        "asks the host for a file"
+    );
 
     // The host gives it: the selected label takes it.
     let bytes = std::fs::read("src/openscad/DejaVuSans.ttf").unwrap();
@@ -1380,11 +1868,17 @@ fn an_uploaded_font_joins_the_font_row_and_the_board_file() {
     other.set_elements(load_text(&saved).unwrap());
     assert_eq!(other.get(label).unwrap().family, family);
     assert!(other.wanted_faces().contains(&family));
-    assert!(!other.font_choices().contains(&family), "not offered before it is given");
+    assert!(
+        !other.font_choices().contains(&family),
+        "not offered before it is given"
+    );
     other.add_font("My Hand", &bytes, false).unwrap();
     assert!(other.wanted_faces().is_empty());
     // Exported by its name.
-    assert!(app.render_svg().unwrap().contains("font-family=\"My Hand, sans-serif\""));
+    assert!(app
+        .render_svg()
+        .unwrap()
+        .contains("font-family=\"My Hand, sans-serif\""));
 }
 
 #[test]
@@ -1397,32 +1891,63 @@ fn exports_carry_the_uploaded_fonts_they_use() {
     let bytes = std::fs::read("src/openscad/DejaVuSans.ttf").unwrap();
     let family = app.add_font("Embed Me", &bytes, true).unwrap();
     // Not a font: refused, and said why.
-    assert!(app.add_font("Junk", b"not a font at all", false).unwrap_err().contains("TrueType"));
+    assert!(app
+        .add_font("Junk", b"not a font at all", false)
+        .unwrap_err()
+        .contains("TrueType"));
 
     // The SVG: an @font-face with the font, cut to the label's characters.
     let cut = export_font(&bytes, 400.0, "Embedded é".chars());
-    assert!(cut.len() * 3 < bytes.len(), "kilobytes, not the whole file: {} of {}", cut.len(), bytes.len());
+    assert!(
+        cut.len() * 3 < bytes.len(),
+        "kilobytes, not the whole file: {} of {}",
+        cut.len(),
+        bytes.len()
+    );
     let svg = app.render_svg().unwrap();
     let start = svg.find("base64,").expect("embedded") + "base64,".len();
     let end = start + svg[start..].find(')').unwrap();
-    assert_eq!(svg[start..end], base64(&cut), "the font cut to what it draws");
+    assert_eq!(
+        svg[start..end],
+        base64(&cut),
+        "the font cut to what it draws"
+    );
     assert!(svg.contains("font-family: \"Embed Me\""));
-    assert_eq!(svg.matches("@font-face").count(), 1, "once, however many texts use it");
+    assert_eq!(
+        svg.matches("@font-face").count(),
+        1,
+        "once, however many texts use it"
+    );
 
     // The PDF: a TrueType font with its file, and the text set in it.
     let pdf = app.render_pdf().unwrap();
     let text: String = pdf.iter().map(|&b| b as char).collect();
     assert!(text.contains("/Subtype /TrueType /BaseFont /EmbedMe"));
     assert!(text.contains(&format!("/Length1 {}", cut.len())));
-    assert!(text.contains(&format!("{} 20 Tf", pdf_font(&text, "EmbedMe"))), "the label in it");
-    let at = pdf.windows(64).position(|w| w == &cut[..64]).expect("the font in the PDF");
+    assert!(
+        text.contains(&format!("{} 20 Tf", pdf_font(&text, "EmbedMe"))),
+        "the label in it"
+    );
+    let at = pdf
+        .windows(64)
+        .position(|w| w == &cut[..64])
+        .expect("the font in the PDF");
     assert_eq!(&pdf[at..at + cut.len()], &cut[..]);
     // Its cross-references still point at their objects.
     let xref = pdf.windows(6).rposition(|w| w == b"\nxref\n").unwrap() + 1;
     let table = std::str::from_utf8(&pdf[xref..]).unwrap();
-    for (n, entry) in table.lines().skip(3).take_while(|l| l.ends_with(" n ")).enumerate() {
+    for (n, entry) in table
+        .lines()
+        .skip(3)
+        .take_while(|l| l.ends_with(" n "))
+        .enumerate()
+    {
         let at: usize = entry[..10].parse().unwrap();
-        assert!(pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()), "object {}", n + 1);
+        assert!(
+            pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()),
+            "object {}",
+            n + 1
+        );
     }
     // A board with no uploaded font carries none.
     let label = app.label_of(rect).unwrap();
@@ -1445,7 +1970,8 @@ fn exports_carry_the_fetched_fonts_too() {
     let upright = std::fs::read("src/openscad/DejaVuSans.ttf").unwrap();
     let mut italic = upright.clone();
     italic.extend_from_slice(b"\0"); // a different file, the same font
-    app.set_face_files(Family::Serif, &upright, Some(&italic)).unwrap();
+    app.set_face_files(Family::Serif, &upright, Some(&italic))
+        .unwrap();
 
     // The SVG: a face under the name its texts give, Lora, for what they
     // use: upright only, while nothing is italic.
@@ -1464,8 +1990,14 @@ fn exports_carry_the_fetched_fonts_too() {
     let svg = app.render_svg().unwrap();
     assert!(svg.contains("font-style: italic"));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
-    assert!(pdf.contains(&format!("2 Tr 100.00 Tz {} 20 Tf", pdf_font(&pdf, "Lora-Italic"))));
-    assert!(!pdf.contains(" 0.2100 1.0000 "), "no slant: it has its italic");
+    assert!(pdf.contains(&format!(
+        "2 Tr 100.00 Tz {} 20 Tf",
+        pdf_font(&pdf, "Lora-Italic")
+    )));
+    assert!(
+        !pdf.contains(" 0.2100 1.0000 "),
+        "no slant: it has its italic"
+    );
     // Without an italic file, italic is slanted.
     app.set_face_files(Family::Serif, &upright, None).unwrap();
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
@@ -1475,13 +2007,21 @@ fn exports_carry_the_fetched_fonts_too() {
     let mut restricted = upright.clone();
     let os2 = {
         let n = u16::from_be_bytes([upright[4], upright[5]]) as usize;
-        (0..n).map(|i| 12 + 16 * i).find(|&e| &upright[e..e + 4] == b"OS/2").map(|e| u32::from_be_bytes(upright[e + 8..e + 12].try_into().unwrap()) as usize).unwrap()
+        (0..n)
+            .map(|i| 12 + 16 * i)
+            .find(|&e| &upright[e..e + 4] == b"OS/2")
+            .map(|e| u32::from_be_bytes(upright[e + 8..e + 12].try_into().unwrap()) as usize)
+            .unwrap()
     };
     restricted[os2 + 8..os2 + 10].copy_from_slice(&0x0002u16.to_be_bytes());
     assert!(embeddable(&upright) && !embeddable(&restricted));
-    app.set_face_files(Family::Serif, &restricted, None).unwrap();
+    app.set_face_files(Family::Serif, &restricted, None)
+        .unwrap();
     assert!(app.has_face(Family::Serif), "drawn in it");
-    assert!(!app.render_svg().unwrap().contains("@font-face"), "but not carried");
+    assert!(
+        !app.render_svg().unwrap().contains("@font-face"),
+        "but not carried"
+    );
     // A collection is not carried either.
     assert!(!embeddable(b"ttcf\0\x01\0\0"));
 }
@@ -1495,20 +2035,32 @@ fn katagamis_five_are_offered_saved_and_fetched_italic_only_when_used() {
     let label = app.label_of(rect).unwrap();
     app.selected = vec![rect];
     for f in KATAGAMI {
-        assert!(app.ui_layout().items.iter().any(|i| i.action == UiAction::Family(f)), "{f:?} offered");
+        assert!(
+            app.ui_layout()
+                .items
+                .iter()
+                .any(|i| i.action == UiAction::Family(f)),
+            "{f:?} offered"
+        );
         assert_eq!(Family::parse(&f.name()), Some(f), "{f:?} by its name");
         assert!(f.tag().is_some(), "told apart before its font comes");
     }
     tap(&mut app, UiAction::Family(Family::KatagamiSerif));
     let read = load_text(&save_text(&app.elements)).unwrap();
-    assert_eq!(read.iter().find(|e| e.id == label).unwrap().family, Family::KatagamiSerif);
+    assert_eq!(
+        read.iter().find(|e| e.id == label).unwrap().family,
+        Family::KatagamiSerif
+    );
     assert_eq!(app.wanted_faces(), vec![Family::KatagamiSerif]);
     // Its italic only once a text in it is italic.
     assert!(app.italic_families().is_empty());
     tap(&mut app, UiAction::Text(TextFlag::Italic));
     assert_eq!(app.italic_families(), vec![Family::KatagamiSerif]);
     // Exported by its name, and in Times in a PDF until it is given.
-    assert!(app.render_svg().unwrap().contains("font-family=\"Katagami Serif, serif\""));
+    assert!(app
+        .render_svg()
+        .unwrap()
+        .contains("font-family=\"Katagami Serif, serif\""));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
     assert!(pdf.contains(&format!("{} 20 Tf", pdf_font(&pdf, "Times-Italic"))));
 }
@@ -1542,7 +2094,10 @@ fn cjk_fonts_are_asked_for_by_script_and_carried_by_the_exports() {
     let (faces, version) = (app.faces, el(&app, label).version);
     app.set_cjk(Cjk::Sc, &bytes).unwrap();
     assert!(app.wanted_cjk().is_empty());
-    assert!(app.faces > faces && el(&app, label).version > version, "drawn and measured again with it");
+    assert!(
+        app.faces > faces && el(&app, label).version > version,
+        "drawn and measured again with it"
+    );
     assert!(ttf_glyph(&bytes, 'Ω').is_some() && ttf_glyph(&bytes, '中').is_none());
     assert!(ttf_advance(&bytes, ttf_glyph(&bytes, 'Ω').unwrap()).unwrap() > 500.0);
 
@@ -1557,16 +2112,31 @@ fn cjk_fonts_are_asked_for_by_script_and_carried_by_the_exports() {
     assert!(text.contains("/Subtype /Type0 /BaseFont /KatagamiCJKSC /Encoding /Identity-H"));
     assert!(text.contains("/CIDFontType2") && text.contains("/CIDToGIDMap /Identity"));
     let omega = ttf_glyph(&bytes, 'Ω').unwrap();
-    assert!(text.contains(&format!("<{omega:04X}> <03A9>")), "Ω mapped back to its character");
+    assert!(
+        text.contains(&format!("<{omega:04X}> <03A9>")),
+        "Ω mapped back to its character"
+    );
     assert!(text.contains(&format!("{omega} [")), "its width");
-    assert!(text.contains(&format!("<{omega:04X}")), "drawn by its glyph");
+    assert!(
+        text.contains(&format!("<{omega:04X}")),
+        "drawn by its glyph"
+    );
     // (中 has no glyph in it: a ? in the label's own font)
     assert!(text.contains("(?) Tj") || text.contains(" ?) Tj"));
     let xref = pdf.windows(6).rposition(|w| w == b"\nxref\n").unwrap() + 1;
     let table = std::str::from_utf8(&pdf[xref..]).unwrap();
-    for (n, entry) in table.lines().skip(3).take_while(|l| l.ends_with(" n ")).enumerate() {
+    for (n, entry) in table
+        .lines()
+        .skip(3)
+        .take_while(|l| l.ends_with(" n "))
+        .enumerate()
+    {
         let at: usize = entry[..10].parse().unwrap();
-        assert!(pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()), "object {}", n + 1);
+        assert!(
+            pdf[at..].starts_with(format!("{} 0 obj", n + 1).as_bytes()),
+            "object {}",
+            n + 1
+        );
     }
 }
 
@@ -1577,7 +2147,11 @@ fn standard_pdf_fonts_are_fitted_to_the_boards_spacing() {
     assert_eq!(standard_width(3, "A"), 667.0, "oblique as wide as upright");
     assert_eq!(standard_width(5, "A"), 722.0);
     assert_eq!(standard_width(9, "Aé—"), 1800.0);
-    assert_eq!(standard_width(1, "—"), 1000.0, "an em dash, from Windows-1252's own codes");
+    assert_eq!(
+        standard_width(1, "—"),
+        1000.0,
+        "an em dash, from Windows-1252's own codes"
+    );
 
     // A sans label: Helvetica, scaled so each run is as wide as on screen.
     let (mut app, rect, ..) = flowchart();
@@ -1592,7 +2166,11 @@ fn standard_pdf_fonts_are_fitted_to_the_boards_spacing() {
     };
     let screen = el(&app, label).w;
     let helvetica = standard_width(1, "Wide words here") / 1000.0 * 20.0;
-    assert!((tz - 100.0 * screen / helvetica).abs() < 0.1, "{tz} vs {}", 100.0 * screen / helvetica);
+    assert!(
+        (tz - 100.0 * screen / helvetica).abs() < 0.1,
+        "{tz} vs {}",
+        100.0 * screen / helvetica
+    );
     assert!(pdf.contains("100 Tz\n"), "and back");
 
     // Given its sans as a file (a page's DejaVu Sans), it carries it: no
@@ -1605,12 +2183,20 @@ fn standard_pdf_fonts_are_fitted_to_the_boards_spacing() {
     tap(&mut app, UiAction::Text(TextFlag::Bold));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
     let bold = pdf_font(&pdf, "Helvetica-Bold");
-    assert!(pdf.contains("/Subtype /TrueType /BaseFont /Helvetica-Bold") && pdf.contains("/FontFile2"));
-    assert!(pdf.contains(&format!("0 Tr {} Tz {bold} 20 Tf", {
-        let at = pdf.find(&format!(" Tz {bold} 20 Tf")).unwrap();
-        pdf[..at].rsplit(' ').next().unwrap().to_string()
-    })), "not stroked: a bold face");
-    assert!(!pdf.contains("/BaseFont /Helvetica "), "only the fonts used go in");
+    assert!(
+        pdf.contains("/Subtype /TrueType /BaseFont /Helvetica-Bold") && pdf.contains("/FontFile2")
+    );
+    assert!(
+        pdf.contains(&format!("0 Tr {} Tz {bold} 20 Tf", {
+            let at = pdf.find(&format!(" Tz {bold} 20 Tf")).unwrap();
+            pdf[..at].rsplit(' ').next().unwrap().to_string()
+        })),
+        "not stroked: a bold face"
+    );
+    assert!(
+        !pdf.contains("/BaseFont /Helvetica "),
+        "only the fonts used go in"
+    );
     tap(&mut app, UiAction::Text(TextFlag::Bold));
 
     // Given its sans as a file (a page's DejaVu Sans), it carries it: no
@@ -1622,7 +2208,13 @@ fn standard_pdf_fonts_are_fitted_to_the_boards_spacing() {
     app.selected = vec![rect];
     tap(&mut app, UiAction::Text(TextFlag::Bold));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
-    assert!(pdf.contains(&format!("0 Tr 100.00 Tz {} 20 Tf", pdf_font(&pdf, "DejaVuSans-Bold"))), "its bold file, not stroked");
+    assert!(
+        pdf.contains(&format!(
+            "0 Tr 100.00 Tz {} 20 Tf",
+            pdf_font(&pdf, "DejaVuSans-Bold")
+        )),
+        "its bold file, not stroked"
+    );
     assert!(app.render_svg().unwrap().contains("font-weight: 700"));
 }
 
@@ -1636,20 +2228,36 @@ fn a_shape_turns_by_its_handle_and_everything_follows_it() {
     app.selected = vec![rect];
     let r = el(&app, rect);
     let c = r.pivot();
-    let handle = |app: &App, h: Handle| app.handles(&el(app, rect)).into_iter().find(|x| x.0 == h).unwrap().1;
+    let handle = |app: &App, h: Handle| {
+        app.handles(&el(app, rect))
+            .into_iter()
+            .find(|x| x.0 == h)
+            .unwrap()
+            .1
+    };
     // The handle stands above; dragged round to the right, a quarter turn.
     let top = handle(&app, Handle::Rotate);
     assert!(top.y < r.y && (top.x - c.x).abs() < 0.01);
     drag(&mut app, (top.x, top.y), (c.x + 150.0, c.y + 2.0));
     let r = el(&app, rect);
-    assert!((r.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "90°, held there: {}", r.angle.to_degrees());
+    assert!(
+        (r.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+        "90°, held there: {}",
+        r.angle.to_degrees()
+    );
     // Its box: 160 × 100 stood on end, about the same middle.
     let (lo, hi) = r.bounds();
     assert!(((hi.x - lo.x) - 100.0).abs() < 0.01 && ((hi.y - lo.y) - 160.0).abs() < 0.01);
     assert!((r.pivot() - c).length() < 0.01);
     // Hit where it now is, not where it was.
-    assert!(app.hits(&r, Vector2::new(c.x, c.y - 79.0)), "its turned end");
-    assert!(!app.hits(&r, Vector2::new(c.x - 79.0, c.y)), "not its old side");
+    assert!(
+        app.hits(&r, Vector2::new(c.x, c.y - 79.0)),
+        "its turned end"
+    );
+    assert!(
+        !app.hits(&r, Vector2::new(c.x - 79.0, c.y)),
+        "not its old side"
+    );
     // Near 45°: 45°.
     let top = handle(&app, Handle::Rotate);
     let near = c + turn(Vector2::new(0.0, -150.0), 47f32.to_radians());
@@ -1662,8 +2270,16 @@ fn a_shape_turns_by_its_handle_and_everything_follows_it() {
     let out = corner + turn(Vector2::new(40.0, 20.0), std::f32::consts::FRAC_PI_4);
     drag(&mut app, (corner.x, corner.y), (out.x, out.y));
     let grown = el(&app, rect);
-    assert!(((grown.w - 200.0).abs() < 0.5) && ((grown.h - 120.0).abs() < 0.5), "grown in its own frame: {} × {}", grown.w, grown.h);
-    assert!((handle(&app, Handle::Corner(0)) - fixed).length() < 0.5, "the far corner held");
+    assert!(
+        ((grown.w - 200.0).abs() < 0.5) && ((grown.h - 120.0).abs() < 0.5),
+        "grown in its own frame: {} × {}",
+        grown.w,
+        grown.h
+    );
+    assert!(
+        (handle(&app, Handle::Corner(0)) - fixed).length() < 0.5,
+        "the far corner held"
+    );
 
     // Its label turns with it; the arrow meets its turned outline.
     assert_eq!(el(&app, label).angle, grown.angle);
@@ -1671,13 +2287,22 @@ fn a_shape_turns_by_its_handle_and_everything_follows_it() {
     // at a slant: within GAP of it, square to it)
     let a = el(&app, arrow);
     let d = outline_distance(&grown, a.start());
-    assert!(d > 0.5 && d <= GAP + 0.01, "just off the turned outline: {d}");
+    assert!(
+        d > 0.5 && d <= GAP + 0.01,
+        "just off the turned outline: {d}"
+    );
     let toward = el(&app, a.end_bind.unwrap()).center() - grown.pivot();
     let along = a.start() - grown.pivot();
-    assert!((along.x * toward.y - along.y * toward.x).abs() / toward.length() < 0.5, "on the way to its other shape");
+    assert!(
+        (along.x * toward.y - along.y * toward.x).abs() / toward.length() < 0.5,
+        "on the way to its other shape"
+    );
     // Saved with its turn.
     let read = load_text(&save_text(&app.elements)).unwrap();
-    assert_eq!(read.iter().find(|e| e.id == rect).unwrap().angle, grown.angle);
+    assert_eq!(
+        read.iter().find(|e| e.id == rect).unwrap().angle,
+        grown.angle
+    );
 
     // A free text turns too: its picture, and its SVG and PDF.
     let mut t = app.new_element(Kind::Text, Vector2::new(700.0, 500.0));
@@ -1694,22 +2319,44 @@ fn a_shape_turns_by_its_handle_and_everything_follows_it() {
     let ink = |x0: f32, y0: f32, x1: f32, y1: f32| {
         (x0 as u32..x1 as u32).any(|x| (y0 as u32..y1 as u32).any(|y| alpha(x, y) > 100))
     };
-    assert!(ink(c.x - 8.0, c.y - t.w * 0.45, c.x + 8.0, c.y + t.w * 0.45), "down its turned length");
-    assert!(!ink(c.x - t.w * 0.45, c.y - 30.0, c.x - t.w * 0.3, c.y - 15.0), "not across where it was");
-    assert!(app.render_svg().unwrap().contains("transform=\"rotate(90.000 "));
+    assert!(
+        ink(c.x - 8.0, c.y - t.w * 0.45, c.x + 8.0, c.y + t.w * 0.45),
+        "down its turned length"
+    );
+    assert!(
+        !ink(c.x - t.w * 0.45, c.y - 30.0, c.x - t.w * 0.3, c.y - 15.0),
+        "not across where it was"
+    );
+    assert!(app
+        .render_svg()
+        .unwrap()
+        .contains("transform=\"rotate(90.000 "));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
-    assert!(pdf.contains("-0.0000 -1.0000 1.0000 -0.0000") || pdf.contains("0.0000 -1.0000 1.0000 0.0000"), "a quarter turn in its matrix");
+    assert!(
+        pdf.contains("-0.0000 -1.0000 1.0000 -0.0000")
+            || pdf.contains("0.0000 -1.0000 1.0000 0.0000"),
+        "a quarter turn in its matrix"
+    );
 
     // A line turns its points.
     let mut line = app.new_element(Kind::Line, Vector2::new(300.0, 600.0));
     line.points = vec![Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0)];
     let id = app.add(line);
     app.selected = vec![id];
-    let top = app.handles(&el(&app, id)).into_iter().find(|h| h.0 == Handle::Rotate).unwrap().1;
+    let top = app
+        .handles(&el(&app, id))
+        .into_iter()
+        .find(|h| h.0 == Handle::Rotate)
+        .unwrap()
+        .1;
     drag(&mut app, (top.x, top.y), (350.0 + 150.0, 600.0));
     let l = el(&app, id);
     assert_eq!(l.angle, 0.0);
-    assert!((l.end() - l.start() - Vector2::new(0.0, 100.0)).length() < 0.01, "stood on end: {:?}", l.points);
+    assert!(
+        (l.end() - l.start() - Vector2::new(0.0, 100.0)).length() < 0.01,
+        "stood on end: {:?}",
+        l.points
+    );
 }
 
 #[test]
@@ -1721,10 +2368,18 @@ fn several_things_turn_together_about_their_middle() {
     let line = app.add(line);
     app.commit();
     app.selected = vec![rect, ellipse, line];
-    assert!(app.handles(&el(&app, rect)).iter().any(|h| h.0 == Handle::Rotate), "(its own, alone)");
+    assert!(
+        app.handles(&el(&app, rect))
+            .iter()
+            .any(|h| h.0 == Handle::Rotate),
+        "(its own, alone)"
+    );
     let ((lo, hi), at) = app.group_handle().expect("one handle for them all");
     let center = (lo + hi) * 0.5;
-    let before: Vec<Element> = [rect, ellipse, line].iter().map(|&id| el(&app, id)).collect();
+    let before: Vec<Element> = [rect, ellipse, line]
+        .iter()
+        .map(|&id| el(&app, id))
+        .collect();
     // Round a quarter turn, to the right of the middle.
     drag(&mut app, (at.x, at.y), (center.x + 300.0, center.y + 3.0));
     let quarter = std::f32::consts::FRAC_PI_2;
@@ -1732,11 +2387,17 @@ fn several_things_turn_together_about_their_middle() {
         let e = el(&app, id);
         assert!((e.angle - quarter).abs() < 1e-5, "each turned a quarter");
         let want = center + turn(before[i].pivot() - center, quarter);
-        assert!((e.pivot() - want).length() < 0.01, "each swung round the middle");
+        assert!(
+            (e.pivot() - want).length() < 0.01,
+            "each swung round the middle"
+        );
     }
     let l = el(&app, line);
     assert_eq!(l.angle, 0.0);
-    assert!((l.end() - l.start() - Vector2::new(0.0, 100.0)).length() < 0.01, "the line's points turned");
+    assert!(
+        (l.end() - l.start() - Vector2::new(0.0, 100.0)).length() < 0.01,
+        "the line's points turned"
+    );
     // The arrow they hold at both ends went round with them, still held.
     let a = el(&app, arrow);
     assert_eq!((a.start_bind, a.end_bind), (Some(rect), Some(ellipse)));
@@ -1748,7 +2409,10 @@ fn several_things_turn_together_about_their_middle() {
     app.touch = true;
     let ((_, _), at) = app.group_handle().unwrap();
     press(&mut app, at.x, at.y, 1);
-    app.event(&Input::Move { x: center.x + 300.0, y: center.y });
+    app.event(&Input::Move {
+        x: center.x + 300.0,
+        y: center.y,
+    });
     app.event(&Input::Cancel);
     assert_eq!(el(&app, rect).angle, 0.0, "called off");
 }
@@ -1761,7 +2425,10 @@ fn things_snap_to_the_grid_and_to_angles() {
     tap(&mut app, UiAction::Command(Command::Menu));
     tap(&mut app, UiAction::Command(Command::Grid));
     tap(&mut app, UiAction::Command(Command::Angles));
-    assert!(app.grid && app.snap_angles && app.menu_open, "both on, the menu still open");
+    assert!(
+        app.grid && app.snap_angles && app.menu_open,
+        "both on, the menu still open"
+    );
     key(&mut app, "Escape", NONE);
     key(&mut app, "g", NONE);
     assert!(!app.grid);
@@ -1779,22 +2446,46 @@ fn things_snap_to_the_grid_and_to_angles() {
     let r = el(&app, id);
     assert_eq!((r.x % GRID, r.y % GRID), (0.0, 0.0), "at {}, {}", r.x, r.y);
     // A corner dragged: to the grid.
-    let corner = app.handles(&r).into_iter().find(|h| h.0 == Handle::Corner(2)).unwrap().1;
-    drag(&mut app, (corner.x, corner.y), (corner.x + 33.0, corner.y + 9.0));
+    let corner = app
+        .handles(&r)
+        .into_iter()
+        .find(|h| h.0 == Handle::Corner(2))
+        .unwrap()
+        .1;
+    drag(
+        &mut app,
+        (corner.x, corner.y),
+        (corner.x + 33.0, corner.y + 9.0),
+    );
     let r = el(&app, id);
-    assert_eq!(((r.x + r.w) % GRID, (r.y + r.h) % GRID), (0.0, 0.0), "{} × {}", r.w, r.h);
+    assert_eq!(
+        ((r.x + r.w) % GRID, (r.y + r.h) % GRID),
+        (0.0, 0.0),
+        "{} × {}",
+        r.w,
+        r.h
+    );
 
     // A line, to 15°: drawn at about 11°.
     key(&mut app, "l", NONE);
     drag(&mut app, (600.0, 600.0), (800.0, 640.0));
     let l = el(&app, app.selected[0]);
     let d = l.end() - l.start();
-    assert!((d.y.atan2(d.x).to_degrees() - 15.0).abs() < 0.01, "{}", d.y.atan2(d.x).to_degrees());
+    assert!(
+        (d.y.atan2(d.x).to_degrees() - 15.0).abs() < 0.01,
+        "{}",
+        d.y.atan2(d.x).to_degrees()
+    );
 
     // A turn, to 15° always: 52° is 45°, which a magnet alone would leave.
     app.selected = vec![id];
     let r = el(&app, id);
-    let top = app.handles(&r).into_iter().find(|h| h.0 == Handle::Rotate).unwrap().1;
+    let top = app
+        .handles(&r)
+        .into_iter()
+        .find(|h| h.0 == Handle::Rotate)
+        .unwrap()
+        .1;
     let to = r.pivot() + turn(Vector2::new(0.0, -150.0), 52f32.to_radians());
     drag(&mut app, (top.x, top.y), (to.x, to.y));
     assert!((el(&app, id).angle.to_degrees() - 45.0).abs() < 0.01);
@@ -1807,7 +2498,9 @@ fn things_snap_to_the_grid_and_to_angles() {
         app.draw(&mut ov);
         let px = |x: u32, y: u32| ov.pixels()[((y * 1200 + x) * 4) as usize];
         // a column of the paper away from the panels: how many rows differ
-        (300..700).filter(|&y| px(700, y) != px(700, 300) || px(700, y) != px(700, 301)).count()
+        (300..700)
+            .filter(|&y| px(700, y) != px(700, 300) || px(700, y) != px(700, 301))
+            .count()
     };
     let none = lines(&mut empty);
     empty.grid = true;
@@ -1817,7 +2510,16 @@ fn things_snap_to_the_grid_and_to_angles() {
 /// A small PNG: `w × h`, a gradient, its right half see-through where `alpha`.
 fn png(w: u32, h: u32, alpha: bool) -> Vec<u8> {
     let rgba: Vec<u8> = (0..h)
-        .flat_map(|y| (0..w).flat_map(move |x| [(x * 255 / w) as u8, (y * 255 / h) as u8, 128, if alpha && x >= w / 2 { 0 } else { 255 }]))
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| {
+                [
+                    (x * 255 / w) as u8,
+                    (y * 255 / h) as u8,
+                    128,
+                    if alpha && x >= w / 2 { 0 } else { 255 },
+                ]
+            })
+        })
         .collect();
     threers::utils::png::encode_png(w, h, &rgba)
 }
@@ -1826,7 +2528,12 @@ fn png(w: u32, h: u32, alpha: bool) -> Vec<u8> {
 fn a_picture_dropped_on_the_board_is_placed_drawn_saved_and_exported() {
     let mut app = board();
     // Dropped at (600, 400): its middle there, at its own size.
-    app.drop_file("photo.png", &png(120, 80, false), Vector2::new(600.0, 400.0)).unwrap();
+    app.drop_file(
+        "photo.png",
+        &png(120, 80, false),
+        Vector2::new(600.0, 400.0),
+    )
+    .unwrap();
     let id = app.selected[0];
     let p = el(&app, id);
     assert_eq!(p.kind, Kind::Image);
@@ -1838,21 +2545,46 @@ fn a_picture_dropped_on_the_board_is_placed_drawn_saved_and_exported() {
     app.draw(&mut ov);
     let px = |x: u32, y: u32| &ov.pixels()[((y * 1200 + x) * 4) as usize..][..4];
     assert_eq!(px(600, 400)[3], 255, "opaque where it is");
-    assert!(px(545, 400)[0] < 40 && px(655, 400)[0] > 215, "its gradient, left to right");
+    assert!(
+        px(545, 400)[0] < 40 && px(655, 400)[0] > 215,
+        "its gradient, left to right"
+    );
     assert_eq!(px(700, 400)[3], 0, "nothing past it");
     // A big one is fitted to 480 points.
-    app.drop_file("big.png", &png(2000, 1000, false), Vector2::new(300.0, 300.0)).unwrap();
+    app.drop_file(
+        "big.png",
+        &png(2000, 1000, false),
+        Vector2::new(300.0, 300.0),
+    )
+    .unwrap();
     let big = el(&app, app.selected[0]);
     assert_eq!((big.w, big.h), (480.0, 240.0));
     // Not a picture: said so.
-    assert!(app.drop_file("notes.txt", b"hello", Vector2::new(0.0, 0.0)).unwrap_err().contains("PNG or a JPEG"));
+    assert!(app
+        .drop_file("notes.txt", b"hello", Vector2::new(0.0, 0.0))
+        .unwrap_err()
+        .contains("PNG or a JPEG"));
 
     // A corner dragged: it keeps its proportions.
     app.selected = vec![id];
-    let corner = app.handles(&el(&app, id)).into_iter().find(|h| h.0 == Handle::Corner(2)).unwrap().1;
-    drag(&mut app, (corner.x, corner.y), (corner.x + 60.0, corner.y + 5.0));
+    let corner = app
+        .handles(&el(&app, id))
+        .into_iter()
+        .find(|h| h.0 == Handle::Corner(2))
+        .unwrap()
+        .1;
+    drag(
+        &mut app,
+        (corner.x, corner.y),
+        (corner.x + 60.0, corner.y + 5.0),
+    );
     let p = el(&app, id);
-    assert!((p.w / p.h - 1.5).abs() < 1e-3 && p.w > 170.0, "{} × {}", p.w, p.h);
+    assert!(
+        (p.w / p.h - 1.5).abs() < 1e-3 && p.w > 170.0,
+        "{} × {}",
+        p.w,
+        p.h
+    );
     // Arrows hold to it.
     key(&mut app, "a", NONE);
     drag(&mut app, (900.0, 700.0), (p.x + 10.0, p.y + 10.0));
@@ -1862,22 +2594,35 @@ fn a_picture_dropped_on_the_board_is_placed_drawn_saved_and_exported() {
     let saved = save_text(&app.elements);
     let read = load_text(&saved).unwrap();
     let back = read.iter().find(|e| e.id == id).unwrap();
-    assert_eq!(back.image.as_ref().unwrap().bytes, p.image.as_ref().unwrap().bytes);
+    assert_eq!(
+        back.image.as_ref().unwrap().bytes,
+        p.image.as_ref().unwrap().bytes
+    );
     // A board dropped opens rather than going on as a picture.
     let mut other = board();
     let png_board = app.render_png().unwrap();
-    other.drop_file("exported.png", &png_board, Vector2::new(0.0, 0.0)).unwrap();
-    assert!(other.elements.iter().any(|e| e.kind == Kind::Image), "opened, its pictures with it");
+    other
+        .drop_file("exported.png", &png_board, Vector2::new(0.0, 0.0))
+        .unwrap();
+    assert!(
+        other.elements.iter().any(|e| e.kind == Kind::Image),
+        "opened, its pictures with it"
+    );
 
     // Exported: the SVG carries its file; the PDF draws it as an image.
     let svg = app.render_svg().unwrap();
-    assert!(svg.contains(&format!("href=\"data:image/png;base64,{}\"", base64(&p.image.as_ref().unwrap().bytes))));
+    assert!(svg.contains(&format!(
+        "href=\"data:image/png;base64,{}\"",
+        base64(&p.image.as_ref().unwrap().bytes)
+    )));
     let pdf = String::from_utf8_lossy(&app.render_pdf().unwrap()).into_owned();
     assert!(pdf.contains("/Subtype /Image /Width 120 /Height 80") && pdf.contains("/Im1 Do"));
     assert!(pdf.contains("/XObject << /Im1 "), "{}", &pdf[..0]);
     // A see-through one carries its alpha as a soft mask.
     let mut clear = board();
-    clear.drop_file("clear.png", &png(40, 20, true), Vector2::new(200.0, 200.0)).unwrap();
+    clear
+        .drop_file("clear.png", &png(40, 20, true), Vector2::new(200.0, 200.0))
+        .unwrap();
     let pdf = String::from_utf8_lossy(&clear.render_pdf().unwrap()).into_owned();
     assert!(pdf.contains("/SMask") && pdf.contains("/ColorSpace /DeviceGray"));
 }
@@ -1898,17 +2643,41 @@ fn shapes_copy_cut_and_paste_with_their_labels_and_arrows() {
     key(&mut app, "v", CMD);
     assert_eq!(count(&app), before + 4, "two shapes, a label and the arrow");
     let pasted: Vec<Element> = app.selected.iter().map(|&id| el(&app, id)).collect();
-    assert_eq!(pasted.len(), 3, "the shapes and the arrow selected, not the label");
-    assert!(pasted.iter().all(|e| ![rect, ellipse, arrow].contains(&e.id)), "new numbers");
+    assert_eq!(
+        pasted.len(),
+        3,
+        "the shapes and the arrow selected, not the label"
+    );
+    assert!(
+        pasted
+            .iter()
+            .all(|e| ![rect, ellipse, arrow].contains(&e.id)),
+        "new numbers"
+    );
     let new_arrow = pasted.iter().find(|e| e.kind == Kind::Arrow).unwrap();
     let ids: Vec<u64> = pasted.iter().map(|e| e.id).collect();
-    assert!(ids.contains(&new_arrow.start_bind.unwrap()) && ids.contains(&new_arrow.end_bind.unwrap()), "held to the copies");
+    assert!(
+        ids.contains(&new_arrow.start_bind.unwrap()) && ids.contains(&new_arrow.end_bind.unwrap()),
+        "held to the copies"
+    );
     let new_rect = pasted.iter().find(|e| e.kind == Kind::Rectangle).unwrap();
-    assert_eq!(el(&app, app.label_of(new_rect.id).unwrap()).text, "One", "its label with it");
+    assert_eq!(
+        el(&app, app.label_of(new_rect.id).unwrap()).text,
+        "One",
+        "its label with it"
+    );
     // Where the pointer is: their middle there.
     let (lo, hi) = pasted.iter().map(Element::bounds).fold(
-        (Vector2::new(f32::MAX, f32::MAX), Vector2::new(f32::MIN, f32::MIN)),
-        |(a, b), (c, d)| (Vector2::new(a.x.min(c.x), a.y.min(c.y)), Vector2::new(b.x.max(d.x), b.y.max(d.y))),
+        (
+            Vector2::new(f32::MAX, f32::MAX),
+            Vector2::new(f32::MIN, f32::MIN),
+        ),
+        |(a, b), (c, d)| {
+            (
+                Vector2::new(a.x.min(c.x), a.y.min(c.y)),
+                Vector2::new(b.x.max(d.x), b.y.max(d.y)),
+            )
+        },
     );
     assert!(((lo + hi) * 0.5 - Vector2::new(600.0, 600.0)).length() < 2.0);
 
@@ -1916,9 +2685,19 @@ fn shapes_copy_cut_and_paste_with_their_labels_and_arrows() {
     app.selected = vec![arrow, rect];
     let text = app.copy_selection().unwrap();
     let mut other = board();
-    assert!(other.paste_text(&text, Some(Vector2::new(300.0, 300.0))), "another board takes it");
-    let a = other.elements.iter().find(|e| e.kind == Kind::Arrow).unwrap();
-    assert!(a.start_bind.is_some() && a.end_bind.is_none(), "held to what came, loose of what did not");
+    assert!(
+        other.paste_text(&text, Some(Vector2::new(300.0, 300.0))),
+        "another board takes it"
+    );
+    let a = other
+        .elements
+        .iter()
+        .find(|e| e.kind == Kind::Arrow)
+        .unwrap();
+    assert!(
+        a.start_bind.is_some() && a.end_bind.is_none(),
+        "held to what came, loose of what did not"
+    );
 
     // Cut: gone here, on the clipboard.
     app.selected = vec![ellipse];
@@ -1926,7 +2705,14 @@ fn shapes_copy_cut_and_paste_with_their_labels_and_arrows() {
     key(&mut app, "x", CMD);
     assert!(app.get(ellipse).is_none() && count(&app) < with);
     key(&mut app, "v", CMD);
-    assert!(app.elements.iter().filter(|e| !e.deleted && e.kind == Kind::Ellipse).count() >= 2, "pasted back");
+    assert!(
+        app.elements
+            .iter()
+            .filter(|e| !e.deleted && e.kind == Kind::Ellipse)
+            .count()
+            >= 2,
+        "pasted back"
+    );
 
     // Plain text from elsewhere: a text of it.
     assert!(app.paste_text("hello\nworld", Some(Vector2::new(800.0, 200.0))));
@@ -1965,7 +2751,15 @@ fn groups_select_move_and_copy_whole_and_things_align_and_spread() {
     drag(&mut app, (400.0, 250.0), (400.0, 250.0));
     let mut sel = app.selected.clone();
     sel.sort();
-    assert_eq!(sel, { let mut v = vec![rect, ellipse]; v.sort(); v }, "a member's click takes its group");
+    assert_eq!(
+        sel,
+        {
+            let mut v = vec![rect, ellipse];
+            v.sort();
+            v
+        },
+        "a member's click takes its group"
+    );
     let ex = el(&app, ellipse).x;
     drag(&mut app, (400.0, 250.0), (420.0, 270.0));
     assert_eq!(el(&app, ellipse).x, ex + 20.0, "moved with it");
@@ -1989,15 +2783,27 @@ fn groups_select_move_and_copy_whole_and_things_align_and_spread() {
     app.selected = vec![rect, ellipse, small];
     app.style_open = true;
     let (rx, ey) = (el(&app, rect).x, el(&app, ellipse).y);
-    let lo = [rect, ellipse, small].iter().map(|&i| el(&app, i).bounds().0.y).fold(f32::MAX, f32::min);
+    let lo = [rect, ellipse, small]
+        .iter()
+        .map(|&i| el(&app, i).bounds().0.y)
+        .fold(f32::MAX, f32::min);
     tap(&mut app, UiAction::Arrange(Arrange::Top));
     let top = |app: &App, id| el(app, id).bounds().0.y;
-    assert!((top(&app, small) - lo).abs() < 0.01, "the lone one to the top");
-    assert!((top(&app, rect) - lo).abs() < 0.01 && (el(&app, ellipse).y - ey).abs() < 0.01, "the group as one: its top already is");
+    assert!(
+        (top(&app, small) - lo).abs() < 0.01,
+        "the lone one to the top"
+    );
+    assert!(
+        (top(&app, rect) - lo).abs() < 0.01 && (el(&app, ellipse).y - ey).abs() < 0.01,
+        "the group as one: its top already is"
+    );
     let ex = el(&app, ellipse).x;
     tap(&mut app, UiAction::Arrange(Arrange::Left));
     assert!((el(&app, small).bounds().0.x - el(&app, rect).bounds().0.x).abs() < 0.01);
-    assert!(((el(&app, rect).x - rx) - (el(&app, ellipse).x - ex)).abs() < 0.01, "the group moved whole");
+    assert!(
+        ((el(&app, rect).x - rx) - (el(&app, ellipse).x - ex)).abs() < 0.01,
+        "the group moved whole"
+    );
 
     // Ungrouped, then spread across: equal gaps, the outer two kept.
     key(&mut app, "g", CMD_SHIFT);
@@ -2008,15 +2814,28 @@ fn groups_select_move_and_copy_whole_and_things_align_and_spread() {
     app.selected = vec![rect, ellipse, small, far];
     let ids = [rect, ellipse, small, far];
     let (l0, r0) = (
-        ids.iter().map(|&i| el(&app, i).bounds().0.x).fold(f32::MAX, f32::min),
-        ids.iter().map(|&i| el(&app, i).bounds().1.x).fold(f32::MIN, f32::max),
+        ids.iter()
+            .map(|&i| el(&app, i).bounds().0.x)
+            .fold(f32::MAX, f32::min),
+        ids.iter()
+            .map(|&i| el(&app, i).bounds().1.x)
+            .fold(f32::MIN, f32::max),
     );
     tap(&mut app, UiAction::Arrange(Arrange::SpreadX));
-    let mut spans: Vec<(f32, f32)> = ids.iter().map(|&i| { let b = el(&app, i).bounds(); (b.0.x, b.1.x) }).collect();
+    let mut spans: Vec<(f32, f32)> = ids
+        .iter()
+        .map(|&i| {
+            let b = el(&app, i).bounds();
+            (b.0.x, b.1.x)
+        })
+        .collect();
     spans.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
     let gaps: Vec<f32> = spans.windows(2).map(|w| w[1].0 - w[0].1).collect();
     assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 0.01), "{gaps:?}");
-    assert!((spans[0].0 - l0).abs() < 0.01 && (spans[3].1 - r0).abs() < 0.01, "the outer two stay");
+    assert!(
+        (spans[0].0 - l0).abs() < 0.01 && (spans[3].1 - r0).abs() < 0.01,
+        "the outer two stay"
+    );
 }
 
 #[test]
@@ -2026,7 +2845,10 @@ fn a_finger_selects_several_groups_aligns_and_restacks_from_the_sheet() {
     app.size = (390 * 3, 844 * 3);
     app.touch = true;
     // (the shapes where a phone's board shows them)
-    let at = |app: &App, id| app.view.to_screen(el(app, id).bounds().0 + Vector2::new(0.0, 20.0));
+    let at = |app: &App, id| {
+        app.view
+            .to_screen(el(app, id).bounds().0 + Vector2::new(0.0, 20.0))
+    };
     let tap_at = |app: &mut App, p: Vector2| {
         press(app, p.x, p.y, 1);
         release(app, p.x, p.y);
@@ -2045,7 +2867,11 @@ fn a_finger_selects_several_groups_aligns_and_restacks_from_the_sheet() {
     tap_at(&mut app, a);
     assert!(app.selected.contains(&arrow));
     tap_at(&mut app, a);
-    assert_eq!(app.selected, vec![rect, ellipse], "a second tap takes it off");
+    assert_eq!(
+        app.selected,
+        vec![rect, ellipse],
+        "a second tap takes it off"
+    );
     // Grouped, lined up, restacked: every one a button on the sheet.
     tap(&mut app, UiAction::Command(Command::Group));
     assert!(el(&app, rect).group.is_some());
@@ -2057,7 +2883,14 @@ fn a_finger_selects_several_groups_aligns_and_restacks_from_the_sheet() {
     tap(&mut app, UiAction::Command(Command::Back));
     assert_eq!(app.elements[0].id, rect);
     tap(&mut app, UiAction::Command(Command::Front));
-    assert_eq!(app.elements.iter().rfind(|e| !e.deleted && e.container.is_none()).unwrap().id, rect);
+    assert_eq!(
+        app.elements
+            .iter()
+            .rfind(|e| !e.deleted && e.container.is_none())
+            .unwrap()
+            .id,
+        rect
+    );
     tap(&mut app, UiAction::Command(Command::SelectAll));
     assert_eq!(app.selected.len(), 3);
     assert_fits(&app, "390×844, the selection rows");
@@ -2077,16 +2910,57 @@ fn the_layers_panel_lists_front_first_and_selects() {
     app.selected.clear();
     tap(&mut app, UiAction::Command(Command::Layers));
     assert!(app.layers_open);
-    let rows: Vec<u64> = app.ui_layout().items.iter().filter_map(|i| if let UiAction::Layer(id) = i.action { Some(id) } else { None }).collect();
-    assert_eq!(rows, vec![arrow, ellipse, rect], "the front first, no labels");
-    assert_eq!((app.layer_name(rect).as_str(), app.layer_name(ellipse).as_str()), ("Start here", "Ellipse"));
-    assert_eq!(app.layer_name(arrow), "Start here → Ellipse", "an arrow by what it joins");
+    let rows: Vec<u64> = app
+        .ui_layout()
+        .items
+        .iter()
+        .filter_map(|i| {
+            if let UiAction::Layer(id) = i.action {
+                Some(id)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![arrow, ellipse, rect],
+        "the front first, no labels"
+    );
+    assert_eq!(
+        (
+            app.layer_name(rect).as_str(),
+            app.layer_name(ellipse).as_str()
+        ),
+        ("Start here", "Ellipse")
+    );
+    assert_eq!(
+        app.layer_name(arrow),
+        "Start here → Ellipse",
+        "an arrow by what it joins"
+    );
     tap(&mut app, UiAction::Layer(ellipse));
     assert_eq!(app.selected, vec![ellipse]);
     // Shift adds.
-    let r = app.ui_layout().items.iter().find(|i| i.action == UiAction::Layer(rect)).unwrap().rect;
+    let r = app
+        .ui_layout()
+        .items
+        .iter()
+        .find(|i| i.action == UiAction::Layer(rect))
+        .unwrap()
+        .rect;
     let (x, y) = (r[0] + 20.0, r[1] + 5.0);
-    app.event(&Input::Press { x, y, clicks: 1, mods: Mods { shift: true, control: false, alt: false, meta: false } });
+    app.event(&Input::Press {
+        x,
+        y,
+        clicks: 1,
+        mods: Mods {
+            shift: true,
+            control: false,
+            alt: false,
+            meta: false,
+        },
+    });
     release(&mut app, x, y);
     assert_eq!(app.selected, vec![ellipse, rect]);
     assert_fits(&app, "wide, layers open");
@@ -2098,19 +2972,47 @@ fn the_layers_panel_lists_front_first_and_selects() {
     app.layers_open = false;
     for i in 0..30 {
         key(&mut app, "r", NONE);
-        let (x, y) = (100.0 + (i % 6) as f32 * 120.0, 600.0 + (i / 6) as f32 * 90.0);
+        let (x, y) = (
+            100.0 + (i % 6) as f32 * 120.0,
+            600.0 + (i / 6) as f32 * 90.0,
+        );
         drag(&mut app, (x, y), (x + 60.0, y + 60.0));
     }
     tap(&mut app, UiAction::Command(Command::Menu));
     tap(&mut app, UiAction::Command(Command::Layers));
     assert!(app.layers_open);
     assert_fits(&app, "320×568, layers open");
-    let first = app.ui_layout().items.iter().find_map(|i| if let UiAction::Layer(id) = i.action { Some(id) } else { None });
+    let first = app.ui_layout().items.iter().find_map(|i| {
+        if let UiAction::Layer(id) = i.action {
+            Some(id)
+        } else {
+            None
+        }
+    });
     tap(&mut app, UiAction::LayersPage(true));
-    let next = app.ui_layout().items.iter().find_map(|i| if let UiAction::Layer(id) = i.action { Some(id) } else { None });
-    assert!(first.is_some() && next.is_some() && first != next, "paged on");
+    let next = app.ui_layout().items.iter().find_map(|i| {
+        if let UiAction::Layer(id) = i.action {
+            Some(id)
+        } else {
+            None
+        }
+    });
+    assert!(
+        first.is_some() && next.is_some() && first != next,
+        "paged on"
+    );
     tap(&mut app, UiAction::LayersPage(false));
-    assert_eq!(app.ui_layout().items.iter().find_map(|i| if let UiAction::Layer(id) = i.action { Some(id) } else { None }), first);
+    assert_eq!(
+        app.ui_layout()
+            .items
+            .iter()
+            .find_map(|i| if let UiAction::Layer(id) = i.action {
+                Some(id)
+            } else {
+                None
+            }),
+        first
+    );
     // The style sheet takes its place, and back.
     app.selected = vec![rect];
     tap(&mut app, UiAction::Command(Command::Style));
@@ -2125,12 +3027,23 @@ fn layers_reorder_by_dragging_their_rows() {
     type_label(&mut app, "One");
     let label = app.label_of(rect).unwrap();
     app.layers_open = true;
-    let row = |app: &App, id| app.ui_layout().items.iter().find(|i| i.action == UiAction::Layer(id)).unwrap().rect;
+    let row = |app: &App, id| {
+        app.ui_layout()
+            .items
+            .iter()
+            .find(|i| i.action == UiAction::Layer(id))
+            .unwrap()
+            .rect
+    };
     let stack = |app: &App| app.layer_ids();
     assert_eq!(stack(&app), vec![arrow, ellipse, rect]);
     // The back one dragged to the top: in front of everything, its label with it.
     let (r, top) = (row(&app, rect), row(&app, arrow));
-    drag(&mut app, (r[0] + 40.0, r[1] + r[3] * 0.5), (top[0] + 40.0, top[1] + 2.0));
+    drag(
+        &mut app,
+        (r[0] + 40.0, r[1] + r[3] * 0.5),
+        (top[0] + 40.0, top[1] + 2.0),
+    );
     assert_eq!(stack(&app), vec![rect, arrow, ellipse]);
     let at = |id| app.elements.iter().position(|e| e.id == id).unwrap();
     assert!(at(label) > at(rect), "its label still drawn over it");
@@ -2139,11 +3052,19 @@ fn layers_reorder_by_dragging_their_rows() {
     assert_eq!(stack(&app), vec![arrow, ellipse, rect]);
     // The front one to the bottom, past the last row.
     let (a, last) = (row(&app, arrow), row(&app, rect));
-    drag(&mut app, (a[0] + 40.0, a[1] + a[3] * 0.5), (last[0] + 40.0, last[1] + last[3] + 4.0));
+    drag(
+        &mut app,
+        (a[0] + 40.0, a[1] + a[3] * 0.5),
+        (last[0] + 40.0, last[1] + last[3] + 4.0),
+    );
     assert_eq!(stack(&app), vec![ellipse, rect, arrow]);
     // A press without a move only selects.
     let e = row(&app, ellipse);
-    drag(&mut app, (e[0] + 40.0, e[1] + 8.0), (e[0] + 41.0, e[1] + 9.0));
+    drag(
+        &mut app,
+        (e[0] + 40.0, e[1] + 8.0),
+        (e[0] + 41.0, e[1] + 9.0),
+    );
     assert_eq!(stack(&app), vec![ellipse, rect, arrow]);
     assert_eq!(app.selected, vec![ellipse]);
 }
@@ -2161,11 +3082,15 @@ fn layers_hide_and_lock() {
 
     // Hidden: out of the selection, not drawn or exported, not picked.
     tap(&mut app, UiAction::LayerHide(rect));
-    assert!(el(&app, rect).hidden && el(&app, label).hidden, "its label with it");
+    assert!(
+        el(&app, rect).hidden && el(&app, label).hidden,
+        "its label with it"
+    );
     assert!(app.selected.is_empty());
     let mut ov = Overlay::new(1200, 800);
     app.draw(&mut ov);
-    let inside = |ov: &Overlay, x: u32, y: u32| ov.pixels()[((y * 1200 + x) * 4) as usize..][..4].to_vec();
+    let inside =
+        |ov: &Overlay, x: u32, y: u32| ov.pixels()[((y * 1200 + x) * 4) as usize..][..4].to_vec();
     assert_eq!(inside(&ov, 400, 250)[3], 0, "its edge not drawn");
     assert!(!app.render_svg().unwrap().contains(">One<"), "nor exported");
     drag(&mut app, (400.0, 250.0), (400.0, 250.0));

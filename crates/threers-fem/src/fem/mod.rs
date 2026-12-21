@@ -90,7 +90,8 @@ impl Order {
 }
 
 /// Midside node of a ten-node element per corner pair, in the VTK order.
-pub(crate) const TET10_EDGES: [(usize, usize); 6] = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)];
+pub(crate) const TET10_EDGES: [(usize, usize); 6] =
+    [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)];
 
 fn tet10_edge(a: usize, b: usize) -> usize {
     4 + TET10_EDGES
@@ -112,7 +113,10 @@ impl Poly {
         let mut out = Vec::with_capacity(self.0.len() * o.0.len());
         for (ea, ca) in &self.0 {
             for (eb, cb) in &o.0 {
-                out.push(([ea[0] + eb[0], ea[1] + eb[1], ea[2] + eb[2], ea[3] + eb[3]], ca * cb));
+                out.push((
+                    [ea[0] + eb[0], ea[1] + eb[1], ea[2] + eb[2], ea[3] + eb[3]],
+                    ca * cb,
+                ));
             }
         }
         Poly(out)
@@ -228,7 +232,8 @@ impl Reference {
                 mass[a * npe + b] = n[a].mul(&n[b]).integrate_tet();
                 for k in 0..4 {
                     for l in 0..4 {
-                        grad[(a * 4 + k) * npe * 4 + b * 4 + l] = dn[a][k].mul(&dn[b][l]).integrate_tet();
+                        grad[(a * 4 + k) * npe * 4 + b * 4 + l] =
+                            dn[a][k].mul(&dn[b][l]).integrate_tet();
                     }
                 }
             }
@@ -438,7 +443,11 @@ impl Space {
     /// Boundary faces whose three corners all satisfy `pred`.
     pub fn faces_where(&self, pred: &dyn Fn(V3) -> bool) -> Vec<usize> {
         (0..self.face_count())
-            .filter(|&f| self.face(f)[..3].iter().all(|&n| pred(self.nodes[n as usize])))
+            .filter(|&f| {
+                self.face(f)[..3]
+                    .iter()
+                    .all(|&n| pred(self.nodes[n as usize]))
+            })
             .collect()
     }
 
@@ -447,7 +456,10 @@ impl Space {
     /// surface it falls just inside: `|p| r(p) > R − ε` misses it, and a
     /// face held at its corners but free at its midsides is barely held.
     pub fn nodes_where(&self, pred: &dyn Fn(V3) -> bool) -> Vec<usize> {
-        let corner: Vec<bool> = self.nodes[..self.corner_count].iter().map(|p| pred(*p)).collect();
+        let corner: Vec<bool> = self.nodes[..self.corner_count]
+            .iter()
+            .map(|p| pred(*p))
+            .collect();
         let mut out: Vec<usize> = (0..self.corner_count).filter(|&n| corner[n]).collect();
         for (k, &(a, b)) in self.midside.iter().enumerate() {
             let n = self.corner_count + k;
@@ -461,7 +473,10 @@ impl Space {
 
     /// Average per-element-corner values onto the mesh nodes, weighted by
     /// element volume. `value(e, c)` is element `e`'s value at its corner `c`.
-    pub fn average_to_corners<const N: usize>(&self, value: impl Fn(usize, usize) -> [f64; N]) -> Vec<[f64; N]> {
+    pub fn average_to_corners<const N: usize>(
+        &self,
+        value: impl Fn(usize, usize) -> [f64; N],
+    ) -> Vec<[f64; N]> {
         let mut sum = vec![[0.0; N]; self.corner_count];
         let mut w = vec![0.0; self.corner_count];
         for e in 0..self.elem_count() {
@@ -509,7 +524,10 @@ pub(crate) fn solve_constrained(
                 rhs[map[i] as usize] = f[i] - ku[i];
             }
         }
-        let free_coords: Vec<V3> = (0..n).filter(|&i| map[i] != u32::MAX).map(|i| coords[i]).collect();
+        let free_coords: Vec<V3> = (0..n)
+            .filter(|&i| map[i] != u32::MAX)
+            .map(|i| coords[i])
+            .collect();
         let x = crate::sparse::SpdFactor::with_coords(kff, &free_coords, how, 1.0)?.solve(&rhs)?;
         for i in 0..n {
             if map[i] != u32::MAX {
@@ -527,7 +545,10 @@ pub(crate) fn solve_constrained(
 impl Space {
     /// The position of each of `per_node` unknowns per node, in order.
     pub fn dof_coords(&self, per_node: usize) -> Vec<V3> {
-        self.nodes.iter().flat_map(|p| std::iter::repeat_n(*p, per_node)).collect()
+        self.nodes
+            .iter()
+            .flat_map(|p| std::iter::repeat_n(*p, per_node))
+            .collect()
     }
 }
 
@@ -536,7 +557,10 @@ pub(crate) type Region<'a> = Box<dyn Fn(V3) -> bool + Send + Sync + 'a>;
 
 /// Run `f` over elements in chunks — across threads with `parallel` — and
 /// collect what each chunk produced.
-pub(crate) fn per_chunk<R: Send>(count: usize, f: impl Fn(std::ops::Range<usize>) -> R + Sync) -> Vec<R> {
+pub(crate) fn per_chunk<R: Send>(
+    count: usize,
+    f: impl Fn(std::ops::Range<usize>) -> R + Sync,
+) -> Vec<R> {
     let chunk = 2048;
     let ranges: Vec<_> = (0..count.div_ceil(chunk))
         .map(|i| i * chunk..((i + 1) * chunk).min(count))
@@ -603,7 +627,11 @@ mod tests {
                         energy += xa * gp[((a * npe + b) * 3) * 3] * xb;
                     }
                 }
-                assert!((energy - s.volumes[e]).abs() < 1e-12, "{energy} vs {}", s.volumes[e]);
+                assert!(
+                    (energy - s.volumes[e]).abs() < 1e-12,
+                    "{energy} vs {}",
+                    s.volumes[e]
+                );
             }
         }
     }

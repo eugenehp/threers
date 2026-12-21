@@ -72,7 +72,10 @@ fn check(name: &str) {
         // The dense values, hashed as `generate.py` hashes OpenVDB's: FNV-1a
         // over their f32 bits, x fastest.
         let dense = g.dense(lo, hi).unwrap();
-        assert_eq!(dense.values.len() as u64, t.get("count").unwrap().as_u64().unwrap());
+        assert_eq!(
+            dense.values.len() as u64,
+            t.get("count").unwrap().as_u64().unwrap()
+        );
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         for v in &dense.values {
             for b in v.to_le_bytes() {
@@ -80,7 +83,11 @@ fn check(name: &str) {
             }
         }
         let want = t.get("values_fnv1a").and_then(Value::as_str).unwrap();
-        assert_eq!(format!("{h:016x}"), want, "{name}/{grid_name}: values differ from OpenVDB's");
+        assert_eq!(
+            format!("{h:016x}"),
+            want,
+            "{name}/{grid_name}: values differ from OpenVDB's"
+        );
         let values = &dense.values;
         // Index to world: the origin and the three unit steps.
         let o = vec3(t.get("origin").unwrap());

@@ -120,7 +120,10 @@ impl TtfGlyphs {
         Some(cell.get_or_init(|| {
             Box::new(match &self.unread {
                 Some(u) => u.tables.read(&u.bytes, u.gvar(&u.bytes).as_ref(), gid),
-                None => TtfGlyph { shape: Shape::new(), advance_width: 0 },
+                None => TtfGlyph {
+                    shape: Shape::new(),
+                    advance_width: 0,
+                },
             })
         }))
     }
@@ -142,7 +145,10 @@ impl TtfGlyphs {
 impl From<Vec<TtfGlyph>> for TtfGlyphs {
     fn from(all: Vec<TtfGlyph>) -> Self {
         let cells = all.into_iter().map(|g| Box::new(g).into()).collect();
-        Self { cells, unread: None }
+        Self {
+            cells,
+            unread: None,
+        }
     }
 }
 
@@ -258,7 +264,10 @@ impl TtfFont {
     /// The glyph drawn for `c`: its own, else the font's `?`, as
     /// [`create_paths`](Self::create_paths) picks.
     pub(crate) fn glyph_id(&self, c: char) -> Option<u16> {
-        self.cmap.get(&(c as u32)).or_else(|| self.cmap.get(&('?' as u32))).copied()
+        self.cmap
+            .get(&(c as u32))
+            .or_else(|| self.cmap.get(&('?' as u32)))
+            .copied()
     }
 
     /// Glyph `gid`'s advance, in font units.
@@ -269,8 +278,13 @@ impl TtfFont {
     /// Glyph `gid`'s contours in font units, y up: for each piece, whether it
     /// starts a contour, its start, its quadratic control if it is curved, and
     /// its end.
-    pub(crate) fn outline_segments(&self, gid: u16) -> Vec<(bool, Vector2, Option<Vector2>, Vector2)> {
-        self.glyphs.get(gid as usize).map_or_else(Vec::new, |g| glyph_segments(&g.shape.outline))
+    pub(crate) fn outline_segments(
+        &self,
+        gid: u16,
+    ) -> Vec<(bool, Vector2, Option<Vector2>, Vector2)> {
+        self.glyphs
+            .get(gid as usize)
+            .map_or_else(Vec::new, |g| glyph_segments(&g.shape.outline))
     }
 
     /// Parse a TTF byte slice into a usable font — a variable font at its
@@ -514,7 +528,9 @@ impl TtfFont {
                     unread: Some(UnreadGlyphs {
                         bytes: bytes.clone(),
                         tables,
-                        varied: table(b"gvar").filter(|_| varied).map(|g| (g, coords.clone())),
+                        varied: table(b"gvar")
+                            .filter(|_| varied)
+                            .map(|g| (g, coords.clone())),
                     }),
                 };
             } else {
@@ -1903,27 +1919,57 @@ mod cmap_tests {
     fn glyphs_read_later_are_the_same() {
         for (path, at) in [
             ("src/openscad/DejaVuSans.ttf", vec![]),
-            ("/System/Library/Fonts/SFNS.ttf", vec![(*b"opsz", 33.0), (*b"wght", 600.0)]),
+            (
+                "/System/Library/Fonts/SFNS.ttf",
+                vec![(*b"opsz", 33.0), (*b"wght", 600.0)],
+            ),
             ("/System/Library/Fonts/SFNS.ttf", vec![(*b"wght", 400.0)]),
-            ("/System/Library/Fonts/SFCompact.ttf", vec![(*b"opsz", 19.5), (*b"wght", 457.9)]),
+            (
+                "/System/Library/Fonts/SFCompact.ttf",
+                vec![(*b"opsz", 19.5), (*b"wght", 457.9)],
+            ),
             ("/System/Library/Fonts/NewYork.ttf", vec![(*b"opsz", 20.0)]),
-            ("/System/Library/Fonts/SFNSMono.ttf", vec![(*b"wght", 700.0)]),
-            ("/System/Library/Fonts/SFArabic.ttf", vec![(*b"wght", 700.0)]),
+            (
+                "/System/Library/Fonts/SFNSMono.ttf",
+                vec![(*b"wght", 700.0)],
+            ),
+            (
+                "/System/Library/Fonts/SFArabic.ttf",
+                vec![(*b"wght", 700.0)],
+            ),
             ("/System/Library/Fonts/Supplemental/Arial.ttf", vec![]),
         ] {
-            let Ok(bytes) = std::fs::read(path) else { continue };
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
             let bytes: std::sync::Arc<[u8]> = bytes.into();
             let now = TtfFont::parse_variation(&bytes, &at).unwrap();
             let later = TtfFont::parse_variation_lazy(&bytes, &at).unwrap();
-            assert!(later.glyphs.cells.iter().all(|c| c.get().is_none()), "{path}");
+            assert!(
+                later.glyphs.cells.iter().all(|c| c.get().is_none()),
+                "{path}"
+            );
             assert_eq!(now.glyphs.len(), later.glyphs.len(), "{path}");
             for g in 0..now.glyphs.len() {
-                assert_eq!(now.glyphs[g].advance_width, later.glyphs[g].advance_width, "{path} {g}");
-                assert_eq!(now.outline_segments(g as u16), later.outline_segments(g as u16), "{path} {g}");
+                assert_eq!(
+                    now.glyphs[g].advance_width, later.glyphs[g].advance_width,
+                    "{path} {g}"
+                );
+                assert_eq!(
+                    now.outline_segments(g as u16),
+                    later.outline_segments(g as u16),
+                    "{path} {g}"
+                );
             }
             assert!(later.glyphs.get(now.glyphs.len()).is_none());
-            assert_eq!(now.gpos_kerning.is_empty(), later.gpos_kerning.is_empty(), "{path}");
-            let mut ids: Vec<u16> = (' '..'\u{250}').filter_map(|c| now.cmap.get(&(c as u32)).copied()).collect();
+            assert_eq!(
+                now.gpos_kerning.is_empty(),
+                later.gpos_kerning.is_empty(),
+                "{path}"
+            );
+            let mut ids: Vec<u16> = (' '..'\u{250}')
+                .filter_map(|c| now.cmap.get(&(c as u32)).copied())
+                .collect();
             ids.extend((0..now.glyphs.len() as u16).step_by(37));
             for &l in &ids {
                 for &r in &ids {

@@ -51,16 +51,26 @@ pub struct Number {
 impl Number {
     /// `value` in `range`, by ones.
     pub fn new(label: impl Into<String>, value: f64, range: RangeInclusive<f64>) -> Number {
-        Number { label: label.into(), value, min: *range.start(), max: *range.end(), step: 1.0, decimals: 0, unit: String::new() }
+        Number {
+            label: label.into(),
+            value,
+            min: *range.start(),
+            max: *range.end(),
+            step: 1.0,
+            decimals: 0,
+            unit: String::new(),
+        }
     }
 
     /// Stepped by `step` (over nought), with the decimals that needs.
     pub fn step(mut self, step: f64) -> Number {
         self.step = if step > 0.0 { step } else { 1.0 };
-        self.decimals = (0..=6).find(|&d| {
-            let s = self.step * 10f64.powi(d as i32);
-            (s - s.round()).abs() < 1e-6
-        }).unwrap_or(6);
+        self.decimals = (0..=6)
+            .find(|&d| {
+                let s = self.step * 10f64.powi(d as i32);
+                (s - s.round()).abs() < 1e-6
+            })
+            .unwrap_or(6);
         self
     }
 
@@ -105,8 +115,16 @@ impl Number {
     /// Its digits, no more than they need.
     pub fn digits(&self) -> String {
         let s = format!("{:.*}", self.decimals, self.value);
-        let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
-        if s == "-0" { "0".into() } else { s.into() }
+        let s = if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            &s
+        };
+        if s == "-0" {
+            "0".into()
+        } else {
+            s.into()
+        }
     }
 
     /// Its digits and unit.
@@ -118,7 +136,12 @@ impl Number {
     /// or spaces about it, as may be), kept in the range.
     pub fn parse(&self, text: &str) -> Option<f64> {
         let t = text.trim();
-        let t = t.strip_suffix(self.unit.trim()).unwrap_or(t).trim().replace('−', "-").replace(',', ".");
+        let t = t
+            .strip_suffix(self.unit.trim())
+            .unwrap_or(t)
+            .trim()
+            .replace('−', "-")
+            .replace(',', ".");
         let v: f64 = t.parse().ok()?;
         v.is_finite().then(|| self.fit(v))
     }
@@ -153,7 +176,13 @@ pub struct HoldRepeat {
 
 impl Default for HoldRepeat {
     fn default() -> Self {
-        HoldRepeat { delay: 0.4, slow: 0.14, fast: 0.03, over: 2.0, held: None }
+        HoldRepeat {
+            delay: 0.4,
+            slow: 0.14,
+            fast: 0.03,
+            over: 2.0,
+            held: None,
+        }
     }
 }
 
@@ -176,7 +205,9 @@ impl HoldRepeat {
 
     /// Steps due by `time` since last asked (a long gap isn't caught up on).
     pub fn steps(&mut self, time: f64) -> u32 {
-        let Some((from, mut due)) = self.held else { return 0 };
+        let Some((from, mut due)) = self.held else {
+            return 0;
+        };
         let mut n = 0;
         while due <= time && n < 20 {
             n += 1;
@@ -210,15 +241,31 @@ pub struct NumberStepper {
 /// `number` between its buttons, one at an end of the range greyed (give it
 /// no action); `typing`: the text being typed into it, and the caret's place
 /// in it (bytes). See the [module docs](self).
-pub fn draw(ui: &mut Ui, parent: NodeId, number: &Number, typing: Option<(&str, usize)>, look: &StepperLook) -> NumberStepper {
+pub fn draw(
+    ui: &mut Ui,
+    parent: NodeId,
+    number: &Number,
+    typing: Option<(&str, usize)>,
+    look: &StepperLook,
+) -> NumberStepper {
     let mut frame = look.frame.clone();
-    for (k, v) in [("display", "flex"), ("align-items", "stretch"), ("overflow", "hidden"), ("flex-shrink", "0"), ("user-select", "none")] {
+    for (k, v) in [
+        ("display", "flex"),
+        ("align-items", "stretch"),
+        ("overflow", "hidden"),
+        ("flex-shrink", "0"),
+        ("user-select", "none"),
+    ] {
         crate::css::apply(&mut frame, k, v);
     }
     let root = ui.add_box(parent, frame);
     let mut sem = Semantics::new(Role::SpinButton).label(number.label.clone());
     sem.value = Some(number.shown());
-    sem.range = Some(RangeValue { min: number.min as f32, max: number.max as f32, now: number.value as f32 });
+    sem.range = Some(RangeValue {
+        min: number.min as f32,
+        max: number.max as f32,
+        now: number.value as f32,
+    });
     ui.set_semantics(root, sem);
     let (can_down, can_up) = number.can();
     let side = |ui: &mut Ui, glyph: &str, can: bool| {
@@ -248,7 +295,10 @@ pub fn draw(ui: &mut Ui, parent: NodeId, number: &Number, typing: Option<(&str, 
             ui.add_text(value, number.shown());
         }
         Some((text, caret)) => {
-            let caret = (0..=caret.min(text.len())).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+            let caret = (0..=caret.min(text.len()))
+                .rev()
+                .find(|&i| text.is_char_boundary(i))
+                .unwrap_or(0);
             let (before, after) = text.split_at(caret);
             if !before.is_empty() {
                 ui.add_text(value, before);
@@ -263,7 +313,12 @@ pub fn draw(ui: &mut Ui, parent: NodeId, number: &Number, typing: Option<(&str, 
     }
     rule(ui);
     let up = side(ui, "+", can_up);
-    NumberStepper { root, down, value, up }
+    NumberStepper {
+        root,
+        down,
+        value,
+        up,
+    }
 }
 
 /// The whole control, its value kept in a binding: its buttons, pressed or
@@ -278,9 +333,17 @@ pub fn number_stepper<S: 'static>(
     value: Binding<S, f64>,
     look: &StepperLook,
 ) -> NumberStepper {
-    let start = Number { value: value.get(state), ..number.clone() };
+    let start = Number {
+        value: value.get(state),
+        ..number.clone()
+    };
     let parts = draw(ui, parent, &start, None, look);
-    let NumberStepper { root, down, value: shown, up } = parts;
+    let NumberStepper {
+        root,
+        down,
+        value: shown,
+        up,
+    } = parts;
     ui.semantics_mut(root).tab_index = Some(0);
     ui.focus_visible_style(root, "box-shadow: 0 0 0 2px var(--focus)");
     let typed: std::rc::Rc<std::cell::RefCell<String>> = Default::default();
@@ -290,7 +353,10 @@ pub fn number_stepper<S: 'static>(
         let (number, value, typed) = (number.clone(), value.clone(), typed.clone());
         let step = std::rc::Rc::new(move |s: &mut S| {
             typed.borrow_mut().clear();
-            let now = Number { value: value.get(s), ..number.clone() };
+            let now = Number {
+                value: value.get(s),
+                ..number.clone()
+            };
             value.set(s, now.stepped(n));
         });
         let held = step.clone();
@@ -299,7 +365,10 @@ pub fn number_stepper<S: 'static>(
     }
     let (n, v, t) = (number.clone(), value.clone(), typed.clone());
     input.on_key(root, move |s, _, key, _, _| {
-        let now = Number { value: v.get(s), ..n.clone() };
+        let now = Number {
+            value: v.get(s),
+            ..n.clone()
+        };
         let mut t = t.borrow_mut();
         match key {
             "Enter" if !t.is_empty() => {
@@ -329,8 +398,15 @@ pub fn number_stepper<S: 'static>(
         if last.0 == now && last.1 == t {
             return;
         }
-        let number = Number { value: now, ..number.clone() };
-        let text = if t.is_empty() { number.shown() } else { format!("{t}{}", number.unit) };
+        let number = Number {
+            value: now,
+            ..number.clone()
+        };
+        let text = if t.is_empty() {
+            number.shown()
+        } else {
+            format!("{t}{}", number.unit)
+        };
         if let Some(&node) = ui.children(shown).first() {
             ui.set_text(node, text);
         }
@@ -382,17 +458,29 @@ mod tests {
 
     #[test]
     fn shown_and_typed() {
-        let p = Number::new("Zoom", 110.0, 50.0..=300.0).step(10.0).unit("%");
+        let p = Number::new("Zoom", 110.0, 50.0..=300.0)
+            .step(10.0)
+            .unit("%");
         assert_eq!(p.shown(), "110%");
-        assert_eq!(p.parse(" 125 % "), Some(125.0), "typed, it needn't be a step");
+        assert_eq!(
+            p.parse(" 125 % "),
+            Some(125.0),
+            "typed, it needn't be a step"
+        );
         assert_eq!(p.parse("5"), Some(50.0));
-        assert_eq!((p.parse("abc"), p.parse(""), p.parse("inf")), (None, None, None));
+        assert_eq!(
+            (p.parse("abc"), p.parse(""), p.parse("inf")),
+            (None, None, None)
+        );
         let f = Number::new("Size", 13.5, 8.0..=32.0).step(0.5);
         assert_eq!(f.shown(), "13.5");
         assert_eq!(f.parse("14,24"), Some(14.2));
         assert_eq!(Number::new("n", -0.0, -5.0..=5.0).shown(), "0");
         assert_eq!(Number::new("n", 0.0, -5.0..=5.0).parse("−3"), Some(-3.0));
-        assert_eq!((p.key("PageUp"), p.key("Home"), p.key("x")), (Some(210.0), Some(50.0), None));
+        assert_eq!(
+            (p.key("PageUp"), p.key("Home"), p.key("x")),
+            (Some(210.0), Some(50.0), None)
+        );
     }
 
     #[test]
@@ -421,10 +509,22 @@ mod tests {
     #[test]
     fn the_control_steps_types_and_greys_its_ends() {
         let (mut ui, mut input, mut v) = (Ui::new(), Input::<f64>::new(), 9.0);
-        let look = StepperLook { frame: Style::default(), line: [1.0; 4], caret: [1.0; 4] };
+        let look = StepperLook {
+            frame: Style::default(),
+            line: [1.0; 4],
+            caret: [1.0; 4],
+        };
         let root = ui.root();
         let number = Number::new("Count", 0.0, 0.0..=10.0).unit(" x");
-        let p = number_stepper(&mut ui, &mut input, &v, root, number, Binding::new(|s: &f64| *s, |s: &mut f64, v| *s = v), &look);
+        let p = number_stepper(
+            &mut ui,
+            &mut input,
+            &v,
+            root,
+            number,
+            Binding::new(|s: &f64| *s, |s: &mut f64, v| *s = v),
+            &look,
+        );
         let m = &mut FixedWidthText(8.0);
         ui.layout(400.0, 200.0, m);
         assert!(ui.rect(p.up).x > ui.rect(p.value).x && ui.rect(p.value).x > ui.rect(p.down).x);
@@ -432,8 +532,24 @@ mod tests {
         let click = |ui: &mut Ui, input: &mut Input<f64>, v: &mut f64, n: NodeId| {
             let r = ui.rect(n);
             let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
-            input.dispatch(ui, v, Event::PointerDown { x, y, button: PointerButton::Primary });
-            input.dispatch(ui, v, Event::PointerUp { x, y, button: PointerButton::Primary });
+            input.dispatch(
+                ui,
+                v,
+                Event::PointerDown {
+                    x,
+                    y,
+                    button: PointerButton::Primary,
+                },
+            );
+            input.dispatch(
+                ui,
+                v,
+                Event::PointerUp {
+                    x,
+                    y,
+                    button: PointerButton::Primary,
+                },
+            );
         };
         click(&mut ui, &mut input, &mut v, p.up);
         assert_eq!((v, ui.text_content(p.value).as_str()), (10.0, "10 x"));
@@ -442,11 +558,29 @@ mod tests {
         assert_eq!(v, 10.0);
         input.set_focus(&mut ui, &mut v, Some(p.root));
         for k in ["ArrowDown", "4", "2"] {
-            input.dispatch(&mut ui, &mut v, Event::Key { key: k.into(), modifiers: KeyModifiers::default() });
+            input.dispatch(
+                &mut ui,
+                &mut v,
+                Event::Key {
+                    key: k.into(),
+                    modifiers: KeyModifiers::default(),
+                },
+            );
         }
-        assert_eq!((v, ui.text_content(p.value).as_str()), (9.0, "42 x"), "typed, not yet taken");
+        assert_eq!(
+            (v, ui.text_content(p.value).as_str()),
+            (9.0, "42 x"),
+            "typed, not yet taken"
+        );
         for k in ["Backspace", "Enter"] {
-            input.dispatch(&mut ui, &mut v, Event::Key { key: k.into(), modifiers: KeyModifiers::default() });
+            input.dispatch(
+                &mut ui,
+                &mut v,
+                Event::Key {
+                    key: k.into(),
+                    modifiers: KeyModifiers::default(),
+                },
+            );
         }
         assert_eq!((v, ui.text_content(p.value).as_str()), (4.0, "4 x"));
     }
@@ -464,12 +598,33 @@ mod tests {
             let (mut ui, mut input) = (Ui::new(), Input::<f64>::new());
             let root = ui.root();
             let list = ui.add_box(root, style! { display: flex; flex-direction: column; width: 300px; height: 100px; overflow-y: auto; });
-            let look = StepperLook { frame: Style::default(), line: [1.0; 4], caret: [1.0; 4] };
-            let row = ui.add_box(list, style! { height: 40px; flex-shrink: 0; display: flex; });
+            let look = StepperLook {
+                frame: Style::default(),
+                line: [1.0; 4],
+                caret: [1.0; 4],
+            };
+            let row = ui.add_box(
+                list,
+                style! { height: 40px; flex-shrink: 0; display: flex; },
+            );
             let number = Number::new("Count", 0.0, 0.0..=100.0);
-            let p = number_stepper(&mut ui, &mut input, &value, row, number, Binding::new(|s: &f64| *s, |s: &mut f64, v| *s = v), &look);
+            let p = number_stepper(
+                &mut ui,
+                &mut input,
+                &value,
+                row,
+                number,
+                Binding::new(|s: &f64| *s, |s: &mut f64, v| *s = v),
+                &look,
+            );
             ui.add_box(list, style! { height: 600px; flex-shrink: 0; });
-            let mut h = Held { ui, input, v: value, p, t: 1.0 };
+            let mut h = Held {
+                ui,
+                input,
+                v: value,
+                p,
+                t: 1.0,
+            };
             h.pass(0.05);
             h
         }
@@ -490,12 +645,26 @@ mod tests {
 
         fn mouse(&mut self, down: bool, (x, y): (f32, f32)) {
             let button = PointerButton::Primary;
-            let e = if down { Event::PointerDown { x, y, button } } else { Event::PointerUp { x, y, button } };
+            let e = if down {
+                Event::PointerDown { x, y, button }
+            } else {
+                Event::PointerUp { x, y, button }
+            };
             self.input.dispatch(&mut self.ui, &mut self.v, e);
         }
 
         fn finger(&mut self, phase: TouchPhase, (x, y): (f32, f32)) {
-            self.input.dispatch(&mut self.ui, &mut self.v, Event::Touch { id: 1, phase, x, y, time: self.t });
+            self.input.dispatch(
+                &mut self.ui,
+                &mut self.v,
+                Event::Touch {
+                    id: 1,
+                    phase,
+                    x,
+                    y,
+                    time: self.t,
+                },
+            );
         }
     }
 
@@ -510,12 +679,21 @@ mod tests {
         h.pass(0.8);
         let held = h.v;
         assert!(held > 53.0, "{held}");
-        assert_eq!(h.ui.text_content(h.p.value), format!("{held}"), "shown as it goes");
+        assert_eq!(
+            h.ui.text_content(h.p.value),
+            format!("{held}"),
+            "shown as it goes"
+        );
         // off the button it waits, with nothing owed
-        h.input.dispatch(&mut h.ui, &mut h.v, Event::PointerMove { x: 350.0, y: 150.0 });
+        h.input.dispatch(
+            &mut h.ui,
+            &mut h.v,
+            Event::PointerMove { x: 350.0, y: 150.0 },
+        );
         h.pass(1.0);
         assert_eq!(h.v, held);
-        h.input.dispatch(&mut h.ui, &mut h.v, Event::PointerMove { x: up.0, y: up.1 });
+        h.input
+            .dispatch(&mut h.ui, &mut h.v, Event::PointerMove { x: up.0, y: up.1 });
         h.pass(0.1);
         assert!(h.v > held && h.v < held + 12.0, "{} then {}", held, h.v);
         let last = h.v;
@@ -570,7 +748,11 @@ mod tests {
         let build = |v: f64| {
             let (mut ui, mut input) = (Ui::new(), Input::<f64>::new());
             let root = ui.root();
-            let look = StepperLook { frame: Style::default(), line: [1.0; 4], caret: [1.0; 4] };
+            let look = StepperLook {
+                frame: Style::default(),
+                line: [1.0; 4],
+                caret: [1.0; 4],
+            };
             let number = Number::new("Count", v, 0.0..=20.0);
             let p = draw(&mut ui, root, &number, None, &look);
             if number.can().1 {
@@ -582,7 +764,10 @@ mod tests {
         };
         let mut v = 0.0;
         let (mut ui, mut input, (x, y)) = build(v);
-        assert!(!input.press_repeat(&ui, 390.0, 190.0), "nothing there repeats");
+        assert!(
+            !input.press_repeat(&ui, 390.0, 190.0),
+            "nothing there repeats"
+        );
         assert!(input.press_repeat(&ui, x, y));
         let run = |ui: &mut Ui, input: &mut Input<f64>, v: &mut f64, t: f64| {
             for k in 0..60 {

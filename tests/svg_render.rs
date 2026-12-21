@@ -256,9 +256,20 @@ fn compare_png(
     let painted = |x: f32, y: f32| {
         let p = img.pixel(x as u32, y as u32);
         let got = [p[0] as i32, p[1] as i32, p[2] as i32];
-        let off = |hex: &String| rgb(hex).iter().zip(&got).map(|(a, b)| (a - b).abs()).max().unwrap();
+        let off = |hex: &String| {
+            rgb(hex)
+                .iter()
+                .zip(&got)
+                .map(|(a, b)| (a - b).abs())
+                .max()
+                .unwrap()
+        };
         let nearest = palette.iter().min_by_key(|h| off(h)).unwrap();
-        Some(if off(nearest) <= 24 { nearest.clone() } else { format!("#{:02x}{:02x}{:02x}", p[0], p[1], p[2]) })
+        Some(if off(nearest) <= 24 {
+            nearest.clone()
+        } else {
+            format!("#{:02x}{:02x}{:02x}", p[0], p[1], p[2])
+        })
     };
     compare_with(scene, camera, perspective, w, h, &painted)
 }
@@ -855,9 +866,21 @@ fn png_ground_plane_with_objects_on_it() {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(BG);
     scene.add(ground(80.0, 0x336699, 0.0));
-    scene.add(mesh_at(BoxGeometry::new(2.0, 2.0, 2.0), 0xcc3311, Vector3::new(-2.0, 1.0, 0.0)));
-    scene.add(mesh_at(SphereGeometry::new(1.0, 24, 16), 0x22aa55, Vector3::new(1.6, 1.0, 0.5)));
-    let camera = look(Vector3::new(0.0, 3.0, 9.0), Vector3::new(0.0, 1.0, 0.0), 4.0 / 3.0);
+    scene.add(mesh_at(
+        BoxGeometry::new(2.0, 2.0, 2.0),
+        0xcc3311,
+        Vector3::new(-2.0, 1.0, 0.0),
+    ));
+    scene.add(mesh_at(
+        SphereGeometry::new(1.0, 24, 16),
+        0x22aa55,
+        Vector3::new(1.6, 1.0, 0.5),
+    ));
+    let camera = look(
+        Vector3::new(0.0, 3.0, 9.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        4.0 / 3.0,
+    );
     compare_png(&mut scene, &camera, true, 320, 240, opts()).assert_clean("png ground plane");
 }
 
@@ -865,7 +888,11 @@ fn png_ground_plane_with_objects_on_it() {
 fn png_self_occluding_knot() {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(BG);
-    scene.add(mesh_at(TorusKnotGeometry::new(1.0, 0.35, 128, 16, 2, 3), 0xd08030, Vector3::ZERO));
+    scene.add(mesh_at(
+        TorusKnotGeometry::new(1.0, 0.35, 128, 16, 2, 3),
+        0xd08030,
+        Vector3::ZERO,
+    ));
     let camera = look(Vector3::new(0.0, 0.5, 4.5), Vector3::ZERO, 1.0);
     compare_png(&mut scene, &camera, true, 240, 240, opts()).assert_clean("png knot");
 }
@@ -876,8 +903,16 @@ fn png_self_occluding_knot() {
 fn pdf_is_one_page_of_the_canvas_with_each_colour() {
     let mut scene = Scene::new();
     scene.background = Color::from_hex(BG);
-    scene.add(mesh_at(BoxGeometry::new(2.0, 2.0, 2.0), 0xcc3311, Vector3::new(-1.5, 0.0, 0.0)));
-    scene.add(mesh_at(SphereGeometry::new(1.0, 16, 12), 0x22aa55, Vector3::new(1.5, 0.0, 0.0)));
+    scene.add(mesh_at(
+        BoxGeometry::new(2.0, 2.0, 2.0),
+        0xcc3311,
+        Vector3::new(-1.5, 0.0, 0.0),
+    ));
+    scene.add(mesh_at(
+        SphereGeometry::new(1.0, 16, 12),
+        0x22aa55,
+        Vector3::new(1.5, 0.0, 0.0),
+    ));
     let camera = look(Vector3::new(0.0, 1.0, 7.0), Vector3::ZERO, 4.0 / 3.0);
     let renderer = SvgRenderer::new(400, 300).with_options(opts());
     let doc = renderer.render_to_document(&mut scene, &camera);
@@ -894,4 +929,3 @@ fn pdf_is_one_page_of_the_canvas_with_each_colour() {
     assert_eq!(count(&own, "<path "), count(&written, "<path "));
     assert!(count(&own, "<path ") > 50);
 }
-

@@ -282,7 +282,8 @@ pub fn nested_dissection(a: &Csr) -> Vec<usize> {
                 // Disconnected: number each component on its own.
                 let mut comps: Vec<Vec<usize>> = vec![levels.concat()];
                 let s = self.seen[set[0]];
-                let mut rest: Vec<usize> = set.iter().copied().filter(|&v| self.seen[v] != s).collect();
+                let mut rest: Vec<usize> =
+                    set.iter().copied().filter(|&v| self.seen[v] != s).collect();
                 while !rest.is_empty() {
                     let lv = self.bfs(rest[0], id);
                     let s = self.seen[rest[0]];
@@ -300,7 +301,12 @@ pub fn nested_dissection(a: &Csr) -> Vec<usize> {
             // Pseudo-peripheral start: hop to the far end until the depth
             // stops growing.
             for _ in 0..4 {
-                let far = *levels.last().unwrap().iter().min_by_key(|&&v| self.degree(v)).unwrap();
+                let far = *levels
+                    .last()
+                    .unwrap()
+                    .iter()
+                    .min_by_key(|&&v| self.degree(v))
+                    .unwrap();
                 let l2 = self.bfs(far, id);
                 if l2.len() <= levels.len() {
                     break;
@@ -372,7 +378,9 @@ pub fn nested_dissection_geometric(a: &Csr, coords: &[[f64; 3]]) -> Vec<usize> {
                 hi[k] = hi[k].max(coords[v][k]);
             }
         }
-        let axis = (0..3).max_by(|&x, &y| (hi[x] - lo[x]).total_cmp(&(hi[y] - lo[y]))).unwrap();
+        let axis = (0..3)
+            .max_by(|&x, &y| (hi[x] - lo[x]).total_cmp(&(hi[y] - lo[y])))
+            .unwrap();
         if hi[axis] <= lo[axis] {
             out[at..at + set.len()].copy_from_slice(&set);
             continue;
@@ -390,15 +398,22 @@ pub fn nested_dissection_geometric(a: &Csr, coords: &[[f64; 3]]) -> Vec<usize> {
         let mut frontier = [Vec::new(), Vec::new()];
         for &v in &set {
             let (c, _) = a.row(v);
-            if c.iter().any(|&u| member[u as usize] == stamp && side[u as usize] != side[v]) {
+            if c.iter()
+                .any(|&u| member[u as usize] == stamp && side[u as usize] != side[v])
+            {
                 frontier[side[v] as usize].push(v);
             }
         }
-        let s = if frontier[0].len() <= frontier[1].len() { 0 } else { 1 };
+        let s = if frontier[0].len() <= frontier[1].len() {
+            0
+        } else {
+            1
+        };
         for &v in &frontier[s] {
             side[v] = 2;
         }
-        let part = |k: u8| -> Vec<usize> { set.iter().copied().filter(|&v| side[v] == k).collect() };
+        let part =
+            |k: u8| -> Vec<usize> { set.iter().copied().filter(|&v| side[v] == k).collect() };
         let (pa, pb, sep) = (part(0), part(1), part(2));
         if pa.is_empty() || pb.is_empty() {
             out[at..at + set.len()].copy_from_slice(&set);
@@ -449,7 +464,13 @@ impl SparseCholesky {
 
     /// The pattern of row `k` of `L` (excluding the diagonal) in
     /// topological order, written to `stack[top..]`; returns `top`.
-    fn ereach(a: &Csr, k: usize, parent: &[usize], flag: &mut [usize], stack: &mut [usize]) -> usize {
+    fn ereach(
+        a: &Csr,
+        k: usize,
+        parent: &[usize],
+        flag: &mut [usize],
+        stack: &mut [usize],
+    ) -> usize {
         let n = a.n;
         let mut top = n;
         flag[k] = k;
@@ -662,11 +683,21 @@ impl SpdFactor {
     /// Prepare `a`, whose unknown `i` lives at `coords[i]` — a far better
     /// ordering on a mesh. `solves` is how many right-hand sides will follow:
     /// the more there are, the more a direct factor is worth.
-    pub fn with_coords(a: Csr, coords: &[[f64; 3]], how: LinearSolver, solves: f64) -> Result<Self, FemError> {
+    pub fn with_coords(
+        a: Csr,
+        coords: &[[f64; 3]],
+        how: LinearSolver,
+        solves: f64,
+    ) -> Result<Self, FemError> {
         Self::prepare(a, Some(coords), how, solves)
     }
 
-    fn prepare(a: Csr, coords: Option<&[[f64; 3]]>, how: LinearSolver, solves: f64) -> Result<Self, FemError> {
+    fn prepare(
+        a: Csr,
+        coords: Option<&[[f64; 3]]>,
+        how: LinearSolver,
+        solves: f64,
+    ) -> Result<Self, FemError> {
         let (tolerance, max_iterations) = match how {
             LinearSolver::Iterative {
                 tolerance,
@@ -812,14 +843,20 @@ mod tests {
             assert!(!seen[p]);
             seen[p] = true;
         }
-        let nd = SparseCholesky::factor_size(&permute(&a, &perm), usize::MAX).unwrap().0;
+        let nd = SparseCholesky::factor_size(&permute(&a, &perm), usize::MAX)
+            .unwrap()
+            .0;
         assert!(nd * 2 < natural, "{nd} vs {natural}");
-        let coords: Vec<[f64; 3]> = (0..a.n).map(|i| [(i % 60) as f64, (i / 60) as f64, 0.0]).collect();
+        let coords: Vec<[f64; 3]> = (0..a.n)
+            .map(|i| [(i % 60) as f64, (i / 60) as f64, 0.0])
+            .collect();
         let geo = nested_dissection_geometric(&a, &coords);
         let mut sorted = geo.clone();
         sorted.sort_unstable();
         assert!(sorted.iter().enumerate().all(|(i, &p)| i == p));
-        let g = SparseCholesky::factor_size(&permute(&a, &geo), usize::MAX).unwrap().0;
+        let g = SparseCholesky::factor_size(&permute(&a, &geo), usize::MAX)
+            .unwrap()
+            .0;
         assert!(g * 2 < natural, "{g} vs {natural}");
     }
 

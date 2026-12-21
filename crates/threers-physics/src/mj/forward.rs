@@ -157,7 +157,10 @@ pub(super) fn tendon_dot(m: &Model, d: &Data, t: usize) -> f64 {
         if sparse {
             // The dofs the two bodies share cancel: left out of the chain.
             let chain = constraint::merge_chain(m, b0, b1, true);
-            for tmp in [mul_t(&jd0, &jd1, dpnt, &chain), mul_t(&j0, &j1, dvel, &chain)] {
+            for tmp in [
+                mul_t(&jd0, &jd1, dpnt, &chain),
+                mul_t(&j0, &j1, dvel, &chain),
+            ] {
                 for (x, &k) in tmp.iter().zip(&chain) {
                     res += (x / divisor) * d.qvel[k];
                 }
@@ -486,7 +489,11 @@ fn viscous(
     let b_raw = p2(s[2] * s[0]);
     let c_raw = p2(s[0] * s[1]);
     let proj_num = a_raw * u[0] * u[0] + b_raw * u[1] * u[1] + c_raw * u[2] * u[2];
-    let inv_proj_num = if proj_num > MINVAL { 1.0 / proj_num } else { 0.0 };
+    let inv_proj_num = if proj_num > MINVAL {
+        1.0 / proj_num
+    } else {
+        0.0
+    };
     let a = a_raw * inv_proj_num;
     let b = b_raw * inv_proj_num;
     let c = c_raw * inv_proj_num;
@@ -497,7 +504,11 @@ fn viscous(
     let nrm = [a * u[0], b * u[1], c * u[2]];
     // The cosine between the velocity and the surface normal, over
     // `proj_denom` for the normalization `nrm` skipped.
-    let cos_alpha = if proj_denom > MINVAL { 1.0 / proj_denom } else { 0.0 };
+    let cos_alpha = if proj_denom > MINVAL {
+        1.0 / proj_denom
+    } else {
+        0.0
+    };
     let circ = scl(cross(nrm, lin), kutta * rho * cos_alpha * aproj);
     let kf = cross(circ, lin);
     let eq_d = 2.0 / 3.0 * (size[0] + size[1] + size[2]);
@@ -514,8 +525,7 @@ fn viscous(
         ang[1] * (angular * ii[1] + slender * (imax - ii[1])),
         ang[2] * (angular * ii[2] + slender * (imax - ii[2])),
     ];
-    let drag_lin =
-        beta * lin_visc_force + rho * speed * (aproj * blunt + slender * (amax - aproj));
+    let drag_lin = beta * lin_visc_force + rho * speed * (aproj * blunt + slender * (amax - aproj));
     let drag_ang = beta * lin_visc_torque + rho * norm(mv);
     for k in 0..3 {
         lf[k] -= drag_ang * ang[k];
@@ -614,7 +624,11 @@ fn muscle_bias(len: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
 
 /// `muscle_gain`'s derivative by length (`mjd_muscleGain_len`).
 fn muscle_gain_len(len: f64, vel: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
-    let force = if p[2] < 0.0 { p[3] / acc0.max(MINVAL) } else { p[2] };
+    let force = if p[2] < 0.0 {
+        p[3] / acc0.max(MINVAL)
+    } else {
+        p[2]
+    };
     let l0 = (lr[1] - lr[0]) / (p[1] - p[0]).max(MINVAL);
     let l = p[0] + (len - lr[0]) / l0.max(MINVAL);
     let v = vel / (l0 * p[6]).max(MINVAL);
@@ -648,7 +662,11 @@ fn muscle_gain_len(len: f64, vel: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) ->
 
 /// `muscle_bias`'s derivative by length (`mjd_muscleBias_len`).
 fn muscle_bias_len(len: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
-    let force = if p[2] < 0.0 { p[3] / acc0.max(MINVAL) } else { p[2] };
+    let force = if p[2] < 0.0 {
+        p[3] / acc0.max(MINVAL)
+    } else {
+        p[2]
+    };
     let l0 = (lr[1] - lr[0]) / (p[1] - p[0]).max(MINVAL);
     let l = p[0] + (len - lr[0]) / l0.max(MINVAL);
     let b = (1.0 + p[5]) / 2.0;
@@ -827,8 +845,14 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                     adr += 1;
                 }
                 let block = &ctrl[u..u + a.ctrlnum];
-                let volt =
-                    dcmotor_voltage(block, a.ctrlspec, d.actuator_length[o], velocity, x_i, &gainprm);
+                let volt = dcmotor_voltage(
+                    block,
+                    a.ctrlspec,
+                    d.actuator_length[o],
+                    velocity,
+                    x_i,
+                    &gainprm,
+                );
                 let rt = dynprm[2];
                 if rt > 0.0 {
                     let (cap, ta, alpha, t0) = (dynprm[3], dynprm[4], gainprm[2], gainprm[3]);
@@ -1151,7 +1175,14 @@ fn servo_inputs(u: &[f64], spec: u8) -> [f64; 4] {
 /// The voltage at a DC motor's terminals (`dcmotorVoltage`): the on-board
 /// torque controller's, through current control and within the supply, plus
 /// the raw voltage input.
-fn dcmotor_voltage(u: &[f64], spec: u8, length: f64, velocity: f64, x_i: f64, g: &[f64; 10]) -> f64 {
+fn dcmotor_voltage(
+    u: &[f64],
+    spec: u8,
+    length: f64,
+    velocity: f64,
+    x_i: f64,
+    g: &[f64; 10],
+) -> f64 {
     let u4 = servo_inputs(u, spec);
     let mut voltage = 0.0;
     if spec & INPUT_CONTROLLER != 0 {
@@ -1550,7 +1581,13 @@ fn advance_start(m: &Model, d: &mut Data, act_dot: &[f64]) {
     }
     for (i, a) in m.actuators.iter().enumerate().filter(|_| m.opt.actuation) {
         // A switched-off group's activations hold.
-        let rate = |k: usize| if m.actuator_disabled(i) { 0.0 } else { act_dot[k] };
+        let rate = |k: usize| {
+            if m.actuator_disabled(i) {
+                0.0
+            } else {
+                act_dot[k]
+            }
+        };
         if let Some(p) = &a.pid {
             let n = (p.ki != 0.0) as usize + p.slewmax.is_some() as usize;
             for k in a.pid_adr..a.pid_adr + n {
@@ -1807,9 +1844,18 @@ pub(super) fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64], drag_onl
             }
             if o.density > 0.0 {
                 let p4 = |x: f64| x * x * x * x;
-                add(0, -o.density * bx[0] * (p4(bx[1]) + p4(bx[2])) * 2.0 * lvel[0].abs() / 64.0);
-                add(1, -o.density * bx[1] * (p4(bx[0]) + p4(bx[2])) * 2.0 * lvel[1].abs() / 64.0);
-                add(2, -o.density * bx[2] * (p4(bx[0]) + p4(bx[1])) * 2.0 * lvel[2].abs() / 64.0);
+                add(
+                    0,
+                    -o.density * bx[0] * (p4(bx[1]) + p4(bx[2])) * 2.0 * lvel[0].abs() / 64.0,
+                );
+                add(
+                    1,
+                    -o.density * bx[1] * (p4(bx[0]) + p4(bx[2])) * 2.0 * lvel[1].abs() / 64.0,
+                );
+                add(
+                    2,
+                    -o.density * bx[2] * (p4(bx[0]) + p4(bx[1])) * 2.0 * lvel[2].abs() / 64.0,
+                );
                 add(3, -o.density * bx[1] * bx[2] * lvel[3].abs());
                 add(4, -o.density * bx[0] * bx[2] * lvel[4].abs());
                 add(5, -o.density * bx[0] * bx[1] * lvel[5].abs());
@@ -1837,79 +1883,91 @@ pub(super) fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64], drag_onl
             let rho = o.density;
             // Lift is asymmetric: no part of a metric.
             if !drag_only {
-            // Magnus.
-            let volume = 4.0 / 3.0 * PI * size[0] * size[1] * size[2];
-            let mc = magnus * rho * volume;
-            let (da, db) = d_cross(
-                scl([lvel[0], lvel[1], lvel[2]], mc),
-                scl([lvel[3], lvel[4], lvel[5]], mc),
-            );
-            quadrant(&mut b, &da, 1, 0);
-            quadrant(&mut b, &db, 1, 1);
-            // Kutta lift (`mjd_kutta_lift`), on the unit velocity and the
-            // semi-axes normalized by the largest.
-            {
-                let p2 = |v: f64| v * v;
-                let dmax = size[0].max(size[1]).max(size[2]);
-                let inv_dmax = if dmax > MINVAL { 1.0 / dmax } else { 0.0 };
-                let (s0, s1, s2) = (size[0] * inv_dmax, size[1] * inv_dmax, size[2] * inv_dmax);
-                let nrm = norm([lvel[3], lvel[4], lvel[5]]);
-                let inv_norm = if nrm > MINVAL { 1.0 / nrm } else { 0.0 };
-                let (x, y, z) = (lvel[3] * inv_norm, lvel[4] * inv_norm, lvel[5] * inv_norm);
-                let (xx, yy, zz, xy, yz, xz) = (x * x, y * y, z * z, x * y, y * z, x * z);
-                let (a_raw, b_raw, c_raw) = (p2(s1 * s2), p2(s2 * s0), p2(s0 * s1));
-                let proj_num = a_raw * xx + b_raw * yy + c_raw * zz;
-                let inv_proj_num = if proj_num > MINVAL { 1.0 / proj_num } else { 0.0 };
-                let (a, bb, cc) = (a_raw * inv_proj_num, b_raw * inv_proj_num, c_raw * inv_proj_num);
-                let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
-                let proj_denom = aa * xx + b2 * yy + c2 * zz;
-                let area_scale = dmax * dmax * proj_num.sqrt();
-                let df_denom = if proj_denom > MINVAL {
-                    PI * kutta * rho * area_scale * nrm / proj_denom.sqrt()
-                } else {
-                    0.0
-                };
-                let dfx = yy * (a - bb) + zz * (a - cc);
-                let dfy = xx * (bb - a) + zz * (bb - cc);
-                let dfz = xx * (cc - a) + yy * (cc - bb);
-                let proj_term = if proj_denom > MINVAL { 1.0 / proj_denom } else { 0.0 };
-                let cos_term = 1.0;
-                let mut dm = [
-                    a - a,
-                    bb - a,
-                    cc - a,
-                    a - bb,
-                    bb - bb,
-                    cc - bb,
-                    a - cc,
-                    bb - cc,
-                    cc - cc,
-                ];
-                for v in dm.iter_mut() {
-                    *v *= 2.0;
+                // Magnus.
+                let volume = 4.0 / 3.0 * PI * size[0] * size[1] * size[2];
+                let mc = magnus * rho * volume;
+                let (da, db) = d_cross(
+                    scl([lvel[0], lvel[1], lvel[2]], mc),
+                    scl([lvel[3], lvel[4], lvel[5]], mc),
+                );
+                quadrant(&mut b, &da, 1, 0);
+                quadrant(&mut b, &db, 1, 1);
+                // Kutta lift (`mjd_kutta_lift`), on the unit velocity and the
+                // semi-axes normalized by the largest.
+                {
+                    let p2 = |v: f64| v * v;
+                    let dmax = size[0].max(size[1]).max(size[2]);
+                    let inv_dmax = if dmax > MINVAL { 1.0 / dmax } else { 0.0 };
+                    let (s0, s1, s2) = (size[0] * inv_dmax, size[1] * inv_dmax, size[2] * inv_dmax);
+                    let nrm = norm([lvel[3], lvel[4], lvel[5]]);
+                    let inv_norm = if nrm > MINVAL { 1.0 / nrm } else { 0.0 };
+                    let (x, y, z) = (lvel[3] * inv_norm, lvel[4] * inv_norm, lvel[5] * inv_norm);
+                    let (xx, yy, zz, xy, yz, xz) = (x * x, y * y, z * z, x * y, y * z, x * z);
+                    let (a_raw, b_raw, c_raw) = (p2(s1 * s2), p2(s2 * s0), p2(s0 * s1));
+                    let proj_num = a_raw * xx + b_raw * yy + c_raw * zz;
+                    let inv_proj_num = if proj_num > MINVAL {
+                        1.0 / proj_num
+                    } else {
+                        0.0
+                    };
+                    let (a, bb, cc) = (
+                        a_raw * inv_proj_num,
+                        b_raw * inv_proj_num,
+                        c_raw * inv_proj_num,
+                    );
+                    let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
+                    let proj_denom = aa * xx + b2 * yy + c2 * zz;
+                    let area_scale = dmax * dmax * proj_num.sqrt();
+                    let df_denom = if proj_denom > MINVAL {
+                        PI * kutta * rho * area_scale * nrm / proj_denom.sqrt()
+                    } else {
+                        0.0
+                    };
+                    let dfx = yy * (a - bb) + zz * (a - cc);
+                    let dfy = xx * (bb - a) + zz * (bb - cc);
+                    let dfz = xx * (cc - a) + yy * (cc - bb);
+                    let proj_term = if proj_denom > MINVAL {
+                        1.0 / proj_denom
+                    } else {
+                        0.0
+                    };
+                    let cos_term = 1.0;
+                    let mut dm = [
+                        a - a,
+                        bb - a,
+                        cc - a,
+                        a - bb,
+                        bb - bb,
+                        cc - bb,
+                        a - cc,
+                        bb - cc,
+                        cc - cc,
+                    ];
+                    for v in dm.iter_mut() {
+                        *v *= 2.0;
+                    }
+                    let inner = [
+                        aa * proj_term - a + cos_term,
+                        b2 * proj_term - bb + cos_term,
+                        c2 * proj_term - cc + cos_term,
+                    ];
+                    for k in 0..3 {
+                        dm[k] += inner[k] * dfx;
+                        dm[3 + k] += inner[k] * dfy;
+                        dm[6 + k] += inner[k] * dfz;
+                    }
+                    let w = [xx, xy, xz, xy, yy, yz, xz, yz, zz];
+                    for k in 0..9 {
+                        dm[k] *= w[k];
+                    }
+                    dm[0] -= dfx;
+                    dm[4] -= dfy;
+                    dm[8] -= dfz;
+                    for v in dm.iter_mut() {
+                        *v *= df_denom;
+                    }
+                    quadrant(&mut b, &dm, 1, 1);
                 }
-                let inner = [
-                    aa * proj_term - a + cos_term,
-                    b2 * proj_term - bb + cos_term,
-                    c2 * proj_term - cc + cos_term,
-                ];
-                for k in 0..3 {
-                    dm[k] += inner[k] * dfx;
-                    dm[3 + k] += inner[k] * dfy;
-                    dm[6 + k] += inner[k] * dfz;
-                }
-                let w = [xx, xy, xz, xy, yy, yz, xz, yz, zz];
-                for k in 0..9 {
-                    dm[k] *= w[k];
-                }
-                dm[0] -= dfx;
-                dm[4] -= dfy;
-                dm[8] -= dfz;
-                for v in dm.iter_mut() {
-                    *v *= df_denom;
-                }
-                quadrant(&mut b, &dm, 1, 1);
-            }
             }
             // Viscous drag (`mjd_viscous_drag`), normalized the same way.
             {
@@ -1927,8 +1985,16 @@ pub(super) fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64], drag_onl
                 let (xx, yy, zz, xy, yz, xz) = (x * x, y * y, z * z, x * y, y * z, x * z);
                 let (a_raw, b_raw, c_raw) = (p2(s1 * s2), p2(s2 * s0), p2(s0 * s1));
                 let proj_num = a_raw * xx + b_raw * yy + c_raw * zz;
-                let inv_proj_num = if proj_num > MINVAL { 1.0 / proj_num } else { 0.0 };
-                let (a, bb, cc) = (a_raw * inv_proj_num, b_raw * inv_proj_num, c_raw * inv_proj_num);
+                let inv_proj_num = if proj_num > MINVAL {
+                    1.0 / proj_num
+                } else {
+                    0.0
+                };
+                let (a, bb, cc) = (
+                    a_raw * inv_proj_num,
+                    b_raw * inv_proj_num,
+                    c_raw * inv_proj_num,
+                );
                 let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
                 let proj_denom = aa * xx + b2 * yy + c2 * zz;
                 let area_scale = dmax * dmax * proj_num.sqrt();
@@ -2074,7 +2140,13 @@ struct DcSaturation {
 /// The terminal voltage behind a DC motor's last forces, from its control
 /// as `fwd_actuation` read it — delayed, clamped, slew-limited — and
 /// whether the supply limits it (`dcmotorVoltage` of `engine_derivative.c`).
-fn dcmotor_terminal(m: &Model, d: &Data, i: usize, dynprm: &[f64; 10], g: &[f64; 10]) -> (f64, bool) {
+fn dcmotor_terminal(
+    m: &Model,
+    d: &Data,
+    i: usize,
+    dynprm: &[f64; 10],
+    g: &[f64; 10],
+) -> (f64, bool) {
     let a = &m.actuators[i];
     let mut u = actuator_ctrl(m, d, i);
     if a.ctrlnum > 0
@@ -2130,9 +2202,7 @@ fn dcmotor_premech_force(m: &Model, d: &Data, i: usize) -> f64 {
     else {
         return f;
     };
-    if m.actuator_disabled(i)
-        || (m.opt.sleep && sleep::actuator(m, d, i) == sleep::State::Asleep)
-    {
+    if m.actuator_disabled(i) || (m.opt.sleep && sleep::actuator(m, d, i) == sleep::State::Asleep) {
         return f;
     }
     if b[0] != 0.0 {
@@ -2186,13 +2256,14 @@ fn dcmotor_saturation(m: &Model, d: &Data, i: usize) -> DcSaturation {
             (k / r) * (v - k * d.actuator_velocity[a.outadr])
         }
     };
-    let mut force = a.forcerange.is_some_and(|[lo, hi]| f_elec <= lo || f_elec >= hi);
+    let mut force = a
+        .forcerange
+        .is_some_and(|[lo, hi]| f_elec <= lo || f_elec >= hi);
     if !force && let Trn::Tendon(t) = a.trn {
         force = tendon_force_clamped(m, d, t);
     }
-    let dimax = dynprm[0] > 0.0
-        && dynprm[1] > 0.0
-        && last.is_some_and(|n| d.act_dot[n].abs() >= dynprm[1]);
+    let dimax =
+        dynprm[0] > 0.0 && dynprm[1] > 0.0 && last.is_some_and(|n| d.act_dot[n].abs() >= dynprm[1]);
     DcSaturation { force, volt, dimax }
 }
 
@@ -2400,9 +2471,7 @@ fn smooth_vel(m: &Model, d: &Data, bias: bool) -> Vec<f64> {
                 }
                 let b = match super::tendon::cable(m, d, t) {
                     Some(c) => -c.dtdv,
-                    None => {
-                        -x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[t], true)
-                    }
+                    None => -x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[t], true),
                 };
                 if b != 0.0 {
                     let row = d.ten_j[t * nv..(t + 1) * nv].to_vec();
@@ -2562,18 +2631,34 @@ fn runge_kutta(m: &Model, d: &mut Data) {
     let yields = m.nplastic > 0 || d.rod_state.iter().any(|s| !s.is_empty());
     let began = yields.then(|| {
         (
-            (d.ten_length.clone(), d.ten_j.clone(), d.flexvert_xpos.clone(), d.cdof.clone()),
-            (d.subtree_com.clone(), d.xpos.clone(), d.xquat.clone(), d.xmat.clone()),
+            (
+                d.ten_length.clone(),
+                d.ten_j.clone(),
+                d.flexvert_xpos.clone(),
+                d.cdof.clone(),
+            ),
+            (
+                d.subtree_com.clone(),
+                d.xpos.clone(),
+                d.xquat.clone(),
+                d.xmat.clone(),
+            ),
         )
     });
     // What advancing the activations reads as the step began.
     let stateful = m.opt.actuation && na > 0;
     let wraps = |i: usize| {
-        matches!(m.actuators[i].dynamics, Dyn::Integrator | Dyn::Filter(_) | Dyn::FilterExact(_))
-            && wrap_period(m, i) > 0.0
+        matches!(
+            m.actuators[i].dynamics,
+            Dyn::Integrator | Dyn::Filter(_) | Dyn::FilterExact(_)
+        ) && wrap_period(m, i) > 0.0
     };
-    let length0 = (stateful && (0..m.actuators.len()).any(wraps)).then(|| d.actuator_length.clone());
-    let dc = m.actuators.iter().any(|a| matches!(a.dynamics, Dyn::DcMotor(_)));
+    let length0 =
+        (stateful && (0..m.actuators.len()).any(wraps)).then(|| d.actuator_length.clone());
+    let dc = m
+        .actuators
+        .iter()
+        .any(|a| matches!(a.dynamics, Dyn::DcMotor(_)));
     let velocity0 = (stateful && dc).then(|| d.actuator_velocity.clone());
     let mut x_vel = vec![d.qvel.clone()];
     let mut x_acc = vec![d.qacc.clone()];

@@ -80,7 +80,11 @@ fn direction(m: &Matrix4, local: Vector3) -> Vector3 {
         e[2] * local.x + e[6] * local.y + e[10] * local.z,
     );
     let l = v.length();
-    if l > 0.0 { v * (1.0 / l) } else { v }
+    if l > 0.0 {
+        v * (1.0 / l)
+    } else {
+        v
+    }
 }
 
 /// The scene's directional, point and spot lights ([`LIGHT_FLOATS`] each),
@@ -88,7 +92,9 @@ fn direction(m: &Matrix4, local: Vector3) -> Vector3 {
 pub(crate) fn lights(scene: &Scene, visible: impl Fn(threers::core::ObjectId) -> bool) -> Vec<f32> {
     let mut out = vec![];
     for (id, o) in scene.arena.nodes.iter() {
-        let ObjectKind::Light(light) = &o.kind else { continue };
+        let ObjectKind::Light(light) = &o.kind else {
+            continue;
+        };
         if !visible(id) {
             continue;
         }
@@ -96,7 +102,16 @@ pub(crate) fn lights(scene: &Scene, visible: impl Fn(threers::core::ObjectId) ->
         let at = Vector3::new(e[12], e[13], e[14]);
         let mut f = [0.0f32; LIGHT_FLOATS];
         let (kind, color, intensity, toward, reach, decay, cone, shadow) = match light {
-            Light::Directional(d) => (1.0, d.color, d.intensity * LUX, d.direction, 0.0, 0.0, None, d.cast_shadow),
+            Light::Directional(d) => (
+                1.0,
+                d.color,
+                d.intensity * LUX,
+                d.direction,
+                0.0,
+                0.0,
+                None,
+                d.cast_shadow,
+            ),
             Light::Point(p) => (
                 2.0,
                 p.color,
@@ -152,7 +167,9 @@ pub(crate) fn environment_key(scene: &Scene) -> u64 {
         [r.x, r.y, r.z].map(f32::to_bits).hash(&mut h);
     }
     for (_, o) in scene.arena.nodes.iter() {
-        let ObjectKind::Light(l) = &o.kind else { continue };
+        let ObjectKind::Light(l) = &o.kind else {
+            continue;
+        };
         let colors: [Color; 2] = match l {
             Light::Ambient(a) => [a.color, a.color],
             Light::Hemisphere(s) => [s.sky_color, s.ground_color],
@@ -170,11 +187,13 @@ pub(crate) fn environment_key(scene: &Scene) -> u64 {
 /// Whether the scene has anything [`equirect`] would light it with.
 pub(crate) fn has_environment(scene: &Scene) -> bool {
     scene.environment.is_some()
-        || scene
-            .arena
-            .nodes
-            .iter()
-            .any(|(_, o)| o.visible && matches!(&o.kind, ObjectKind::Light(Light::Ambient(_) | Light::Hemisphere(_))))
+        || scene.arena.nodes.iter().any(|(_, o)| {
+            o.visible
+                && matches!(
+                    &o.kind,
+                    ObjectKind::Light(Light::Ambient(_) | Light::Hemisphere(_))
+                )
+        })
 }
 
 /// The light round the scene as an equirectangular image, `width` ×
@@ -192,7 +211,9 @@ pub(crate) fn equirect(scene: &Scene, width: u32) -> Vec<f32> {
         if !o.visible {
             continue;
         }
-        let ObjectKind::Light(l) = &o.kind else { continue };
+        let ObjectKind::Light(l) = &o.kind else {
+            continue;
+        };
         let k = l.intensity() / std::f32::consts::PI;
         match l {
             Light::Ambient(a) => {
@@ -202,7 +223,11 @@ pub(crate) fn equirect(scene: &Scene, width: u32) -> Vec<f32> {
             }
             Light::Hemisphere(s) => hemispheres.push((
                 [s.sky_color.r * k, s.sky_color.g * k, s.sky_color.b * k],
-                [s.ground_color.r * k, s.ground_color.g * k, s.ground_color.b * k],
+                [
+                    s.ground_color.r * k,
+                    s.ground_color.g * k,
+                    s.ground_color.b * k,
+                ],
             )),
             _ => {}
         }
@@ -262,7 +287,10 @@ impl CubeFaces {
                 .collect(),
         };
         let faces = faces?;
-        faces.iter().all(|f| f.len() >= size * size * 4).then_some(CubeFaces { size, faces })
+        faces
+            .iter()
+            .all(|f| f.len() >= size * size * 4)
+            .then_some(CubeFaces { size, faces })
     }
 
     /// Along `d` (the world's frame), as three.js samples a cube map: its
@@ -271,9 +299,17 @@ impl CubeFaces {
         let (x, y, z) = (-d.x, d.y, d.z);
         let (ax, ay, az) = (x.abs(), y.abs(), z.abs());
         let (face, sc, tc, ma) = if ax >= ay && ax >= az {
-            if x > 0.0 { (0, -z, -y, ax) } else { (1, z, -y, ax) }
+            if x > 0.0 {
+                (0, -z, -y, ax)
+            } else {
+                (1, z, -y, ax)
+            }
         } else if ay >= az {
-            if y > 0.0 { (2, x, z, ay) } else { (3, x, -z, ay) }
+            if y > 0.0 {
+                (2, x, z, ay)
+            } else {
+                (3, x, -z, ay)
+            }
         } else if z > 0.0 {
             (4, x, -y, az)
         } else {
@@ -297,19 +333,40 @@ fn face_texels(format: TextureFormat, bytes: &[u8], size: usize) -> Option<Vec<f
         TextureFormat::Rgba8UnormSrgb => Some(
             bytes
                 .get(..count * 4)?
-                .as_chunks::<4>().0.iter()
-                .flat_map(|p| [srgb_to_linear(p[0]), srgb_to_linear(p[1]), srgb_to_linear(p[2]), p[3] as f32 / 255.0])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| {
+                    [
+                        srgb_to_linear(p[0]),
+                        srgb_to_linear(p[1]),
+                        srgb_to_linear(p[2]),
+                        p[3] as f32 / 255.0,
+                    ]
+                })
                 .collect(),
         ),
-        TextureFormat::Rgba8Unorm => Some(bytes.get(..count * 4)?.iter().map(|&b| b as f32 / 255.0).collect()),
-        f if f.is_float() && f.channels() == 4 => f.texels_f32(bytes.get(..f.data_len(size as u32, size as u32))?),
+        TextureFormat::Rgba8Unorm => Some(
+            bytes
+                .get(..count * 4)?
+                .iter()
+                .map(|&b| b as f32 / 255.0)
+                .collect(),
+        ),
+        f if f.is_float() && f.channels() == 4 => {
+            f.texels_f32(bytes.get(..f.data_len(size as u32, size as u32))?)
+        }
         _ => None,
     }
 }
 
 fn srgb_to_linear(b: u8) -> f32 {
     let c = b as f32 / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 /// A material's maps, by slot: the bit the shell reads for it is `1 << slot`.
@@ -360,7 +417,8 @@ pub(crate) fn maps(material: &Material) -> u32 {
 pub(crate) fn maps_key(material: &Material) -> u64 {
     let mut h = DefaultHasher::new();
     for t in slots(material) {
-        t.map(|t| (t.id, t.upload_seq, Arc::as_ptr(&t.data) as usize)).hash(&mut h);
+        t.map(|t| (t.id, t.upload_seq, Arc::as_ptr(&t.data) as usize))
+            .hash(&mut h);
     }
     h.finish()
 }
@@ -405,7 +463,14 @@ pub(crate) fn map_pixels(material: &Material, slot: usize) -> Option<(Vec<u8>, u
 pub(crate) fn realitykit_rows(t: &Texture) -> Option<Vec<u8>> {
     let top_first = t.to_rgba8()?;
     let row = t.width as usize * 4;
-    Some(top_first.chunks_exact(row).rev().flatten().copied().collect())
+    Some(
+        top_first
+            .chunks_exact(row)
+            .rev()
+            .flatten()
+            .copied()
+            .collect(),
+    )
 }
 
 /// A key that moves when a skinned mesh's pose does (its bones' places, its
@@ -415,7 +480,10 @@ pub(crate) fn pose_key(palette: Option<&[Matrix4]>, influences: &[f32]) -> u64 {
     for m in palette.unwrap_or_default() {
         m.elements.map(f32::to_bits).hash(&mut h);
     }
-    influences.iter().map(|f| f.to_bits()).for_each(|b| b.hash(&mut h));
+    influences
+        .iter()
+        .map(|f| f.to_bits())
+        .for_each(|b| b.hash(&mut h));
     h.finish()
 }
 
@@ -425,7 +493,9 @@ pub(crate) fn instances_key(transforms: &[Matrix4], version: Option<u64>) -> u64
     transforms.len().hash(&mut h);
     match version {
         Some(v) => v.hash(&mut h),
-        None => transforms.iter().for_each(|m| m.elements.map(f32::to_bits).hash(&mut h)),
+        None => transforms
+            .iter()
+            .for_each(|m| m.elements.map(f32::to_bits).hash(&mut h)),
     }
     h.finish()
 }
@@ -443,16 +513,31 @@ mod tests {
         d.cast_shadow = true;
         let id = scene.add_light(d);
         // turned a quarter about y: -z becomes -x
-        scene.get_mut(id).unwrap().set_rotation(threers::math::Euler::new(0.0, std::f32::consts::FRAC_PI_2, 0.0));
+        scene
+            .get_mut(id)
+            .unwrap()
+            .set_rotation(threers::math::Euler::new(
+                0.0,
+                std::f32::consts::FRAC_PI_2,
+                0.0,
+            ));
         scene.get_mut(id).unwrap().position = Vector3::new(1.0, 2.0, 3.0);
         scene.update_world();
         let f = lights(&scene, |_| true);
         assert_eq!(f.len(), LIGHT_FLOATS);
         assert_eq!(f[0], 1.0);
         assert_eq!(&f[1..4], &[1.0, 0.5, 0.25]);
-        assert!((f[4] - 2145.7).abs() < 1.0, "π in three.js is RealityKit's default {}", f[4]);
+        assert!(
+            (f[4] - 2145.7).abs() < 1.0,
+            "π in three.js is RealityKit's default {}",
+            f[4]
+        );
         assert_eq!(&f[5..8], &[1.0, 2.0, 3.0]);
-        assert!((f[8] + 1.0).abs() < 1e-5 && f[9].abs() < 1e-5 && f[10].abs() < 1e-5, "{:?}", &f[8..11]);
+        assert!(
+            (f[8] + 1.0).abs() < 1e-5 && f[9].abs() < 1e-5 && f[10].abs() < 1e-5,
+            "{:?}",
+            &f[8..11]
+        );
         assert_eq!(f[15], 1.0);
     }
 
@@ -466,7 +551,11 @@ mod tests {
         scene.add_light(AmbientLight::new(Color::new(1.0, 1.0, 1.0), 1.0));
         scene.update_world();
         let f = lights(&scene, |_| true);
-        assert_eq!(f.len(), LIGHT_FLOATS, "the ambient light is the environment's");
+        assert_eq!(
+            f.len(),
+            LIGHT_FLOATS,
+            "the ambient light is the environment's"
+        );
         assert_eq!(f[0], 3.0);
         assert!((f[13] - 30.0).abs() < 1e-3 && (f[14] - 15.0).abs() < 1e-3);
         assert!((f[4] - 683.0 * 4.0 * std::f32::consts::PI).abs() < 1.0);
@@ -478,7 +567,11 @@ mod tests {
         assert!(!has_environment(&scene));
         let empty = environment_key(&scene);
         let k = std::f32::consts::PI;
-        scene.add_light(HemisphereLight::new(Color::new(0.0, 0.0, 1.0), Color::new(1.0, 0.0, 0.0), k));
+        scene.add_light(HemisphereLight::new(
+            Color::new(0.0, 0.0, 1.0),
+            Color::new(1.0, 0.0, 0.0),
+            k,
+        ));
         scene.add_light(AmbientLight::new(Color::new(0.0, 1.0, 0.0), k));
         assert!(has_environment(&scene));
         assert_ne!(environment_key(&scene), empty);
@@ -487,8 +580,14 @@ mod tests {
         let top = &img[..4];
         let bottom = &img[(7 * 16) * 4..(7 * 16) * 4 + 4];
         // top row: nearly all sky, plus the ambient everywhere
-        assert!(top[2] > 0.9 && top[0] < 0.1 && (top[1] - 1.0).abs() < 1e-5, "{top:?}");
-        assert!(bottom[0] > 0.9 && bottom[2] < 0.1 && (bottom[1] - 1.0).abs() < 1e-5, "{bottom:?}");
+        assert!(
+            top[2] > 0.9 && top[0] < 0.1 && (top[1] - 1.0).abs() < 1e-5,
+            "{top:?}"
+        );
+        assert!(
+            bottom[0] > 0.9 && bottom[2] < 0.1 && (bottom[1] - 1.0).abs() < 1e-5,
+            "{bottom:?}"
+        );
     }
 
     #[test]
@@ -496,7 +595,11 @@ mod tests {
         // +y face white, the rest black: the top of the image lit, the bottom dark
         let size = 4u32;
         let face = |v: u8| [v, v, v, 255].repeat((size * size) as usize);
-        let cube = CubeTexture::new(size, TextureFormat::Rgba8Unorm, [face(0), face(0), face(255), face(0), face(0), face(0)]);
+        let cube = CubeTexture::new(
+            size,
+            TextureFormat::Rgba8Unorm,
+            [face(0), face(0), face(255), face(0), face(0), face(0)],
+        );
         let mut scene = Scene::new();
         scene.environment = Some(Arc::new(cube));
         assert!(has_environment(&scene));
@@ -509,7 +612,12 @@ mod tests {
     fn packed_maps_come_out_as_grey() {
         let mut m = threers::materials::StandardMaterial::default();
         // 1×2: rows top-first are red then blue, as to_rgba8 gives them
-        let mut t = Texture::new(1, 2, TextureFormat::Rgba8Unorm, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+        let mut t = Texture::new(
+            1,
+            2,
+            TextureFormat::Rgba8Unorm,
+            vec![10, 20, 30, 255, 40, 50, 60, 255],
+        );
         t.flip_y = true;
         m.roughness_map = Some(Arc::new(t.clone()));
         m.map = Some(Arc::new(t));

@@ -9,9 +9,10 @@
 
 use super::math::{
     js_max, js_min, m3_from_m4, m3_invert, m3_multiply, m3_transpose, m4_determinant, m4_invert,
-    m4_max_scale_on_axis, mathutils_clamp, v3_apply_m3, v3_apply_m4, v3_cross, v3_transform_direction,
-    vec_add, vec_add_scalar, vec_add_scaled, vec_distance_to_squared, vec_dot, vec_length, vec_length_sq,
-    vec_max, vec_min, vec_mul_scalar, vec_normalize, vec_set_length, vec_sub, Mat3, Mat4, Vec2, Vec3, Vec4,
+    m4_max_scale_on_axis, mathutils_clamp, v3_apply_m3, v3_apply_m4, v3_cross,
+    v3_transform_direction, vec_add, vec_add_scalar, vec_add_scaled, vec_distance_to_squared,
+    vec_dot, vec_length, vec_length_sq, vec_max, vec_min, vec_mul_scalar, vec_normalize,
+    vec_set_length, vec_sub, Mat3, Mat4, Vec2, Vec3, Vec4,
 };
 
 const INF: f64 = f64::INFINITY;
@@ -29,7 +30,10 @@ impl Default for Box2 {
 }
 
 impl Box2 {
-    pub const EMPTY: Box2 = Box2 { min: [INF; 2], max: [-INF; 2] };
+    pub const EMPTY: Box2 = Box2 {
+        min: [INF; 2],
+        max: [-INF; 2],
+    };
 
     /// `setFromPoints` over `[x0, y0, x1, y1, …]`.
     pub fn set_from_points(&mut self, xy: &[f64]) {
@@ -50,7 +54,10 @@ impl Box2 {
         if self.is_empty() {
             return [0.0, 0.0];
         }
-        [(self.min[0] + self.max[0]) * 0.5, (self.min[1] + self.max[1]) * 0.5]
+        [
+            (self.min[0] + self.max[0]) * 0.5,
+            (self.min[1] + self.max[1]) * 0.5,
+        ]
     }
     pub fn get_size(&self) -> Vec2 {
         if self.is_empty() {
@@ -74,7 +81,10 @@ impl Box2 {
         !(p[0] < self.min[0] || p[0] > self.max[0] || p[1] < self.min[1] || p[1] > self.max[1])
     }
     pub fn contains_box(&self, b: &Box2) -> bool {
-        self.min[0] <= b.min[0] && b.max[0] <= self.max[0] && self.min[1] <= b.min[1] && b.max[1] <= self.max[1]
+        self.min[0] <= b.min[0]
+            && b.max[0] <= self.max[0]
+            && self.min[1] <= b.min[1]
+            && b.max[1] <= self.max[1]
     }
     pub fn get_parameter(&self, p: Vec2) -> Vec2 {
         [
@@ -83,10 +93,16 @@ impl Box2 {
         ]
     }
     pub fn intersects_box(&self, b: &Box2) -> bool {
-        !(b.max[0] < self.min[0] || b.min[0] > self.max[0] || b.max[1] < self.min[1] || b.min[1] > self.max[1])
+        !(b.max[0] < self.min[0]
+            || b.min[0] > self.max[0]
+            || b.max[1] < self.min[1]
+            || b.min[1] > self.max[1])
     }
     pub fn clamp_point(&self, p: Vec2) -> Vec2 {
-        [mathutils_clamp(p[0], self.min[0], self.max[0]), mathutils_clamp(p[1], self.min[1], self.max[1])]
+        [
+            mathutils_clamp(p[0], self.min[0], self.max[0]),
+            mathutils_clamp(p[1], self.min[1], self.max[1]),
+        ]
     }
     pub fn distance_to_point(&self, p: Vec2) -> f64 {
         let c = self.clamp_point(p);
@@ -128,7 +144,8 @@ impl Default for Box3 {
 fn sat_for_axes(axes: &[f64], v0: Vec3, v1: Vec3, v2: Vec3, extents: Vec3) -> bool {
     for a in axes.chunks(3) {
         let axis = [a[0], a[1], a[2]];
-        let r = extents[0] * axis[0].abs() + extents[1] * axis[1].abs() + extents[2] * axis[2].abs();
+        let r =
+            extents[0] * axis[0].abs() + extents[1] * axis[1].abs() + extents[2] * axis[2].abs();
         let (p0, p1, p2) = (vec_dot(v0, axis), vec_dot(v1, axis), vec_dot(v2, axis));
         if js_max(-js_max(js_max(p0, p1), p2), js_min(js_min(p0, p1), p2)) > r {
             return false;
@@ -138,7 +155,10 @@ fn sat_for_axes(axes: &[f64], v0: Vec3, v1: Vec3, v2: Vec3, extents: Vec3) -> bo
 }
 
 impl Box3 {
-    pub const EMPTY: Box3 = Box3 { min: [INF; 3], max: [-INF; 3] };
+    pub const EMPTY: Box3 = Box3 {
+        min: [INF; 3],
+        max: [-INF; 3],
+    };
 
     /// `setFromArray` (and `setFromPoints` / `setFromBufferAttribute` once the
     /// glue has gathered the points) over `[x0, y0, z0, x1, …]`.
@@ -285,7 +305,10 @@ impl Box3 {
         if self.is_empty() {
             return Sphere::EMPTY;
         }
-        Sphere { center: self.get_center(), radius: vec_length(self.get_size()) * 0.5 }
+        Sphere {
+            center: self.get_center(),
+            radius: vec_length(self.get_size()) * 0.5,
+        }
     }
     pub fn intersect(&mut self, b: &Box3) {
         self.min = vec_max(self.min, b.min);
@@ -339,7 +362,10 @@ impl Default for Sphere {
 }
 
 impl Sphere {
-    pub const EMPTY: Sphere = Sphere { center: [0.0; 3], radius: -1.0 };
+    pub const EMPTY: Sphere = Sphere {
+        center: [0.0; 3],
+        radius: -1.0,
+    };
 
     /// `setFromPoints(points, optionalCenter)` over `[x0, y0, z0, x1, …]`.
     pub fn set_from_points(&mut self, xyz: &[f64], optional_center: Option<Vec3>) {
@@ -351,7 +377,10 @@ impl Sphere {
         let mut max_radius_sq = 0.0;
         for p in xyz.chunks(3) {
             let at = |i: usize| p.get(i).copied().unwrap_or(f64::NAN);
-            max_radius_sq = js_max(max_radius_sq, vec_distance_to_squared(self.center, [at(0), at(1), at(2)]));
+            max_radius_sq = js_max(
+                max_radius_sq,
+                vec_distance_to_squared(self.center, [at(0), at(1), at(2)]),
+            );
         }
         self.radius = f64::sqrt(max_radius_sq);
     }
@@ -377,7 +406,10 @@ impl Sphere {
     pub fn clamp_point(&self, p: Vec3) -> Vec3 {
         let delta_length_sq = vec_distance_to_squared(self.center, p);
         if delta_length_sq > self.radius * self.radius {
-            return vec_add(vec_mul_scalar(vec_normalize(vec_sub(p, self.center)), self.radius), self.center);
+            return vec_add(
+                vec_mul_scalar(vec_normalize(vec_sub(p, self.center)), self.radius),
+                self.center,
+            );
         }
         p
     }
@@ -385,7 +417,10 @@ impl Sphere {
         if self.is_empty() {
             return Box3::EMPTY;
         }
-        let mut b = Box3 { min: self.center, max: self.center };
+        let mut b = Box3 {
+            min: self.center,
+            max: self.center,
+        };
         b.expand_by_scalar(self.radius);
         b
     }
@@ -442,7 +477,10 @@ pub struct Ray {
 
 impl Default for Ray {
     fn default() -> Self {
-        Ray { origin: [0.0; 3], direction: [0.0, 0.0, -1.0] }
+        Ray {
+            origin: [0.0; 3],
+            direction: [0.0, 0.0, -1.0],
+        }
     }
 }
 
@@ -502,7 +540,8 @@ impl Ray {
                         let inv_det = 1.0 / det;
                         t0 *= inv_det;
                         t1 *= inv_det;
-                        sqr_dist = t0 * (t0 + a01 * t1 + 2.0 * b0) + t1 * (a01 * t0 + t1 + 2.0 * b1) + c;
+                        sqr_dist =
+                            t0 * (t0 + a01 * t1 + 2.0 * b0) + t1 * (a01 * t0 + t1 + 2.0 * b1) + c;
                     } else {
                         t1 = seg_extent;
                         t0 = js_max(0.0, -(a01 * t1 + b0));
@@ -515,7 +554,11 @@ impl Ray {
                 }
             } else if t1 <= -ext_det {
                 t0 = js_max(0.0, -(-a01 * seg_extent + b0));
-                t1 = if t0 > 0.0 { -seg_extent } else { js_min(js_max(-seg_extent, -b1), seg_extent) };
+                t1 = if t0 > 0.0 {
+                    -seg_extent
+                } else {
+                    js_min(js_max(-seg_extent, -b1), seg_extent)
+                };
                 sqr_dist = -t0 * t0 + t1 * (t1 + 2.0 * b1) + c;
             } else if t1 <= ext_det {
                 t0 = 0.0;
@@ -523,7 +566,11 @@ impl Ray {
                 sqr_dist = t1 * (t1 + 2.0 * b1) + c;
             } else {
                 t0 = js_max(0.0, -(a01 * seg_extent + b0));
-                t1 = if t0 > 0.0 { seg_extent } else { js_min(js_max(-seg_extent, -b1), seg_extent) };
+                t1 = if t0 > 0.0 {
+                    seg_extent
+                } else {
+                    js_min(js_max(-seg_extent, -b1), seg_extent)
+                };
                 sqr_dist = -t0 * t0 + t1 * (t1 + 2.0 * b1) + c;
             }
             (s0, s1) = (t0, t1);
@@ -577,7 +624,11 @@ impl Ray {
     }
     pub fn intersect_box(&self, b: &Box3) -> Option<Vec3> {
         let o = self.origin;
-        let inv = [1.0 / self.direction[0], 1.0 / self.direction[1], 1.0 / self.direction[2]];
+        let inv = [
+            1.0 / self.direction[0],
+            1.0 / self.direction[1],
+            1.0 / self.direction[2],
+        ];
         let slab = |i: usize| {
             if inv[i] >= 0.0 {
                 ((b.min[i] - o[i]) * inv[i], (b.max[i] - o[i]) * inv[i])
@@ -614,7 +665,13 @@ impl Ray {
     pub fn intersects_box(&self, b: &Box3) -> bool {
         self.intersect_box(b).is_some()
     }
-    pub fn intersect_triangle(&self, a: Vec3, b: Vec3, c: Vec3, backface_culling: bool) -> Option<Vec3> {
+    pub fn intersect_triangle(
+        &self,
+        a: Vec3,
+        b: Vec3,
+        c: Vec3,
+        backface_culling: bool,
+    ) -> Option<Vec3> {
         let edge1 = vec_sub(b, a);
         let edge2 = vec_sub(c, a);
         let normal = v3_cross(edge1, edge2);
@@ -665,7 +722,10 @@ pub struct Plane {
 
 impl Default for Plane {
     fn default() -> Self {
-        Plane { normal: [1.0, 0.0, 0.0], constant: 0.0 }
+        Plane {
+            normal: [1.0, 0.0, 0.0],
+            constant: 0.0,
+        }
     }
 }
 
@@ -724,7 +784,9 @@ impl Plane {
     }
     /// `applyMatrix4(matrix, optionalNormalMatrix)`.
     pub fn apply_matrix4(&mut self, m: &Mat4, normal_matrix: Option<&Mat3>) {
-        let nm = normal_matrix.copied().unwrap_or_else(|| m3_transpose(&m3_invert(&m3_from_m4(m))));
+        let nm = normal_matrix
+            .copied()
+            .unwrap_or_else(|| m3_transpose(&m3_invert(&m3_from_m4(m))));
         let reference_point = v3_apply_m4(self.coplanar_point(), m);
         let normal = vec_normalize(v3_apply_m3(self.normal, &nm));
         self.normal = normal;
@@ -787,7 +849,15 @@ impl Triangle {
     /// `Triangle.getInterpolation(point, p1, p2, p3, v1, v2, v3)` over up to
     /// four components (pad a Vector2/3 with zeros and read back what it has).
     #[allow(clippy::too_many_arguments)]
-    pub fn interpolation_of(p: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, v1: Vec4, v2: Vec4, v3: Vec4) -> Option<Vec4> {
+    pub fn interpolation_of(
+        p: Vec3,
+        p1: Vec3,
+        p2: Vec3,
+        p3: Vec3,
+        v1: Vec4,
+        v2: Vec4,
+        v3: Vec4,
+    ) -> Option<Vec4> {
         let w = Self::barycoord_of(p, p1, p2, p3)?;
         let mut t = [0.0; 4];
         for i in 0..4 {
@@ -907,7 +977,9 @@ impl Frustum {
     }
     pub fn intersects_sphere(&self, s: &Sphere) -> bool {
         let neg_radius = -s.radius;
-        self.planes.iter().all(|p| !(p.distance_to_point(s.center) < neg_radius))
+        self.planes
+            .iter()
+            .all(|p| !(p.distance_to_point(s.center) < neg_radius))
     }
     /// `intersectsObject`'s test: the object's (or its geometry's) bounding
     /// sphere placed by its `matrixWorld`.
@@ -917,7 +989,13 @@ impl Frustum {
         self.intersects_sphere(&s)
     }
     pub fn intersects_sprite(&self, matrix_world: &Mat4) -> bool {
-        self.intersects_sphere_transformed(&Sphere { center: [0.0; 3], radius: SPRITE_RADIUS }, matrix_world)
+        self.intersects_sphere_transformed(
+            &Sphere {
+                center: [0.0; 3],
+                radius: SPRITE_RADIUS,
+            },
+            matrix_world,
+        )
     }
     pub fn intersects_box(&self, b: &Box3) -> bool {
         self.planes.iter().all(|p| {
@@ -931,7 +1009,9 @@ impl Frustum {
         })
     }
     pub fn contains_point(&self, point: Vec3) -> bool {
-        self.planes.iter().all(|p| !(p.distance_to_point(point) < 0.0))
+        self.planes
+            .iter()
+            .all(|p| !(p.distance_to_point(point) < 0.0))
     }
 }
 
@@ -948,7 +1028,11 @@ pub struct Spherical {
 
 impl Default for Spherical {
     fn default() -> Self {
-        Spherical { radius: 1.0, phi: 0.0, theta: 0.0 }
+        Spherical {
+            radius: 1.0,
+            phi: 0.0,
+            theta: 0.0,
+        }
     }
 }
 
@@ -982,7 +1066,11 @@ pub struct Cylindrical {
 
 impl Default for Cylindrical {
     fn default() -> Self {
-        Cylindrical { radius: 1.0, theta: 0.0, y: 0.0 }
+        Cylindrical {
+            radius: 1.0,
+            theta: 0.0,
+            y: 0.0,
+        }
     }
 }
 
@@ -1051,7 +1139,11 @@ const M3_IDENTITY: Mat3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 impl Default for Obb {
     fn default() -> Self {
-        Obb { center: [0.0; 3], half_size: [0.0; 3], rotation: M3_IDENTITY }
+        Obb {
+            center: [0.0; 3],
+            half_size: [0.0; 3],
+            rotation: M3_IDENTITY,
+        }
     }
 }
 
@@ -1181,7 +1273,11 @@ impl Obb {
         self.intersect_ray(ray).is_some()
     }
     pub fn from_box3(b: &Box3) -> Obb {
-        Obb { center: b.get_center(), half_size: vec_mul_scalar(b.get_size(), 0.5), rotation: M3_IDENTITY }
+        Obb {
+            center: b.get_center(),
+            half_size: vec_mul_scalar(b.get_size(), 0.5),
+            rotation: M3_IDENTITY,
+        }
     }
     pub fn equals(&self, o: &Obb) -> bool {
         o.center == self.center && o.half_size == self.half_size && o.rotation == self.rotation
@@ -1199,7 +1295,11 @@ impl Obb {
             *v *= inv[i / 3];
         }
         self.rotation = m3_multiply(&self.rotation, &rot);
-        self.half_size = [self.half_size[0] * sx, self.half_size[1] * sy, self.half_size[2] * sz];
+        self.half_size = [
+            self.half_size[0] * sx,
+            self.half_size[1] * sy,
+            self.half_size[2] * sz,
+        ];
         self.center = vec_add(self.center, [e[12], e[13], e[14]]);
     }
 }
@@ -1215,7 +1315,11 @@ pub struct Capsule {
 
 impl Default for Capsule {
     fn default() -> Self {
-        Capsule { start: [0.0; 3], end: [0.0, 1.0, 0.0], radius: 1.0 }
+        Capsule {
+            start: [0.0; 3],
+            end: [0.0, 1.0, 0.0],
+            radius: 1.0,
+        }
     }
 }
 

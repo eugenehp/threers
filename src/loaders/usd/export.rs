@@ -1935,11 +1935,8 @@ mod tests {
             TextureFormat::Rgba8UnormSrgb,
             vec![255, 0, 0, 255],
         ));
-        let shared: Arc<Material> = Arc::new(
-            StandardMaterial::new(Color::WHITE)
-                .with_map(texture)
-                .into(),
-        );
+        let shared: Arc<Material> =
+            Arc::new(StandardMaterial::new(Color::WHITE).with_map(texture).into());
         let own: Arc<Material> = Arc::new(StandardMaterial::new(Color::WHITE).into());
         let mut arena = ObjectArena::new();
         let mut roots = Vec::new();

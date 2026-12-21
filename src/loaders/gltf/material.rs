@@ -288,7 +288,9 @@ impl GltfTexture {
         // which sample the full-size image only
         t.mipmap_filter = match self.min_filter {
             NEAREST_FILTER | LINEAR_FILTER => None,
-            NEAREST_MIPMAP_NEAREST_FILTER | LINEAR_MIPMAP_NEAREST_FILTER => Some(TextureFilter::Nearest),
+            NEAREST_MIPMAP_NEAREST_FILTER | LINEAR_MIPMAP_NEAREST_FILTER => {
+                Some(TextureFilter::Nearest)
+            }
             _ => Some(TextureFilter::Linear),
         };
         let wrap = |w: u32| match w {
@@ -410,7 +412,9 @@ pub fn build_rust_material(m: &GltfMaterial, textures: &mut [GltfTexture]) -> Ma
                 specular_intensity_map: tex("specularIntensityMap", false),
                 specular_color_map: tex("specularColorMap", true),
                 diffuse_transmission: num("diffuseTransmission", 0.0),
-                diffuse_transmission_color: m.color("diffuseTransmissionColor").unwrap_or(Color::WHITE),
+                diffuse_transmission_color: m
+                    .color("diffuseTransmissionColor")
+                    .unwrap_or(Color::WHITE),
                 diffuse_transmission_map: tex("diffuseTransmissionMap", false),
                 diffuse_transmission_color_map: tex("diffuseTransmissionColorMap", true),
                 clearcoat_map: tex("clearcoatMap", false),

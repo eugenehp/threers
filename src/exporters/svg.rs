@@ -75,7 +75,11 @@ pub enum SvgGradientKind {
     /// Along the line from `start` to `end`.
     Linear { start: [f64; 2], end: [f64; 2] },
     /// From `focus` (the centre when `None`) out to the circle about `center`.
-    Radial { center: [f64; 2], radius: f64, focus: Option<[f64; 2]> },
+    Radial {
+        center: [f64; 2],
+        radius: f64,
+        focus: Option<[f64; 2]>,
+    },
 }
 
 /// A colour stop: where along the gradient (0 to 1), its colour, and its
@@ -157,7 +161,11 @@ pub struct SvgStyle {
 impl SvgStyle {
     /// Filled with `color`, not stroked.
     pub fn fill(color: [u8; 3]) -> Self {
-        SvgStyle { fill: Some(SvgPaint::Color(color)), stroke: Some(SvgPaint::None), ..Default::default() }
+        SvgStyle {
+            fill: Some(SvgPaint::Color(color)),
+            stroke: Some(SvgPaint::None),
+            ..Default::default()
+        }
     }
 
     /// Stroked with `color` at `width`, round caps and joins, not filled.
@@ -197,9 +205,22 @@ pub enum PathCommand {
     LineTo([f64; 2]),
     /// SVG's elliptical arc: radii, x-axis rotation in degrees, the two flags
     /// and the end point.
-    ArcTo { radii: [f64; 2], rotation: f64, large_arc: bool, sweep: bool, to: [f64; 2] },
-    CubicTo { c1: [f64; 2], c2: [f64; 2], to: [f64; 2] },
-    QuadTo { c: [f64; 2], to: [f64; 2] },
+    ArcTo {
+        radii: [f64; 2],
+        rotation: f64,
+        large_arc: bool,
+        sweep: bool,
+        to: [f64; 2],
+    },
+    CubicTo {
+        c1: [f64; 2],
+        c2: [f64; 2],
+        to: [f64; 2],
+    },
+    QuadTo {
+        c: [f64; 2],
+        to: [f64; 2],
+    },
     Close,
 }
 
@@ -242,8 +263,21 @@ impl SvgPath {
         self
     }
 
-    pub fn arc_to(&mut self, radii: [f64; 2], rotation: f64, large_arc: bool, sweep: bool, to: [f64; 2]) -> &mut Self {
-        self.commands.push(PathCommand::ArcTo { radii, rotation, large_arc, sweep, to });
+    pub fn arc_to(
+        &mut self,
+        radii: [f64; 2],
+        rotation: f64,
+        large_arc: bool,
+        sweep: bool,
+        to: [f64; 2],
+    ) -> &mut Self {
+        self.commands.push(PathCommand::ArcTo {
+            radii,
+            rotation,
+            large_arc,
+            sweep,
+            to,
+        });
         self
     }
 
@@ -368,9 +402,17 @@ impl SvgPath {
             }
             let c = cmd?;
             let rel = c.is_ascii_lowercase();
-            let at = |p: [f64; 2], cur: [f64; 2]| if rel { [p[0] + cur[0], p[1] + cur[1]] } else { p };
+            let at = |p: [f64; 2], cur: [f64; 2]| {
+                if rel {
+                    [p[0] + cur[0], p[1] + cur[1]]
+                } else {
+                    p
+                }
+            };
             let pair = |i: &mut usize| -> Option<[f64; 2]> { Some([number(i)?, number(i)?]) };
-            let reflect = |p: Option<[f64; 2]>, cur: [f64; 2]| p.map_or(cur, |p| [2.0 * cur[0] - p[0], 2.0 * cur[1] - p[1]]);
+            let reflect = |p: Option<[f64; 2]>, cur: [f64; 2]| {
+                p.map_or(cur, |p| [2.0 * cur[0] - p[0], 2.0 * cur[1] - p[1]])
+            };
             let (mut cubic, mut quad) = (None, None);
             match c.to_ascii_uppercase() {
                 b'M' => {
@@ -395,7 +437,11 @@ impl SvgPath {
                     path.line_to(cur);
                 }
                 b'C' => {
-                    let (c1, c2, to) = (at(pair(&mut i)?, cur), at(pair(&mut i)?, cur), at(pair(&mut i)?, cur));
+                    let (c1, c2, to) = (
+                        at(pair(&mut i)?, cur),
+                        at(pair(&mut i)?, cur),
+                        at(pair(&mut i)?, cur),
+                    );
                     path.cubic_to(c1, c2, to);
                     (cur, cubic) = (to, Some(c2));
                 }
@@ -454,18 +500,56 @@ pub enum SvgTextAnchor {
 /// What a drawing holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SvgNode {
-    Path { path: SvgPath, style: SvgStyle },
-    Circle { center: [f64; 2], radius: f64, style: SvgStyle },
-    Rect { origin: [f64; 2], size: [f64; 2], corner_radius: f64, style: SvgStyle },
-    Line { start: [f64; 2], end: [f64; 2], style: SvgStyle },
-    Polyline { points: Vec<[f64; 2]>, closed: bool, style: SvgStyle },
+    Path {
+        path: SvgPath,
+        style: SvgStyle,
+    },
+    Circle {
+        center: [f64; 2],
+        radius: f64,
+        style: SvgStyle,
+    },
+    Rect {
+        origin: [f64; 2],
+        size: [f64; 2],
+        corner_radius: f64,
+        style: SvgStyle,
+    },
+    Line {
+        start: [f64; 2],
+        end: [f64; 2],
+        style: SvgStyle,
+    },
+    Polyline {
+        points: Vec<[f64; 2]>,
+        closed: bool,
+        style: SvgStyle,
+    },
     /// Font size in user units, rotation in degrees about the anchor.
-    Text { pos: [f64; 2], text: String, size: f64, anchor: SvgTextAnchor, rotation: f64, font_family: Option<String>, style: SvgStyle },
+    Text {
+        pos: [f64; 2],
+        text: String,
+        size: f64,
+        anchor: SvgTextAnchor,
+        rotation: f64,
+        font_family: Option<String>,
+        style: SvgStyle,
+    },
     /// RGBA pixels stretched over the rectangle at `origin` of `size`
     /// (`preserveAspectRatio="none"`), the image's top row at `origin`'s y.
     /// Its style's `opacity` and `clip` apply.
-    Image { origin: [f64; 2], size: [f64; 2], image: std::sync::Arc<crate::utils::png::PngImage>, style: SvgStyle },
-    Group { id: Option<String>, transform: Option<SvgTransform>, style: SvgStyle, children: Vec<SvgNode> },
+    Image {
+        origin: [f64; 2],
+        size: [f64; 2],
+        image: std::sync::Arc<crate::utils::png::PngImage>,
+        style: SvgStyle,
+    },
+    Group {
+        id: Option<String>,
+        transform: Option<SvgTransform>,
+        style: SvgStyle,
+        children: Vec<SvgNode>,
+    },
 }
 
 /// A drawing: its page and what is on it.
@@ -514,11 +598,20 @@ impl SvgDocument {
     }
 
     pub fn circle(&mut self, center: [f64; 2], radius: f64, style: SvgStyle) {
-        self.children.push(SvgNode::Circle { center, radius, style });
+        self.children.push(SvgNode::Circle {
+            center,
+            radius,
+            style,
+        });
     }
 
     pub fn rect(&mut self, origin: [f64; 2], size: [f64; 2], corner_radius: f64, style: SvgStyle) {
-        self.children.push(SvgNode::Rect { origin, size, corner_radius, style });
+        self.children.push(SvgNode::Rect {
+            origin,
+            size,
+            corner_radius,
+            style,
+        });
     }
 
     pub fn line(&mut self, start: [f64; 2], end: [f64; 2], style: SvgStyle) {
@@ -526,16 +619,45 @@ impl SvgDocument {
     }
 
     pub fn polyline(&mut self, points: &[[f64; 2]], closed: bool, style: SvgStyle) {
-        self.children.push(SvgNode::Polyline { points: points.to_vec(), closed, style });
+        self.children.push(SvgNode::Polyline {
+            points: points.to_vec(),
+            closed,
+            style,
+        });
     }
 
-    pub fn text(&mut self, pos: [f64; 2], text: impl Into<String>, size: f64, anchor: SvgTextAnchor, style: SvgStyle) {
-        self.children.push(SvgNode::Text { pos, text: text.into(), size, anchor, rotation: 0.0, font_family: None, style });
+    pub fn text(
+        &mut self,
+        pos: [f64; 2],
+        text: impl Into<String>,
+        size: f64,
+        anchor: SvgTextAnchor,
+        style: SvgStyle,
+    ) {
+        self.children.push(SvgNode::Text {
+            pos,
+            text: text.into(),
+            size,
+            anchor,
+            rotation: 0.0,
+            font_family: None,
+            style,
+        });
     }
 
     /// A group; returns its children to fill.
-    pub fn group(&mut self, id: Option<&str>, transform: Option<SvgTransform>, style: SvgStyle) -> &mut Vec<SvgNode> {
-        self.children.push(SvgNode::Group { id: id.map(str::to_string), transform, style, children: Vec::new() });
+    pub fn group(
+        &mut self,
+        id: Option<&str>,
+        transform: Option<SvgTransform>,
+        style: SvgStyle,
+    ) -> &mut Vec<SvgNode> {
+        self.children.push(SvgNode::Group {
+            id: id.map(str::to_string),
+            transform,
+            style,
+            children: Vec::new(),
+        });
 
         match self.children.last_mut() {
             Some(SvgNode::Group { children, .. }) => children,
@@ -595,8 +717,16 @@ impl Writer {
             None => js_number(v),
             Some(p) => {
                 let s = format!("{v:.p$}");
-                let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
-                if s == "-0" { "0".to_string() } else { s }
+                let s = if s.contains('.') {
+                    s.trim_end_matches('0').trim_end_matches('.').to_string()
+                } else {
+                    s
+                };
+                if s == "-0" {
+                    "0".to_string()
+                } else {
+                    s
+                }
             }
         }
     }
@@ -686,7 +816,13 @@ impl Writer {
             .map(|c| match c {
                 PathCommand::MoveTo(q) => format!("M{}", self.pt(*q)),
                 PathCommand::LineTo(q) => format!("L{}", self.pt(*q)),
-                PathCommand::ArcTo { radii, rotation, large_arc, sweep, to } => format!(
+                PathCommand::ArcTo {
+                    radii,
+                    rotation,
+                    large_arc,
+                    sweep,
+                    to,
+                } => format!(
                     "A{},{} {} {} {} {}",
                     self.num(radii[0]),
                     self.num(radii[1]),
@@ -695,7 +831,9 @@ impl Writer {
                     u8::from(*sweep),
                     self.pt(*to)
                 ),
-                PathCommand::CubicTo { c1, c2, to } => format!("C{} {} {}", self.pt(*c1), self.pt(*c2), self.pt(*to)),
+                PathCommand::CubicTo { c1, c2, to } => {
+                    format!("C{} {} {}", self.pt(*c1), self.pt(*c2), self.pt(*to))
+                }
                 PathCommand::QuadTo { c, to } => format!("Q{} {}", self.pt(*c), self.pt(*to)),
                 PathCommand::Close => "Z".into(),
             })
@@ -708,19 +846,36 @@ impl Writer {
         let indent = "  ".repeat(depth);
 
         let line = match n {
-            SvgNode::Path { path, style } => format!("<path d=\"{}\"{}/>", self.path_data(path), self.style(style)),
-            SvgNode::Circle { center, radius, style } => format!(
+            SvgNode::Path { path, style } => format!(
+                "<path d=\"{}\"{}/>",
+                self.path_data(path),
+                self.style(style)
+            ),
+            SvgNode::Circle {
+                center,
+                radius,
+                style,
+            } => format!(
                 "<circle cx=\"{}\" cy=\"{}\" r=\"{}\"{}/>",
                 self.num(center[0]),
                 self.num(center[1]),
                 self.num(*radius),
                 self.style(style)
             ),
-            SvgNode::Rect { origin, size, corner_radius, style } => {
+            SvgNode::Rect {
+                origin,
+                size,
+                corner_radius,
+                style,
+            } => {
                 // a negative size is drawn the other way round
                 let x = origin[0].min(origin[0] + size[0]);
                 let y = origin[1].min(origin[1] + size[1]);
-                let rx = if *corner_radius > 0.0 { format!(" rx=\"{}\"", self.num(*corner_radius)) } else { String::new() };
+                let rx = if *corner_radius > 0.0 {
+                    format!(" rx=\"{}\"", self.num(*corner_radius))
+                } else {
+                    String::new()
+                };
                 format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{rx}{}/>",
                     self.num(x),
@@ -738,20 +893,44 @@ impl Writer {
                 self.num(end[1]),
                 self.style(style)
             ),
-            SvgNode::Polyline { points, closed, style } => {
+            SvgNode::Polyline {
+                points,
+                closed,
+                style,
+            } => {
                 let list: Vec<String> = points.iter().map(|p| self.pt(*p)).collect();
                 let tag = if *closed { "polygon" } else { "polyline" };
-                format!("<{tag} points=\"{}\"{}/>", list.join(" "), self.style(style))
+                format!(
+                    "<{tag} points=\"{}\"{}/>",
+                    list.join(" "),
+                    self.style(style)
+                )
             }
-            SvgNode::Text { pos, text, size, anchor, rotation, font_family, style } => {
+            SvgNode::Text {
+                pos,
+                text,
+                size,
+                anchor,
+                rotation,
+                font_family,
+                style,
+            } => {
                 let anchor = match anchor {
                     SvgTextAnchor::Start => "",
                     SvgTextAnchor::Middle => " text-anchor=\"middle\"",
                     SvgTextAnchor::End => " text-anchor=\"end\"",
                 };
-                let family = font_family.as_ref().map(|f| format!(" font-family=\"{}\"", xml_escape(f, true))).unwrap_or_default();
+                let family = font_family
+                    .as_ref()
+                    .map(|f| format!(" font-family=\"{}\"", xml_escape(f, true)))
+                    .unwrap_or_default();
                 let rotate = if *rotation != 0.0 {
-                    format!(" transform=\"rotate({} {} {})\"", self.num(*rotation), self.num(pos[0]), self.num(pos[1]))
+                    format!(
+                        " transform=\"rotate({} {} {})\"",
+                        self.num(*rotation),
+                        self.num(pos[0]),
+                        self.num(pos[1])
+                    )
                 } else {
                     String::new()
                 };
@@ -764,7 +943,12 @@ impl Writer {
                     xml_escape(text, false)
                 )
             }
-            SvgNode::Image { origin, size, image, style } => {
+            SvgNode::Image {
+                origin,
+                size,
+                image,
+                style,
+            } => {
                 let png = crate::utils::png::encode_png(image.width, image.height, &image.rgba);
                 format!(
                     "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\"{} href=\"data:image/png;base64,{}\"/>",
@@ -776,8 +960,16 @@ impl Writer {
                     base64(&png)
                 )
             }
-            SvgNode::Group { id, transform, style, children } => {
-                let id = id.as_ref().map(|i| format!(" id=\"{}\"", xml_escape(i, true))).unwrap_or_default();
+            SvgNode::Group {
+                id,
+                transform,
+                style,
+                children,
+            } => {
+                let id = id
+                    .as_ref()
+                    .map(|i| format!(" id=\"{}\"", xml_escape(i, true)))
+                    .unwrap_or_default();
                 let tf = transform
                     .map(|t| {
                         let v: Vec<String> = t.iter().map(|x| self.num(*x)).collect();
@@ -801,11 +993,15 @@ impl Writer {
 
 /// The document as SVG 1.1 text.
 pub fn write_svg(doc: &SvgDocument) -> String {
-    let mut w = Writer { out: String::new(), precision: doc.precision };
+    let mut w = Writer {
+        out: String::new(),
+        precision: doc.precision,
+    };
     let vb = doc.effective_view_box();
     let unit = doc.unit.suffix();
 
-    w.out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    w.out
+        .push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let _ = writeln!(
         w.out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"{} {} {} {}\">",
@@ -830,23 +1026,59 @@ pub fn write_svg(doc: &SvgDocument) -> String {
         for (k, g) in doc.gradients.iter().enumerate() {
             let tf = g
                 .transform
-                .map(|t| format!(" gradientTransform=\"matrix({})\"", t.iter().map(|x| w.num(*x)).collect::<Vec<_>>().join(" ")))
+                .map(|t| {
+                    format!(
+                        " gradientTransform=\"matrix({})\"",
+                        t.iter().map(|x| w.num(*x)).collect::<Vec<_>>().join(" ")
+                    )
+                })
                 .unwrap_or_default();
             let (tag, geometry) = match &g.kind {
                 SvgGradientKind::Linear { start, end } => (
                     "linearGradient",
-                    format!("x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"", w.num(start[0]), w.num(start[1]), w.num(end[0]), w.num(end[1])),
+                    format!(
+                        "x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"",
+                        w.num(start[0]),
+                        w.num(start[1]),
+                        w.num(end[0]),
+                        w.num(end[1])
+                    ),
                 ),
-                SvgGradientKind::Radial { center, radius, focus } => {
-                    let f = focus.map(|f| format!(" fx=\"{}\" fy=\"{}\"", w.num(f[0]), w.num(f[1]))).unwrap_or_default();
-                    ("radialGradient", format!("cx=\"{}\" cy=\"{}\" r=\"{}\"{f}", w.num(center[0]), w.num(center[1]), w.num(*radius)))
+                SvgGradientKind::Radial {
+                    center,
+                    radius,
+                    focus,
+                } => {
+                    let f = focus
+                        .map(|f| format!(" fx=\"{}\" fy=\"{}\"", w.num(f[0]), w.num(f[1])))
+                        .unwrap_or_default();
+                    (
+                        "radialGradient",
+                        format!(
+                            "cx=\"{}\" cy=\"{}\" r=\"{}\"{f}",
+                            w.num(center[0]),
+                            w.num(center[1]),
+                            w.num(*radius)
+                        ),
+                    )
                 }
             };
-            let _ = writeln!(w.out, "    <{tag} id=\"gradient{k}\" gradientUnits=\"userSpaceOnUse\" {geometry}{tf}>");
+            let _ = writeln!(
+                w.out,
+                "    <{tag} id=\"gradient{k}\" gradientUnits=\"userSpaceOnUse\" {geometry}{tf}>"
+            );
             for st in &g.stops {
                 let [r, gg, b] = st.color;
-                let op = if st.opacity < 1.0 { format!(" stop-opacity=\"{}\"", w.num(st.opacity)) } else { String::new() };
-                let _ = writeln!(w.out, "      <stop offset=\"{}\" stop-color=\"#{r:02X}{gg:02X}{b:02X}\"{op}/>", w.num(st.offset));
+                let op = if st.opacity < 1.0 {
+                    format!(" stop-opacity=\"{}\"", w.num(st.opacity))
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(
+                    w.out,
+                    "      <stop offset=\"{}\" stop-color=\"#{r:02X}{gg:02X}{b:02X}\"{op}/>",
+                    w.num(st.offset)
+                );
             }
             let _ = writeln!(w.out, "    </{tag}>");
         }
@@ -855,7 +1087,11 @@ pub fn write_svg(doc: &SvgDocument) -> String {
                 SvgFillRule::NonZero => "",
                 SvgFillRule::EvenOdd => " clip-rule=\"evenodd\"",
             };
-            let _ = writeln!(w.out, "    <clipPath id=\"clip{k}\"><path d=\"{}\"{rule}/></clipPath>", w.path_data(&c.path));
+            let _ = writeln!(
+                w.out,
+                "    <clipPath id=\"clip{k}\"><path d=\"{}\"{rule}/></clipPath>",
+                w.path_data(&c.path)
+            );
         }
         w.out.push_str("  </defs>\n");
     }
@@ -863,7 +1099,12 @@ pub fn write_svg(doc: &SvgDocument) -> String {
     if doc.y_up {
         // y' = (top + bottom) - y
         let flip = [1.0, 0.0, 0.0, -1.0, 0.0, 2.0 * vb[1] + vb[3]];
-        let wrapper = SvgNode::Group { id: None, transform: Some(flip), style: SvgStyle::default(), children: doc.children.clone() };
+        let wrapper = SvgNode::Group {
+            id: None,
+            transform: Some(flip),
+            style: SvgStyle::default(),
+            children: doc.children.clone(),
+        };
         w.node(&wrapper, 1);
     } else {
         for c in &doc.children {
@@ -880,7 +1121,9 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         for k in 0..4 {
             if k <= c.len() {
                 s.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
@@ -906,13 +1149,33 @@ mod tests {
                 LineTo([20.0, 25.0]),
                 LineTo([40.0, 25.0]),
                 LineTo([40.0, 15.0]),
-                CubicTo { c1: [41.0, 17.0], c2: [43.0, 19.0], to: [45.0, 21.0] },
+                CubicTo {
+                    c1: [41.0, 17.0],
+                    c2: [43.0, 19.0],
+                    to: [45.0, 21.0]
+                },
                 // reflected about (45, 21): the last control (43, 19) gives (47, 23)
-                CubicTo { c1: [47.0, 23.0], c2: [46.0, 22.0], to: [47.0, 23.0] },
-                QuadTo { c: [50.0, 50.0], to: [60.0, 60.0] },
-                QuadTo { c: [70.0, 70.0], to: [70.0, 60.0] },
+                CubicTo {
+                    c1: [47.0, 23.0],
+                    c2: [46.0, 22.0],
+                    to: [47.0, 23.0]
+                },
+                QuadTo {
+                    c: [50.0, 50.0],
+                    to: [60.0, 60.0]
+                },
+                QuadTo {
+                    c: [70.0, 70.0],
+                    to: [70.0, 60.0]
+                },
                 // "011 1": large-arc 0, sweep 1, then x 1 (flags need no separators)
-                ArcTo { radii: [5.0, 5.0], rotation: 0.0, large_arc: false, sweep: true, to: [71.0, 61.0] },
+                ArcTo {
+                    radii: [5.0, 5.0],
+                    rotation: 0.0,
+                    large_arc: false,
+                    sweep: true,
+                    to: [71.0, 61.0]
+                },
                 Close,
                 MoveTo([11.0, 21.0]),
                 LineTo([12.0, 22.0]),
@@ -932,13 +1195,19 @@ mod tests {
 
     #[test]
     fn numbers_drop_trailing_zeros_and_negative_zero() {
-        let w = Writer { out: String::new(), precision: Some(4) };
+        let w = Writer {
+            out: String::new(),
+            precision: Some(4),
+        };
         assert_eq!(w.num(1.5), "1.5");
         assert_eq!(w.num(2.0), "2");
         assert_eq!(w.num(-0.00001), "0");
         assert_eq!(w.num(-0.0), "0");
         assert_eq!(w.num(1.23456), "1.2346");
-        let w = Writer { out: String::new(), precision: None };
+        let w = Writer {
+            out: String::new(),
+            precision: None,
+        };
         assert_eq!(w.num(0.1 + 0.2), "0.30000000000000004");
     }
 
@@ -962,7 +1231,12 @@ mod tests {
         let mut p = SvgPath::new();
         p.arc([0.0, 0.0], 1.0, 0.0, 270.0);
         match &p.commands[1] {
-            PathCommand::ArcTo { large_arc, sweep, to, .. } => {
+            PathCommand::ArcTo {
+                large_arc,
+                sweep,
+                to,
+                ..
+            } => {
                 assert!(*large_arc && *sweep);
                 assert!((to[0]).abs() < 1e-12 && (to[1] + 1.0).abs() < 1e-12);
             }
@@ -973,14 +1247,29 @@ mod tests {
         let mut p = SvgPath::new();
         p.arc([0.0, 0.0], 1.0, 0.0, -360.0);
         assert_eq!(p.commands.len(), 3);
-        assert!(p.commands[1..].iter().all(|c| matches!(c, PathCommand::ArcTo { large_arc: false, sweep: false, .. })));
+        assert!(p.commands[1..].iter().all(|c| matches!(
+            c,
+            PathCommand::ArcTo {
+                large_arc: false,
+                sweep: false,
+                ..
+            }
+        )));
     }
 
     #[test]
     fn styles_write_only_what_is_set() {
         let mut doc = SvgDocument::new(10.0, 10.0, SvgUnit::None);
-        doc.circle([5.0, 5.0], 2.0, SvgStyle::fill([255, 0, 16]).with_opacity(0.5));
-        doc.line([0.0, 0.0], [10.0, 10.0], SvgStyle::stroke([0, 0, 0], 0.1).with_dash(&[1.0, 0.5]));
+        doc.circle(
+            [5.0, 5.0],
+            2.0,
+            SvgStyle::fill([255, 0, 16]).with_opacity(0.5),
+        );
+        doc.line(
+            [0.0, 0.0],
+            [10.0, 10.0],
+            SvgStyle::stroke([0, 0, 0], 0.1).with_dash(&[1.0, 0.5]),
+        );
         doc.circle([1.0, 1.0], 1.0, SvgStyle::default());
         let text = write_svg(&doc);
         assert!(text.contains("<circle cx=\"5\" cy=\"5\" r=\"2\" fill=\"#FF0010\" fill-opacity=\"0.5\" stroke=\"none\" stroke-opacity=\"0.5\"/>"));
@@ -993,7 +1282,11 @@ mod tests {
         let mut doc = SvgDocument::new(100.0, 50.0, SvgUnit::Millimeters);
         doc.y_up = true;
         let g = doc.group(Some("layer F.Cu"), None, SvgStyle::fill([200, 52, 52]));
-        g.push(SvgNode::Polyline { points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]], closed: true, style: SvgStyle::default() });
+        g.push(SvgNode::Polyline {
+            points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]],
+            closed: true,
+            style: SvgStyle::default(),
+        });
         let text = write_svg(&doc);
         assert!(text.contains("<g transform=\"matrix(1 0 0 -1 0 50)\">"));
         assert!(text.contains("    <g id=\"layer F.Cu\" fill=\"#C83434\" stroke=\"none\">"));
@@ -1004,20 +1297,60 @@ mod tests {
     fn gradients_clips_opacity_and_images_go_in_defs_and_attributes() {
         let mut doc = SvgDocument::new(10.0, 10.0, SvgUnit::None);
         let paint = doc.gradient(SvgGradient {
-            kind: SvgGradientKind::Linear { start: [0.0, 0.0], end: [10.0, 0.0] },
-            stops: vec![SvgStop { offset: 0.0, color: [255, 0, 0], opacity: 1.0 }, SvgStop { offset: 1.0, color: [0, 0, 255], opacity: 0.5 }],
+            kind: SvgGradientKind::Linear {
+                start: [0.0, 0.0],
+                end: [10.0, 0.0],
+            },
+            stops: vec![
+                SvgStop {
+                    offset: 0.0,
+                    color: [255, 0, 0],
+                    opacity: 1.0,
+                },
+                SvgStop {
+                    offset: 1.0,
+                    color: [0, 0, 255],
+                    opacity: 0.5,
+                },
+            ],
             transform: None,
         });
-        let clip = doc.clip_path(SvgPath::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]], true), SvgFillRule::EvenOdd);
-        doc.rect([0.0, 0.0], [10.0, 10.0], 0.0, SvgStyle { fill: Some(paint), opacity: Some(0.5), clip: Some(clip), ..Default::default() });
-        let img = crate::utils::png::PngImage { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
-        doc.children.push(SvgNode::Image { origin: [1.0, 1.0], size: [2.0, 2.0], image: std::sync::Arc::new(img), style: SvgStyle::default() });
+        let clip = doc.clip_path(
+            SvgPath::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]], true),
+            SvgFillRule::EvenOdd,
+        );
+        doc.rect(
+            [0.0, 0.0],
+            [10.0, 10.0],
+            0.0,
+            SvgStyle {
+                fill: Some(paint),
+                opacity: Some(0.5),
+                clip: Some(clip),
+                ..Default::default()
+            },
+        );
+        let img = crate::utils::png::PngImage {
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 255],
+        };
+        doc.children.push(SvgNode::Image {
+            origin: [1.0, 1.0],
+            size: [2.0, 2.0],
+            image: std::sync::Arc::new(img),
+            style: SvgStyle::default(),
+        });
         let text = write_svg(&doc);
         assert!(text.contains("<linearGradient id=\"gradient0\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"0\" x2=\"10\" y2=\"0\">"), "{text}");
         assert!(text.contains("<stop offset=\"1\" stop-color=\"#0000FF\" stop-opacity=\"0.5\"/>"));
         assert!(text.contains("<clipPath id=\"clip0\"><path d=\"M0,0 L5,0 L5,5 Z\" clip-rule=\"evenodd\"/></clipPath>"));
-        assert!(text.contains("fill=\"url(#gradient0)\" opacity=\"0.5\" clip-path=\"url(#clip0)\"/>"));
-        assert!(text.contains("preserveAspectRatio=\"none\" href=\"data:image/png;base64,iVBORw0KGgo"));
+        assert!(
+            text.contains("fill=\"url(#gradient0)\" opacity=\"0.5\" clip-path=\"url(#clip0)\"/>")
+        );
+        assert!(
+            text.contains("preserveAspectRatio=\"none\" href=\"data:image/png;base64,iVBORw0KGgo")
+        );
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");

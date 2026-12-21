@@ -290,8 +290,12 @@ mod tests {
     /// make every custom pipeline layout fail at creation.
     #[test]
     fn clustered_lights_need_the_fourth_storage_buffer() {
-        assert!(!limits_support_clustered_lights(&wgpu::Limits::downlevel_webgl2_defaults()));
-        assert!(limits_support_clustered_lights(&wgpu::Limits::downlevel_defaults()));
+        assert!(!limits_support_clustered_lights(
+            &wgpu::Limits::downlevel_webgl2_defaults()
+        ));
+        assert!(limits_support_clustered_lights(
+            &wgpu::Limits::downlevel_defaults()
+        ));
         assert!(limits_support_clustered_lights(&wgpu::Limits::default()));
         let mut three = wgpu::Limits::downlevel_defaults();
         three.max_storage_buffers_per_shader_stage = CLUSTERED_LAYOUT_STORAGE_BUFFERS - 1;
@@ -300,7 +304,10 @@ mod tests {
         small.max_storage_buffer_binding_size = (1 << 20) - 1;
         assert!(!limits_support_clustered_lights(&small));
         // The default configuration fits the size asked for.
-        assert!(crate::renderer::light_clusters::LightClusterConfig::default().buffer_bytes() <= 1 << 20);
+        assert!(
+            crate::renderer::light_clusters::LightClusterConfig::default().buffer_bytes()
+                <= 1 << 20
+        );
     }
 
     /// The module custom shaders and WebGL2 compile declares no storage
@@ -309,7 +316,10 @@ mod tests {
     #[test]
     fn only_the_clustered_module_declares_the_light_list() {
         use crate::renderer::shader;
-        let (plain, clustered) = (shader::legacy_shader_source(), shader::clustered_shader_source());
+        let (plain, clustered) = (
+            shader::legacy_shader_source(),
+            shader::clustered_shader_source(),
+        );
         assert_eq!(plain.matches("var<storage").count(), 0);
         assert_eq!(clustered.matches("var<storage").count(), 1);
         assert!(clustered.contains("@group(0) @binding(5) var<storage, read> light_clusters"));

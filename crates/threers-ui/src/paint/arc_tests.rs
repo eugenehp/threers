@@ -6,9 +6,7 @@ fn svg_arcs_are_read_as_circles() {
     // A quarter, clockwise from the top to the right.
     let a = ArcShape::from_svg("M50 10 A40 40 0 0 1 90 50").unwrap();
     assert!(
-        (a.cx - 50.0).abs() < 1e-3
-            && (a.cy - 50.0).abs() < 1e-3
-            && (a.radius - 40.0).abs() < 1e-3,
+        (a.cx - 50.0).abs() < 1e-3 && (a.cy - 50.0).abs() < 1e-3 && (a.radius - 40.0).abs() < 1e-3,
         "{a:?}"
     );
     assert!(
@@ -21,10 +19,9 @@ fn svg_arcs_are_read_as_circles() {
     let back = ArcShape::from_svg("M50 10 A40 40 0 0 0 10 50").unwrap();
     assert!((back.sweep + FRAC_PI_2).abs() < 1e-4, "{back:?}");
     // Two halves round one circle: the whole ring.
-    let ring = ArcShape::from_svg(
-        "M50.000 10.000 A40 40 0 0 1 50.000 90.000 A40 40 0 0 1 50.000 10.000",
-    )
-    .unwrap();
+    let ring =
+        ArcShape::from_svg("M50.000 10.000 A40 40 0 0 1 50.000 90.000 A40 40 0 0 1 50.000 10.000")
+            .unwrap();
     assert!((ring.sweep - TAU).abs() < 1e-3);
     // Not an arc: lines, ellipses, a second circle.
     for d in [
@@ -105,9 +102,7 @@ fn circle_paths_are_painted_as_discs_and_rings() {
     let discs = scene
         .items
         .iter()
-        .filter(
-            |i| matches!(i, crate::scene::Item::Rect { rx, .. } if (*rx - 10.0).abs() < 1e-3),
-        )
+        .filter(|i| matches!(i, crate::scene::Item::Rect { rx, .. } if (*rx - 10.0).abs() < 1e-3))
         .count();
     let rings: Vec<_> = scene
         .items

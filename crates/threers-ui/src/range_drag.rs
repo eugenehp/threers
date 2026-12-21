@@ -85,7 +85,11 @@ pub struct HandleConfig {
 
 impl Default for HandleConfig {
     fn default() -> Self {
-        HandleConfig { knob: 12.0, reach: 24.0, bar_reach: 12.0 }
+        HandleConfig {
+            knob: 12.0,
+            reach: 24.0,
+            bar_reach: 12.0,
+        }
     }
 }
 
@@ -124,8 +128,19 @@ impl RangeHandles {
     /// what it aims at, and the knob is small). Across the middle of the
     /// line the touch is the content's: a tap on a short selected word is
     /// near both.
-    pub fn end_at(&self, x: f32, y: f32, start: Option<Rect>, finish: Option<Rect>, view: Rect) -> Option<RangeEnd> {
-        let HandleConfig { knob, reach, bar_reach } = self.config;
+    pub fn end_at(
+        &self,
+        x: f32,
+        y: f32,
+        start: Option<Rect>,
+        finish: Option<Rect>,
+        view: Rect,
+    ) -> Option<RangeEnd> {
+        let HandleConfig {
+            knob,
+            reach,
+            bar_reach,
+        } = self.config;
         let near = |end: RangeEnd, caret: Option<Rect>| {
             let c = caret?;
             let (kx, ky) = self.knob(end, c, view);
@@ -134,7 +149,10 @@ impl RangeHandles {
                 RangeEnd::Start => (y < c.y + c.height / 2.0, y < c.y + c.height * 0.4),
                 RangeEnd::Finish => (y > c.y + c.height / 2.0, y > c.y + c.height * 0.6),
             };
-            let by_bar = (x - c.x).abs() <= bar_reach && knob_side && y >= c.y - knob - reach && y <= c.y + c.height + knob + reach;
+            let by_bar = (x - c.x).abs() <= bar_reach
+                && knob_side
+                && y >= c.y - knob - reach
+                && y <= c.y + c.height + knob + reach;
             ((d <= reach && knob_half) || by_bar).then_some((d, end))
         };
         [near(RangeEnd::Start, start), near(RangeEnd::Finish, finish)]
@@ -145,7 +163,14 @@ impl RangeHandles {
     }
 
     /// A finger down: the end it takes, if one.
-    pub fn press(&mut self, x: f32, y: f32, start: Option<Rect>, finish: Option<Rect>, view: Rect) -> Option<RangeEnd> {
+    pub fn press(
+        &mut self,
+        x: f32,
+        y: f32,
+        start: Option<Rect>,
+        finish: Option<Rect>,
+        view: Rect,
+    ) -> Option<RangeEnd> {
         let end = self.end_at(x, y, start, finish, view)?;
         let c = match end {
             RangeEnd::Start => start,
@@ -189,13 +214,23 @@ pub struct EdgeConfig {
 impl EdgeConfig {
     /// A mouse's: only past the view's edge, and as soon as it is.
     pub fn past() -> Self {
-        EdgeConfig { inside: 0.0, slop: f32::NEG_INFINITY, ..Self::default() }
+        EdgeConfig {
+            inside: 0.0,
+            slop: f32::NEG_INFINITY,
+            ..Self::default()
+        }
     }
 }
 
 impl Default for EdgeConfig {
     fn default() -> Self {
-        EdgeConfig { inside: 28.0, slop: 8.0, slow: 80.0, fast: 1400.0, full: 90.0 }
+        EdgeConfig {
+            inside: 28.0,
+            slop: 8.0,
+            slow: 80.0,
+            fast: 1400.0,
+            full: 90.0,
+        }
     }
 }
 
@@ -214,7 +249,10 @@ impl EdgeScroll {
     }
 
     pub fn with_config(config: EdgeConfig) -> Self {
-        EdgeScroll { config, ..Self::default() }
+        EdgeScroll {
+            config,
+            ..Self::default()
+        }
     }
 
     /// A drag begins at (`x`, `y`).
@@ -227,7 +265,11 @@ impl EdgeScroll {
     pub fn speed(&self, view: Rect, y: f32) -> f32 {
         let c = &self.config;
         // (a view too short for two edges: past it only)
-        let inside = if view.height > c.inside * 3.0 { c.inside } else { 0.0 };
+        let inside = if view.height > c.inside * 3.0 {
+            c.inside
+        } else {
+            0.0
+        };
         let over = |d: f32| c.slow + (c.fast - c.slow) * (d / c.full.max(1.0)).clamp(0.0, 1.0);
         let (top, bottom) = (view.y + inside - y, y - (view.y + view.height - inside));
         if top > 0.0 && y < self.from - c.slop {
@@ -260,16 +302,30 @@ impl EdgeScroll {
 /// Where a bar of `w` × `h` goes: above the range's start, else below its
 /// finish, else (a range filling the view) across its middle; `gap` clear of
 /// the line (the handles' room), inside `view`.
-pub fn place_bar(start: Option<Rect>, finish: Option<Rect>, w: f32, h: f32, gap: f32, view: Rect) -> (f32, f32) {
+pub fn place_bar(
+    start: Option<Rect>,
+    finish: Option<Rect>,
+    w: f32,
+    h: f32,
+    gap: f32,
+    view: Rect,
+) -> (f32, f32) {
     let middle = match (start, finish) {
         (Some(a), Some(b)) if (a.y - b.y).abs() < 1.0 => (a.x + b.x) / 2.0,
         (Some(c), _) | (None, Some(c)) => c.x,
         (None, None) => view.x + view.width / 2.0,
     };
-    let x = (middle - w / 2.0).min(view.x + view.width - w - 8.0).max(view.x + 8.0);
+    let x = (middle - w / 2.0)
+        .min(view.x + view.width - w - 8.0)
+        .max(view.x + 8.0);
     let above = start.map(|c| c.y - gap - h).filter(|y| *y >= view.y);
-    let below = finish.map(|c| c.y + c.height + gap).filter(|y| y + h <= view.y + view.height);
-    (x, above.or(below).unwrap_or(view.y + (view.height - h) / 2.0))
+    let below = finish
+        .map(|c| c.y + c.height + gap)
+        .filter(|y| y + h <= view.y + view.height);
+    (
+        x,
+        above.or(below).unwrap_or(view.y + (view.height - h) / 2.0),
+    )
 }
 
 /// Content with a range selected in it, for [`RangeSelect`]. Points are the
@@ -333,8 +389,12 @@ impl RangeSelect {
 
     /// A finger down: on a handle, it takes that end. Whether it did.
     pub fn press(&mut self, content: &mut dyn RangeContent, x: f32, y: f32) -> bool {
-        let Some((start, finish)) = content.ends() else { return false };
-        let Some(end) = self.handles.press(x, y, start, finish, content.view()) else { return false };
+        let Some((start, finish)) = content.ends() else {
+            return false;
+        };
+        let Some(end) = self.handles.press(x, y, start, finish, content.view()) else {
+            return false;
+        };
         content.hold(end);
         self.start(Drag::Handle, x, y, true);
         true
@@ -358,7 +418,11 @@ impl RangeSelect {
     }
 
     fn start(&mut self, drag: Drag, x: f32, y: f32, finger: bool) {
-        let config = if finger { self.finger_edge } else { self.mouse_edge.unwrap_or_else(EdgeConfig::past) };
+        let config = if finger {
+            self.finger_edge
+        } else {
+            self.mouse_edge.unwrap_or_else(EdgeConfig::past)
+        };
         self.edge = EdgeScroll::with_config(config);
         self.edge.begin(x, y);
         (self.drag, self.at) = (Some(drag), None);
@@ -396,7 +460,10 @@ impl RangeSelect {
 
     /// Whether the drag is held at an edge: frames are wanted.
     pub fn scrolling(&self, content: &dyn RangeContent) -> bool {
-        self.drag.is_some() && self.at.is_some_and(|(_, y)| self.edge.speed(content.view(), y) != 0.0)
+        self.drag.is_some()
+            && self
+                .at
+                .is_some_and(|(_, y)| self.edge.speed(content.view(), y) != 0.0)
     }
 
     /// Time passing (each frame): a drag held at an edge scrolls the
@@ -404,8 +471,12 @@ impl RangeSelect {
     pub fn tick(&mut self, content: &mut dyn RangeContent, time: f64) -> bool {
         let dt = self.time.map_or(0.0, |t| (time - t).clamp(0.0, 0.1)) as f32;
         self.time = Some(time);
-        let (Some(_), Some((x, y))) = (self.drag, self.at) else { return false };
-        let n = self.edge.lines(content.view(), y, content.line_height(), dt);
+        let (Some(_), Some((x, y))) = (self.drag, self.at) else {
+            return false;
+        };
+        let n = self
+            .edge
+            .lines(content.view(), y, content.line_height(), dt);
         if n == 0 || !content.scroll(n) {
             return false;
         }
@@ -445,12 +516,23 @@ pub fn draw_handles(
 
 /// About how wide a bar of these labels is (14 px text).
 pub fn bar_width(labels: &[&str]) -> f32 {
-    labels.iter().map(|l| 26.0 + 8.2 * l.chars().count() as f32).sum::<f32>() + 8.0
+    labels
+        .iter()
+        .map(|l| 26.0 + 8.2 * l.chars().count() as f32)
+        .sum::<f32>()
+        + 8.0
 }
 
 /// A bar of actions at `at` ([`place_bar`]), `size` large, in `look` (its
 /// colours, border and corners): the bar, and each label's button.
-pub fn draw_bar(ui: &mut Ui, parent: NodeId, at: (f32, f32), size: (f32, f32), labels: &[&str], look: Style) -> (NodeId, Vec<NodeId>) {
+pub fn draw_bar(
+    ui: &mut Ui,
+    parent: NodeId,
+    at: (f32, f32),
+    size: (f32, f32),
+    labels: &[&str],
+    look: Style,
+) -> (NodeId, Vec<NodeId>) {
     let mut s = look;
     crate::css::apply(&mut s, "position", "absolute");
     crate::css::apply(&mut s, "align-items", "center");
@@ -479,10 +561,20 @@ pub fn draw_bar(ui: &mut Ui, parent: NodeId, at: (f32, f32), size: (f32, f32), l
 mod tests {
     use super::*;
 
-    const VIEW: Rect = Rect { x: 0.0, y: 100.0, width: 400.0, height: 300.0 };
+    const VIEW: Rect = Rect {
+        x: 0.0,
+        y: 100.0,
+        width: 400.0,
+        height: 300.0,
+    };
 
     fn caret(x: f32, y: f32) -> Rect {
-        Rect { x, y, width: 0.0, height: 20.0 }
+        Rect {
+            x,
+            y,
+            width: 0.0,
+            height: 20.0,
+        }
     }
 
     #[test]
@@ -493,10 +585,18 @@ mod tests {
         assert_eq!(h.end_at(98.0, 190.0, a, b, VIEW), Some(RangeEnd::Start));
         assert_eq!(h.end_at(122.0, 228.0, a, b, VIEW), Some(RangeEnd::Finish));
         assert_eq!(h.end_at(250.0, 210.0, a, b, VIEW), None);
-        assert_eq!(h.end_at(110.0, 210.0, a, b, VIEW), None, "the word's middle: a tap on it");
+        assert_eq!(
+            h.end_at(110.0, 210.0, a, b, VIEW),
+            None,
+            "the word's middle: a tap on it"
+        );
         assert_eq!(h.end_at(98.0, 190.0, None, None, VIEW), None);
         assert_eq!(h.press(124.0, 230.0, a, b, VIEW), Some(RangeEnd::Finish));
-        assert_eq!(h.drag(124.0, 230.0), Some((120.0, 210.0)), "not moved: where it was");
+        assert_eq!(
+            h.drag(124.0, 230.0),
+            Some((120.0, 210.0)),
+            "not moved: where it was"
+        );
         assert!(h.release() && !h.release());
         assert_eq!(h.drag(0.0, 0.0), None);
     }
@@ -504,8 +604,14 @@ mod tests {
     #[test]
     fn knobs_stay_in_the_view() {
         let h = RangeHandles::new();
-        assert_eq!(h.knob(RangeEnd::Start, caret(0.0, 100.0), VIEW), (6.0, 106.0));
-        assert_eq!(h.knob(RangeEnd::Finish, caret(400.0, 380.0), VIEW), (394.0, 394.0));
+        assert_eq!(
+            h.knob(RangeEnd::Start, caret(0.0, 100.0), VIEW),
+            (6.0, 106.0)
+        );
+        assert_eq!(
+            h.knob(RangeEnd::Finish, caret(400.0, 380.0), VIEW),
+            (394.0, 394.0)
+        );
     }
 
     #[test]
@@ -522,15 +628,23 @@ mod tests {
         assert!(e.speed(VIEW, 95.0) < 0.0);
         // parts of a line add up
         e.begin(0.0, 250.0);
-        let n: i32 = (0..60).map(|_| e.lines(VIEW, 380.0, 20.0, 1.0 / 60.0)).sum();
+        let n: i32 = (0..60)
+            .map(|_| e.lines(VIEW, 380.0, 20.0, 1.0 / 60.0))
+            .sum();
         assert_eq!(n, (near / 20.0) as i32);
     }
 
     #[test]
     fn a_bar_goes_above_then_below_then_in_the_middle() {
         let bar = |a, b| place_bar(a, b, 200.0, 40.0, 18.0, VIEW);
-        assert_eq!(bar(Some(caret(200.0, 300.0)), Some(caret(240.0, 300.0))), (120.0, 242.0));
-        assert_eq!(bar(Some(caret(10.0, 120.0)), Some(caret(40.0, 160.0))), (8.0, 198.0));
+        assert_eq!(
+            bar(Some(caret(200.0, 300.0)), Some(caret(240.0, 300.0))),
+            (120.0, 242.0)
+        );
+        assert_eq!(
+            bar(Some(caret(10.0, 120.0)), Some(caret(40.0, 160.0))),
+            (8.0, 198.0)
+        );
         assert_eq!(bar(None, None), (100.0, 230.0));
     }
 }

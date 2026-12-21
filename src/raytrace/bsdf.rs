@@ -126,7 +126,8 @@ pub fn wavelength_rgb(nm: f32) -> Vector3 {
         let s = if x < mu { s1 } else { s2 };
         (-0.5 * ((x - mu) / s).powi(2)).exp()
     };
-    let x = 1.056 * g(nm, 599.8, 37.9, 31.0) + 0.362 * g(nm, 442.0, 16.0, 26.7) - 0.065 * g(nm, 501.1, 20.4, 26.2);
+    let x = 1.056 * g(nm, 599.8, 37.9, 31.0) + 0.362 * g(nm, 442.0, 16.0, 26.7)
+        - 0.065 * g(nm, 501.1, 20.4, 26.2);
     let y = 0.821 * g(nm, 568.8, 46.9, 40.5) + 0.286 * g(nm, 530.9, 16.3, 31.1);
     let z = 1.217 * g(nm, 437.0, 11.8, 36.0) + 0.681 * g(nm, 459.0, 26.0, 13.8);
     let r = (3.240_97 * x - 1.537_383_2 * y - 0.498_610_8 * z).max(0.0);
@@ -142,12 +143,24 @@ pub fn wavelength_rgb(nm: f32) -> Vector3 {
 /// shipped for a decade.
 const SMITS: [[f32; 10]; 7] = [
     [1.0, 1.0, 0.9999, 0.9993, 0.9992, 0.9998, 1.0, 1.0, 1.0, 1.0],
-    [0.971, 0.9426, 1.0007, 1.0007, 1.0007, 1.0007, 0.1564, 0.0, 0.0, 0.0],
-    [1.0, 1.0, 0.9685, 0.2229, 0.0, 0.0458, 0.8369, 1.0, 1.0, 0.9959],
-    [0.0001, 0.0, 0.1088, 0.6651, 1.0, 1.0, 0.9996, 0.9586, 0.9685, 0.984],
-    [0.1012, 0.0515, 0.0, 0.0, 0.0, 0.0, 0.8325, 1.0149, 1.0149, 1.0149],
-    [0.0, 0.0, 0.0273, 0.7937, 1.0, 0.9418, 0.1719, 0.0, 0.0, 0.0025],
-    [1.0, 1.0, 0.8916, 0.3323, 0.0, 0.0, 0.0003, 0.0369, 0.0483, 0.0496],
+    [
+        0.971, 0.9426, 1.0007, 1.0007, 1.0007, 1.0007, 0.1564, 0.0, 0.0, 0.0,
+    ],
+    [
+        1.0, 1.0, 0.9685, 0.2229, 0.0, 0.0458, 0.8369, 1.0, 1.0, 0.9959,
+    ],
+    [
+        0.0001, 0.0, 0.1088, 0.6651, 1.0, 1.0, 0.9996, 0.9586, 0.9685, 0.984,
+    ],
+    [
+        0.1012, 0.0515, 0.0, 0.0, 0.0, 0.0, 0.8325, 1.0149, 1.0149, 1.0149,
+    ],
+    [
+        0.0, 0.0, 0.0273, 0.7937, 1.0, 0.9418, 0.1719, 0.0, 0.0, 0.0025,
+    ],
+    [
+        1.0, 1.0, 0.8916, 0.3323, 0.0, 0.0, 0.0003, 0.0369, 0.0483, 0.0496,
+    ],
 ];
 
 /// Basis spectrum `k` at `nm`, interpolated between its bins' centres.
@@ -163,9 +176,17 @@ fn smits_basis(k: usize, nm: f32) -> f32 {
 pub fn smits_spectrum(c: Vector3, nm: f32) -> f32 {
     let (r, g, b) = (c.x, c.y, c.z);
     let (w, c1, k1, c2, k2) = if r <= g && r <= b {
-        if g <= b { (r, g - r, 1, b - g, 6) } else { (r, b - r, 1, g - b, 5) }
+        if g <= b {
+            (r, g - r, 1, b - g, 6)
+        } else {
+            (r, b - r, 1, g - b, 5)
+        }
     } else if g <= r && g <= b {
-        if r <= b { (g, r - g, 2, b - r, 6) } else { (g, b - g, 2, r - b, 4) }
+        if r <= b {
+            (g, r - g, 2, b - r, 6)
+        } else {
+            (g, b - g, 2, r - b, 4)
+        }
     } else if r <= g {
         (b, r - b, 3, g - r, 5)
     } else {
@@ -185,7 +206,11 @@ pub fn spectral_lanes(u: f32) -> [f32; 3] {
 
 /// RGB `c` as spectral values at the path's three wavelengths.
 pub fn upsample(c: Vector3, lanes: [f32; 3]) -> Vector3 {
-    Vector3::new(smits_spectrum(c, lanes[0]), smits_spectrum(c, lanes[1]), smits_spectrum(c, lanes[2]))
+    Vector3::new(
+        smits_spectrum(c, lanes[0]),
+        smits_spectrum(c, lanes[1]),
+        smits_spectrum(c, lanes[2]),
+    )
 }
 
 /// The 3×3 that makes the round trip RGB → Smits spectrum → matching
@@ -210,7 +235,10 @@ pub fn spectral_correct(c: [f32; 3]) -> [f32; 3] {
 /// A path's spectral radiance back to linear sRGB: each lane's value times
 /// its wavelength's colour, averaged over the three.
 pub fn lanes_to_rgb(l: Vector3, lanes: [f32; 3]) -> Vector3 {
-    (wavelength_rgb(lanes[0]) * l.x + wavelength_rgb(lanes[1]) * l.y + wavelength_rgb(lanes[2]) * l.z) * (1.0 / 3.0)
+    (wavelength_rgb(lanes[0]) * l.x
+        + wavelength_rgb(lanes[1]) * l.y
+        + wavelength_rgb(lanes[2]) * l.z)
+        * (1.0 / 3.0)
 }
 
 /// A dispersive material's index at `nm`: three.js's spread — `ior` at
@@ -218,7 +246,8 @@ pub fn lanes_to_rgb(l: Vector3, lanes: [f32; 3]) -> Vector3 {
 /// Cauchy's 1/λ² law through 450 nm.
 pub fn dispersive_ior(ior: f32, dispersion: f32, nm: f32) -> f32 {
     let half = (ior - 1.0) * 0.025 * dispersion;
-    let s = (1.0 / (nm * nm) - 1.0 / (550.0 * 550.0)) / (1.0 / (450.0 * 450.0) - 1.0 / (550.0 * 550.0));
+    let s =
+        (1.0 / (nm * nm) - 1.0 / (550.0 * 550.0)) / (1.0 / (450.0 * 450.0) - 1.0 / (550.0 * 550.0));
     ior + half * s
 }
 
@@ -363,17 +392,20 @@ impl<'a> Bsdf<'a> {
         let transmission = surface.transmission.clamp(0.0, 1.0);
         // What subsurface scattering takes of the diffuse lobe goes under the
         // surface instead (the integrator's random walk).
-        let diffuse_share = (1.0 - metallic) * (1.0 - transmission) * (1.0 - surface.subsurface.clamp(0.0, 1.0));
+        let diffuse_share =
+            (1.0 - metallic) * (1.0 - transmission) * (1.0 - surface.subsurface.clamp(0.0, 1.0));
         let translucent = surface.diffuse_transmission.clamp(0.0, 1.0);
         let w_diffuse = luminance(surface.base_color) * diffuse_share * (1.0 - translucent);
-        let w_translucent = luminance(surface.diffuse_transmission_color) * diffuse_share * translucent;
+        let w_translucent =
+            luminance(surface.diffuse_transmission_color) * diffuse_share * translucent;
         let w_transmission = (1.0 - metallic) * transmission;
         let spec_weight = 1.0 - w_transmission;
         let w_specular = luminance(f0).max(0.04) * spec_weight;
         let w_coat = surface.clearcoat.clamp(0.0, 1.0) * 0.25;
         let sheen = surface.sheen.clamp(0.0, 1.0);
         let w_sheen = luminance(surface.sheen_color) * sheen * (1.0 - metallic);
-        let total = (w_diffuse + w_specular + w_transmission + w_coat + w_sheen + w_translucent).max(1e-6);
+        let total =
+            (w_diffuse + w_specular + w_transmission + w_coat + w_sheen + w_translucent).max(1e-6);
 
         let mut onb = Onb::new(normal);
         if surface.anisotropy_rotation != 0.0 && aniso.abs() > 1e-4 {
@@ -458,7 +490,12 @@ impl<'a> Bsdf<'a> {
         if wo.z.abs() < 1e-6 {
             return ([Vector3::ZERO; 3], 0.0);
         }
-        let (f, pdf) = self.eval_frames(wo, wi, self.coat.to_local(wo_world), self.coat.to_local(wi_world));
+        let (f, pdf) = self.eval_frames(
+            wo,
+            wi,
+            self.coat.to_local(wo_world),
+            self.coat.to_local(wi_world),
+        );
         (f, if band { 0.0 } else { pdf })
     }
 
@@ -470,13 +507,25 @@ impl<'a> Bsdf<'a> {
     /// The BSDF's value by lobe — `[diffuse + sheen, specular + clearcoat,
     /// transmission]` — and its whole density: `wo`, `wi` in the shading
     /// frame, `co`, `ci` the same two in the coat's.
-    fn eval_frames(&self, wo: Vector3, wi: Vector3, co: Vector3, ci: Vector3) -> ([Vector3; 3], f32) {
+    fn eval_frames(
+        &self,
+        wo: Vector3,
+        wi: Vector3,
+        co: Vector3,
+        ci: Vector3,
+    ) -> ([Vector3; 3], f32) {
         if let Some(table) = self.measured {
             // Opaque and reflective: both sides of the surface alike.
             if wo.z * wi.z <= 0.0 {
                 return ([Vector3::ZERO; 3], 0.0);
             }
-            let flip = |v: Vector3| if v.z < 0.0 { Vector3::new(v.x, v.y, -v.z) } else { v };
+            let flip = |v: Vector3| {
+                if v.z < 0.0 {
+                    Vector3::new(v.x, v.y, -v.z)
+                } else {
+                    v
+                }
+            };
             let f = table.eval(flip(wo), flip(wi));
             return ([f, Vector3::ZERO, Vector3::ZERO], wi.z.abs() / PI);
         }
@@ -556,7 +605,8 @@ impl<'a> Bsdf<'a> {
             let n_dot_v = wo.z.abs();
             let n_dot_h = hz.z.abs();
             let d = charlie_d(n_dot_h, self.sheen_alpha);
-            let v = (self.surface.sheen_color * self.surface.sheen) * (d * neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat);
+            let v = (self.surface.sheen_color * self.surface.sheen)
+                * (d * neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat);
             diffuse = diffuse + v.mul_componentwise(tint);
             pdf += self.p_sheen * (n_dot_l / PI);
         }
@@ -571,7 +621,8 @@ impl<'a> Bsdf<'a> {
             let denom = (4.0 * wo.z.abs() * wi.z.abs()).max(1e-9);
             let ms = self.multiscatter_gain(wo.z.abs());
             let spec = fr * (d * g / denom * under_coat * self.spec_weight);
-            glossy = glossy + Vector3::new(spec.x * ms.x, spec.y * ms.y, spec.z * ms.z).mul_componentwise(tint);
+            glossy = glossy
+                + Vector3::new(spec.x * ms.x, spec.y * ms.y, spec.z * ms.z).mul_componentwise(tint);
             pdf += self.p_specular * vndf_reflect_pdf(wo, hz, self.ax, self.ay);
         }
 
@@ -732,7 +783,8 @@ impl<'a> Bsdf<'a> {
         // A diffuse draw: the diffuse lobe, or sheen past every other.
         let diffuse_lobe = u < self.p_diffuse
             || u >= self.p_diffuse + self.p_specular + self.p_transmission + self.p_coat;
-        let translucent_lobe = u >= self.p_diffuse + self.p_specular + self.p_transmission + self.p_coat + self.p_sheen;
+        let translucent_lobe = u
+            >= self.p_diffuse + self.p_specular + self.p_transmission + self.p_coat + self.p_sheen;
         let mut coat_lobe = false;
         // The wavelength a dispersive refraction picks, if it does.
         let chosen = std::cell::Cell::new(0.0f32);
@@ -789,7 +841,11 @@ impl<'a> Bsdf<'a> {
             // is nominal.
             let (d, _, value, transmitted) = sample;
             // Under a tinted coat, the coat's own reflection aside.
-            let value = if coat_lobe { value } else { value.mul_componentwise(self.coat_absorption(wo.z.abs(), d.z.abs())) };
+            let value = if coat_lobe {
+                value
+            } else {
+                value.mul_componentwise(self.coat_absorption(wo.z.abs(), d.z.abs()))
+            };
             return Some(BsdfSample {
                 direction: wi_world,
                 value,
@@ -808,7 +864,12 @@ impl<'a> Bsdf<'a> {
         let (f, pdf) = if coat_lobe {
             self.eval(wo_world, wi_world)
         } else {
-            let ([d, g, t], pdf) = self.eval_frames(wo, sample.0, self.coat.to_local(wo_world), self.coat.to_local(wi_world));
+            let ([d, g, t], pdf) = self.eval_frames(
+                wo,
+                sample.0,
+                self.coat.to_local(wo_world),
+                self.coat.to_local(wi_world),
+            );
             (d + g + t, pdf)
         };
         if pdf <= 0.0 || (f.x <= 0.0 && f.y <= 0.0 && f.z <= 0.0) {
@@ -941,7 +1002,8 @@ impl<'a> Bsdf<'a> {
         } else if self.surface.wavelength > 0.0 {
             self.surface.wavelength
         } else {
-            let nm = WAVELENGTH_RANGE.0 + (WAVELENGTH_RANGE.1 - WAVELENGTH_RANGE.0) * rng.next_f32();
+            let nm =
+                WAVELENGTH_RANGE.0 + (WAVELENGTH_RANGE.1 - WAVELENGTH_RANGE.0) * rng.next_f32();
             chosen.set(nm);
             nm
         };
@@ -951,7 +1013,11 @@ impl<'a> Bsdf<'a> {
             // Through the wall and out of its far face: undeflected.
             wo * -1.0
         } else {
-            let eta = if spectral { dispersive_ior(eta_base, dispersion, nm) } else { eta_base };
+            let eta = if spectral {
+                dispersive_ior(eta_base, dispersion, nm)
+            } else {
+                eta_base
+            };
             let (n, ratio) = if cos_oh > 0.0 {
                 (h, 1.0 / eta)
             } else {
@@ -968,9 +1034,20 @@ impl<'a> Bsdf<'a> {
             let eta = dispersive_ior(eta_base, dispersion, nm);
             let fr = fresnel_dielectric(cos_oh, eta);
             let etap = if wo.z > 0.0 { eta } else { 1.0 / eta };
-            let t = (1.0 - fr) * weight / (etap * etap * wi.z.abs().max(1e-6)) / (1.0 - fr_avg).max(1e-6);
-            let tint = if chosen.get() > 0.0 { wavelength_rgb(nm) } else { Vector3::ONE };
-            return Some((wi, true, self.surface.base_color.mul_componentwise(tint) * t, true));
+            let t = (1.0 - fr) * weight
+                / (etap * etap * wi.z.abs().max(1e-6))
+                / (1.0 - fr_avg).max(1e-6);
+            let tint = if chosen.get() > 0.0 {
+                wavelength_rgb(nm)
+            } else {
+                Vector3::ONE
+            };
+            return Some((
+                wi,
+                true,
+                self.surface.base_color.mul_componentwise(tint) * t,
+                true,
+            ));
         }
         if smooth {
             let mut value = Vector3::ZERO;
@@ -1459,7 +1536,10 @@ mod spectral_tests {
             let [x, y, z] = spectral_correct([mean.x, mean.y, mean.z]);
             let back = Vector3::new(x, y, z);
             for (got, want) in [(back.x, c.x), (back.y, c.y), (back.z, c.z)] {
-                assert!((got - want).abs() < 0.02 * c.x.max(c.y).max(c.z) + 0.005, "{c:?} came back {back:?}");
+                assert!(
+                    (got - want).abs() < 0.02 * c.x.max(c.y).max(c.z) + 0.005,
+                    "{c:?} came back {back:?}"
+                );
             }
         }
     }
@@ -1534,7 +1614,14 @@ mod tests {
         let (n, g) = frame();
         let wo = Vector3::new(0.3, 0.1, 0.95).normalize();
         let opaque = Bsdf::new(diffuse(1.0), n, g);
-        let half = Bsdf::new(Surface { diffuse_transmission: 0.5, ..diffuse(1.0) }, n, g);
+        let half = Bsdf::new(
+            Surface {
+                diffuse_transmission: 0.5,
+                ..diffuse(1.0)
+            },
+            n,
+            g,
+        );
         let mut rng = Rng::new(5, 6);
         let (mut up, mut down, mut all) = (0.0, 0.0, 0.0);
         let m = 40_000;
@@ -1544,7 +1631,10 @@ mod tests {
                 if smp.direction.dot(n) > 0.0 {
                     up += w;
                 } else {
-                    assert!(smp.transmitted && smp.diffuse, "a translucent bounce is transmitted and diffuse");
+                    assert!(
+                        smp.transmitted && smp.diffuse,
+                        "a translucent bounce is transmitted and diffuse"
+                    );
                     down += w;
                 }
             }
@@ -1553,8 +1643,15 @@ mod tests {
             }
         }
         let (up, down, all) = (up / m as f32, down / m as f32, all / m as f32);
-        assert!(((up + down) / all - 1.0).abs() < 0.03, "{up} + {down} against {all}");
-        assert!((down / (up + down) - 0.5).abs() < 0.05, "transmitted share {}", down / (up + down));
+        assert!(
+            ((up + down) / all - 1.0).abs() < 0.03,
+            "{up} + {down} against {all}"
+        );
+        assert!(
+            (down / (up + down) - 0.5).abs() < 0.05,
+            "transmitted share {}",
+            down / (up + down)
+        );
     }
 
     #[test]

@@ -4,9 +4,9 @@
 //! problem by projected Gauss-Seidel.
 
 use super::constraint::{self, EfcState, EfcType};
+use super::efm::Skip;
 use super::math::*;
 use super::model::*;
-use super::efm::Skip;
 use super::{island, smooth, Data};
 use threers::loaders::robot::SolverKind;
 
@@ -66,7 +66,10 @@ fn solve_constraint(m: &Model, d: &mut Data, islands: Option<island::Islands>, w
             for (dofs, rows) in isl.dofs.iter().zip(&isl.efcs).filter(|x| !x.1.is_empty()) {
                 let mut s = island::restrict(d, nv, dofs, rows);
                 // (The island's own dofs, for the solver's dof blocks.)
-                s.islands = Some(island::Islands { dofs: vec![dofs.clone()], efcs: vec![rows.clone()] });
+                s.islands = Some(island::Islands {
+                    dofs: vec![dofs.clone()],
+                    efcs: vec![rows.clone()],
+                });
                 match m.opt.solver {
                     SolverKind::Newton => primal(m, &mut s, true, true),
                     SolverKind::CG => primal(m, &mut s, false, true),
@@ -166,7 +169,9 @@ fn warmstart(m: &Model, d: &mut Data, islands: Option<&island::Islands>, whole: 
     }
     // The Gauss cost of the warm start: half its distance from the smooth
     // acceleration squared, in the metric.
-    let da: Vec<f64> = (0..nv).map(|i| d.qacc_warmstart[i] - d.qacc_smooth[i]).collect();
+    let da: Vec<f64> = (0..nv)
+        .map(|i| d.qacc_warmstart[i] - d.qacc_smooth[i])
+        .collect();
     let mut mda = mul_m(d, &da);
     if d.efm.is_some() {
         super::efm::mul_add(d, &mut mda, &da);
@@ -340,8 +345,10 @@ fn make_hessian(m: &Model, d: &Data, c: &mut Ctx) {
         c.pcols = Vec::with_capacity(n);
         c.psrc = Vec::with_capacity(n);
         for cols in &d.efc_cols {
-            let mut pairs: Vec<(usize, usize)> =
-                cols.iter().map(|&k| (c.perm.as_ref().map_or(k, |p| p[k]), k)).collect();
+            let mut pairs: Vec<(usize, usize)> = cols
+                .iter()
+                .map(|&k| (c.perm.as_ref().map_or(k, |p| p[k]), k))
+                .collect();
             pairs.sort_unstable();
             c.pcols.push(pairs.iter().map(|x| x.0).collect());
             c.psrc.push(pairs.iter().map(|x| x.1).collect());
@@ -431,7 +438,11 @@ fn try_reorder(m: &Model, d: &Data, c: &Ctx) -> Option<Vec<usize>> {
     const MINFLOP: i64 = 50000;
     const MINSAVE: i64 = 25000;
     let (nv, nefc) = (c.nv, c.nefc);
-    if m.flexes.is_empty() || nv < MINNV || nv > 3 * MAXBLK || (c.s.iter().all(|r| r.is_empty()) && nefc < 16) {
+    if m.flexes.is_empty()
+        || nv < MINNV
+        || nv > 3 * MAXBLK
+        || (c.s.iter().all(|r| r.is_empty()) && nefc < 16)
+    {
         return None;
     }
     // The body of each of the problem's dofs.
@@ -476,7 +487,12 @@ fn try_reorder(m: &Model, d: &Data, c: &Ctx) -> Option<Vec<usize>> {
     // The blocks M couples, the metric's terms, and those each row of J does.
     for r in 0..nv {
         let br = dof2blk[r];
-        let s = c.s.get(r).into_iter().flatten().map(|x| x.0).filter(|&k| k < r);
+        let s =
+            c.s.get(r)
+                .into_iter()
+                .flatten()
+                .map(|x| x.0)
+                .filter(|&k| k < r);
         for cc in d.m_rows[r].iter().copied().chain(s) {
             let bc = dof2blk[cc];
             if bc != br {
@@ -622,8 +638,12 @@ fn seed_perm(m: &Model, global: &[usize], bstart: &[usize], bsz: &[usize]) -> Op
     let mut perm = vec![usize::MAX; nb];
     let mut seeded = 0;
     for i in order {
-        let Ok(l) = global.binary_search(i) else { continue };
-        let Ok(b) = bstart.binary_search(&l) else { continue };
+        let Ok(l) = global.binary_search(i) else {
+            continue;
+        };
+        let Ok(b) = bstart.binary_search(&l) else {
+            continue;
+        };
         if bsz[b] == 3 && perm[b] == usize::MAX {
             perm[b] = seeded;
             seeded += 1;
@@ -960,13 +980,19 @@ fn hessian_incremental(m: &Model, d: &Data, c: &mut Ctx, oldstate: &[EfcState]) 
         }
         let sq = d.efc_d[i].sqrt();
         let rank = if let Some(f) = &mut c.sp {
-            let x: Vec<f64> = c.psrc[i].iter().map(|&k| d.efc_j[i * nv + k] * sq).collect();
+            let x: Vec<f64> = c.psrc[i]
+                .iter()
+                .map(|&k| d.efc_j[i * nv + k] * sq)
+                .collect();
             let mut l = std::mem::take(&mut f.l);
             let rank = f.update(&mut l, &x, &c.pcols[i], is);
             f.l = l;
             rank
         } else {
-            let mut x: Vec<f64> = d.efc_j[i * nv..(i + 1) * nv].iter().map(|v| v * sq).collect();
+            let mut x: Vec<f64> = d.efc_j[i * nv..(i + 1) * nv]
+                .iter()
+                .map(|v| v * sq)
+                .collect();
             chol_update(&mut c.l, &mut x, nv, is)
         };
         if rank < nv {
@@ -1076,7 +1102,11 @@ fn scan_cone_runs(d: &Data, c: &mut Ctx) {
     while pos < nefc {
         // The last slot takes whatever is left, row by row.
         if c.cone_runs.len() == MAXCONERUNS - 1 {
-            c.cone_runs.push(ConeRun { start: pos, end: nefc, dim: 0 });
+            c.cone_runs.push(ConeRun {
+                start: pos,
+                end: nefc,
+                dim: 0,
+            });
             break;
         }
         let dim = match_cone_batch4(d, nefc, pos);
@@ -1088,7 +1118,11 @@ fn scan_cone_runs(d: &Data, c: &mut Ctx) {
                     break;
                 }
             }
-            c.cone_runs.push(ConeRun { start, end: pos, dim });
+            c.cone_runs.push(ConeRun {
+                start,
+                end: pos,
+                dim,
+            });
         } else {
             loop {
                 pos += if d.efc_type[pos] == EfcType::ContactElliptic {
@@ -1100,7 +1134,11 @@ fn scan_cone_runs(d: &Data, c: &mut Ctx) {
                     break;
                 }
             }
-            c.cone_runs.push(ConeRun { start, end: pos, dim: 0 });
+            c.cone_runs.push(ConeRun {
+                start,
+                end: pos,
+                dim: 0,
+            });
         }
     }
 }
@@ -1108,7 +1146,12 @@ fn scan_cone_runs(d: &Data, c: &mut Ctx) {
 /// Row `j` of four contiguous `dim`-row contacts from `i`, a lane
 /// each.
 fn lanes(x: &[f64], i: usize, dim: usize, j: usize) -> V4 {
-    [x[i + j], x[i + dim + j], x[i + 2 * dim + j], x[i + 3 * dim + j]]
+    [
+        x[i + j],
+        x[i + dim + j],
+        x[i + 2 * dim + j],
+        x[i + 3 * dim + j],
+    ]
 }
 
 /// The line search's quadratics and cone quantities (`PrimalPrepare`):
@@ -1407,7 +1450,11 @@ fn eval_cone4(c: &Ctx, w: &Cone4, i: usize, dim: usize, alpha: f64, exact: bool)
         // The bottom zone and the crossings (`ellipticBaseAndCross4`).
         let (q0, q1, q2) = (w.q0[l], w.q1[l], w.q2[l]);
         let dq = alpha * (alpha * q2 + q1);
-        let dqbb = if exact { (alpha * alpha) * q2 + alpha * q1 } else { dq };
+        let dqbb = if exact {
+            (alpha * alpha) * q2 + alpha * q1
+        } else {
+            dq
+        };
         let mut cc = if bot0 && bot { dqbb } else { 0.0 };
         let q22 = q2 + q2;
         let mut d0 = if bot {
@@ -1479,7 +1526,11 @@ fn eval_cone4(c: &Ctx, w: &Cone4, i: usize, dim: usize, alpha: f64, exact: bool)
             }
             let dnmt = v0 - mu * t1;
             let nmt = n - mu * t;
-            d0 += if exact { (dm * nmt) * dnmt } else { dm * (nmt * dnmt) };
+            d0 += if exact {
+                (dm * nmt) * dnmt
+            } else {
+                dm * (nmt * dnmt)
+            };
             d1 += dm * (dnmt * dnmt - (nt - mu) * (mu * det));
         }
         vc[l] = cc;
@@ -1516,10 +1567,11 @@ fn eval(d: &Data, c: &Ctx, alpha: f64, ls_iter: &mut usize) -> Pnt {
         }
     }
     // Then the capstan blocks (`PrimalEvalCapstan`).
-    let mut i = c.ne + c.nf - d.efc_type[c.ne..c.ne + c.nf]
-        .iter()
-        .filter(|t| **t == EfcType::FrictionCapstan)
-        .count();
+    let mut i = c.ne + c.nf
+        - d.efc_type[c.ne..c.ne + c.nf]
+            .iter()
+            .filter(|t| **t == EfcType::FrictionCapstan)
+            .count();
     while i < c.ne + c.nf {
         let b = super::capstan::block(d, i);
         let m = b.m;
@@ -1571,7 +1623,11 @@ fn eval(d: &Data, c: &Ctx, alpha: f64, ls_iter: &mut usize) -> Pnt {
                 } else {
                     start
                 };
-                acc_c[l] += if m_s || m_x { 0.5 * (dd * (va * vb)) } else { 0.0 };
+                acc_c[l] += if m_s || m_x {
+                    0.5 * (dd * (va * vb))
+                } else {
+                    0.0
+                };
             }
             k += 4;
         }
@@ -1989,7 +2045,11 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
         metric: d.efm.is_some(),
         prec: Default::default(),
         s: Vec::new(),
-        qfrc_smooth: if d.efm.is_some() { super::efm::smooth_force(d) } else { d.qfrc_smooth.clone() },
+        qfrc_smooth: if d.efm.is_some() {
+            super::efm::smooth_force(d)
+        } else {
+            d.qfrc_smooth.clone()
+        },
         jaref: Vec::new(),
         grad: vec![0.0; nv],
         mgrad: vec![0.0; nv],
@@ -2058,7 +2118,11 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
     let mut shift = vec![0.0; nefc];
     let mut new_shift = vec![0.0; nefc];
     let mut pending = false;
-    let mut tol = if prox_maxiter > 0 { full.max(1e-3) } else { full };
+    let mut tol = if prox_maxiter > 0 {
+        full.max(1e-3)
+    } else {
+        full
+    };
     let mut outer = 0;
     loop {
         let steps = solve_pass(m, d, &mut c, &mut p, tol);
@@ -2108,9 +2172,8 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
         pending = true;
         update_constraint(d, &mut c);
         update_grad(d, &mut c);
-        p.used_pred = p.ready
-            && gradient(&c) >= tol
-            && prox_predict(d, &mut c, &p.oldstate, old_ncone);
+        p.used_pred =
+            p.ready && gradient(&c) >= tol && prox_predict(d, &mut c, &p.oldstate, old_ncone);
         if p.used_pred {
             p.done = false;
         } else {
@@ -2482,7 +2545,11 @@ fn ar_dots(d: &Data, whole: Option<(&[usize], usize)>) -> Vec<ArDot> {
                 .map(|(at, c)| (c, at % 4))
                 .collect();
             let packed = cols.len() & !3;
-            ArDot { cols, packed, tail_first: false }
+            ArDot {
+                cols,
+                packed,
+                tail_first: false,
+            }
         })
         .collect()
 }
@@ -2494,7 +2561,9 @@ impl ArDot {
             lanes[lane] += row[c] * force[c];
         }
         let mut res = (lanes[0] + lanes[2]) + (lanes[1] + lanes[3]);
-        let rest = self.cols[self.packed..].iter().map(|&(c, _)| row[c] * force[c]);
+        let rest = self.cols[self.packed..]
+            .iter()
+            .map(|&(c, _)| row[c] * force[c]);
         if self.tail_first {
             res += rest.fold(0.0, |a, x| a + x);
         } else {
@@ -2794,7 +2863,11 @@ fn pgs(m: &Model, d: &mut Data, whole: Option<(&[usize], usize)>) {
                 let dim = dim_of(d, i);
                 let elliptic = d.efc_type[i] == EfcType::ContactElliptic;
                 // (Only an elliptic row's id is a contact's.)
-                let mu = if elliptic { d.contacts[d.efc_id[i]].friction } else { [0.0; 5] };
+                let mu = if elliptic {
+                    d.contacts[d.efc_id[i]].friction
+                } else {
+                    [0.0; 5]
+                };
                 project_cone(&mut force[i..i + dim], &mu[..dim - 1], elliptic);
                 i += dim;
             }
@@ -2907,8 +2980,9 @@ fn pgs_capstan(d: &Data, (ar, dots): (&[f64], &[ArDot]), force: &mut [f64], i: u
     let b = super::capstan::block(d, i);
     let m = b.m;
     let n = force.len();
-    let res: Vec<f64> =
-        (i..i + m).map(|r| d.efc_b[r] + dots[r].dot(&ar[r * n..], force)).collect();
+    let res: Vec<f64> = (i..i + m)
+        .map(|r| d.efc_b[r] + dots[r].dot(&ar[r * n..], force))
+        .collect();
     let old = force[i..i + m].to_vec();
     let a = extract_block(d, ar, i, m, false);
     let sq: Vec<f64> = (0..m).map(|r| a[r * (m + 1)].sqrt()).collect();
@@ -2924,7 +2998,11 @@ fn pgs_capstan(d: &Data, (ar, dots): (&[f64], &[ArDot]), force: &mut [f64], i: u
     let diag: Vec<f64> = (0..m)
         .map(|r| {
             let aii = a[r * (m + 1)];
-            if rsum[r] > 0.0 { aii * (1.0 + 1e-12) * (1.0 + rsum[r]) } else { aii }
+            if rsum[r] > 0.0 {
+                aii * (1.0 + 1e-12) * (1.0 + rsum[r])
+            } else {
+                aii
+            }
         })
         .collect();
     let shift: Vec<f64> = (0..m).map(|r| res[r] - diag[r] * old[r]).collect();

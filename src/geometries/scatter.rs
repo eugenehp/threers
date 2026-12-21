@@ -133,7 +133,9 @@ struct Surface<'a> {
 
 impl<'a> Surface<'a> {
     fn new(geometry: &'a BufferGeometry, transform: &Matrix4) -> Option<Self> {
-        let p = geometry.get_attribute("position").filter(|a| a.item_size >= 3)?;
+        let p = geometry
+            .get_attribute("position")
+            .filter(|a| a.item_size >= 3)?;
         let normals = geometry
             .get_attribute("normal")
             .filter(|a| a.item_size == 3 && a.count() == p.count())
@@ -144,7 +146,11 @@ impl<'a> Surface<'a> {
             .map(|a| &a.array[..]);
         let count = p.count();
         let index: Vec<usize> = match &geometry.index {
-            Some(ix) => ix.iter().map(|&i| i as usize).filter(|&i| i < count).collect(),
+            Some(ix) => ix
+                .iter()
+                .map(|&i| i as usize)
+                .filter(|&i| i < count)
+                .collect(),
             None => (0..count).collect(),
         };
         let at = |i: usize| -> Vector3 {
@@ -184,7 +190,9 @@ pub fn scatter_points(
     let Some(surface) = Surface::new(geometry, &transform) else {
         return Vec::new();
     };
-    let p_size = geometry.get_attribute("position").map_or(3, |a| a.item_size);
+    let p_size = geometry
+        .get_attribute("position")
+        .map_or(3, |a| a.item_size);
     let normal_matrix = Matrix3::normal_matrix(&transform);
     let mask = options
         .density_map
@@ -306,7 +314,10 @@ pub fn scatter_points(
         if options.tilt > 0.0 {
             // A lean about a random horizontal axis of the copy.
             let a = rng.next() * std::f32::consts::TAU;
-            let lean = Quaternion::from_axis_angle(Vector3::new(a.cos(), 0.0, a.sin()), rng.next() * options.tilt);
+            let lean = Quaternion::from_axis_angle(
+                Vector3::new(a.cos(), 0.0, a.sin()),
+                rng.next() * options.tilt,
+            );
             rotation = rotation.multiply(lean);
         }
         let yaw = Quaternion::from_axis_angle(Vector3::UP, rng.next() * options.yaw);
@@ -373,26 +384,64 @@ mod tests {
     #[test]
     fn points_lie_on_the_surface_and_are_spread_by_area() {
         let (g, m) = ground();
-        let pts = scatter_points(&g, m, &ScatterOptions { count: 4000, ..Default::default() });
+        let pts = scatter_points(
+            &g,
+            m,
+            &ScatterOptions {
+                count: 4000,
+                ..Default::default()
+            },
+        );
         assert_eq!(pts.len(), 4000);
         let mut quadrants = [0usize; 4];
         for p in &pts {
-            assert!(p.position.y.abs() < 1e-4, "off the ground: {:?}", p.position);
+            assert!(
+                p.position.y.abs() < 1e-4,
+                "off the ground: {:?}",
+                p.position
+            );
             assert!(p.position.x.abs() <= 5.0 + 1e-4 && p.position.z.abs() <= 5.0 + 1e-4);
             assert!((p.normal - Vector3::UP).length() < 1e-4);
             quadrants[(p.position.x > 0.0) as usize * 2 + (p.position.z > 0.0) as usize] += 1;
         }
         for q in quadrants {
-            assert!((q as f32 / 1000.0 - 1.0).abs() < 0.1, "quadrants {quadrants:?} are uneven");
+            assert!(
+                (q as f32 / 1000.0 - 1.0).abs() < 0.1,
+                "quadrants {quadrants:?} are uneven"
+            );
         }
     }
 
     #[test]
     fn the_same_seed_gives_the_same_points_and_another_does_not() {
         let (g, m) = ground();
-        let a = scatter_matrices(&g, m, &ScatterOptions { count: 50, seed: 7, ..Default::default() });
-        let b = scatter_matrices(&g, m, &ScatterOptions { count: 50, seed: 7, ..Default::default() });
-        let c = scatter_matrices(&g, m, &ScatterOptions { count: 50, seed: 8, ..Default::default() });
+        let a = scatter_matrices(
+            &g,
+            m,
+            &ScatterOptions {
+                count: 50,
+                seed: 7,
+                ..Default::default()
+            },
+        );
+        let b = scatter_matrices(
+            &g,
+            m,
+            &ScatterOptions {
+                count: 50,
+                seed: 7,
+                ..Default::default()
+            },
+        );
+        let c = scatter_matrices(
+            &g,
+            m,
+            &ScatterOptions {
+                count: 50,
+                seed: 8,
+                ..Default::default()
+            },
+        );
         assert!(a.iter().zip(&b).all(|(x, y)| x.elements == y.elements));
         assert!(a.iter().zip(&c).any(|(x, y)| x.elements != y.elements));
     }
@@ -403,7 +452,11 @@ mod tests {
         let pts = scatter_points(
             &g,
             m,
-            &ScatterOptions { count: 300, min_spacing: 0.4, ..Default::default() },
+            &ScatterOptions {
+                count: 300,
+                min_spacing: 0.4,
+                ..Default::default()
+            },
         );
         assert_eq!(pts.len(), 300);
         for (i, a) in pts.iter().enumerate() {
@@ -415,9 +468,17 @@ mod tests {
         let crowded = scatter_points(
             &g,
             m,
-            &ScatterOptions { count: 10_000, min_spacing: 1.0, ..Default::default() },
+            &ScatterOptions {
+                count: 10_000,
+                min_spacing: 1.0,
+                ..Default::default()
+            },
         );
-        assert!(crowded.len() < 200, "{} points 1 apart on 100 m²", crowded.len());
+        assert!(
+            crowded.len() < 200,
+            "{} points 1 apart on 100 m²",
+            crowded.len()
+        );
     }
 
     #[test]
@@ -435,10 +496,17 @@ mod tests {
         let pts = scatter_points(
             &g,
             m,
-            &ScatterOptions { count: 500, density_map: Some(mask), ..Default::default() },
+            &ScatterOptions {
+                count: 500,
+                density_map: Some(mask),
+                ..Default::default()
+            },
         );
         assert_eq!(pts.len(), 500);
-        assert!(pts.iter().all(|p| p.uv.x < 0.5 + 1.0 / s as f32), "a copy on the black half");
+        assert!(
+            pts.iter().all(|p| p.uv.x < 0.5 + 1.0 / s as f32),
+            "a copy on the black half"
+        );
     }
 
     #[test]
@@ -454,7 +522,10 @@ mod tests {
         let upright = scatter_points(
             &sphere,
             Matrix4::identity(),
-            &ScatterOptions { align_to_normal: 0.0, ..Default::default() },
+            &ScatterOptions {
+                align_to_normal: 0.0,
+                ..Default::default()
+            },
         );
         for p in &upright {
             assert!((Vector3::UP.apply_quaternion(p.rotation) - Vector3::UP).length() < 1e-3);
@@ -467,9 +538,15 @@ mod tests {
         let pts = scatter_points(
             &sphere,
             Matrix4::identity(),
-            &ScatterOptions { count: 300, max_slope: 0.5, ..Default::default() },
+            &ScatterOptions {
+                count: 300,
+                max_slope: 0.5,
+                ..Default::default()
+            },
         );
         assert_eq!(pts.len(), 300);
-        assert!(pts.iter().all(|p| p.normal.dot(Vector3::UP) >= 0.5f32.cos() - 1e-4));
+        assert!(pts
+            .iter()
+            .all(|p| p.normal.dot(Vector3::UP) >= 0.5f32.cos() - 1e-4));
     }
 }

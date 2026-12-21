@@ -375,7 +375,9 @@ pub fn waveform(frequency: f32, seconds: f32, volume: f32, harmonics: &[f32]) ->
 pub fn synth(seconds: f32, f: impl Fn(f32) -> f32) -> Audio {
     let rate = 44_100u32;
     let count = (seconds.max(0.0) * rate as f32) as usize;
-    let samples: Vec<f32> = (0..count).map(|i| f(i as f32 / rate as f32).clamp(-1.0, 1.0)).collect();
+    let samples: Vec<f32> = (0..count)
+        .map(|i| f(i as f32 / rate as f32).clamp(-1.0, 1.0))
+        .collect();
     Audio {
         buffer: Some(Arc::new(samples)),
         sample_rate: rate,

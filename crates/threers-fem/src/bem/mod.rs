@@ -77,7 +77,8 @@ impl Elements {
             if area <= 0.0 {
                 return Err(FemError::InvalidSurface("a triangle has zero area"));
             }
-            e.centroids.push(scale(add(add(tri[0], tri[1]), tri[2]), 1.0 / 3.0));
+            e.centroids
+                .push(scale(add(add(tri[0], tri[1]), tri[2]), 1.0 / 3.0));
             e.normals.push(nrm);
             e.areas.push(area);
             e.sizes.push(
@@ -280,7 +281,11 @@ pub(crate) fn interior_points(e: &Elements, count: usize) -> Vec<V3> {
         if e.surface.winding_number(p) < 0.5 {
             continue;
         }
-        let d = e.centroids.iter().map(|c| dist(*c, p)).fold(f64::INFINITY, f64::min);
+        let d = e
+            .centroids
+            .iter()
+            .map(|c| dist(*c, p))
+            .fold(f64::INFINITY, f64::min);
         if d >= clearance {
             out.push(p);
         }
@@ -302,7 +307,10 @@ mod tests {
         let c = scale(add(add(tri[0], tri[1]), tri[2]), 1.0 / 3.0);
         let exact = inv_r_self(c, tri);
         let numeric: f64 = integrate_self(tri, &|y: V3| 1.0 / dist(c, y));
-        assert!((exact - numeric).abs() < 1e-3 * exact, "{exact} vs {numeric}");
+        assert!(
+            (exact - numeric).abs() < 1e-3 * exact,
+            "{exact} vs {numeric}"
+        );
     }
 
     #[test]

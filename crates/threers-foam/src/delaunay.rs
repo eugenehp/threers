@@ -68,7 +68,11 @@ impl Delaunay {
             .iter()
             .map(|p| {
                 let q = (*p - origin) * scale;
-                [q.0[0].round() as i64, q.0[1].round() as i64, q.0[2].round() as i64]
+                [
+                    q.0[0].round() as i64,
+                    q.0[1].round() as i64,
+                    q.0[2].round() as i64,
+                ]
             })
             .collect();
 
@@ -85,10 +89,17 @@ impl Delaunay {
         let s = SUPER;
         // A regular tetrahedron inscribed in the cube ±2²³: its inradius
         // 2²³/√3 clears the ±2²⁰ grid more than four times over.
-        d.ipts.extend_from_slice(&[[s, s, s], [s, -s, -s], [-s, s, -s], [-s, -s, s]]);
+        d.ipts
+            .extend_from_slice(&[[s, s, s], [s, -s, -s], [-s, s, -s], [-s, -s, s]]);
         d.points = d.ipts.iter().map(|p| d.to_world(*p)).collect();
         let (a, b, c, e) = (n as u32, n as u32 + 1, n as u32 + 2, n as u32 + 3);
-        let v = if orient(d.ipts[a as usize], d.ipts[b as usize], d.ipts[c as usize], d.ipts[e as usize]) > 0 {
+        let v = if orient(
+            d.ipts[a as usize],
+            d.ipts[b as usize],
+            d.ipts[c as usize],
+            d.ipts[e as usize],
+        ) > 0
+        {
             [a, b, c, e]
         } else {
             [b, a, c, e]
@@ -132,7 +143,10 @@ impl Delaunay {
     }
     /// Live tetrahedra, super ones included.
     pub fn live_tets(&self) -> impl Iterator<Item = (usize, &Tet)> {
-        self.tets.iter().enumerate().filter(move |(i, _)| self.alive[*i])
+        self.tets
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| self.alive[*i])
     }
 
     fn build(&mut self) {
@@ -216,13 +230,19 @@ impl Delaunay {
                 let nt = match free.pop() {
                     Some(s) => s,
                     None => {
-                        self.tets.push(Tet { v: [0; 4], n: [NONE; 4] });
+                        self.tets.push(Tet {
+                            v: [0; 4],
+                            n: [NONE; 4],
+                        });
                         self.alive.push(false);
                         stamp.push(0);
                         self.tets.len() - 1
                     }
                 };
-                self.tets[nt] = Tet { v: [f[0], f[1], f[2], pv], n: [NONE, NONE, NONE, nb] };
+                self.tets[nt] = Tet {
+                    v: [f[0], f[1], f[2], pv],
+                    n: [NONE, NONE, NONE, nb],
+                };
                 self.alive[nt] = true;
                 if nb != NONE {
                     let back = &mut self.tets[nb as usize].n;
@@ -366,7 +386,10 @@ mod tests {
             }
         }
         // Empty circumspheres: no point is strictly inside any real tet's sphere.
-        let pts: Vec<P> = (0..d.n).filter(|&i| d.remap[i] == i as u32).map(|i| d.ipts[i]).collect();
+        let pts: Vec<P> = (0..d.n)
+            .filter(|&i| d.remap[i] == i as u32)
+            .map(|i| d.ipts[i])
+            .collect();
         for (_, tet) in d.real_tets() {
             let v = tet.v.map(|i| d.ipts[i as usize]);
             for &q in &pts {

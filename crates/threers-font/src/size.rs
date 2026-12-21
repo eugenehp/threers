@@ -31,20 +31,26 @@ pub struct Size {
 /// The face's line metrics in font units as FreeType reads them: `hhea`,
 /// else the `OS/2` typographic ones, else the Windows ones.
 pub fn face_line_metrics(face: &Face) -> (i64, i64, i64) {
-    let (mut asc, mut desc, mut gap) = (i64::from(face.ascender), i64::from(face.descender), i64::from(face.line_gap));
+    let (mut asc, mut desc, mut gap) = (
+        i64::from(face.ascender),
+        i64::from(face.descender),
+        i64::from(face.line_gap),
+    );
 
-    if asc == 0 && desc == 0
-        && let Some(os2) = face.os2 {
-            if os2.typo_ascender != 0 || os2.typo_descender != 0 {
-                asc = i64::from(os2.typo_ascender);
-                desc = i64::from(os2.typo_descender);
-                gap = i64::from(os2.typo_line_gap);
-            } else {
-                asc = i64::from(os2.win_ascent);
-                desc = -i64::from(os2.win_descent);
-                gap = 0;
-            }
+    if asc == 0
+        && desc == 0
+        && let Some(os2) = face.os2
+    {
+        if os2.typo_ascender != 0 || os2.typo_descender != 0 {
+            asc = i64::from(os2.typo_ascender);
+            desc = i64::from(os2.typo_descender);
+            gap = i64::from(os2.typo_line_gap);
+        } else {
+            asc = i64::from(os2.win_ascent);
+            desc = -i64::from(os2.win_descent);
+            gap = 0;
         }
+    }
 
     (asc, desc, asc - desc + gap)
 }
@@ -53,7 +59,13 @@ impl Size {
     /// `FT_Set_Char_Size( face, width, height, hres, vres )` with sizes in
     /// 26.6 points; zero sizes and resolutions take the other's, both zero
     /// resolutions 72 dpi.
-    pub fn char_size(face: &Face, mut width: i64, mut height: i64, mut hres: u32, mut vres: u32) -> Size {
+    pub fn char_size(
+        face: &Face,
+        mut width: i64,
+        mut height: i64,
+        mut hres: u32,
+        mut vres: u32,
+    ) -> Size {
         if width == 0 {
             width = height;
         } else if height == 0 {
@@ -109,6 +121,10 @@ impl Size {
         }
 
         let resolution = if x_ppem > y_ppem { hres } else { vres };
-        Size { metrics, hinted, resolution }
+        Size {
+            metrics,
+            hinted,
+            resolution,
+        }
     }
 }

@@ -11,8 +11,16 @@ fn check(mesh: &TetMesh, name: &str) {
         assert!(mesh.tet_volume(t) > 0.0, "{name}: tet {t} inverted");
     }
     let q = mesh.quality();
-    assert!(q.min_dihedral > 1.0, "{name}: min dihedral {}", q.min_dihedral);
-    assert!(q.mean_radius_ratio > 0.6, "{name}: mean radius ratio {}", q.mean_radius_ratio);
+    assert!(
+        q.min_dihedral > 1.0,
+        "{name}: min dihedral {}",
+        q.min_dihedral
+    );
+    assert!(
+        q.mean_radius_ratio > 0.6,
+        "{name}: mean radius ratio {}",
+        q.mean_radius_ratio
+    );
 }
 
 #[test]
@@ -44,7 +52,11 @@ fn torus_from_a_triangle_mesh() {
     let mesh = TetMesh::from_surface(&surface, 0.08).unwrap();
     check(&mesh, "torus");
     let want = surface.volume();
-    assert!((mesh.volume() / want - 1.0).abs() < 0.03, "{} vs {want}", mesh.volume());
+    assert!(
+        (mesh.volume() / want - 1.0).abs() < 0.03,
+        "{} vs {want}",
+        mesh.volume()
+    );
     // Genus 1 survives: the hole's centre is outside the mesh.
     let sd = SignedDistance::new(&surface).unwrap();
     assert!(sd.distance([0.0, 0.0, 0.0]) > 0.5);
@@ -65,7 +77,9 @@ fn box_keeps_its_faces_and_bevels_its_edges() {
     // The faces are flat: boundary nodes lie on the planes.
     let (s, _) = mesh.boundary_surface();
     for p in &s.vertices {
-        let on = (p[0].abs() - 1.0).abs() < 1e-6 || (p[1].abs() - 0.5).abs() < 1e-6 || (p[2].abs() - 0.5).abs() < 1e-6;
+        let on = (p[0].abs() - 1.0).abs() < 1e-6
+            || (p[1].abs() - 0.5).abs() < 1e-6
+            || (p[2].abs() - 0.5).abs() < 1e-6;
         assert!(on, "boundary node {p:?} off the box");
     }
 }

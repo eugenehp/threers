@@ -35,15 +35,29 @@ impl PageText {
         let mut kept: Vec<TextChar> = Vec::with_capacity(chars.len());
         for c in chars {
             // off the page; or drawn twice over itself (a made-up bold)
-            if c.rect[2] < 0.0 || c.rect[0] > w || c.rect[3] < 0.0 || c.rect[1] > h || c.text.is_empty() {
+            if c.rect[2] < 0.0
+                || c.rect[0] > w
+                || c.rect[3] < 0.0
+                || c.rect[1] > h
+                || c.text.is_empty()
+            {
                 continue;
             }
-            if kept.last().is_some_and(|p| p.text == c.text && (p.rect[0] - c.rect[0]).abs() < 1.0 && (p.rect[1] - c.rect[1]).abs() < 1.0) {
+            if kept.last().is_some_and(|p| {
+                p.text == c.text
+                    && (p.rect[0] - c.rect[0]).abs() < 1.0
+                    && (p.rect[1] - c.rect[1]).abs() < 1.0
+            }) {
                 continue;
             }
             kept.push(c);
         }
-        let mut t = PageText { chars: Vec::new(), string: String::new(), owner: Vec::new(), start: Vec::new() };
+        let mut t = PageText {
+            chars: Vec::new(),
+            string: String::new(),
+            owner: Vec::new(),
+            start: Vec::new(),
+        };
         for (i, c) in kept.iter().enumerate() {
             if let Some(p) = i.checked_sub(1).map(|k| &kept[k]) {
                 let ends_white = t.string.ends_with(char::is_whitespace);
@@ -120,7 +134,10 @@ impl PageText {
     pub fn rects(&self, (from, to): (usize, usize)) -> Vec<[f32; 4]> {
         let mut out: Vec<[f32; 4]> = Vec::new();
         let mut last = None;
-        for g in self.owner[from.min(self.owner.len())..to.min(self.owner.len())].iter().flatten() {
+        for g in self.owner[from.min(self.owner.len())..to.min(self.owner.len())]
+            .iter()
+            .flatten()
+        {
             if last == Some(*g) {
                 continue;
             }
@@ -128,7 +145,12 @@ impl PageText {
             let r = self.chars[*g].rect;
             match out.last_mut() {
                 Some(b) if same_line(b, &r) && r[0] >= b[0] - 1.0 => {
-                    *b = [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])];
+                    *b = [
+                        b[0].min(r[0]),
+                        b[1].min(r[1]),
+                        b[2].max(r[2]),
+                        b[3].max(r[3]),
+                    ];
                 }
                 _ => out.push(r),
             }
@@ -138,7 +160,11 @@ impl PageText {
 
     /// `string`'s characters in a range.
     pub fn slice(&self, (from, to): (usize, usize)) -> String {
-        self.string.chars().skip(from).take(to.saturating_sub(from)).collect()
+        self.string
+            .chars()
+            .skip(from)
+            .take(to.saturating_sub(from))
+            .collect()
     }
 
     /// The character at a point of the page, or the nearest on its line
@@ -147,8 +173,20 @@ impl PageText {
         let mut best: Option<(f32, usize, bool)> = None;
         for (i, c) in self.chars.iter().enumerate() {
             let r = c.rect;
-            let dy = if y < r[1] { r[1] - y } else if y > r[3] { y - r[3] } else { 0.0 };
-            let dx = if x < r[0] { r[0] - x } else if x > r[2] { x - r[2] } else { 0.0 };
+            let dy = if y < r[1] {
+                r[1] - y
+            } else if y > r[3] {
+                y - r[3]
+            } else {
+                0.0
+            };
+            let dx = if x < r[0] {
+                r[0] - x
+            } else if x > r[2] {
+                x - r[2]
+            } else {
+                0.0
+            };
             // (another line is farther than any of this one)
             let d = dy * 4.0 + dx;
             if best.is_none_or(|b| d < b.0) {
@@ -156,7 +194,13 @@ impl PageText {
             }
         }
         let (d, g, after) = best?;
-        (d < 60.0).then(|| if after { self.start.get(g + 1).copied().unwrap_or(self.owner.len()) } else { self.start[g] })
+        (d < 60.0).then(|| {
+            if after {
+                self.start.get(g + 1).copied().unwrap_or(self.owner.len())
+            } else {
+                self.start[g]
+            }
+        })
     }
 
     /// How many characters `string` has.
@@ -184,7 +228,12 @@ impl PageText {
             }
             None => {
                 // a space or a break put in: after the glyph before it, else before the next
-                if let Some(g) = self.owner[..i.min(self.owner.len())].iter().rev().flatten().next() {
+                if let Some(g) = self.owner[..i.min(self.owner.len())]
+                    .iter()
+                    .rev()
+                    .flatten()
+                    .next()
+                {
                     let r = &self.chars[*g].rect;
                     return Some(bar(r[2], r));
                 }
@@ -221,7 +270,10 @@ mod tests {
     use super::*;
 
     fn ch(t: &str, x: f32, y: f32) -> TextChar {
-        TextChar { text: t.into(), rect: [x, y, x + 6.0, y + 10.0] }
+        TextChar {
+            text: t.into(),
+            rect: [x, y, x + 6.0, y + 10.0],
+        }
     }
 
     #[test]

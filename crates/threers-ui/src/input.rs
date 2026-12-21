@@ -966,12 +966,10 @@ impl<S> Input<S> {
     /// ([`focused_text`](Self::focused_text)) makes its own input a secure
     /// one, and an on-screen keyboard does not suggest, correct or learn.
     pub fn focused_text_is_secret(&self, ui: &Ui) -> bool {
-        self.focus
-            .filter(|&f| ui.contains(f))
-            .is_some_and(|f| {
-                ui.ancestors(f)
-                    .any(|n| ui.semantics(n).is_some_and(|s| s.secret))
-            })
+        self.focus.filter(|&f| ui.contains(f)).is_some_and(|f| {
+            ui.ancestors(f)
+                .any(|n| ui.semantics(n).is_some_and(|s| s.secret))
+        })
     }
 
     /// Gives the focused text control new text and selection (what the
@@ -1323,7 +1321,9 @@ impl<S> Input<S> {
         // scroll views delay theirs: a finger that lands on a row to scroll
         // the list does not flash it. (A pointer's shows at once.)
         let rested = match self.touches.mode {
-            Some(TouchMode::Pending) => self.now.is_some_and(|n| n - self.touches.start_time >= PRESS_SHOWS),
+            Some(TouchMode::Pending) => self
+                .now
+                .is_some_and(|n| n - self.touches.start_time >= PRESS_SHOWS),
             _ => true,
         };
         let interaction = super::states::Interaction {
@@ -1515,8 +1515,8 @@ impl<S> Input<S> {
                 // the caret keys and its editing shortcuts (⌘A, ⌘Z…) — so an
                 // app-wide binding of the same key doesn't take them from it.
                 // What it doesn't use goes on to the keymap.
-                let text_first = self.wants_ime(ui)
-                    && crate::text_shortcuts::text_input_owns(key, *modifiers);
+                let text_first =
+                    self.wants_ime(ui) && crate::text_shortcuts::text_input_owns(key, *modifiers);
                 if text_first {
                     let cx = self.deliver(ui, state, t, &event);
                     let prevented = cx.prevented;
@@ -1838,7 +1838,8 @@ impl<S> Input<S> {
         let r = ui.rect(scroller);
         let y = self.pointer.1;
         // (as every drag that selects: `range_drag`)
-        let edge = crate::range_drag::EdgeScroll::with_config(crate::range_drag::EdgeConfig::past());
+        let edge =
+            crate::range_drag::EdgeScroll::with_config(crate::range_drag::EdgeConfig::past());
         let speed = edge.speed(r, y);
         if speed == 0.0 {
             return false;
@@ -2270,7 +2271,6 @@ impl<S> Input<S> {
             _ => {}
         }
     }
-
 }
 
 /// The DOM `key` a keystroke would come with.

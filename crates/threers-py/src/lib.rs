@@ -2261,7 +2261,11 @@ impl PyMaterial {
     /// ``emissive`` (hex). ``size``: the baked maps' side, default the
     /// largest input's.
     #[pyo3(signature = (layers, size=None))]
-    fn bake_layers(&mut self, layers: &Bound<'_, pyo3::types::PyList>, size: Option<u32>) -> PyResult<()> {
+    fn bake_layers(
+        &mut self,
+        layers: &Bound<'_, pyo3::types::PyList>,
+        size: Option<u32>,
+    ) -> PyResult<()> {
         use threers::materials::{bake_layers, MaskChannel, MaterialLayer};
         let mut out = Vec::new();
         for item in layers.iter() {
@@ -2272,14 +2276,19 @@ impl PyMaterial {
                 .get_item("mask")?
                 .ok_or_else(|| PyValueError::new_err("bake_layers: a layer needs a 'mask'"))?
                 .extract()?;
-            let channel: Option<String> = d.get_item("channel")?.map(|v| v.extract()).transpose()?;
+            let channel: Option<String> =
+                d.get_item("channel")?.map(|v| v.extract()).transpose()?;
             let channel = match channel.as_deref() {
                 None | Some("r") => MaskChannel::Red,
                 Some("g") => MaskChannel::Green,
                 Some("b") => MaskChannel::Blue,
                 Some("a") => MaskChannel::Alpha,
                 Some("luminance") => MaskChannel::Luminance,
-                Some(c) => return Err(PyValueError::new_err(format!("bake_layers: unknown channel {c:?}"))),
+                Some(c) => {
+                    return Err(PyValueError::new_err(format!(
+                        "bake_layers: unknown channel {c:?}"
+                    )))
+                }
             };
             let mut l = MaterialLayer::new(mask.inner.clone(), channel);
             if let Some(v) = d.get_item("invert")? {
@@ -2673,7 +2682,11 @@ impl PyMaterial {
             ),
             ("dispersion", o.dispersion.is_some(), &[Physical]),
             ("subsurface", o.subsurface.is_some(), &[Physical]),
-            ("subsurface_radius", o.subsurface_radius.is_some(), &[Physical]),
+            (
+                "subsurface_radius",
+                o.subsurface_radius.is_some(),
+                &[Physical],
+            ),
         ];
         for (name, set, allowed) in fields {
             if set && !allowed.contains(&kind) {

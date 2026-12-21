@@ -102,7 +102,10 @@ pub fn sorted_source_indices(n_values: usize, stride: usize, order: &[u32]) -> V
 
 /// The action ids JS holds that the mixer no longer caches (after an uncache).
 pub fn uncached_ids(held: &[f64], cached: &[f64]) -> Vec<f64> {
-    held.iter().copied().filter(|id| !cached.contains(id)).collect()
+    held.iter()
+        .copied()
+        .filter(|id| !cached.contains(id))
+        .collect()
 }
 
 /// What `PropertyBinding.bind` knows of a node before it follows a track's
@@ -127,14 +130,22 @@ impl NodeFacts {
     /// From the shim's flags, in field order.
     pub fn of(flags: &[u8]) -> NodeFacts {
         let f = |i: usize| flags.get(i).is_some_and(|&v| v != 0);
-        NodeFacts { material: f(0), materials: f(1), skeleton: f(2), map: f(3), material_map: f(4), named: f(5) }
+        NodeFacts {
+            material: f(0),
+            materials: f(1),
+            skeleton: f(2),
+            map: f(3),
+            material_map: f(4),
+            named: f(5),
+        }
     }
 }
 
 /// three.js `PropertyBinding.bind`'s `objectName` step: the properties to
 /// follow from the node to the object bound, or the error three.js reports.
 pub fn object_path(object_name: &str, n: NodeFacts) -> Result<Vec<String>, &'static str> {
-    const NO_MATERIAL: &str = "THREE.PropertyBinding: Can not bind to material as node does not have a material.";
+    const NO_MATERIAL: &str =
+        "THREE.PropertyBinding: Can not bind to material as node does not have a material.";
     let path: &[&str] = match object_name {
         "materials" if !n.material => return Err(NO_MATERIAL),
         "materials" if !n.materials => return Err(
@@ -159,7 +170,10 @@ pub fn object_path(object_name: &str, n: NodeFacts) -> Result<Vec<String>, &'sta
 
 /// What a bound property's setter flags after a write: a material
 /// re-reads itself (`needsUpdate`), a node its world matrix.
-pub fn version_key(has_needs_update: bool, has_matrix_world_needs_update: bool) -> Option<&'static str> {
+pub fn version_key(
+    has_needs_update: bool,
+    has_matrix_world_needs_update: bool,
+) -> Option<&'static str> {
     if has_needs_update {
         Some("needsUpdate")
     } else if has_matrix_world_needs_update {
@@ -222,14 +236,29 @@ mod tests {
 
     #[test]
     fn interpolation_names_round_trip() {
-        assert_eq!(interpolant_factory_name(2301.0), Some("InterpolantFactoryMethodLinear"));
-        assert_eq!(interpolant_factory_name(2300.0), Some("InterpolantFactoryMethodDiscrete"));
-        assert_eq!(interpolant_factory_name(2302.0), Some("InterpolantFactoryMethodSmooth"));
+        assert_eq!(
+            interpolant_factory_name(2301.0),
+            Some("InterpolantFactoryMethodLinear")
+        );
+        assert_eq!(
+            interpolant_factory_name(2300.0),
+            Some("InterpolantFactoryMethodDiscrete")
+        );
+        assert_eq!(
+            interpolant_factory_name(2302.0),
+            Some("InterpolantFactoryMethodSmooth")
+        );
         assert_eq!(interpolant_factory_name(f64::NAN), None);
         assert_eq!(interpolant_factory_name(2303.0), None);
         // three.js's switch takes the first case that matches
-        assert_eq!(interpolation_of(true, true, false), Some(INTERPOLATE_DISCRETE));
-        assert_eq!(interpolation_of(false, false, true), Some(INTERPOLATE_SMOOTH));
+        assert_eq!(
+            interpolation_of(true, true, false),
+            Some(INTERPOLATE_DISCRETE)
+        );
+        assert_eq!(
+            interpolation_of(false, false, true),
+            Some(INTERPOLATE_SMOOTH)
+        );
         assert_eq!(interpolation_of(false, false, false), None);
     }
 
@@ -243,7 +272,10 @@ mod tests {
 
     #[test]
     fn modifier_fields_match_the_codes_rust_decodes() {
-        assert_eq!(modifier_fields("noise"), Some((0, ["amplitude", "frequency", "seed"])));
+        assert_eq!(
+            modifier_fields("noise"),
+            Some((0, ["amplitude", "frequency", "seed"]))
+        );
         assert_eq!(modifier_fields("stepped").unwrap().0, 2);
         assert_eq!(modifier_fields("limit").unwrap().1, ["min", "max", ""]);
         assert_eq!(modifier_fields("bounce"), None);
@@ -267,7 +299,10 @@ mod tests {
     #[test]
     fn sorted_indices_follow_three() {
         // keys 2, 0, 1 with two values each
-        assert_eq!(sorted_source_indices(6, 2, &[2, 0, 1]), vec![4, 5, 0, 1, 2, 3]);
+        assert_eq!(
+            sorted_source_indices(6, 2, &[2, 0, 1]),
+            vec![4, 5, 0, 1, 2, 3]
+        );
         // stops at the value count; a zero stride gives nothing
         assert_eq!(sorted_source_indices(3, 1, &[1, 0, 2, 3]), vec![1, 0, 2]);
         assert!(sorted_source_indices(4, 0, &[0, 1]).is_empty());
@@ -275,23 +310,68 @@ mod tests {
 
     #[test]
     fn uncached_ids_keep_held_order() {
-        assert_eq!(uncached_ids(&[3.0, 1.0, 7.0, 2.0], &[1.0, 2.0]), vec![3.0, 7.0]);
+        assert_eq!(
+            uncached_ids(&[3.0, 1.0, 7.0, 2.0], &[1.0, 2.0]),
+            vec![3.0, 7.0]
+        );
         assert!(uncached_ids(&[1.0], &[1.0, 5.0]).is_empty());
     }
 
     #[test]
     fn object_path_follows_three_bind() {
-        let all = NodeFacts { material: true, materials: true, skeleton: true, map: false, material_map: true, named: true };
-        assert_eq!(object_path("materials", all).unwrap(), ["material", "materials"]);
+        let all = NodeFacts {
+            material: true,
+            materials: true,
+            skeleton: true,
+            map: false,
+            material_map: true,
+            named: true,
+        };
+        assert_eq!(
+            object_path("materials", all).unwrap(),
+            ["material", "materials"]
+        );
         assert_eq!(object_path("bones", all).unwrap(), ["skeleton", "bones"]);
         assert_eq!(object_path("map", all).unwrap(), ["material", "map"]);
-        assert_eq!(object_path("map", NodeFacts { map: true, ..Default::default() }).unwrap(), ["map"]);
+        assert_eq!(
+            object_path(
+                "map",
+                NodeFacts {
+                    map: true,
+                    ..Default::default()
+                }
+            )
+            .unwrap(),
+            ["map"]
+        );
         assert_eq!(object_path("userData", all).unwrap(), ["userData"]);
-        assert!(object_path("materials", NodeFacts { materials: false, ..all }).unwrap_err().contains("materials array"));
-        assert!(object_path("bones", NodeFacts::default()).unwrap_err().contains("skeleton"));
-        assert!(object_path("map", NodeFacts::default()).unwrap_err().contains("does not have a material."));
-        assert!(object_path("map", NodeFacts { material: true, ..Default::default() }).unwrap_err().contains("does not have a map"));
-        assert!(object_path("other", NodeFacts::default()).unwrap_err().contains("objectName of node undefined"));
+        assert!(object_path(
+            "materials",
+            NodeFacts {
+                materials: false,
+                ..all
+            }
+        )
+        .unwrap_err()
+        .contains("materials array"));
+        assert!(object_path("bones", NodeFacts::default())
+            .unwrap_err()
+            .contains("skeleton"));
+        assert!(object_path("map", NodeFacts::default())
+            .unwrap_err()
+            .contains("does not have a material."));
+        assert!(object_path(
+            "map",
+            NodeFacts {
+                material: true,
+                ..Default::default()
+            }
+        )
+        .unwrap_err()
+        .contains("does not have a map"));
+        assert!(object_path("other", NodeFacts::default())
+            .unwrap_err()
+            .contains("objectName of node undefined"));
         let f = NodeFacts::of(&[1, 0, 1, 0, 0, 1]);
         assert!(f.material && !f.materials && f.skeleton && !f.map && !f.material_map && f.named);
     }
@@ -313,7 +393,10 @@ mod tests {
         assert_eq!(t, [7.0, 9.0, 3.0]);
         assert_eq!(s, [2, 6, 8]);
         assert_eq!(c, [2, 0, 1]);
-        assert_eq!(split_pairs(&[1, 10, 2, 20, 3]), (vec![1, 2, 3], vec![10, 20]));
+        assert_eq!(
+            split_pairs(&[1, 10, 2, 20, 3]),
+            (vec![1, 2, 3], vec![10, 20])
+        );
         assert!(same_items(&[1, 2], &[1, 2]));
         assert!(!same_items(&[1, 2], &[1, 3]));
         assert!(!same_items(&[1], &[1, 1]));

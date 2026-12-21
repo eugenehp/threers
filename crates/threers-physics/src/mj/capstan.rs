@@ -21,11 +21,19 @@ const LO: u8 = 2;
 const EQ: u8 = 3;
 
 fn max(a: f64, b: f64) -> f64 {
-    if a > b { a } else { b }
+    if a > b {
+        a
+    } else {
+        b
+    }
 }
 
 fn min(a: f64, b: f64) -> f64 {
-    if a < b { a } else { b }
+    if a < b {
+        a
+    } else {
+        b
+    }
 }
 
 /// One block's bends: `e^β − 1`, `e^−β − 1`, `e^−β` (`capstanRatios`).
@@ -40,7 +48,11 @@ impl Ratios {
         let (mut up, mut dn, mut em) = ([0.0; MAX], [0.0; MAX], [0.0; MAX]);
         for k in 0..m {
             up[k] = if beta[k] > 0.0 { beta[k].exp_m1() } else { 0.0 };
-            dn[k] = if beta[k] > 0.0 { (-beta[k]).exp_m1() } else { 0.0 };
+            dn[k] = if beta[k] > 0.0 {
+                (-beta[k]).exp_m1()
+            } else {
+                0.0
+            };
             em[k] = 1.0 / (1.0 + up[k]);
         }
         Self { up, dn, em }
@@ -131,21 +143,38 @@ struct Solved {
 impl Face<'_> {
     /// Towards the anchor cluster along an unweighted tail
     /// (`capstanSweepTailIn`).
-    fn tail_in(&self, ks: impl Iterator<Item = usize>, left: bool, u: &S, s: &mut Sweep) -> (f64, f64) {
+    fn tail_in(
+        &self,
+        ks: impl Iterator<Item = usize>,
+        left: bool,
+        u: &S,
+        s: &mut Sweep,
+    ) -> (f64, f64) {
         let (rr, x) = (self.rr, self.x);
         let (mut a_, mut b_) = (0.0, 0.0);
         for k in ks {
             if self.sig[k] == FREE {
-                let (a, b) = if left { (u[k], u[k + 1]) } else { (u[k + 1], u[k]) };
+                let (a, b) = if left {
+                    (u[k], u[k + 1])
+                } else {
+                    (u[k + 1], u[k])
+                };
                 let dd = rr[k] * a * a + a_;
                 let inv = 1.0 / if dd > 0.0 { dd } else { MINVAL };
                 let an = rr[k] * b * b * a_ * inv;
-                let bn = b
-                    * (if left { rr[k] * a * b_ + x[k] * a_ } else { rr[k] * a * b_ - x[k] * a_ })
-                    * inv;
+                let bn =
+                    b * (if left {
+                        rr[k] * a * b_ + x[k] * a_
+                    } else {
+                        rr[k] * a * b_ - x[k] * a_
+                    }) * inv;
                 s.phi[k] = rr[k] * a * b * inv;
                 s.psi[k] = if left { b * a_ * inv } else { -b * a_ * inv };
-                s.rho[k] = (if left { x[k] * a - b_ } else { -(x[k] * a + b_) }) * inv;
+                s.rho[k] = (if left {
+                    x[k] * a - b_
+                } else {
+                    -(x[k] * a + b_)
+                }) * inv;
                 a_ = an;
                 b_ = bn;
             } else {
@@ -177,9 +206,17 @@ impl Face<'_> {
                 };
                 let diff = u[k] == 1.0
                     && u[k + 1] == 1.0
-                    && if left { s.psi[k] <= 0.5 } else { s.psi[k] >= -0.5 };
+                    && if left {
+                        s.psi[k] <= 0.5
+                    } else {
+                        s.psi[k] >= -0.5
+                    };
                 tau = if diff {
-                    if left { tau - f[k] } else { tau + f[k] }
+                    if left {
+                        tau - f[k]
+                    } else {
+                        tau + f[k]
+                    }
                 } else {
                     s.phi[k] * tau + s.rho[k]
                 };
@@ -277,7 +314,11 @@ impl Face<'_> {
     }
 
     fn wu(&self, s: &Solved, g: usize) -> f64 {
-        if s.scaled { s.wu[g] } else { self.w[g] * s.u[g] }
+        if s.scaled {
+            s.wu[g]
+        } else {
+            self.w[g] * s.u[g]
+        }
     }
 
     /// `Σ w·u·∂τ/∂(1, τ₀, ν)` along the chain (`capstanFaceForward`):
@@ -289,9 +330,17 @@ impl Face<'_> {
         for k in 0..self.m {
             if self.sig[k] == FREE {
                 let diff = u[k] == 1.0 && u[k + 1] == 1.0 && w.psi[k].abs() <= 0.5;
-                a = if diff { a + (w.psi[k] * a + w.rho[k]) } else { w.phi[k] * a + w.rho[k] };
+                a = if diff {
+                    a + (w.psi[k] * a + w.rho[k])
+                } else {
+                    w.phi[k] * a + w.rho[k]
+                };
                 b = if diff { b + w.psi[k] * b } else { w.phi[k] * b };
-                e = if diff { e + (w.psi[k] * e + eps[k]) } else { w.phi[k] * e + eps[k] };
+                e = if diff {
+                    e + (w.psi[k] * e + eps[k])
+                } else {
+                    w.phi[k] * e + eps[k]
+                };
             }
             let wuk = self.wu(s, k + 1);
             sa += wuk * a;
@@ -355,8 +404,18 @@ impl Face<'_> {
         let mut dnu = nu;
         if se > 0.0 && nu != 0.0 && samax > 4.0 * (cs.abs() + (sb * tau).abs()) {
             let nu0 = nu;
-            let shifted = |g: usize| if s.scaled { nu0 * s.wu[g] } else { nu0 * w[g] * u[g] };
-            let mut two = Sweep { phi: sw.phi, psi: sw.psi, rho: [0.0; MAX] };
+            let shifted = |g: usize| {
+                if s.scaled {
+                    nu0 * s.wu[g]
+                } else {
+                    nu0 * w[g] * u[g]
+                }
+            };
+            let mut two = Sweep {
+                phi: sw.phi,
+                psi: sw.psi,
+                rho: [0.0; MAX],
+            };
             let mut b2 = -shifted(m);
             let mut ok2 = b2.is_finite();
             for k in (0..m).rev() {
@@ -398,7 +457,11 @@ impl Face<'_> {
             if sig[k] == FREE {
                 s.f[k] = sw.psi[k] * tau + u[k + 1] * sw.rho[k] + u[k + 1] * (dnu * eps[k]);
                 let diff = u[k] == 1.0 && u[k + 1] == 1.0 && sw.psi[k].abs() <= 0.5;
-                tau = if diff { tau + s.f[k] } else { sw.phi[k] * tau + sw.rho[k] + dnu * eps[k] };
+                tau = if diff {
+                    tau + s.f[k]
+                } else {
+                    sw.phi[k] * tau + sw.rho[k] + dnu * eps[k]
+                };
             } else {
                 s.f[k] = self.r.gain(sig, k) * u[k] * tau;
             }
@@ -426,12 +489,21 @@ impl Face<'_> {
             let rf = rr[k] * s.f[k];
             let mut rfa = rf.abs();
             if sig[k] == FREE {
-                rfa = max(rfa, (free_scale * rr[k]) * max(s.t[k].abs(), s.t[k + 1].abs()));
+                rfa = max(
+                    rfa,
+                    (free_scale * rr[k]) * max(s.t[k].abs(), s.t[k + 1].abs()),
+                );
             }
             y[k] = rf + x[k];
             ya[k] = rfa + x[k].abs();
         }
-        let nw = |nu: f64, g: usize| if s.scaled { nu * s.wu[g] } else { nu * w[g] * u[g] };
+        let nw = |nu: f64, g: usize| {
+            if s.scaled {
+                nu * s.wu[g]
+            } else {
+                nu * w[g] * u[g]
+            }
+        };
         // From the tensions after the bend.
         let mut q = nw(nu, m);
         let mut qa = q.abs();
@@ -536,10 +608,24 @@ struct Projected {
 
 /// The exact projection onto the ratio bounds under diagonal `R`
 /// (`capstanProjectChain`).
-fn project_chain(m: usize, w: &S, beta: &B, c: f64, rr: &B, x: &B, strict_primal: bool) -> Projected {
+fn project_chain(
+    m: usize,
+    w: &S,
+    beta: &B,
+    c: f64,
+    rr: &B,
+    x: &B,
+    strict_primal: bool,
+) -> Projected {
     let (tol_p, tol_d) = (1e-12, 1e-11);
     let r = Ratios::new(m, beta);
-    let mut p = Projected { sig: [FREE; MAX], f: [0.0; MAX], t: [0.0; N1], cost: 0.0, rank: None };
+    let mut p = Projected {
+        sig: [FREE; MAX],
+        f: [0.0; MAX],
+        t: [0.0; N1],
+        cost: 0.0,
+        rank: None,
+    };
     p.t[..=m].fill(c);
     let mut xmax = 0.0;
     for k in 0..m {
@@ -550,7 +636,15 @@ fn project_chain(m: usize, w: &S, beta: &B, c: f64, rr: &B, x: &B, strict_primal
     let em = &r.em;
     for _ in 0..8 * m + 20 {
         let sig = p.sig;
-        let face = Face { m, sig: &sig, r: &r, w, c, rr, x };
+        let face = Face {
+            m,
+            sig: &sig,
+            r: &r,
+            w,
+            c,
+            rr,
+            x,
+        };
         let (s, ok) = face.solve();
         if !ok {
             return p;
@@ -568,10 +662,18 @@ fn project_chain(m: usize, w: &S, beta: &B, c: f64, rr: &B, x: &B, strict_primal
         for k in (0..m).filter(|&k| sig[k] == FREE) {
             let half = em[k] <= 0.5;
             let hp = |t: &S, f: &B| {
-                if half { t[k] - em[k] * t[k + 1] } else { -r.dn[k] * t[k] - em[k] * f[k] }
+                if half {
+                    t[k] - em[k] * t[k + 1]
+                } else {
+                    -r.dn[k] * t[k] - em[k] * f[k]
+                }
             };
             let hm = |t: &S, f: &B| {
-                if half { t[k + 1] - em[k] * t[k] } else { f[k] - r.dn[k] * t[k] }
+                if half {
+                    t[k + 1] - em[k] * t[k]
+                } else {
+                    f[k] - r.dn[k] * t[k]
+                }
             };
             let (hp_t, hm_t) = (hp(tt, ft), hm(tt, ft));
             let sp = if half {
@@ -715,7 +817,16 @@ fn face_factor(
     for j in 0..m {
         let mut e = [0.0; MAX];
         e[j] = 1.0;
-        let (s, ok) = Face { m, sig, r: &r, w, c: 0.0, rr, x: &e }.solve();
+        let (s, ok) = Face {
+            m,
+            sig,
+            r: &r,
+            w,
+            c: 0.0,
+            rr,
+            x: &e,
+        }
+        .solve();
         if !ok {
             return (out, 0);
         }
@@ -770,7 +881,12 @@ pub struct Block {
 pub fn block(d: &super::Data, i: usize) -> Block {
     let end = d.ne + d.nf;
     let t = d.cap_tendonid[d.efc_id[i]];
-    let mut b = Block { m: 0, beta: [0.0; MAX], weight: [0.0; MAX], tref: d.ten_tref[t] };
+    let mut b = Block {
+        m: 0,
+        beta: [0.0; MAX],
+        weight: [0.0; MAX],
+        tref: d.ten_tref[t],
+    };
     while i + b.m < end
         && d.efc_type[i + b.m] == super::constraint::EfcType::FrictionCapstan
         && d.cap_tendonid[d.efc_id[i + b.m]] == t
@@ -796,7 +912,11 @@ impl Block {
         let m = self.m;
         let (mut beta, mut w) = ([0.0; MAX], [0.0; N1]);
         for k in 0..m {
-            beta[k] = if self.beta[k] > 0.0 { min(self.beta[k], BETA_MAX) } else { 0.0 };
+            beta[k] = if self.beta[k] > 0.0 {
+                min(self.beta[k], BETA_MAX)
+            } else {
+                0.0
+            };
         }
         w[0] = max(0.0, 1.0 - self.weight[0]);
         for g in 1..m {
@@ -808,7 +928,11 @@ impl Block {
             sum += x;
         }
         for x in &mut w[..=m] {
-            *x = if sum > MINVAL { *x / sum } else { 1.0 / (m + 1) as f64 };
+            *x = if sum > MINVAL {
+                *x / sum
+            } else {
+                1.0 / (m + 1) as f64
+            };
         }
         (beta, w)
     }
@@ -875,8 +999,16 @@ impl Block {
         if p.rank.is_some_and(|r| r > 0) {
             let ratios = Ratios::new(m, &beta);
             let e = load(dir, m);
-            let (s, good) =
-                Face { m, sig: &p.sig, r: &ratios, w: &w, c: 0.0, rr: &r, x: &e }.solve();
+            let (s, good) = Face {
+                m,
+                sig: &p.sig,
+                r: &ratios,
+                w: &w,
+                c: 0.0,
+                rr: &r,
+                x: &e,
+            }
+            .solve();
             ok = good;
             if ok {
                 for k in 0..m {
@@ -884,7 +1016,11 @@ impl Block {
                 }
             }
         }
-        let sig = if p.rank.is_some() && ok { pack(m, &p.sig) } else { -1 };
+        let sig = if p.rank.is_some() && ok {
+            pack(m, &p.sig)
+        } else {
+            -1
+        };
         (p.f, hdir, sig)
     }
 

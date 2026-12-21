@@ -8,7 +8,9 @@
 
 use threers::gpu::GpuContext;
 use threers::renderer::{RenderTarget, Renderer};
-use threers::{BasicMaterial, Color, Mesh, Object3D, PerspectiveCamera, PlaneGeometry, Scene, Vector3};
+use threers::{
+    BasicMaterial, Color, Mesh, Object3D, PerspectiveCamera, PlaneGeometry, Scene, Vector3,
+};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -26,15 +28,29 @@ fn read(gpu: &GpuContext, tex: &wgpu::Texture) -> Vec<u8> {
         tex.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
         },
-        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
     );
     gpu.queue.submit(Some(encoder.finish()));
-    buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
     let data = buffer.slice(..).get_mapped_range().expect("mapped");
-    data.chunks(row as usize).flat_map(|r| r[..(w * 4) as usize].to_vec()).collect()
+    data.chunks(row as usize)
+        .flat_map(|r| r[..(w * 4) as usize].to_vec())
+        .collect()
 }
 
 /// An opaque red plane behind a half-transparent white one.
@@ -92,7 +108,15 @@ fn sizes_drawn_in_turn_match_each_drawn_alone() {
     for (i, &s) in sizes.iter().enumerate() {
         let img = draw(&gpu, &mut r, s);
         let want = &alone[distinct.iter().position(|&d| d == s).expect("one of them")];
-        let worst = img.iter().zip(want).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
-        assert!(worst <= 1, "draw {i} at {s:?} differs from the size drawn alone by {worst}");
+        let worst = img
+            .iter()
+            .zip(want)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            worst <= 1,
+            "draw {i} at {s:?} differs from the size drawn alone by {worst}"
+        );
     }
 }

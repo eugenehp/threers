@@ -37,7 +37,11 @@ pub const FLY_MOVE_KEYS: [&str; 12] = [
 
 /// What a `drag` event writes back onto the dragged object from its node:
 /// the quaternion in rotate mode, else the position, as `(field, values)`.
-pub fn drag_pose(rotate: bool, position: [f64; 3], quaternion: [f64; 4]) -> (&'static str, Vec<f64>) {
+pub fn drag_pose(
+    rotate: bool,
+    position: [f64; 3],
+    quaternion: [f64; 4],
+) -> (&'static str, Vec<f64>) {
     if rotate {
         ("quaternion", quaternion.to_vec())
     } else {
@@ -251,12 +255,34 @@ mod tests {
         let obj = object(math::IDENTITY_Q);
         let mut tc = rotating(None, "world");
         let a = 50f64.to_radians();
-        let ev = drag(&mut tc, &cam, &obj, "Z", [0.8, 0.0, 0.0], [0.8 * a.cos(), 0.8 * a.sin(), 0.0]);
-        assert!((tc.rotation_angle() - a).abs() < 1e-9, "{}", tc.rotation_angle());
-        assert!(close(&quaternion(&ev), &about_z(50.0), 1e-9), "{:?}", quaternion(&ev));
+        let ev = drag(
+            &mut tc,
+            &cam,
+            &obj,
+            "Z",
+            [0.8, 0.0, 0.0],
+            [0.8 * a.cos(), 0.8 * a.sin(), 0.0],
+        );
+        assert!(
+            (tc.rotation_angle() - a).abs() < 1e-9,
+            "{}",
+            tc.rotation_angle()
+        );
+        assert!(
+            close(&quaternion(&ev), &about_z(50.0), 1e-9),
+            "{:?}",
+            quaternion(&ev)
+        );
         // The other way round is a negative angle.
         let mut tc = rotating(None, "world");
-        let ev = drag(&mut tc, &cam, &obj, "Z", [0.8, 0.0, 0.0], [0.8 * a.cos(), -0.8 * a.sin(), 0.0]);
+        let ev = drag(
+            &mut tc,
+            &cam,
+            &obj,
+            "Z",
+            [0.8, 0.0, 0.0],
+            [0.8 * a.cos(), -0.8 * a.sin(), 0.0],
+        );
         assert!(close(&quaternion(&ev), &about_z(-50.0), 1e-9));
     }
 
@@ -268,9 +294,23 @@ mod tests {
         for (deg, snapped) in [(50.0, 45.0_f64), (70.0, 90.0), (20.0, 0.0), (-30.0, -45.0)] {
             let mut tc = rotating(Some(step), "world");
             let a = f64::to_radians(deg);
-            let ev = drag(&mut tc, &cam, &obj, "Z", [0.8, 0.0, 0.0], [0.8 * a.cos(), 0.8 * a.sin(), 0.0]);
-            assert!((tc.rotation_angle() - snapped.to_radians()).abs() < 1e-12, "{deg}°");
-            assert!(close(&quaternion(&ev), &about_z(snapped), 1e-12), "{deg}°: {:?}", quaternion(&ev));
+            let ev = drag(
+                &mut tc,
+                &cam,
+                &obj,
+                "Z",
+                [0.8, 0.0, 0.0],
+                [0.8 * a.cos(), 0.8 * a.sin(), 0.0],
+            );
+            assert!(
+                (tc.rotation_angle() - snapped.to_radians()).abs() < 1e-12,
+                "{deg}°"
+            );
+            assert!(
+                close(&quaternion(&ev), &about_z(snapped), 1e-12),
+                "{deg}°: {:?}",
+                quaternion(&ev)
+            );
         }
     }
 
@@ -284,8 +324,19 @@ mod tests {
         for space in ["local", "world"] {
             let mut tc = rotating(Some(PI / 4.0), space);
             let (a, b) = (30f64.to_radians(), 80f64.to_radians());
-            let ev = drag(&mut tc, &cam, &obj, "Z", [0.8 * a.cos(), 0.8 * a.sin(), 0.0], [0.8 * b.cos(), 0.8 * b.sin(), 0.0]);
-            assert!(close(&quaternion(&ev), &about_z(75.0), 1e-9), "{space}: {:?}", quaternion(&ev));
+            let ev = drag(
+                &mut tc,
+                &cam,
+                &obj,
+                "Z",
+                [0.8 * a.cos(), 0.8 * a.sin(), 0.0],
+                [0.8 * b.cos(), 0.8 * b.sin(), 0.0],
+            );
+            assert!(
+                close(&quaternion(&ev), &about_z(75.0), 1e-9),
+                "{space}: {:?}",
+                quaternion(&ev)
+            );
         }
     }
 
@@ -300,10 +351,24 @@ mod tests {
             tc
         };
         // ×2.6 along X → 2.5; Y and Z untouched.
-        let ev = drag(&mut scaling(), &cam, &obj, "X", [0.5, 0.0, 0.0], [1.3, 0.0, 0.0]);
+        let ev = drag(
+            &mut scaling(),
+            &cam,
+            &obj,
+            "X",
+            [0.5, 0.0, 0.0],
+            [1.3, 0.0, 0.0],
+        );
         assert_eq!(scale(&ev), [2.5, 1.0, 1.0]);
         // ×0.1 rounds to 0, which three.js replaces by the step.
-        let ev = drag(&mut scaling(), &cam, &obj, "X", [0.5, 0.0, 0.0], [0.05, 0.0, 0.0]);
+        let ev = drag(
+            &mut scaling(),
+            &cam,
+            &obj,
+            "X",
+            [0.5, 0.0, 0.0],
+            [0.05, 0.0, 0.0],
+        );
         assert_eq!(scale(&ev), [0.5, 1.0, 1.0]);
     }
 
@@ -328,9 +393,18 @@ mod tests {
 
     #[test]
     fn pointer_ndc_matches_three() {
-        assert_eq!(pointer_ndc([10.0, 20.0], [10.0, 20.0], [200.0, 100.0]), [-1.0, 1.0]);
-        assert_eq!(pointer_ndc([210.0, 120.0], [10.0, 20.0], [200.0, 100.0]), [1.0, -1.0]);
-        assert_eq!(pointer_ndc([60.0, 45.0], [10.0, 20.0], [200.0, 100.0]), [-0.5, 0.5]);
+        assert_eq!(
+            pointer_ndc([10.0, 20.0], [10.0, 20.0], [200.0, 100.0]),
+            [-1.0, 1.0]
+        );
+        assert_eq!(
+            pointer_ndc([210.0, 120.0], [10.0, 20.0], [200.0, 100.0]),
+            [1.0, -1.0]
+        );
+        assert_eq!(
+            pointer_ndc([60.0, 45.0], [10.0, 20.0], [200.0, 100.0]),
+            [-0.5, 0.5]
+        );
     }
 
     #[test]
@@ -370,11 +444,29 @@ mod tests {
     #[test]
     fn events_map_to_props_poses_and_dispatches() {
         let v = PropValue::Bool(true);
-        assert_eq!(emit_of(&TcEvent::Prop("dragging", v.clone())), Emit::Prop("dragging", &v));
-        assert_eq!(emit_of(&TcEvent::SetScale([1.0, 2.0, 3.0])), Emit::Pose("scale", &[1.0, 2.0, 3.0]));
-        assert_eq!(emit_of(&TcEvent::MouseUp("rotate".into())), Emit::Event("mouseUp", Some("rotate")));
-        assert_eq!(emit_of(&TcEvent::ObjectChange), Emit::Event("objectChange", None));
-        assert_eq!(drag_pose(true, [1.0; 3], [0.0, 0.0, 0.0, 1.0]).0, "quaternion");
-        assert_eq!(drag_pose(false, [1.0; 3], [0.0, 0.0, 0.0, 1.0]), ("position", vec![1.0; 3]));
+        assert_eq!(
+            emit_of(&TcEvent::Prop("dragging", v.clone())),
+            Emit::Prop("dragging", &v)
+        );
+        assert_eq!(
+            emit_of(&TcEvent::SetScale([1.0, 2.0, 3.0])),
+            Emit::Pose("scale", &[1.0, 2.0, 3.0])
+        );
+        assert_eq!(
+            emit_of(&TcEvent::MouseUp("rotate".into())),
+            Emit::Event("mouseUp", Some("rotate"))
+        );
+        assert_eq!(
+            emit_of(&TcEvent::ObjectChange),
+            Emit::Event("objectChange", None)
+        );
+        assert_eq!(
+            drag_pose(true, [1.0; 3], [0.0, 0.0, 0.0, 1.0]).0,
+            "quaternion"
+        );
+        assert_eq!(
+            drag_pose(false, [1.0; 3], [0.0, 0.0, 0.0, 1.0]),
+            ("position", vec![1.0; 3])
+        );
     }
 }

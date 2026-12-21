@@ -16,7 +16,10 @@ fn number(v: &JsValue) -> Option<f64> {
     if let Some(b) = v.as_bool() {
         return Some(b as u8 as f64);
     }
-    Some(v.as_f64().unwrap_or_else(|| js_sys::Number::from(v.clone()).value_of()))
+    Some(
+        v.as_f64()
+            .unwrap_or_else(|| js_sys::Number::from(v.clone()).value_of()),
+    )
 }
 
 fn put(pass: &WebPass, p: &Param, x: f64) -> bool {
@@ -105,7 +108,11 @@ pub fn shim_pass_set_size(pass: &WebPass, class: &str, width: f64, height: f64) 
 /// [0, 1]; none clears it.
 #[wasm_bindgen(js_name = shimPassSetLut)]
 pub fn shim_pass_set_lut(pass: &WebPass, size: f64, data: JsValue) -> bool {
-    let size = if size.is_finite() && size > 0.0 { size as u32 } else { 0 };
+    let size = if size.is_finite() && size > 0.0 {
+        size as u32
+    } else {
+        0
+    };
     let bytes = data.is_instance_of::<js_sys::Uint8Array>()
         || data.is_instance_of::<js_sys::Uint8ClampedArray>();
     let texels = if data.is_object() {

@@ -3,7 +3,10 @@
 //! property it must have or a brute-force answer, not against itself.
 
 use super::field::{CurveContext, Field, MeshContext, PointContext};
-use super::functions::{self, Blend, BoolOp, CompareOp, CompareType, Function, MapInterp, Metric, NoiseType, TexOut, VectorMode, VoronoiFeature};
+use super::functions::{
+    self, Blend, BoolOp, CompareOp, CompareType, Function, MapInterp, Metric, NoiseType, TexOut,
+    VectorMode, VoronoiFeature,
+};
 use super::geometry::{Column, Curves, Domain, Geometry, Mesh, Value};
 use super::topology::{self, Topology};
 use super::{elements, nodes, NodeTree};
@@ -47,34 +50,123 @@ fn corner_lookups_agree_with_the_mesh() {
     let g = nodes::subdivide_mesh(&nodes::mesh_cube(Vector3::ONE), 1);
     let m = mesh(&g);
     let corners = m.corner_verts.len();
-    let face = ints(on(m, Domain::Corner, &t(Topology::FaceOfCorner { corner: a(Field::Index), index_in_face: false })));
-    let at = ints(on(m, Domain::Corner, &t(Topology::FaceOfCorner { corner: a(Field::Index), index_in_face: true })));
+    let face = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::FaceOfCorner {
+            corner: a(Field::Index),
+            index_in_face: false,
+        }),
+    ));
+    let at = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::FaceOfCorner {
+            corner: a(Field::Index),
+            index_in_face: true,
+        }),
+    ));
     for c in 0..corners {
         assert!(m.corner_range(face[c] as usize).contains(&c), "corner {c}");
         assert_eq!(m.corner_range(face[c] as usize).start + at[c] as usize, c);
     }
-    let face_f = Field::topology(Topology::FaceOfCorner { corner: a(Field::Index), index_in_face: false });
-    let k_f = Field::topology(Topology::FaceOfCorner { corner: a(Field::Index), index_in_face: true });
-    let again = ints(on(m, Domain::Corner, &t(Topology::CornersOfFace { face: a(face_f), weights: a(Field::Index), sort_index: a(k_f), total: false })));
+    let face_f = Field::topology(Topology::FaceOfCorner {
+        corner: a(Field::Index),
+        index_in_face: false,
+    });
+    let k_f = Field::topology(Topology::FaceOfCorner {
+        corner: a(Field::Index),
+        index_in_face: true,
+    });
+    let again = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::CornersOfFace {
+            face: a(face_f),
+            weights: a(Field::Index),
+            sort_index: a(k_f),
+            total: false,
+        }),
+    ));
     assert_eq!(again, (0..corners as i32).collect::<Vec<_>>());
-    let vert = ints(on(m, Domain::Corner, &t(Topology::VertexOfCorner { corner: a(Field::Index) })));
-    assert_eq!(vert, m.corner_verts.iter().map(|&v| v as i32).collect::<Vec<_>>());
+    let vert = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::VertexOfCorner {
+            corner: a(Field::Index),
+        }),
+    ));
+    assert_eq!(
+        vert,
+        m.corner_verts.iter().map(|&v| v as i32).collect::<Vec<_>>()
+    );
     let edges = m.edges();
-    let next = ints(on(m, Domain::Corner, &t(Topology::EdgesOfCorner { corner: a(Field::Index), previous: false })));
-    let prev = ints(on(m, Domain::Corner, &t(Topology::EdgesOfCorner { corner: a(Field::Index), previous: true })));
-    let before = ints(on(m, Domain::Corner, &t(Topology::OffsetCornerInFace { corner: a(Field::Index), offset: a(Field::from(-1)) })));
-    let after = ints(on(m, Domain::Corner, &t(Topology::OffsetCornerInFace { corner: a(Field::Index), offset: a(Field::from(1)) })));
+    let next = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::EdgesOfCorner {
+            corner: a(Field::Index),
+            previous: false,
+        }),
+    ));
+    let prev = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::EdgesOfCorner {
+            corner: a(Field::Index),
+            previous: true,
+        }),
+    ));
+    let before = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::OffsetCornerInFace {
+            corner: a(Field::Index),
+            offset: a(Field::from(-1)),
+        }),
+    ));
+    let after = ints(on(
+        m,
+        Domain::Corner,
+        &t(Topology::OffsetCornerInFace {
+            corner: a(Field::Index),
+            offset: a(Field::from(1)),
+        }),
+    ));
     for c in 0..corners {
         let (v, w) = (m.corner_verts[c], m.corner_verts[after[c] as usize]);
-        assert_eq!(edges[next[c] as usize], [v.min(w), v.max(w)], "next edge of corner {c}");
-        assert_eq!(prev[c], next[before[c] as usize], "previous edge of corner {c}");
+        assert_eq!(
+            edges[next[c] as usize],
+            [v.min(w), v.max(w)],
+            "next edge of corner {c}"
+        );
+        assert_eq!(
+            prev[c], next[before[c] as usize],
+            "previous edge of corner {c}"
+        );
         // Offsetting a whole face round comes back.
         let n = m.corner_range(face[c] as usize).len() as i32;
-        let round = ints(on(m, Domain::Corner, &t(Topology::OffsetCornerInFace { corner: a(Field::from(c as i32)), offset: a(Field::from(n)) })));
+        let round = ints(on(
+            m,
+            Domain::Corner,
+            &t(Topology::OffsetCornerInFace {
+                corner: a(Field::from(c as i32)),
+                offset: a(Field::from(n)),
+            }),
+        ));
         assert_eq!(round[0], c as i32);
     }
     // Totals: quads have four corners.
-    let total = ints(on(m, Domain::Face, &t(Topology::CornersOfFace { face: a(Field::Index), weights: a(Field::from(0.0)), sort_index: a(Field::from(0)), total: true })));
+    let total = ints(on(
+        m,
+        Domain::Face,
+        &t(Topology::CornersOfFace {
+            face: a(Field::Index),
+            weights: a(Field::from(0.0)),
+            sort_index: a(Field::from(0)),
+            total: true,
+        }),
+    ));
     assert!(total.iter().all(|&n| n == 4));
 }
 
@@ -86,25 +178,76 @@ fn vertex_lookups_count_and_sort() {
     let g = nodes::mesh_grid(2.0, 2.0, 4, 4);
     let m = mesh(&g);
     let point_edges = topology::point_edges(m.positions.len(), &m.edges());
-    let total = ints(on(m, Domain::Point, &t(Topology::EdgesOfVertex { vertex: a(Field::Index), weights: a(Field::from(0.0)), sort_index: a(Field::from(0)), total: true })));
-    let corners = ints(on(m, Domain::Point, &t(Topology::CornersOfVertex { vertex: a(Field::Index), weights: a(Field::from(0.0)), sort_index: a(Field::from(0)), total: true })));
+    let total = ints(on(
+        m,
+        Domain::Point,
+        &t(Topology::EdgesOfVertex {
+            vertex: a(Field::Index),
+            weights: a(Field::from(0.0)),
+            sort_index: a(Field::from(0)),
+            total: true,
+        }),
+    ));
+    let corners = ints(on(
+        m,
+        Domain::Point,
+        &t(Topology::CornersOfVertex {
+            vertex: a(Field::Index),
+            weights: a(Field::from(0.0)),
+            sort_index: a(Field::from(0)),
+            total: true,
+        }),
+    ));
     for p in 0..m.positions.len() {
         assert_eq!(total[p] as usize, point_edges[p].len());
-        assert_eq!(corners[p] as usize, m.corner_verts.iter().filter(|&&v| v as usize == p).count());
+        assert_eq!(
+            corners[p] as usize,
+            m.corner_verts.iter().filter(|&&v| v as usize == p).count()
+        );
     }
     assert_eq!(total[0], 2);
     assert_eq!(total[5], 4);
     // Longest edge last by weight −length: sort index 0 is the longest… all
     // grid edges are alike, so weight by the edge's other end's x instead.
-    let other_x = Field::topology(Topology::EdgeVertices { second: true, position: true }).x();
-    let first = ints(on(m, Domain::Point, &t(Topology::EdgesOfVertex { vertex: a(Field::Index), weights: a(other_x.clone()), sort_index: a(Field::from(0)), total: false })));
+    let other_x = Field::topology(Topology::EdgeVertices {
+        second: true,
+        position: true,
+    })
+    .x();
+    let first = ints(on(
+        m,
+        Domain::Point,
+        &t(Topology::EdgesOfVertex {
+            vertex: a(Field::Index),
+            weights: a(other_x.clone()),
+            sort_index: a(Field::from(0)),
+            total: false,
+        }),
+    ));
     // Sort Index wraps: each point's own edge count lands back on 0.
-    let count = Field::topology(Topology::EdgesOfVertex { vertex: a(Field::Index), weights: a(Field::from(0.0)), sort_index: a(Field::from(0)), total: true });
-    let wrapped = ints(on(m, Domain::Point, &t(Topology::EdgesOfVertex { vertex: a(Field::Index), weights: a(other_x.clone()), sort_index: a(count), total: false })));
+    let count = Field::topology(Topology::EdgesOfVertex {
+        vertex: a(Field::Index),
+        weights: a(Field::from(0.0)),
+        sort_index: a(Field::from(0)),
+        total: true,
+    });
+    let wrapped = ints(on(
+        m,
+        Domain::Point,
+        &t(Topology::EdgesOfVertex {
+            vertex: a(Field::Index),
+            weights: a(other_x.clone()),
+            sort_index: a(count),
+            total: false,
+        }),
+    ));
     let edges = m.edges();
     let xs: Vec<f32> = edges.iter().map(|e| m.positions[e[1] as usize].x).collect();
     for p in 0..m.positions.len() {
-        let min = point_edges[p].iter().map(|&e| xs[e]).fold(f32::INFINITY, f32::min);
+        let min = point_edges[p]
+            .iter()
+            .map(|&e| xs[e])
+            .fold(f32::INFINITY, f32::min);
         assert_eq!(xs[first[p] as usize], min, "point {p}");
         assert_eq!(wrapped[p], first[p]);
     }
@@ -115,8 +258,25 @@ fn edge_vertices_read_each_edge() {
     let g = nodes::mesh_cube(Vector3::ONE);
     let m = mesh(&g);
     let edges = m.edges();
-    let v1 = ints(on(m, Domain::Edge, &t(Topology::EdgeVertices { second: false, position: false })));
-    let p2: Vec<Vector3> = on(m, Domain::Edge, &t(Topology::EdgeVertices { second: true, position: true })).iter().map(|v| v.as_vector()).collect();
+    let v1 = ints(on(
+        m,
+        Domain::Edge,
+        &t(Topology::EdgeVertices {
+            second: false,
+            position: false,
+        }),
+    ));
+    let p2: Vec<Vector3> = on(
+        m,
+        Domain::Edge,
+        &t(Topology::EdgeVertices {
+            second: true,
+            position: true,
+        }),
+    )
+    .iter()
+    .map(|v| v.as_vector())
+    .collect();
     assert_eq!(edges.len(), 12);
     for (e, [x, y]) in edges.iter().enumerate() {
         assert_eq!(v1[e] as u32, *x);
@@ -125,8 +285,14 @@ fn edge_vertices_read_each_edge() {
 }
 
 fn two_curves() -> Curves {
-    let mut c = Curves::single((0..5).map(|i| Vector3::new(i as f32, 0.0, 0.0)).collect(), false);
-    c.append(&Curves::single((0..4).map(|i| Vector3::new(0.0, i as f32, 0.0)).collect(), true));
+    let mut c = Curves::single(
+        (0..5).map(|i| Vector3::new(i as f32, 0.0, 0.0)).collect(),
+        false,
+    );
+    c.append(&Curves::single(
+        (0..4).map(|i| Vector3::new(0.0, i as f32, 0.0)).collect(),
+        true,
+    ));
     c
 }
 
@@ -135,25 +301,76 @@ fn two_curves() -> Curves {
 #[test]
 fn curve_topology() {
     let c = two_curves();
-    let pts = CurveContext { curves: &c, domain: Domain::Point };
-    let crv = CurveContext { curves: &c, domain: Domain::Curve };
-    let total = ints(t(Topology::PointsOfCurve { curve: a(Field::Index), weights: a(Field::from(0.0)), sort_index: a(Field::from(0)), total: true }).evaluate(&crv));
+    let pts = CurveContext {
+        curves: &c,
+        domain: Domain::Point,
+    };
+    let crv = CurveContext {
+        curves: &c,
+        domain: Domain::Curve,
+    };
+    let total = ints(
+        t(Topology::PointsOfCurve {
+            curve: a(Field::Index),
+            weights: a(Field::from(0.0)),
+            sort_index: a(Field::from(0)),
+            total: true,
+        })
+        .evaluate(&crv),
+    );
     assert_eq!(total, vec![5, 4]);
     // The last point of each curve: sort by −index.
     let last = ints(
-        t(Topology::PointsOfCurve { curve: a(Field::Index), weights: a(Field::Index.mul(-1.0)), sort_index: a(Field::from(0)), total: false }).evaluate(&crv),
+        t(Topology::PointsOfCurve {
+            curve: a(Field::Index),
+            weights: a(Field::Index.mul(-1.0)),
+            sort_index: a(Field::from(0)),
+            total: false,
+        })
+        .evaluate(&crv),
     );
     assert_eq!(last, vec![4, 8]);
-    let which = ints(t(Topology::CurveOfPoint { point: a(Field::Index), index_in_curve: false }).evaluate(&pts));
-    let place = ints(t(Topology::CurveOfPoint { point: a(Field::Index), index_in_curve: true }).evaluate(&pts));
+    let which = ints(
+        t(Topology::CurveOfPoint {
+            point: a(Field::Index),
+            index_in_curve: false,
+        })
+        .evaluate(&pts),
+    );
+    let place = ints(
+        t(Topology::CurveOfPoint {
+            point: a(Field::Index),
+            index_in_curve: true,
+        })
+        .evaluate(&pts),
+    );
     assert_eq!(which, vec![0, 0, 0, 0, 0, 1, 1, 1, 1]);
     assert_eq!(place, vec![0, 1, 2, 3, 4, 0, 1, 2, 3]);
-    let step = |o: i32, valid: bool| t(Topology::OffsetPointInCurve { point: a(Field::Index), offset: a(Field::from(o)), valid }).evaluate(&pts);
-    assert_eq!(bools(step(1, true)), vec![true, true, true, true, false, true, true, true, true]);
+    let step = |o: i32, valid: bool| {
+        t(Topology::OffsetPointInCurve {
+            point: a(Field::Index),
+            offset: a(Field::from(o)),
+            valid,
+        })
+        .evaluate(&pts)
+    };
+    assert_eq!(
+        bools(step(1, true)),
+        vec![true, true, true, true, false, true, true, true, true]
+    );
     assert_eq!(ints(step(1, false)), vec![1, 2, 3, 4, 4, 6, 7, 8, 5]);
     assert_eq!(ints(step(-1, false))[5], 8);
-    let ends = bools(t(Topology::EndpointSelection { start: a(Field::from(1)), end: a(Field::from(2)) }).evaluate(&pts));
-    assert_eq!(ends, vec![true, false, false, true, true, true, false, true, true]);
+    let ends = bools(
+        t(Topology::EndpointSelection {
+            start: a(Field::from(1)),
+            end: a(Field::from(2)),
+        })
+        .evaluate(&pts),
+    );
+    assert_eq!(
+        ends,
+        vec![true, false, false, true, true, true, false, true, true]
+    );
 }
 
 /// Shortest Edge Paths on a grid with unit costs is the Manhattan distance
@@ -166,8 +383,24 @@ fn shortest_paths_walk_a_grid() {
     let m = mesh(&g);
     let end = Field::Index.lt(0.5); // point 0 alone
     let cost = Field::from(1.0);
-    let total = floats(on(m, Domain::Point, &t(Topology::ShortestEdgePaths { end: a(end.clone()), cost: a(cost.clone()), total_cost: true })));
-    let next = ints(on(m, Domain::Point, &t(Topology::ShortestEdgePaths { end: a(end.clone()), cost: a(cost.clone()), total_cost: false })));
+    let total = floats(on(
+        m,
+        Domain::Point,
+        &t(Topology::ShortestEdgePaths {
+            end: a(end.clone()),
+            cost: a(cost.clone()),
+            total_cost: true,
+        }),
+    ));
+    let next = ints(on(
+        m,
+        Domain::Point,
+        &t(Topology::ShortestEdgePaths {
+            end: a(end.clone()),
+            cost: a(cost.clone()),
+            total_cost: false,
+        }),
+    ));
     for j in 0..ny {
         for i in 0..nx {
             let p = j * nx + i;
@@ -182,8 +415,19 @@ fn shortest_paths_walk_a_grid() {
     // From the far corner.
     let far = (nx * ny - 1) as i32;
     let start = Field::Index.gt(far as f32 - 0.5);
-    let next_f = Field::topology(Topology::ShortestEdgePaths { end: a(end), cost: a(cost), total_cost: false });
-    let sel = bools(on(m, Domain::Edge, &t(Topology::EdgePathsToSelection { start: a(start.clone()), next: a(next_f.clone()) })));
+    let next_f = Field::topology(Topology::ShortestEdgePaths {
+        end: a(end),
+        cost: a(cost),
+        total_cost: false,
+    });
+    let sel = bools(on(
+        m,
+        Domain::Edge,
+        &t(Topology::EdgePathsToSelection {
+            start: a(start.clone()),
+            next: a(next_f.clone()),
+        }),
+    ));
     assert_eq!(sel.iter().filter(|&&s| s).count(), nx + ny - 2);
     let curves = elements::edge_paths_to_curves(&g, &start, &next_f);
     let c = curves.curves.as_ref().unwrap();
@@ -193,13 +437,35 @@ fn shortest_paths_walk_a_grid() {
     assert_eq!(*c.positions.last().unwrap(), m.positions[0]);
     // A cheap row is preferred: make every edge on the bottom row (y index
     // 0) nearly free and the paths from its far end take it.
-    let on_row = Field::topology(Topology::EdgeVertices { second: false, position: true })
+    let on_row = Field::topology(Topology::EdgeVertices {
+        second: false,
+        position: true,
+    })
+    .z()
+    .lt(m.positions[0].z + 1e-3)
+    .and_also(
+        Field::topology(Topology::EdgeVertices {
+            second: true,
+            position: true,
+        })
         .z()
-        .lt(m.positions[0].z + 1e-3)
-        .and_also(Field::topology(Topology::EdgeVertices { second: true, position: true }).z().lt(m.positions[0].z + 1e-3));
+        .lt(m.positions[0].z + 1e-3),
+    );
     let cheap = Field::switch(on_row, Field::from(0.01), Field::from(1.0));
-    let total = floats(on(m, Domain::Point, &t(Topology::ShortestEdgePaths { end: a(Field::Index.lt(0.5)), cost: a(cheap), total_cost: true })));
-    assert!((total[nx - 1] - 0.01 * (nx - 1) as f32).abs() < 1e-4, "{}", total[nx - 1]);
+    let total = floats(on(
+        m,
+        Domain::Point,
+        &t(Topology::ShortestEdgePaths {
+            end: a(Field::Index.lt(0.5)),
+            cost: a(cheap),
+            total_cost: true,
+        }),
+    ));
+    assert!(
+        (total[nx - 1] - 0.01 * (nx - 1) as f32).abs() < 1e-4,
+        "{}",
+        total[nx - 1]
+    );
 }
 
 impl Field {
@@ -216,9 +482,18 @@ impl Field {
 fn face_groups_and_their_boundaries() {
     let g = nodes::subdivide_mesh(&nodes::mesh_cube(Vector3::ONE), 1);
     let m = mesh(&g);
-    let group = |b: Field| ints(on(m, Domain::Face, &t(Topology::EdgesToFaceGroups { boundary: a(b) })));
+    let group = |b: Field| {
+        ints(on(
+            m,
+            Domain::Face,
+            &t(Topology::EdgesToFaceGroups { boundary: a(b) }),
+        ))
+    };
     assert!(group(Field::from(false)).iter().all(|&x| x == 0));
-    assert_eq!(group(Field::from(true)), (0..m.faces_len() as i32).collect::<Vec<_>>());
+    assert_eq!(
+        group(Field::from(true)),
+        (0..m.faces_len() as i32).collect::<Vec<_>>()
+    );
     let sharp = Field::input(super::texture::InputKind::EdgeAngleUnsigned).gt(0.5);
     let groups = group(sharp.clone());
     assert_eq!(*groups.iter().max().unwrap(), 5);
@@ -228,7 +503,15 @@ fn face_groups_and_their_boundaries() {
         let first = groups.iter().position(|&x| x == groups[f]).unwrap();
         assert!(normals[f].dot(normals[first]) > 0.99);
     }
-    let back = bools(on(m, Domain::Edge, &t(Topology::FaceGroupBoundaries { group: a(Field::topology(Topology::EdgesToFaceGroups { boundary: a(sharp.clone()) })) })));
+    let back = bools(on(
+        m,
+        Domain::Edge,
+        &t(Topology::FaceGroupBoundaries {
+            group: a(Field::topology(Topology::EdgesToFaceGroups {
+                boundary: a(sharp.clone()),
+            })),
+        }),
+    ));
     assert_eq!(back, bools(on(m, Domain::Edge, &sharp)));
     assert_eq!(back.iter().filter(|&&b| b).count(), 12 * 2);
 }
@@ -267,24 +550,44 @@ fn sample_uv_surface_finds_points_by_uv() {
     let g = Arc::new(nodes::mesh_grid(2.0, 3.0, 5, 7));
     let m = mesh(&g);
     // The grid's UVs are per point; read per corner, as the node reads them.
-    let uv: Vec<Vector3> = on(m, Domain::Corner, &Field::attribute("uv")).iter().map(|v| v.as_vector()).collect();
+    let uv: Vec<Vector3> = on(m, Domain::Corner, &Field::attribute("uv"))
+        .iter()
+        .map(|v| v.as_vector())
+        .collect();
     assert!(uv.iter().any(|u| *u != Vector3::ZERO), "the grid has UVs");
     let mut probe = Mesh::new(uv.clone(), &[]);
     probe.positions.push(Vector3::new(2.0, 2.0, 0.0));
-    let field = |is_valid| t(Topology::SampleUvSurface { geometry: g.clone(), value: a(Field::Position), uv_map: a(Field::attribute("uv")), sample_uv: a(Field::Position), is_valid });
-    let ctx = MeshContext { mesh: &probe, domain: Domain::Point };
+    let field = |is_valid| {
+        t(Topology::SampleUvSurface {
+            geometry: g.clone(),
+            value: a(Field::Position),
+            uv_map: a(Field::attribute("uv")),
+            sample_uv: a(Field::Position),
+            is_valid,
+        })
+    };
+    let ctx = MeshContext {
+        mesh: &probe,
+        domain: Domain::Point,
+    };
     let at = field(false).evaluate(&ctx);
     let valid = bools(field(true).evaluate(&ctx));
     for (c, &v) in m.corner_verts.iter().enumerate() {
         assert!(valid[c]);
-        assert!(at[c].as_vector().distance_to(m.positions[v as usize]) < 1e-4, "corner {c}");
+        assert!(
+            at[c].as_vector().distance_to(m.positions[v as usize]) < 1e-4,
+            "corner {c}"
+        );
     }
     assert!(!valid[uv.len()]);
 }
 
 fn eval(f: Function, n: usize) -> Vec<Value> {
     let m = Mesh::new(vec![Vector3::ZERO; n], &[]);
-    Field::function(f).evaluate(&MeshContext { mesh: &m, domain: Domain::Point })
+    Field::function(f).evaluate(&MeshContext {
+        mesh: &m,
+        domain: Domain::Point,
+    })
 }
 
 fn one(f: Function) -> Value {
@@ -293,7 +596,8 @@ fn one(f: Function) -> Value {
 
 #[test]
 fn map_range_modes() {
-    let mr = |interp, clamp, v: f32| functions::map_range(interp, clamp, v, 2.0, 4.0, 10.0, 20.0, 4.0);
+    let mr =
+        |interp, clamp, v: f32| functions::map_range(interp, clamp, v, 2.0, 4.0, 10.0, 20.0, 4.0);
     assert_eq!(mr(MapInterp::Linear, true, 3.0), 15.0);
     assert_eq!(mr(MapInterp::Linear, true, 6.0), 20.0);
     assert_eq!(mr(MapInterp::Linear, false, 6.0), 30.0);
@@ -319,39 +623,192 @@ fn map_range_modes() {
 #[test]
 fn compare_modes() {
     let cmp = |ty, op, x: Field, y: Field| {
-        one(Function::Compare { ty, op, a: a(x), b: a(y), c: a(Field::from(0.5)), angle: a(Field::from(0.3)), epsilon: a(Field::from(0.001)) }).as_bool()
+        one(Function::Compare {
+            ty,
+            op,
+            a: a(x),
+            b: a(y),
+            c: a(Field::from(0.5)),
+            angle: a(Field::from(0.3)),
+            epsilon: a(Field::from(0.001)),
+        })
+        .as_bool()
     };
     let v = |x, y, z| Field::from(Vector3::new(x, y, z));
-    assert!(cmp(CompareType::Float, CompareOp::Equal, Field::from(1.0), Field::from(1.0005)));
-    assert!(!cmp(CompareType::Float, CompareOp::Equal, Field::from(1.0), Field::from(1.01)));
-    assert!(!cmp(CompareType::Int, CompareOp::Equal, Field::from(1), Field::from(2)));
+    assert!(cmp(
+        CompareType::Float,
+        CompareOp::Equal,
+        Field::from(1.0),
+        Field::from(1.0005)
+    ));
+    assert!(!cmp(
+        CompareType::Float,
+        CompareOp::Equal,
+        Field::from(1.0),
+        Field::from(1.01)
+    ));
+    assert!(!cmp(
+        CompareType::Int,
+        CompareOp::Equal,
+        Field::from(1),
+        Field::from(2)
+    ));
     let ew = CompareType::Vector(VectorMode::ElementWise);
     assert!(cmp(ew, CompareOp::Less, v(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0)));
-    assert!(!cmp(ew, CompareOp::Less, v(0.0, 2.0, 0.0), v(1.0, 1.0, 1.0)));
-    assert!(cmp(ew, CompareOp::NotEqual, v(0.0, 2.0, 0.0), v(0.0, 1.0, 0.0)));
-    assert!(!cmp(ew, CompareOp::NotEqual, v(0.0, 1.0, 0.0), v(0.0, 1.0, 0.0)));
-    assert!(cmp(CompareType::Vector(VectorMode::Length), CompareOp::Greater, v(3.0, 0.0, 0.0), v(1.0, 1.0, 1.0)));
-    assert!(cmp(CompareType::Vector(VectorMode::Average), CompareOp::Less, v(3.0, 0.0, -3.0), v(0.1, 0.0, 0.0)));
-    assert!(cmp(CompareType::Vector(VectorMode::DotProduct), CompareOp::Greater, v(1.0, 0.0, 0.0), v(1.0, 1.0, 0.0)));
-    assert!(cmp(CompareType::Vector(VectorMode::Direction), CompareOp::Less, v(1.0, 0.0, 0.0), v(1.0, 0.2, 0.0)));
-    assert!(!cmp(CompareType::Vector(VectorMode::Direction), CompareOp::Less, v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0)));
-    assert!(cmp(CompareType::Color, CompareOp::Brighter, v(0.9, 0.9, 0.9), v(0.2, 0.3, 0.1)));
+    assert!(!cmp(
+        ew,
+        CompareOp::Less,
+        v(0.0, 2.0, 0.0),
+        v(1.0, 1.0, 1.0)
+    ));
+    assert!(cmp(
+        ew,
+        CompareOp::NotEqual,
+        v(0.0, 2.0, 0.0),
+        v(0.0, 1.0, 0.0)
+    ));
+    assert!(!cmp(
+        ew,
+        CompareOp::NotEqual,
+        v(0.0, 1.0, 0.0),
+        v(0.0, 1.0, 0.0)
+    ));
+    assert!(cmp(
+        CompareType::Vector(VectorMode::Length),
+        CompareOp::Greater,
+        v(3.0, 0.0, 0.0),
+        v(1.0, 1.0, 1.0)
+    ));
+    assert!(cmp(
+        CompareType::Vector(VectorMode::Average),
+        CompareOp::Less,
+        v(3.0, 0.0, -3.0),
+        v(0.1, 0.0, 0.0)
+    ));
+    assert!(cmp(
+        CompareType::Vector(VectorMode::DotProduct),
+        CompareOp::Greater,
+        v(1.0, 0.0, 0.0),
+        v(1.0, 1.0, 0.0)
+    ));
+    assert!(cmp(
+        CompareType::Vector(VectorMode::Direction),
+        CompareOp::Less,
+        v(1.0, 0.0, 0.0),
+        v(1.0, 0.2, 0.0)
+    ));
+    assert!(!cmp(
+        CompareType::Vector(VectorMode::Direction),
+        CompareOp::Less,
+        v(1.0, 0.0, 0.0),
+        v(0.0, 1.0, 0.0)
+    ));
+    assert!(cmp(
+        CompareType::Color,
+        CompareOp::Brighter,
+        v(0.9, 0.9, 0.9),
+        v(0.2, 0.3, 0.1)
+    ));
 }
 
 #[test]
 fn mix_blends_and_clamps() {
-    let mix = |blend, color, clamp_factor, t: f32, x: Field, y: Field| one(Function::Mix { blend, color, clamp_factor, clamp_result: false, factor: a(Field::from(t)), a: a(x), b: a(y) });
-    assert_eq!(mix(Blend::Mix, false, true, 2.0, Field::from(1.0), Field::from(3.0)).as_float(), 3.0);
-    assert_eq!(mix(Blend::Mix, false, false, 2.0, Field::from(1.0), Field::from(3.0)).as_float(), 5.0);
+    let mix = |blend, color, clamp_factor, t: f32, x: Field, y: Field| {
+        one(Function::Mix {
+            blend,
+            color,
+            clamp_factor,
+            clamp_result: false,
+            factor: a(Field::from(t)),
+            a: a(x),
+            b: a(y),
+        })
+    };
+    assert_eq!(
+        mix(
+            Blend::Mix,
+            false,
+            true,
+            2.0,
+            Field::from(1.0),
+            Field::from(3.0)
+        )
+        .as_float(),
+        3.0
+    );
+    assert_eq!(
+        mix(
+            Blend::Mix,
+            false,
+            false,
+            2.0,
+            Field::from(1.0),
+            Field::from(3.0)
+        )
+        .as_float(),
+        5.0
+    );
     let c = |r, g, b| Field::from(Vector3::new(r, g, b));
-    assert_eq!(mix(Blend::Multiply, true, true, 1.0, c(0.5, 1.0, 0.2), c(0.5, 0.5, 1.0)).as_vector(), Vector3::new(0.25, 0.5, 0.2));
-    assert_eq!(mix(Blend::Screen, true, true, 1.0, c(0.5, 0.0, 1.0), c(0.5, 0.5, 0.0)).as_vector(), Vector3::new(0.75, 0.5, 1.0));
-    assert_eq!(mix(Blend::Difference, true, true, 1.0, c(0.5, 0.0, 1.0), c(0.25, 0.5, 0.0)).as_vector(), Vector3::new(0.25, 0.5, 1.0));
+    assert_eq!(
+        mix(
+            Blend::Multiply,
+            true,
+            true,
+            1.0,
+            c(0.5, 1.0, 0.2),
+            c(0.5, 0.5, 1.0)
+        )
+        .as_vector(),
+        Vector3::new(0.25, 0.5, 0.2)
+    );
+    assert_eq!(
+        mix(
+            Blend::Screen,
+            true,
+            true,
+            1.0,
+            c(0.5, 0.0, 1.0),
+            c(0.5, 0.5, 0.0)
+        )
+        .as_vector(),
+        Vector3::new(0.75, 0.5, 1.0)
+    );
+    assert_eq!(
+        mix(
+            Blend::Difference,
+            true,
+            true,
+            1.0,
+            c(0.5, 0.0, 1.0),
+            c(0.25, 0.5, 0.0)
+        )
+        .as_vector(),
+        Vector3::new(0.25, 0.5, 1.0)
+    );
     // Hue takes the hue of B and keeps A's saturation and value.
-    let hue = mix(Blend::Hue, true, true, 1.0, c(1.0, 0.0, 0.0), c(0.0, 0.5, 0.0)).as_vector();
-    assert!(hue.distance_to(Vector3::new(0.0, 1.0, 0.0)) < 1e-5, "{hue:?}");
+    let hue = mix(
+        Blend::Hue,
+        true,
+        true,
+        1.0,
+        c(1.0, 0.0, 0.0),
+        c(0.0, 0.5, 0.0),
+    )
+    .as_vector();
+    assert!(
+        hue.distance_to(Vector3::new(0.0, 1.0, 0.0)) < 1e-5,
+        "{hue:?}"
+    );
     // Non-uniform: a vector factor per component.
-    let v = one(Function::Mix { blend: Blend::Mix, color: false, clamp_factor: true, clamp_result: false, factor: a(c(0.0, 0.5, 1.0)), a: a(c(0.0, 0.0, 0.0)), b: a(c(2.0, 2.0, 2.0)) });
+    let v = one(Function::Mix {
+        blend: Blend::Mix,
+        color: false,
+        clamp_factor: true,
+        clamp_result: false,
+        factor: a(c(0.0, 0.5, 1.0)),
+        a: a(c(0.0, 0.0, 0.0)),
+        b: a(c(2.0, 2.0, 2.0)),
+    });
     assert_eq!(v.as_vector(), Vector3::new(0.0, 1.0, 2.0));
 }
 
@@ -363,26 +820,61 @@ fn colour_models_round_trip() {
         let back = functions::hsv_to_rgb(functions::rgb_to_hsv(rgb));
         let back2 = functions::hsl_to_rgb(functions::rgb_to_hsl(rgb));
         for k in 0..3 {
-            assert!((back[k] - rgb[k]).abs() < 1e-5 && (back2[k] - rgb[k]).abs() < 1e-5, "{rgb:?} → {back:?} / {back2:?}");
+            assert!(
+                (back[k] - rgb[k]).abs() < 1e-5 && (back2[k] - rgb[k]).abs() < 1e-5,
+                "{rgb:?} → {back:?} / {back2:?}"
+            );
         }
     }
     assert_eq!(functions::rgb_to_hsv([1.0, 0.0, 0.0]), [0.0, 1.0, 1.0]);
-    assert_eq!(functions::rgb_to_hsl([0.0, 0.0, 1.0]), [2.0 / 3.0, 1.0, 0.5]);
+    assert_eq!(
+        functions::rgb_to_hsl([0.0, 0.0, 1.0]),
+        [2.0 / 3.0, 1.0, 0.5]
+    );
 }
 
 #[test]
 fn boolean_math_and_rounding_and_index_switch() {
-    let table = |op| [(false, false), (false, true), (true, false), (true, true)].map(|(x, y)| one(Function::Bool { op, a: a(Field::from(x)), b: a(Field::from(y)) }).as_bool());
+    let table = |op| {
+        [(false, false), (false, true), (true, false), (true, true)].map(|(x, y)| {
+            one(Function::Bool {
+                op,
+                a: a(Field::from(x)),
+                b: a(Field::from(y)),
+            })
+            .as_bool()
+        })
+    };
     assert_eq!(table(BoolOp::Nand), [true, true, true, false]);
     assert_eq!(table(BoolOp::Nor), [true, false, false, false]);
     assert_eq!(table(BoolOp::Xnor), [true, false, false, true]);
     assert_eq!(table(BoolOp::Xor), [false, true, true, false]);
     assert_eq!(table(BoolOp::Imply), [true, true, false, true]);
     assert_eq!(table(BoolOp::Nimply), [false, false, true, false]);
-    let round = |r, x: f32| one(Function::FloatToInt { rounding: r, value: a(Field::from(x)) }).as_int();
+    let round = |r, x: f32| {
+        one(Function::FloatToInt {
+            rounding: r,
+            value: a(Field::from(x)),
+        })
+        .as_int()
+    };
     use functions::Rounding::*;
-    assert_eq!([round(Round, -1.5), round(Floor, -1.5), round(Ceiling, -1.5), round(Truncate, -1.5)], [-2, -2, -1, -1]);
-    let v = eval(Function::IndexSwitch { index: a(Field::Index), items: vec![a(Field::from(10.0)), a(Field::from(20.0))] }, 3);
+    assert_eq!(
+        [
+            round(Round, -1.5),
+            round(Floor, -1.5),
+            round(Ceiling, -1.5),
+            round(Truncate, -1.5)
+        ],
+        [-2, -2, -1, -1]
+    );
+    let v = eval(
+        Function::IndexSwitch {
+            index: a(Field::Index),
+            items: vec![a(Field::from(10.0)), a(Field::from(20.0))],
+        },
+        3,
+    );
     assert_eq!(floats(v), vec![10.0, 20.0, 0.0]);
 }
 
@@ -401,7 +893,10 @@ fn voronoi(feature: VoronoiFeature, metric: Metric, p: Vector3, output: TexOut) 
         randomness: a(Field::from(1.0)),
         output,
     })
-    .evaluate(&MeshContext { mesh: &m, domain: Domain::Point })[0]
+    .evaluate(&MeshContext {
+        mesh: &m,
+        domain: Domain::Point,
+    })[0]
 }
 
 /// F1 is exactly the plain Voronoi texture's; F2 is never nearer; the
@@ -415,12 +910,34 @@ fn voronoi_features() {
         let r = |c| super::field::hash01(i, 5, c) * 6.0 - 3.0;
         let p = Vector3::new(r(0), r(1), r(2));
         let m = Mesh::new(vec![p], &[]);
-        let ctx = MeshContext { mesh: &m, domain: Domain::Point };
-        let plain = Field::texture(TextureKind::Voronoi, Field::Position, 1.0, 1.0, TextureOutput::Fac).evaluate(&ctx)[0].as_float();
-        let plain_c = Field::texture(TextureKind::Voronoi, Field::Position, 1.0, 1.0, TextureOutput::Color).evaluate(&ctx)[0].as_vector();
+        let ctx = MeshContext {
+            mesh: &m,
+            domain: Domain::Point,
+        };
+        let plain = Field::texture(
+            TextureKind::Voronoi,
+            Field::Position,
+            1.0,
+            1.0,
+            TextureOutput::Fac,
+        )
+        .evaluate(&ctx)[0]
+            .as_float();
+        let plain_c = Field::texture(
+            TextureKind::Voronoi,
+            Field::Position,
+            1.0,
+            1.0,
+            TextureOutput::Color,
+        )
+        .evaluate(&ctx)[0]
+            .as_vector();
         let f1 = voronoi(VoronoiFeature::F1, Metric::Euclidean, p, TexOut::Value).as_float();
         assert_eq!(f1, plain);
-        assert_eq!(voronoi(VoronoiFeature::F1, Metric::Euclidean, p, TexOut::Color).as_vector(), plain_c);
+        assert_eq!(
+            voronoi(VoronoiFeature::F1, Metric::Euclidean, p, TexOut::Color).as_vector(),
+            plain_c
+        );
         let pos = voronoi(VoronoiFeature::F1, Metric::Euclidean, p, TexOut::Position).as_vector();
         assert!((pos.distance_to(p) - f1).abs() < 1e-5);
         let f2 = voronoi(VoronoiFeature::F2, Metric::Euclidean, p, TexOut::Value).as_float();
@@ -429,9 +946,24 @@ fn voronoi_features() {
         // feature points, and not inside another cell.
         let q2 = voronoi(VoronoiFeature::F2, Metric::Euclidean, p, TexOut::Position).as_vector();
         let bisector = (f2 * f2 - f1 * f1) / (2.0 * pos.distance_to(q2));
-        let edge = voronoi(VoronoiFeature::DistanceToEdge, Metric::Euclidean, p, TexOut::Value).as_float();
-        assert!(edge >= -1e-5 && edge <= bisector + 1e-4, "edge {edge} bisector {bisector}");
-        let smooth = voronoi(VoronoiFeature::SmoothF1, Metric::Euclidean, p, TexOut::Value).as_float();
+        let edge = voronoi(
+            VoronoiFeature::DistanceToEdge,
+            Metric::Euclidean,
+            p,
+            TexOut::Value,
+        )
+        .as_float();
+        assert!(
+            edge >= -1e-5 && edge <= bisector + 1e-4,
+            "edge {edge} bisector {bisector}"
+        );
+        let smooth = voronoi(
+            VoronoiFeature::SmoothF1,
+            Metric::Euclidean,
+            p,
+            TexOut::Value,
+        )
+        .as_float();
         assert!(smooth <= f1 + 1e-5, "smooth {smooth} f1 {f1}");
         for metric in [Metric::Manhattan, Metric::Chebyshev, Metric::Minkowski] {
             let d = voronoi(VoronoiFeature::F1, metric, p, TexOut::Value).as_float();
@@ -449,7 +981,16 @@ fn voronoi_features() {
     let mid = (q1 + q2) * 0.5;
     let at_mid_f1 = voronoi(VoronoiFeature::F1, Metric::Euclidean, mid, TexOut::Value).as_float();
     if (at_mid_f1 - mid.distance_to(q1)).abs() < 1e-5 {
-        assert!(voronoi(VoronoiFeature::DistanceToEdge, Metric::Euclidean, mid, TexOut::Value).as_float() < 1e-3);
+        assert!(
+            voronoi(
+                VoronoiFeature::DistanceToEdge,
+                Metric::Euclidean,
+                mid,
+                TexOut::Value
+            )
+            .as_float()
+                < 1e-3
+        );
     }
 }
 
@@ -463,14 +1004,27 @@ fn fractal_noise() {
         for i in 0..2000u32 {
             let p = Vector3::new(i as f32 * 0.013, 0.37, 1.1);
             let v = functions::fractal(NoiseType::Fbm, p, detail, 0.6, 2.0, 0.0, 1.0);
-            let w = functions::fractal(NoiseType::Fbm, p + Vector3::new(0.013, 0.0, 0.0), detail, 0.6, 2.0, 0.0, 1.0);
+            let w = functions::fractal(
+                NoiseType::Fbm,
+                p + Vector3::new(0.013, 0.0, 0.0),
+                detail,
+                0.6,
+                2.0,
+                0.0,
+                1.0,
+            );
             assert!((0.0..=1.0).contains(&v), "{v}");
             diffs += (w - v).abs();
         }
         var[k] = diffs;
     }
     assert!(var[1] > var[0] * 1.5, "{var:?}");
-    for kind in [NoiseType::Multifractal, NoiseType::HeteroTerrain, NoiseType::HybridMultifractal, NoiseType::RidgedMultifractal] {
+    for kind in [
+        NoiseType::Multifractal,
+        NoiseType::HeteroTerrain,
+        NoiseType::HybridMultifractal,
+        NoiseType::RidgedMultifractal,
+    ] {
         for i in 0..200u32 {
             let p = Vector3::new(i as f32 * 0.07, 0.1, -0.4);
             let v = functions::fractal(kind, p, 4.5, 0.5, 2.0, 1.0, 1.0);
@@ -502,34 +1056,74 @@ fn fractal_noise() {
 fn sort_elements_reorders_and_renumbers() {
     let g = nodes::mesh_grid(3.0, 1.0, 4, 2);
     let before = mesh(&g).clone();
-    let sorted = elements::sort_elements(&g, Domain::Point, &Field::from(true), &Field::from(0), &Field::Position.x().mul(-1.0));
+    let sorted = elements::sort_elements(
+        &g,
+        Domain::Point,
+        &Field::from(true),
+        &Field::from(0),
+        &Field::Position.x().mul(-1.0),
+    );
     let m = mesh(&sorted);
     let xs: Vec<f32> = m.positions.iter().map(|p| p.x).collect();
     assert!(xs.windows(2).all(|w| w[0] >= w[1]), "{xs:?}");
     // Same faces, as positions.
-    let face_points = |m: &Mesh, f| m.face(f).iter().map(|&v| m.positions[v as usize]).collect::<Vec<_>>();
+    let face_points = |m: &Mesh, f| {
+        m.face(f)
+            .iter()
+            .map(|&v| m.positions[v as usize])
+            .collect::<Vec<_>>()
+    };
     for f in 0..m.faces_len() {
         assert_eq!(face_points(m, f), face_points(&before, f));
     }
     // Only the selected (x < 0) points move.
-    let part = elements::sort_elements(&g, Domain::Point, &Field::Position.x().lt(0.0), &Field::from(0), &Field::Position.z().mul(-1.0));
+    let part = elements::sort_elements(
+        &g,
+        Domain::Point,
+        &Field::Position.x().lt(0.0),
+        &Field::from(0),
+        &Field::Position.z().mul(-1.0),
+    );
     for (p, q) in mesh(&part).positions.iter().zip(&before.positions) {
         if q.x >= 0.0 {
             assert_eq!(p, q);
         }
     }
     // Faces by −x of their centre, corners with them.
-    let faces = elements::sort_elements(&g, Domain::Face, &Field::from(true), &Field::from(0), &Field::Position.x().mul(-1.0));
+    let faces = elements::sort_elements(
+        &g,
+        Domain::Face,
+        &Field::from(true),
+        &Field::from(0),
+        &Field::Position.x().mul(-1.0),
+    );
     let centres = mesh(&faces).face_centers();
     assert!(centres.windows(2).all(|w| w[0].x >= w[1].x));
     // Group first: odd and even curves.
-    let mut c = Curves { curve_offsets: vec![0].into(), ..Default::default() };
+    let mut c = Curves {
+        curve_offsets: vec![0].into(),
+        ..Default::default()
+    };
     for k in 0..6 {
-        c.append(&Curves::single(vec![Vector3::new(k as f32, 0.0, 0.0), Vector3::new(k as f32, 1.0, 0.0)], false));
+        c.append(&Curves::single(
+            vec![
+                Vector3::new(k as f32, 0.0, 0.0),
+                Vector3::new(k as f32, 1.0, 0.0),
+            ],
+            false,
+        ));
     }
     let g = Geometry::from_curves(c);
-    let s = elements::sort_elements(&g, Domain::Curve, &Field::from(true), &Field::Index.binary_mod(2), &Field::from(0.0));
-    let firsts: Vec<f32> = (0..6).map(|k| s.curves.as_ref().unwrap().positions[2 * k].x).collect();
+    let s = elements::sort_elements(
+        &g,
+        Domain::Curve,
+        &Field::from(true),
+        &Field::Index.binary_mod(2),
+        &Field::from(0.0),
+    );
+    let firsts: Vec<f32> = (0..6)
+        .map(|k| s.curves.as_ref().unwrap().positions[2 * k].x)
+        .collect();
     assert_eq!(firsts, vec![0.0, 2.0, 4.0, 1.0, 3.0, 5.0]);
 }
 
@@ -556,16 +1150,40 @@ fn set_id_drives_random_values() {
 /// guides; Guide/Point Up turn the shape; the outputs name the nearest.
 #[test]
 fn interpolate_curves_blends_guides() {
-    let guide = |x: f32, lean: f32| Curves::single((0..5).map(|i| Vector3::new(x + lean * i as f32 * 0.1, i as f32 * 0.25, 0.0)).collect(), false);
+    let guide = |x: f32, lean: f32| {
+        Curves::single(
+            (0..5)
+                .map(|i| Vector3::new(x + lean * i as f32 * 0.1, i as f32 * 0.25, 0.0))
+                .collect(),
+            false,
+        )
+    };
     let mut gc = guide(0.0, 1.0);
     gc.append(&guide(2.0, -1.0));
-    gc.curve_attributes.insert("group".into(), Column::Int(vec![0, 1].into()));
+    gc.curve_attributes
+        .insert("group".into(), Column::Int(vec![0, 1].into()));
     let guides = Geometry::from_curves(gc.clone());
-    let pts = super::geometry::PointCloud { positions: vec![Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)].into(), attributes: Default::default() };
+    let pts = super::geometry::PointCloud {
+        positions: vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ]
+        .into(),
+        attributes: Default::default(),
+    };
     let mut pts = pts;
-    pts.attributes.insert("group".into(), Column::Int(vec![0, 0, 1].into()));
+    pts.attributes
+        .insert("group".into(), Column::Int(vec![0, 0, 1].into()));
     let points = Geometry::from_points(pts.clone());
-    let out = elements::interpolate_curves(&guides, &points, &elements::InterpolateCurves { max_neighbors: 2, ..Default::default() });
+    let out = elements::interpolate_curves(
+        &guides,
+        &points,
+        &elements::InterpolateCurves {
+            max_neighbors: 2,
+            ..Default::default()
+        },
+    );
     let c = out.curves.as_ref().unwrap();
     assert_eq!(c.curves_len(), 3);
     for (j, p) in c.points(0).enumerate() {
@@ -573,15 +1191,30 @@ fn interpolate_curves_blends_guides() {
     }
     // Midway: the leans cancel, so the child stands straight up.
     for (j, p) in c.points(1).enumerate() {
-        assert!(c.positions[p].distance_to(Vector3::new(1.0, j as f32 * 0.25, 0.0)) < 1e-5, "{:?}", c.positions[p]);
+        assert!(
+            c.positions[p].distance_to(Vector3::new(1.0, j as f32 * 0.25, 0.0)) < 1e-5,
+            "{:?}",
+            c.positions[p]
+        );
     }
-    let ctx = CurveContext { curves: c, domain: Domain::Curve };
-    assert_eq!(ints(Field::attribute(".closest_index").evaluate(&ctx))[0], 0);
+    let ctx = CurveContext {
+        curves: c,
+        domain: Domain::Curve,
+    };
+    assert_eq!(
+        ints(Field::attribute(".closest_index").evaluate(&ctx))[0],
+        0
+    );
     // Groups: the third child follows guide 1 alone.
     let grouped = elements::interpolate_curves(
         &guides,
         &points,
-        &elements::InterpolateCurves { guide_group: Field::attribute("group"), point_group: Field::attribute("group"), max_neighbors: 2, ..Default::default() },
+        &elements::InterpolateCurves {
+            guide_group: Field::attribute("group"),
+            point_group: Field::attribute("group"),
+            max_neighbors: 2,
+            ..Default::default()
+        },
     );
     let c = grouped.curves.as_ref().unwrap();
     let r = c.points(2);
@@ -591,8 +1224,16 @@ fn interpolate_curves_blends_guides() {
     // Up: a child whose up is +X gets the shape turned from +Y onto +X.
     let turned = elements::interpolate_curves(
         &guides,
-        &Geometry::from_points(super::geometry::PointCloud { positions: vec![Vector3::ZERO].into(), attributes: Default::default() }),
-        &elements::InterpolateCurves { guide_up: Some(Field::vector(0.0, 1.0, 0.0)), point_up: Some(Field::vector(1.0, 0.0, 0.0)), max_neighbors: 1, ..Default::default() },
+        &Geometry::from_points(super::geometry::PointCloud {
+            positions: vec![Vector3::ZERO].into(),
+            attributes: Default::default(),
+        }),
+        &elements::InterpolateCurves {
+            guide_up: Some(Field::vector(0.0, 1.0, 0.0)),
+            point_up: Some(Field::vector(1.0, 0.0, 0.0)),
+            max_neighbors: 1,
+            ..Default::default()
+        },
     );
     let c = turned.curves.as_ref().unwrap();
     let tip = c.positions[c.points(0).end - 1];
@@ -604,18 +1245,30 @@ fn interpolate_curves_blends_guides() {
 /// keeps the normal level; Minimum Twist on a closed curve meets itself.
 #[test]
 fn set_curve_normal_modes() {
-    let helix: Vec<Vector3> = (0..40).map(|i| {
-        let a = i as f32 * 0.3;
-        Vector3::new(a.cos(), i as f32 * 0.05, a.sin())
-    }).collect();
+    let helix: Vec<Vector3> = (0..40)
+        .map(|i| {
+            let a = i as f32 * 0.3;
+            Vector3::new(a.cos(), i as f32 * 0.05, a.sin())
+        })
+        .collect();
     let g = Geometry::from_curves(Curves::single(helix, false));
-    let up = elements::set_curve_normal(&g, &Field::from(true), elements::NormalMode::Up, &Field::from(0.0));
+    let up = elements::set_curve_normal(
+        &g,
+        &Field::from(true),
+        elements::NormalMode::Up,
+        &Field::from(0.0),
+    );
     let frames = super::nodes::curve_frames(up.curves.as_ref().unwrap(), 0);
     for (t, n, _) in &frames {
         assert!(n.y.abs() < 1e-4, "level normal {n:?}");
         assert!(t.dot(*n).abs() < 1e-4);
     }
-    let free = elements::set_curve_normal(&g, &Field::from(true), elements::NormalMode::Free, &Field::vector(0.0, 1.0, 0.0));
+    let free = elements::set_curve_normal(
+        &g,
+        &Field::from(true),
+        elements::NormalMode::Free,
+        &Field::vector(0.0, 1.0, 0.0),
+    );
     let frames = super::nodes::curve_frames(free.curves.as_ref().unwrap(), 0);
     for (t, n, _) in &frames {
         let want = (Vector3::UP - *t * t.y).normalize();
@@ -625,18 +1278,31 @@ fn set_curve_normal_modes() {
     let knot: Vec<Vector3> = (0..120)
         .map(|i| {
             let s = i as f32 / 120.0 * std::f32::consts::TAU;
-            Vector3::new((s).sin() + 2.0 * (2.0 * s).sin(), (s).cos() - 2.0 * (2.0 * s).cos(), -(3.0 * s).sin())
+            Vector3::new(
+                (s).sin() + 2.0 * (2.0 * s).sin(),
+                (s).cos() - 2.0 * (2.0 * s).cos(),
+                -(3.0 * s).sin(),
+            )
         })
         .collect();
     let g = Geometry::from_curves(Curves::single(knot, true));
-    let twist = elements::set_curve_normal(&g, &Field::from(true), elements::NormalMode::MinimumTwist, &Field::from(0.0));
+    let twist = elements::set_curve_normal(
+        &g,
+        &Field::from(true),
+        elements::NormalMode::MinimumTwist,
+        &Field::from(0.0),
+    );
     let c = twist.curves.as_ref().unwrap();
     let frames = super::nodes::curve_frames(c, 0);
     // Carry the last normal one step on: it must land on the first.
     let (t0, n0, _) = frames[0];
     let (_, nl, _) = *frames.last().unwrap();
     let carried = (nl - t0 * nl.dot(t0)).normalize();
-    assert!(carried.dot(n0) > 0.995, "closing twist {}", carried.dot(n0).acos());
+    assert!(
+        carried.dot(n0) > 0.995,
+        "closing twist {}",
+        carried.dot(n0).acos()
+    );
     // And the plain frames do not close on this knot, so the test means something.
     let plain = super::nodes::curve_frames(g.curves.as_ref().unwrap(), 0);
     let (pt0, pn0, _) = plain[0];
@@ -679,15 +1345,26 @@ fn blender_names_in_a_tree() {
     let valence = ints(on(m, Domain::Point, &Field::attribute("valence")));
     assert_eq!(valence, vec![2, 2, 3, 3, 3, 3, 2, 2]);
     let picked = floats(on(m, Domain::Point, &Field::attribute("picked")));
-    assert_eq!(picked, valence.iter().map(|&v| v as f32 * 10.0).collect::<Vec<_>>());
+    assert_eq!(
+        picked,
+        valence.iter().map(|&v| v as f32 * 10.0).collect::<Vec<_>>()
+    );
     let step = floats(on(m, Domain::Point, &Field::attribute("step")));
     assert_eq!(step[0], 3.0);
     assert_eq!(*step.last().unwrap(), 0.0);
-    assert!(bools(on(m, Domain::Point, &Field::attribute("inside"))).iter().all(|&b| b));
+    assert!(bools(on(m, Domain::Point, &Field::attribute("inside")))
+        .iter()
+        .all(|&b| b));
     let tint = on(m, Domain::Point, &Field::attribute("tint"))[0].as_vector();
     assert_eq!(tint, Vector3::new(0.5, 0.25, 0.125));
     // The JSON round-trips.
-    assert_eq!(NodeTree::from_json(&tree.to_json()).unwrap().evaluate().unwrap(), g);
+    assert_eq!(
+        NodeTree::from_json(&tree.to_json())
+            .unwrap()
+            .evaluate()
+            .unwrap(),
+        g
+    );
     // Bad settings are errors, not panics.
     let bad = src.replace("\"Stepped Linear\"", "\"Wobbly\"");
     assert!(NodeTree::from_json(&bad).unwrap().evaluate().is_err());
@@ -711,8 +1388,14 @@ fn plain_noise_texture_is_unchanged() {
     };
     let plain = read(src(""));
     let g = nodes::mesh_grid(2.0, 2.0, 5, 5);
-    let direct = floats(on(mesh(&g), Domain::Point, &Field::noise(Field::Position, 3.0)));
+    let direct = floats(on(
+        mesh(&g),
+        Domain::Point,
+        &Field::noise(Field::Position, 3.0),
+    ));
     assert_eq!(plain, direct);
-    let detailed = read(src(", \"Detail\": 6, \"Noise Type\": \"Ridged Multifractal\", \"Offset\": 1"));
+    let detailed = read(src(
+        ", \"Detail\": 6, \"Noise Type\": \"Ridged Multifractal\", \"Offset\": 1",
+    ));
     assert_ne!(plain, detailed);
 }

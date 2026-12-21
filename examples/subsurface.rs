@@ -23,8 +23,8 @@ use threers::geometries::{TeapotGeometry, TeapotOptions};
 use threers::lights::{Light, PointLight};
 use threers::raytrace::{BackgroundMode, RaytraceRenderer, RaytraceSettings};
 use threers::{
-    encode_png, AmbientLight, Color, Material, Mesh, Object3D, PerspectiveCamera,
-    PhysicalMaterial, PlaneGeometry, Scene, StandardMaterial, Vector3,
+    encode_png, AmbientLight, Color, Material, Mesh, Object3D, PerspectiveCamera, PhysicalMaterial,
+    PlaneGeometry, Scene, StandardMaterial, Vector3,
 };
 
 const W: u32 = 640;
@@ -35,11 +35,17 @@ fn scene() -> Scene {
     s.background = Color::from_hex(0x0c0e12);
     s.add_light(AmbientLight::new(Color::from_hex(0x404858), 0.15));
     // The back light, warm and strong, behind and a little above.
-    let mut back = Object3D::light(Light::Point(PointLight::new(Color::from_hex(0xfff0d8), 160.0)));
+    let mut back = Object3D::light(Light::Point(PointLight::new(
+        Color::from_hex(0xfff0d8),
+        160.0,
+    )));
     back.position = Vector3::new(0.0, 2.6, -3.2);
     s.add(back);
     // A weak front fill so the near sides read.
-    let mut fill = Object3D::light(Light::Point(PointLight::new(Color::from_hex(0xc8d8ff), 12.0)));
+    let mut fill = Object3D::light(Light::Point(PointLight::new(
+        Color::from_hex(0xc8d8ff),
+        12.0,
+    )));
     fill.position = Vector3::new(2.0, 2.5, 5.0);
     s.add(fill);
 
@@ -64,7 +70,10 @@ fn scene() -> Scene {
 
     let mut floor = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(30.0, 30.0),
-        StandardMaterial::new(Color::from_hex(0x2a2a2e)).with_roughness(0.6).with_metalness(0.0).into(),
+        StandardMaterial::new(Color::from_hex(0x2a2a2e))
+            .with_roughness(0.6)
+            .with_metalness(0.0)
+            .into(),
     ));
     floor.rotate_x(-std::f32::consts::FRAC_PI_2);
     s.add(floor);
@@ -78,7 +87,10 @@ fn main() {
 
     let mut r = RaytraceRenderer::new(W, H);
     r.set_settings(RaytraceSettings {
-        samples_per_pixel: std::env::var("SPP").ok().and_then(|s| s.parse().ok()).unwrap_or(512),
+        samples_per_pixel: std::env::var("SPP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(512),
         max_bounces: 12,
         background: BackgroundMode::Color,
         ..Default::default()
@@ -87,7 +99,10 @@ fn main() {
     let rgba = r.render_to_rgba(&mut scene(), &camera);
     std::fs::create_dir_all("out").unwrap();
     std::fs::write("out/subsurface.png", encode_png(W, H, &rgba)).unwrap();
-    println!("wrote out/subsurface.png in {:.1} s", t.elapsed().as_secs_f32());
+    println!(
+        "wrote out/subsurface.png in {:.1} s",
+        t.elapsed().as_secs_f32()
+    );
 
     // The same scene in the raster renderer, where subsurface scattering is
     // shaded as pre-integrated skin is rather than walked: an approximation

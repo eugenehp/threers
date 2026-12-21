@@ -336,7 +336,9 @@ impl Denoiser {
     /// Each convolution's output and input channels and its `[out, in, 3,
     /// 3]` weights, in the order the forward pass runs them.
     pub fn conv_weights(&self) -> impl Iterator<Item = (usize, usize, &[f32])> {
-        self.convs.iter().map(|c| (c.out_channels, c.in_channels, &c.weights[..]))
+        self.convs
+            .iter()
+            .map(|c| (c.out_channels, c.in_channels, &c.weights[..]))
     }
 
     pub fn parameter_count(&self) -> usize {
