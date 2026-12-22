@@ -454,36 +454,51 @@ fn refresh_fur_shadow(geometry: &mut BufferGeometry, data: &[[f32; 4]], model: &
 // `fur_turbulence`, `fur_flutter_noise`), so the shadow casters bend as the
 // drawn strands do ------------------------------------------------------------
 
+// Written out rather than as closures and `map`s: the wasm builds' size
+// optimisation leaves those as calls, and this runs eight times a noise
+// sample, per skin vertex, per frame (a quarter of fur's frame on the CPU).
+
 /// `fur_hash3`: the PCG3D hash, three numbers in [0, 1).
-fn hash3(p: [i32; 3]) -> [f32; 3] {
-    let mut v = p.map(|x| (x as u32).wrapping_mul(1664525).wrapping_add(1013904223));
-    let mix = |v: &mut [u32; 3]| {
-        v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
-        v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
-        v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
-    };
-    mix(&mut v);
-    v = v.map(|x| x ^ (x >> 16));
-    mix(&mut v);
-    v.map(|x| (x >> 8) as f32 * (1.0 / 16_777_216.0))
+#[inline(always)]
+fn hash3(x: i32, y: i32, z: i32) -> Vector3 {
+    let mut a = (x as u32).wrapping_mul(1664525).wrapping_add(1013904223);
+    let mut b = (y as u32).wrapping_mul(1664525).wrapping_add(1013904223);
+    let mut c = (z as u32).wrapping_mul(1664525).wrapping_add(1013904223);
+    a = a.wrapping_add(b.wrapping_mul(c));
+    b = b.wrapping_add(c.wrapping_mul(a));
+    c = c.wrapping_add(a.wrapping_mul(b));
+    a ^= a >> 16;
+    b ^= b >> 16;
+    c ^= c >> 16;
+    a = a.wrapping_add(b.wrapping_mul(c));
+    b = b.wrapping_add(c.wrapping_mul(a));
+    c = c.wrapping_add(a.wrapping_mul(b));
+    const UNIT: f32 = 1.0 / 16_777_216.0;
+    Vector3::new(
+        (a >> 8) as f32 * UNIT,
+        (b >> 8) as f32 * UNIT,
+        (c >> 8) as f32 * UNIT,
+    )
+}
+
+#[inline(always)]
+fn mix3(a: Vector3, c: Vector3, t: f32) -> Vector3 {
+    a + (c - a) * t
 }
 
 /// `fur_noise3`: smooth value noise, a vector in [-1, 1]³.
 fn noise3(p: Vector3) -> Vector3 {
-    let i = [p.x.floor(), p.y.floor(), p.z.floor()];
-    let f = [p.x - i[0], p.y - i[1], p.z - i[2]];
-    let u = f.map(|t| t * t * (3.0 - 2.0 * t));
-    let b = i.map(|x| x as i32);
-    let h = |x: i32, y: i32, z: i32| {
-        let v = hash3([b[0] + x, b[1] + y, b[2] + z]);
-        Vector3::new(v[0], v[1], v[2])
-    };
-    let mix = |a: Vector3, c: Vector3, t: f32| a + (c - a) * t;
-    let x00 = mix(h(0, 0, 0), h(1, 0, 0), u[0]);
-    let x10 = mix(h(0, 1, 0), h(1, 1, 0), u[0]);
-    let x01 = mix(h(0, 0, 1), h(1, 0, 1), u[0]);
-    let x11 = mix(h(0, 1, 1), h(1, 1, 1), u[0]);
-    let v = mix(mix(x00, x10, u[1]), mix(x01, x11, u[1]), u[2]);
+    let (ix, iy, iz) = (p.x.floor(), p.y.floor(), p.z.floor());
+    let (fx, fy, fz) = (p.x - ix, p.y - iy, p.z - iz);
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+    let uz = fz * fz * (3.0 - 2.0 * fz);
+    let (bx, by, bz) = (ix as i32, iy as i32, iz as i32);
+    let x00 = mix3(hash3(bx, by, bz), hash3(bx + 1, by, bz), ux);
+    let x10 = mix3(hash3(bx, by + 1, bz), hash3(bx + 1, by + 1, bz), ux);
+    let x01 = mix3(hash3(bx, by, bz + 1), hash3(bx + 1, by, bz + 1), ux);
+    let x11 = mix3(hash3(bx, by + 1, bz + 1), hash3(bx + 1, by + 1, bz + 1), ux);
+    let v = mix3(mix3(x00, x10, uy), mix3(x01, x11, uy), uz);
     v * 2.0 - Vector3::new(1.0, 1.0, 1.0)
 }
 

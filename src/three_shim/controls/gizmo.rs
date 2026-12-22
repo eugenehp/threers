@@ -344,7 +344,7 @@ mod tests {
     fn scale_snap_rounds_and_never_reaches_zero() {
         let cam = camera_at([3.0, 4.0, 5.0]);
         let obj = object(math::IDENTITY_Q);
-        let mut scaling = || {
+        let scaling = || {
             let mut tc = TransformControls::new();
             tc.set_property("mode", PropValue::Str("scale".into()));
             tc.set_property("scaleSnap", PropValue::Num(0.5));

@@ -97,10 +97,10 @@ pub(crate) struct ResolvedState {
     pub reversed: bool,
     /// three.js AdditiveBlending on every colour target.
     pub additive: bool,
-    /// The fragment stage's [`SHADOWS_CONSTANT`]: `None` for a pipeline
-    /// whose shader has no such override, else whether the shadow filters
-    /// are compiled in.
-    pub shadows: Option<bool>,
+    /// The fragment stage's [`FEATURE_CONSTANTS`]: `None` for a pipeline
+    /// whose shader has no such overrides, else a bit for each that is on
+    /// (compiled in).
+    pub features: Option<u8>,
 }
 
 /// The `override` in `SHADER_SOURCE` that keeps the shadow filters out of a
@@ -109,16 +109,32 @@ pub(crate) struct ResolvedState {
 /// over one plane that took 1 ms without them, Firefox 1 ms either way.
 pub(crate) const SHADOWS_CONSTANT: &str = "THREERS_SHADOWS";
 
-/// `stage`'s constants with [`SHADOWS_CONSTANT`] set to `on`.
-fn set_shadows_constant(stage: &mut OwnedStage, on: bool) {
-    let v = if on { 1.0 } else { 0.0 };
-    match stage
-        .constants
-        .iter_mut()
-        .find(|(k, _)| k == SHADOWS_CONSTANT)
-    {
-        Some(slot) => slot.1 = v,
-        None => stage.constants.push((SHADOWS_CONSTANT.to_owned(), v)),
+/// [`FEATURE_CONSTANTS`]' bits: shadow maps, virtual shadow maps, the probe
+/// volume, the clustered light list.
+pub(crate) const FEATURE_SHADOWS: u8 = 1;
+pub(crate) const FEATURE_VSM: u8 = 2;
+pub(crate) const FEATURE_PROBES: u8 = 4;
+pub(crate) const FEATURE_CLUSTERED: u8 = 8;
+
+/// The `override`s in `SHADER_SOURCE` that each keep a part of the lighting
+/// out of a pipeline (0) or in (1, their default), and their bits: what a
+/// frame does not use need not be compiled in (#18). A module declares all
+/// of them or none.
+pub(crate) const FEATURE_CONSTANTS: [(u8, &str); 4] = [
+    (FEATURE_SHADOWS, SHADOWS_CONSTANT),
+    (FEATURE_VSM, "THREERS_VSM"),
+    (FEATURE_PROBES, "THREERS_PROBES"),
+    (FEATURE_CLUSTERED, "THREERS_CLUSTERED"),
+];
+
+/// `stage`'s constants with each of [`FEATURE_CONSTANTS`] set from `features`.
+fn set_feature_constants(stage: &mut OwnedStage, features: u8) {
+    for (bit, name) in FEATURE_CONSTANTS {
+        let v = if features & bit != 0 { 1.0 } else { 0.0 };
+        match stage.constants.iter_mut().find(|(k, _)| k == name) {
+            Some(slot) => slot.1 = v,
+            None => stage.constants.push((name.to_owned(), v)),
+        }
     }
 }
 
@@ -203,11 +219,14 @@ impl PipelineRecipe {
             additive: self.fragment.as_ref().is_some_and(|(_, targets)| {
                 targets.iter().flatten().any(|t| t.blend == Some(ADDITIVE))
             }),
-            shadows: self.fragment.as_ref().and_then(|(f, _)| {
-                f.constants
-                    .iter()
-                    .find(|(k, _)| k == SHADOWS_CONSTANT)
-                    .map(|(_, v)| *v != 0.0)
+            features: self.fragment.as_ref().and_then(|(f, _)| {
+                // Set all together (`set_feature_constants`), or not at all.
+                f.constants.iter().any(|(k, _)| k == SHADOWS_CONSTANT).then(|| {
+                    FEATURE_CONSTANTS
+                        .iter()
+                        .filter(|(_, name)| f.constants.iter().any(|(k, v)| k == name && *v != 0.0))
+                        .fold(0, |m, (bit, _)| m | bit)
+                })
             }),
         }
     }
@@ -237,8 +256,8 @@ impl PipelineRecipe {
                 t.blend = Some(ADDITIVE);
             }
         }
-        if let (Some(on), Some((f, _))) = (s.shadows, r.fragment.as_mut()) {
-            set_shadows_constant(f, on);
+        if let (Some(features), Some((f, _))) = (s.features, r.fragment.as_mut()) {
+            set_feature_constants(f, features);
         }
         r
     }
@@ -262,7 +281,7 @@ impl PipelineRecipe {
             color_write: stock.color_write && state.color_write,
             reversed: false,
             additive,
-            shadows: stock.shadows,
+            features: stock.features,
         }
     }
 
@@ -652,12 +671,12 @@ pub(crate) struct StatePipelines {
     /// Reversed depth: [`variant`](Self::variant) flips every depth compare
     /// and negates the bias, default state included.
     reversed: bool,
-    /// Modules that declare [`SHADOWS_CONSTANT`]: the initial pipelines on
-    /// them are built without the shadow filters.
+    /// Modules that declare [`FEATURE_CONSTANTS`]: the initial pipelines on
+    /// them are built with every one off.
     shadow_modules: std::collections::HashSet<wgpu::ShaderModule>,
-    /// Whether this frame has shadow maps: [`variant`](Self::variant) then
-    /// gives the twin with the filters compiled in.
-    shadows: bool,
+    /// What this frame uses of [`FEATURE_CONSTANTS`]: [`variant`](Self::variant)
+    /// gives the twin with those compiled in.
+    features: u8,
     /// How the renderer's pipelines are built; variants inherit its cache
     /// through their recipes.
     source: PipelineSource,
@@ -687,9 +706,9 @@ impl StatePipelines {
         device: &wgpu::Device,
         desc: &wgpu::RenderPipelineDescriptor,
     ) -> Pipeline {
-        // Shadows off unless a frame has them (three.js's default too): a
-        // scene with none never builds the filters, one with them builds its
-        // twins on first use (`variant`).
+        // Shadows and the rest off unless a frame has them (three.js's
+        // default too): a scene with none never builds the filters, one with
+        // them builds its twins on first use (`variant`).
         let shadowless = desc
             .fragment
             .as_ref()
@@ -697,7 +716,7 @@ impl StatePipelines {
         let pipeline = if shadowless {
             let mut recipe = self.source.recipe(desc);
             if let Some((f, _)) = recipe.fragment.as_mut() {
-                set_shadows_constant(f, false);
+                set_feature_constants(f, 0);
             }
             let p = self.source.build(device, recipe.clone(), None);
             self.recipes.insert(p.clone(), recipe);
@@ -711,17 +730,26 @@ impl StatePipelines {
         pipeline
     }
 
-    /// `module` declares [`SHADOWS_CONSTANT`]: pipelines made on it from now
+    /// `module` declares [`FEATURE_CONSTANTS`]: pipelines made on it from now
     /// on through [`create_initial`](Self::create_initial) leave the shadow
-    /// filters out until a frame has shadow maps.
+    /// filters and the rest out until a frame uses them.
     pub(crate) fn mark_shadow_module(&mut self, module: &wgpu::ShaderModule) {
         self.shadow_modules.insert(module.clone());
     }
 
-    /// Whether the frame about to be drawn has shadow maps; see
-    /// [`variant`](Self::variant).
+    /// Whether the frame about to be drawn uses `feature` (one of the
+    /// `FEATURE_*` bits); see [`variant`](Self::variant).
+    pub(crate) fn set_feature(&mut self, feature: u8, on: bool) {
+        if on {
+            self.features |= feature;
+        } else {
+            self.features &= !feature;
+        }
+    }
+
+    /// Whether the frame about to be drawn has shadow maps.
     pub(crate) fn set_shadows(&mut self, on: bool) {
-        self.shadows = on;
+        self.set_feature(FEATURE_SHADOWS, on);
     }
 
     /// [`variant`](Self::variant) of every initial pipeline for each of
@@ -769,7 +797,7 @@ impl StatePipelines {
         base: &Pipeline,
         state: &RenderState,
     ) -> Pipeline {
-        if state.is_default() && !self.reversed && !self.shadows {
+        if state.is_default() && !self.reversed && self.features == 0 {
             return base.clone();
         }
         let Some(recipe) = self.recipes.get(base) else {
@@ -784,8 +812,8 @@ impl StatePipelines {
             resolved.compare = resolved.compare.map(reverse_compare);
             resolved.reversed = true;
         }
-        if resolved.shadows.is_some() {
-            resolved.shadows = Some(self.shadows);
+        if resolved.features.is_some() {
+            resolved.features = Some(self.features);
         }
         if resolved == recipe.stock() {
             return base.clone();
@@ -1235,5 +1263,123 @@ struct Outputs { @location(0) a: vec4f, @location(1) b: vec4f }
         let dropped = source.create(&device, &desc("vs"));
         drop(dropped);
         assert!(source.uncompiled().is_empty());
+    }
+
+    /// The lighting a frame does not use is left out of the main shader's
+    /// pipelines (#18): built with every feature override off, a frame's
+    /// bits become exactly those constants, and a frame using none draws
+    /// with the pipeline first built.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn unused_lighting_is_compiled_out() {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::PRIMARY;
+        let instance = wgpu::Instance::new(desc);
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let device = std::sync::Arc::new(device);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // Each override as a channel, so the pixel says what the pipeline has.
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("feature override probe"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+override THREERS_SHADOWS : bool = true;
+override THREERS_VSM : bool = true;
+override THREERS_PROBES : bool = true;
+override THREERS_CLUSTERED : bool = true;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = array<vec2f, 3>(vec2f(-1., -1.), vec2f(3., -1.), vec2f(-1., 3.));
+    return vec4f(p[i], 0., 1.);
+}
+@fragment fn fs() -> @location(0) vec4f {
+    return vec4f(f32(THREERS_SHADOWS), f32(THREERS_VSM), f32(THREERS_PROBES), f32(THREERS_CLUSTERED));
+}
+"#
+                .into(),
+            ),
+        });
+        let targets = [Some(wgpu::ColorTargetState::from(
+            wgpu::TextureFormat::Rgba8Unorm,
+        ))];
+        let desc = wgpu::RenderPipelineDescriptor {
+            label: Some("feature probe"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                targets: &targets,
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        };
+        let draw = |pipe: &Pipeline| -> [u8; 4] {
+            let t = crate::RenderTarget::new(&device, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &t.color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(pipe);
+                pass.draw(0..3, 0..1);
+            }
+            queue.submit([encoder.finish()]);
+            let px = crate::renderer::readback::texture_bytes(&device, &queue, &t.color_texture);
+            [px[0], px[1], px[2], px[3]]
+        };
+        let mut sp = StatePipelines::with_source(PipelineSource::new(false, None));
+        sp.mark_shadow_module(&shader);
+        let base = sp.create_initial(&device, &desc);
+        assert_eq!(draw(&base), [0; 4], "built with lighting compiled in");
+        let plain = RenderState::default();
+        assert!(sp.variant(&device, &base, &plain) == base);
+        let on = |bits: u8| -> [u8; 4] {
+            std::array::from_fn(|i| if bits & (1 << i) != 0 { 255 } else { 0 })
+        };
+        for bits in [
+            FEATURE_SHADOWS,
+            FEATURE_VSM,
+            FEATURE_PROBES,
+            FEATURE_CLUSTERED,
+            FEATURE_SHADOWS | FEATURE_CLUSTERED,
+            15,
+        ] {
+            for (bit, _) in FEATURE_CONSTANTS {
+                sp.set_feature(bit, bits & bit != 0);
+            }
+            let pipe = sp.variant(&device, &base, &plain);
+            assert_eq!(draw(&pipe), on(bits), "frame features {bits:04b}");
+            // Asked again, the same pipeline.
+            assert!(sp.variant(&device, &base, &plain) == pipe);
+        }
+        sp.set_feature(15, false);
+        assert!(sp.variant(&device, &base, &plain) == base);
+        assert!(
+            pollster::block_on(validation.pop()).is_none(),
+            "wgpu validation error"
+        );
     }
 }

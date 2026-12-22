@@ -23,6 +23,14 @@
   button:hover { background: var(--hover); }
   #main { position: relative; min-width: 0; }
   #canvas { display: block; width: 100%; height: 100%; }
+  /* A phone: the view on top, the controls below it, one column. A fixed
+     sidebar beside the view left it a strip, and the page wider than the
+     screen. */
+  @media (max-width: 760px) {
+    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 55%) minmax(0, 45%); }
+    #main { order: -1; }
+    #side { border-right: 0; border-top: 1px solid var(--border); }
+  }
   #stats { position: absolute; left: 16px; top: 14px; font-size: 12px; color: var(--muted); pointer-events: none; }
   #err { position: absolute; inset: 0; display: none; place-items: center; padding: 24px;
     text-align: center; color: #ff8a8a; font-size: 14px; }
@@ -87,7 +95,7 @@ try {
 
   const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
   renderer._w?.setMsaa?.(4); // hardware 4× MSAA on the opaque pass
-  renderer.setSize(w, h);
+  renderer.setSize(w, h, false);
   const camera = new THREE.PerspectiveCamera(42, w / h, 1, 6000);
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
 
@@ -173,7 +181,7 @@ try {
     const p = params();
     frame(Math.hypot(p.bed + 60, p.bed + 90, p.z) / 2 * 1.1);
   });
-  addEventListener('resize', () => { ({ w, h } = resize()); renderer.setSize(w, h);
+  addEventListener('resize', () => { ({ w, h } = resize()); renderer.setSize(w, h, false);
     camera.aspect = w / h; camera.updateProjectionMatrix?.(); });
 
   const spin = $('#spin'), explode = $('#explode');

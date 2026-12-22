@@ -1303,3 +1303,111 @@ fn the_chart_shows_the_frame_times_it_was_given() {
         "a hitch in one frame changed another column"
     );
 }
+
+/// Line integral convolution (`FluidConfig::lic`) draws the flow as streaks
+/// along it: under a uniform flow to the right, neighbouring pixels along a
+/// row (on one streamline) differ far less than neighbours down a column
+/// (across streamlines); turned to flow downward, the other way round. With
+/// no dye at all the picture is still there — the flow, not the ink.
+#[test]
+fn lic_streaks_follow_the_flow() {
+    let config = FluidConfig {
+        lic: true,
+        bloom: false,
+        sunrays: false,
+        ..FluidConfig::default()
+    };
+    let Some(mut sim) = sim(128, 128, config) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let (w, h) = (256u32, 256u32);
+    // Mean |difference| between pixels one apart along x and along y.
+    let steps = |rgba: &[u8]| {
+        let at = |x: u32, y: u32| rgba[((y * w + x) * 4) as usize] as f32;
+        let (mut along_x, mut along_y, mut n) = (0.0, 0.0, 0.0);
+        for y in 16..h - 16 {
+            for x in 16..w - 16 {
+                along_x += (at(x + 1, y) - at(x, y)).abs();
+                along_y += (at(x, y + 1) - at(x, y)).abs();
+                n += 1.0;
+            }
+        }
+        (along_x / n, along_y / n)
+    };
+
+    sim.set_uniform_velocity(300.0, 0.0);
+    let (dx, dy) = steps(&sim.capture_rgba(w, h));
+    assert!(dy > 8.0, "no streaks to see (step across the flow {dy:.1})");
+    assert!(
+        dx * 3.0 < dy,
+        "rightward flow: along {dx:.1}, across {dy:.1}"
+    );
+
+    sim.set_uniform_velocity(0.0, 300.0);
+    let (dx, dy) = steps(&sim.capture_rgba(w, h));
+    assert!(
+        dy * 3.0 < dx,
+        "downward flow: along {dy:.1}, across {dx:.1}"
+    );
+}
+
+/// The colour views: speed grows brighter with the flow, and vorticity is
+/// dark where nothing spins and shows both senses of spin, blue and orange,
+/// in the pair of vortices a sideways push rolls up.
+#[test]
+fn speed_and_vorticity_views_show_what_they_say() {
+    use crate::fluid::FluidView;
+    let mean = |rgba: &[u8]| {
+        rgba.chunks(4)
+            .map(|p| p[0] as f32 + p[1] as f32 + p[2] as f32)
+            .sum::<f32>()
+            / (rgba.len() / 4) as f32
+    };
+    let config = FluidConfig {
+        view: FluidView::Speed,
+        bloom: false,
+        sunrays: false,
+        ..FluidConfig::default()
+    };
+    let Some(mut sim) = sim(128, 128, config) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    sim.set_uniform_velocity(20.0, 0.0);
+    let slow = mean(&sim.capture_rgba(64, 64));
+    sim.set_uniform_velocity(600.0, 0.0);
+    let fast = mean(&sim.capture_rgba(64, 64));
+    assert!(
+        fast > slow * 1.5,
+        "speed view: slow {slow:.0}, fast {fast:.0}"
+    );
+
+    sim.set_config(FluidConfig {
+        view: FluidView::Vorticity,
+        ..*sim.config()
+    });
+    sim.set_uniform_velocity(300.0, 0.0);
+    sim.step(1.0 / 60.0);
+    let still = mean(&sim.capture_rgba(64, 64));
+    assert!(
+        still < 30.0,
+        "a uniform flow has no spin, yet the view shows {still:.0}"
+    );
+    sim.set_uniform_velocity(0.0, 0.0);
+    sim.splat(0.5, 0.5, 800.0, 0.0, [0.0; 3]);
+    sim.step(1.0 / 60.0);
+    let rgba = sim.capture_rgba(128, 128);
+    let orange = rgba
+        .chunks(4)
+        .filter(|p| p[0] > 60 && p[0] > p[2] + 30)
+        .count();
+    let blue = rgba
+        .chunks(4)
+        .filter(|p| p[2] > 60 && p[2] > p[0] + 30)
+        .count();
+    assert!(
+        orange > 20 && blue > 20,
+        "vortex pair: orange {orange}, blue {blue} pixels"
+    );
+}

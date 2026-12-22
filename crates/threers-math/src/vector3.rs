@@ -36,6 +36,9 @@ impl Vector3 {
         z: 1.0,
     };
 
+    // Forced: `opt-level = "z"` (the wasm builds) inlines nothing on its
+    // own, and a call costs more, in time and in bytes, than these bodies.
+    #[inline(always)]
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
@@ -47,10 +50,12 @@ impl Vector3 {
         self
     }
 
+    #[inline(always)]
     pub fn length(&self) -> f32 {
         self.length_sq().sqrt()
     }
 
+    #[inline(always)]
     pub fn length_sq(&self) -> f32 {
         self.x * self.x + self.y * self.y + self.z * self.z
     }
@@ -64,10 +69,12 @@ impl Vector3 {
         }
     }
 
+    #[inline(always)]
     pub fn dot(&self, other: Self) -> f32 {
         self.x * other.x + self.y * other.y + self.z * other.z
     }
 
+    #[inline(always)]
     pub fn cross(&self, other: Self) -> Self {
         Self {
             x: self.y * other.z - self.z * other.y,
@@ -80,10 +87,12 @@ impl Vector3 {
         (*self - other).length()
     }
 
+    #[inline(always)]
     pub fn lerp(&self, other: Self, t: f32) -> Self {
         *self + (other - *self) * t
     }
 
+    #[inline(always)]
     pub fn to_array(&self) -> [f32; 3] {
         [self.x, self.y, self.z]
     }
@@ -154,6 +163,7 @@ impl Vector3 {
 
 impl Add for Vector3 {
     type Output = Self;
+    #[inline(always)]
     fn add(self, rhs: Self) -> Self {
         Self::new(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z)
     }
@@ -161,6 +171,7 @@ impl Add for Vector3 {
 
 impl Sub for Vector3 {
     type Output = Self;
+    #[inline(always)]
     fn sub(self, rhs: Self) -> Self {
         Self::new(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z)
     }
@@ -168,6 +179,7 @@ impl Sub for Vector3 {
 
 impl Mul<f32> for Vector3 {
     type Output = Self;
+    #[inline(always)]
     fn mul(self, rhs: f32) -> Self {
         Self::new(self.x * rhs, self.y * rhs, self.z * rhs)
     }
@@ -175,6 +187,7 @@ impl Mul<f32> for Vector3 {
 
 impl Neg for Vector3 {
     type Output = Self;
+    #[inline(always)]
     fn neg(self) -> Self {
         Self::new(-self.x, -self.y, -self.z)
     }

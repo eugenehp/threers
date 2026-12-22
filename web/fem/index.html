@@ -39,6 +39,14 @@
   #legend { position: absolute; left: 16px; bottom: 16px; background: var(--panel);
             border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; width: 260px; }
   #legend canvas { display: block; width: 100%; height: 12px; border-radius: 3px; }
+  /* A phone: the view on top, the controls below it, the page scrolling. A
+     320 px panel beside the view left the view 70 px wide. */
+  @media (max-width: 760px) {
+    body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 55vh auto;
+           grid-template-areas: "view" "side"; height: auto; }
+    aside { border-right: 0; border-top: 1px solid var(--border); }
+    #legend { width: auto; right: 16px; }
+  }
   #legend .ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
   #legendTitle { font-size: 11px; margin-bottom: 4px; }
   #polar { position: absolute; right: 16px; top: 16px; width: 220px; height: 220px;

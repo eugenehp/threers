@@ -39,8 +39,10 @@
         #grid {
             position: absolute; inset: 0; /* JS narrows this by the camera's fit margin */
             display: grid;
-            grid-template-columns: repeat(var(--cols, 5), 1fr);
-            grid-template-rows: repeat(var(--rows, 4), 1fr);
+            /* `minmax(0, …)`: a bare `1fr` may not shrink below its caption,
+               and five captions made a phone's page wider than its screen. */
+            grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
+            grid-template-rows: repeat(var(--rows, 4), minmax(0, 1fr));
             pointer-events: none;
         }
         .tile { margin: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 2%; }
@@ -50,6 +52,11 @@
         }
         .tile b { font-weight: 600; font-size: 12.5px; color: #dfe4ef; }
         .tile span { font-size: 11px; color: #79839a; }
+        @media (max-width: 600px) {
+            .tile figcaption { max-width: 100%; overflow-wrap: anywhere; }
+            .tile b { font-size: 10px; }
+            .tile span { font-size: 9px; }
+        }
 
         #err {
             display: none; white-space: pre-wrap; font-family: ui-monospace, monospace;

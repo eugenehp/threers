@@ -1878,7 +1878,6 @@ mod tests {
     fn gpu_cube_uv_shader_sample_matches_cpu() {
         use super::super::cube_uv::sample_cube_uv_env;
         use crate::renderer::gpu_texture::GpuCubeTexture;
-        use wgpu::util::DeviceExt;
 
         let size = 32;
         let src = CubeTexture::new(

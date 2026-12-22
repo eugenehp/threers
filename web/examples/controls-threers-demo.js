@@ -46,7 +46,8 @@ const modeEl = document.getElementById('mode');
 
         addEventListener('resize', () => {
             ({ w, h } = resizeCanvas());
-            renderer.setSize(w, h);
+            // The canvas's CSS size is the layout's (100%); these are its pixels.
+            renderer.setSize(w, h, false);
             camera.aspect = w / h;
             camera.updateProjectionMatrix();
         });

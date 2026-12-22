@@ -57,10 +57,13 @@ pub fn optical_depths(
     for a in 0..3 {
         column.clear();
         column.extend(local.iter().map(|c| c[a]));
-        column.sort_unstable_by(f32::total_cmp);
+        // The two order statistics alone, in linear time: a whole sort was
+        // a fifth of a dust plume's frame.
         let cut = n / 100;
-        lo[a] = column[cut] - biggest;
-        hi[a] = column[n - 1 - cut] + biggest;
+        let (_, &mut top, _) = column.select_nth_unstable_by(n - 1 - cut, f32::total_cmp);
+        let (_, &mut bottom, _) = column[..n - cut].select_nth_unstable_by(cut, f32::total_cmp);
+        lo[a] = bottom - biggest;
+        hi[a] = top + biggest;
     }
     let local: Vec<[f32; 3]> = local
         .iter()

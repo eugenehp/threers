@@ -42,6 +42,27 @@ pub(crate) const FLAG_SHADING: u32 = 1;
 pub(crate) const FLAG_BLOOM: u32 = 2;
 pub(crate) const FLAG_SUNRAYS: u32 = 4;
 pub(crate) const FLAG_ENCODE: u32 = 8;
+/// The flow pass: line integral convolution over the view, and moving.
+pub(crate) const FLAG_LIC: u32 = 16;
+pub(crate) const FLAG_LIC_MOTION: u32 = 32;
+
+/// The flow pass's flags for `c` (the view in bits 8 and 9), on top of
+/// `encode`; `None` when the display draws instead.
+#[cfg(any(feature = "fluid", feature = "metal-fluid"))]
+pub(crate) fn flow_flags(c: &super::FluidConfig, encode: u32) -> Option<u32> {
+    let view = c.view as u32;
+    if !c.lic && view == 0 {
+        return None;
+    }
+    let mut flags = encode | view << 8;
+    if c.lic {
+        flags |= FLAG_LIC;
+        if c.lic_motion {
+            flags |= FLAG_LIC_MOTION;
+        }
+    }
+    Some(flags)
+}
 
 #[cfg(feature = "fluid")]
 /// Bytes per uniform block. WGSL rounds the struct up to its own alignment.
@@ -233,8 +254,8 @@ mod wgpu_side {
         pub checkerboard: wgpu::RenderPipeline,
         /// The frame-rate read-out, composited over the finished picture.
         pub overlay: wgpu::RenderPipeline,
-        /// The flow by line integral convolution (`FluidConfig::lic`), opaque.
-        pub lic: wgpu::RenderPipeline,
+        /// The flow view (`FluidConfig::view`, `FluidConfig::lic`), opaque.
+        pub flow: wgpu::RenderPipeline,
     }
 
     impl Pipelines {
@@ -358,7 +379,7 @@ mod wgpu_side {
                     color: p("fs_color", None),
                     checkerboard: p("fs_checkerboard", None),
                     overlay: p("fs_overlay", Some(wgpu::BlendState::ALPHA_BLENDING)),
-                    lic: p("fs_lic", None),
+                    flow: p("fs_flow", None),
                 }
             })
         }

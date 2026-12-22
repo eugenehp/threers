@@ -1230,6 +1230,9 @@ fn probe_facing(to_probe : vec3<f32>, n : vec3<f32>) -> f32 {
 // probe_volume.rs `ProbeVolume::irradiance`, which the tests hold this to.
 // w is 1 where the volume lit the point and 0 where it did not.
 fn probe_irradiance(p : vec3<f32>, n : vec3<f32>) -> vec4<f32> {
+    if (!THREERS_PROBES) {
+        return vec4<f32>(0.0);
+    }
     let head = probes.v[0];
     if (head.w < 0.5) {
         return vec4<f32>(0.0);
@@ -2568,6 +2571,17 @@ fn shadow_cached(r : i32) -> f32 {
 // has shadow maps. Never run, the filters still cost — Chrome on Apple GPUs
 // drew a 4x MSAA plane in 18 ms with them compiled in, 1 ms without.
 override THREERS_SHADOWS : bool = true;
+
+// The same for the other lighting a scene may not have (#18), each set from
+// the frame as `THREERS_SHADOWS` is: virtual shadow maps (`vsm_has`), on with
+// a light that has one; the probe volume (`probe_irradiance`), on with a
+// scene's `probe_volume`; and the clustered light list (`cl_lights_at` and
+// its readers), on when a frame has more point or spot lights than the frame
+// uniform holds. Compiled in and skipped, the three took 1.8 ms of a 5.9 ms
+// frame at 3456x2160 on an Apple GPU.
+override THREERS_VSM : bool = true;
+override THREERS_PROBES : bool = true;
+override THREERS_CLUSTERED : bool = true;
 
 fn compute_shadows(world_pos : vec3<f32>, world_normal : vec3<f32>) {
     clear_shadows();
@@ -6097,7 +6111,7 @@ fn cl_index(i : u32) -> u32 {
 }
 fn cl_lights_at(world_pos : vec3<f32>) -> vec4<u32> {
     let g = light_clusters.grid;
-    if (g.w == 0u) {
+    if (!THREERS_CLUSTERED || g.w == 0u) {
         return vec4<u32>(min(frame.light_counts.y, MAX_LIGHTS_PER_KIND), min(frame.light_counts.z, MAX_LIGHTS_PER_KIND), 0u, 0u);
     }
     let c = light_clusters.world_to_cluster * vec4<f32>(world_pos - light_clusters.origin.xyz, 1.0);
@@ -6110,7 +6124,7 @@ fn cl_lights_at(world_pos : vec3<f32>) -> vec4<u32> {
     return vec4<u32>(light_clusters.counts.x + rec.y, light_clusters.counts.y + rec.z, rec.x, 1u);
 }
 fn cl_point(ll : vec4<u32>, i : u32) -> PointLight {
-    if (ll.w == 0u) { return frame.point_lights[i]; }
+    if (!THREERS_CLUSTERED || ll.w == 0u) { return frame.point_lights[i]; }
     let everywhere = light_clusters.counts.x;
     var k = i;
     if (i >= everywhere) { k = cl_index(ll.z + (i - everywhere)); }
@@ -6118,7 +6132,7 @@ fn cl_point(ll : vec4<u32>, i : u32) -> PointLight {
     return PointLight(cl_cell_f(o), cl_cell_f(o + 1u), cl_cell_f(o + 2u));
 }
 fn cl_spot(ll : vec4<u32>, i : u32) -> SpotLight {
-    if (ll.w == 0u) { return frame.spot_lights[i]; }
+    if (!THREERS_CLUSTERED || ll.w == 0u) { return frame.spot_lights[i]; }
     let everywhere = light_clusters.counts.y;
     var k = i;
     if (i >= everywhere) { k = cl_index(ll.z + (ll.x - light_clusters.counts.x) + (i - everywhere)); }
@@ -6133,7 +6147,7 @@ fn cl_spot(ll : vec4<u32>, i : u32) -> SpotLight {
 // what the other text reads.
 const VSM_LIGHT_CELLS : u32 = 3091u;
 fn vsm_has(r : i32) -> bool {
-    return ((frame.shadow_info.y >> u32(r)) & 1u) == 1u;
+    return THREERS_VSM && ((frame.shadow_info.y >> u32(r)) & 1u) == 1u;
 }
 // Where the page over `xy` (in the light's plane) is: its texel in the pool
 // as a uv, z 1; or z 0 where nothing casts, or past the last level.

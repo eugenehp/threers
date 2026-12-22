@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Seeing the flow in the 2D fluid, not only the dye. `FluidConfig::lic` draws flow lines by line integral convolution, noise smeared along every streamline, so vortices, saddles and separation show everywhere at once, brighter where the flow is faster (`lic_speed`) and moving downstream (`lic_motion`, on by default) so they show its direction too. `FluidConfig::view` colours the field itself, alone or under the streaks: `FluidView::Speed` by viridis and `FluidView::Vorticity` from blue (clockwise) to orange (anticlockwise). On wgpu and the native Metal backend, which draw them alike; in the browser demo under *See the flow* with a colour key, or `fluid.html?lic`, `?view=speed`, `?view=vorticity`.
+
+- `web/scripts/check-render.mjs` reports each web demo's frame rate and backend as well as its errors and blank canvases, and checks it without WebGPU (`NO_WEBGPU=1`) and as a phone (`MOBILE=1`), with contact sheets beside the gallery's thumbnails. It also reports what each page costs: the main thread's milliseconds a frame, the bytes it fetched and how long it took, and with `UNCAPPED=1` frame rates past the display's 60.
+
+### Changed
+
+- Lit scenes without virtual shadow maps, a probe volume or more point or spot lights than the frame uniform holds no longer pay for them (#18). Each was compiled into every lit fragment wherever the device supports clustered lights and skipped at run time, which still cost 1.8 ms of a 5.9 ms frame at 3456×2160 on an Apple GPU. Like `THREERS_SHADOWS`, three new pipeline overrides (`THREERS_VSM`, `THREERS_PROBES`, `THREERS_CLUSTERED`) keep them out of the built-in pipelines until a frame uses them, then build the pipelines with them in, so nothing needs configuring.
+- Faster web demos where the CPU was the limit. The vector maths of `threers-math` is inlined in the size-optimised wasm build, where it had stayed calls (fur's noise and strand walk, particle turbulence), with the wasm 4 KB smaller; the particles' dust-volume pass finds its percentiles in linear time instead of sorting each axis (a fifth of the dunes demo's frame); SVG numbers are written with integer arithmetic, digit for digit what `format!` wrote, and the shim's `SVGRenderer` puts its document in place through the HTML parser instead of parsing it as XML and moving each node.
+
+### Fixed
+
+- `cargo check` no longer warns that `tokio` is unused: the `async` feature now re-exports it as `threers::tokio`, the runtime it was there to provide.
+- Web demos on high-density screens (any 2× display, Retina Macs included) and phones. Seven pages (the three OpenSCAD pages, materials, camera-shots and both geometry-node editors) called `renderer.setSize` with a size already in device pixels and without `false`, which set the canvas's CSS size to twice its layout's, so the canvas drew at double size and overflowed. On narrow screens, grids with a bare `1fr` column let one long line of code or a row of captions set the page's width, and controls-threers and bvh-csg-threers asked for canvases over 16,000 pixels wide, which the GPU refused; the rust-editor's node canvas, a flex item, grew with its own pixels. All of these keep to the screen now.
+- Phone layouts for the demos that had none: the OpenSCAD gallery, printer and playground, fem, physics-bench and both geometry-node editors put the view on top and the controls below, where a fixed side panel had left the view 70 to 160 pixels wide.
+- threers-ui's text measurement no longer widens the page: its hidden measuring span was absolutely positioned and kept its 64-times-size text, which made a phone's page twice the screen's width.
+- The ui-demo sends its touch-debugging reports only when served locally (or with `?debug`), not to a `/debug` that threers.dev does not have.
+
 ## [0.1.8] — 2026-12-22
 
 ### Added

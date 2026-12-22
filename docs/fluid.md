@@ -270,6 +270,40 @@ One thing it changes beyond sharpness: semi-Lagrangian advection of the
 more energetic flow — about twice the mean speed on the same input. That is
 more correct and it is not more of the same picture.
 
+## Flow lines
+
+The dye shows where the ink is, which is not where the fluid moves: a vortex
+with no dye in it is invisible, and dye smears the motion it is carried by.
+`FluidConfig::lic` (*flow lines* in the browser demo, or `fluid.html?lic`)
+draws the velocity field itself, by line integral convolution (Cabral and
+Leedom 1993). Each output pixel averages white noise along its own
+streamline, traced twenty pixels each way with weights tapering to the ends.
+Pixels on one streamline average nearly the same noise and pixels across it
+different noise, so the whole field shows as streaks along the flow: vortex
+cores, saddles between them, and where the flow separates. The streaks are
+brighter where the flow is faster (`lic_speed` is the speed drawn at half
+brightness) and the dye is drawn through them.
+
+Still streaks show the lines but not which way along them the fluid goes.
+With `lic_motion` (on by default) the weights along each streamline ripple,
+and the ripple's phase advances a cycle and a half a second, so the pattern
+travels downstream.
+
+`FluidConfig::view` colours the field itself, alone or under the streaks:
+`FluidView::Speed` by viridis (`lic_speed` is mid-colour), and
+`FluidView::Vorticity` from blue (clockwise) through dark to orange
+(anticlockwise), `vorticity_scale` at either end — the curl the step already
+computes for vorticity confinement. The browser demo has them under *See the
+flow*, with a colour key, and `?view=speed` or `?view=vorticity` opens on
+one.
+
+The views and the streaks are one fullscreen pass in place of the display, so
+bloom and sunrays do not apply. The noise is an integer hash of the pixel (PCG) rather than a float
+one: a float hash came out differently on the Metal backend and through naga,
+wherever a compiler fused a multiply and an add, and the two backends are
+held to drawing the same fluid. `lic_streaks_follow_the_flow` checks that the
+streaks run with a uniform flow, both ways round.
+
 ## Texture space, and why the picture is a mirror
 
 In OpenGL a texture's origin is at the bottom left; in WebGPU it is at the top

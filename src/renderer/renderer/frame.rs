@@ -2657,6 +2657,9 @@ impl Renderer {
         // The filters compiled into this frame's pipelines only when it has a
         // shadow map to read (`pipeline_state::SHADOWS_CONSTANT`).
         self.state_pipelines.set_shadows(!casters.is_empty());
+        // Likewise the virtual shadow maps (#18).
+        self.state_pipelines
+            .set_feature(super::super::pipeline_state::FEATURE_VSM, vsm_mask != 0);
 
         // The spot lights' cookies, into the layers after the LTC tables. A new
         // set rebuilds that texture, and with it every bind group over it.
@@ -3085,6 +3088,15 @@ impl Renderer {
         );
         self.light_points = points;
         self.light_spots = spots;
+        // The clustered list and the probe volume compiled into this frame's
+        // pipelines only when it reads them (#18): a frame that does not
+        // cluster reads the frame uniform's lights either way.
+        {
+            use super::super::pipeline_state::{FEATURE_CLUSTERED, FEATURE_PROBES};
+            let sp = &mut self.state_pipelines;
+            sp.set_feature(FEATURE_CLUSTERED, lights_clustered);
+            sp.set_feature(FEATURE_PROBES, scene.probe_volume.is_some());
+        }
         let same_probes =
             self.probes_uploaded
                 .as_ref()

@@ -392,6 +392,18 @@ impl Fluid {
                     "bloom_threshold" => c.bloom_threshold = value as f32,
                     "sunrays" => c.sunrays = on,
                     "sunrays_weight" => c.sunrays_weight = value as f32,
+                    "lic" => c.lic = on,
+                    "lic_motion" => c.lic_motion = on,
+                    "lic_speed" => c.lic_speed = (value as f32).max(1.0),
+                    "vorticity_scale" => c.vorticity_scale = (value as f32).max(0.1),
+                    // 0 dye, 1 speed, 2 vorticity
+                    "view" => {
+                        c.view = match value as u32 {
+                            1 => crate::fluid::FluidView::Speed,
+                            2 => crate::fluid::FluidView::Vorticity,
+                            _ => crate::fluid::FluidView::Dye,
+                        }
+                    }
                     "maccormack" => {
                         c.advection = if on {
                             Advection::MacCormack
@@ -616,6 +628,11 @@ fn is_flat_knob(name: &str) -> bool {
             | "bloom_threshold"
             | "sunrays"
             | "sunrays_weight"
+            | "lic"
+            | "lic_motion"
+            | "lic_speed"
+            | "vorticity_scale"
+            | "view"
             | "maccormack"
     )
 }

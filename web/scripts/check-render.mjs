@@ -17,6 +17,13 @@
 //
 // NO_WEBGPU=1 hides `navigator.gpu` before any script runs, as a browser
 // without WebGPU has it: each page should fall back to WebGL2, or say why not.
+// MOBILE=1 is a phone: 390×844 CSS pixels at 2×, touch, no hover.
+// DPR=2 is a desktop window on a high-density screen (a Retina Mac).
+// UNCAPPED=1 lifts the 60 fps vsync cap, so frame rates compare past it.
+//
+// Each page's cost is reported too: the bytes it fetched, the time until its
+// last request ended, and the main thread's milliseconds a frame (script,
+// layout and paint; GPU time is not in it), which a capped rate hides.
 //
 //   node web/scripts/stage-site.mjs                    # after web/build-site.sh
 //   node web/scripts/check-render.mjs                  # serves site/ itself
@@ -48,6 +55,11 @@ const OPTIONAL = [
 ];
 const SLOW_FPS = Number(process.env.SLOW_FPS || 20);
 const noWebGpu = process.env.NO_WEBGPU === '1';
+const mobile = process.env.MOBILE === '1';
+const uncapped = process.env.UNCAPPED === '1';
+const VIEWPORT = mobile
+  ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+  : { width: 1200, height: 750, deviceScaleFactor: Number(process.env.DPR || 1) };
 // As web/scripts/capture-thumbs.mjs has them: pages that need longer, the
 // whole page as their picture, or a button pressed first.
 const special = {
@@ -105,7 +117,8 @@ fs.mkdirSync(out, { recursive: true });
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: 'new',
-  args: ['--enable-unsafe-webgpu', '--enable-gpu', '--hide-scrollbars', '--mute-audio'],
+  args: ['--enable-unsafe-webgpu', '--enable-gpu', '--hide-scrollbars', '--mute-audio',
+    ...(uncapped ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])],
 });
 
 /** How much of `png` differs from its commonest colour, 0 to 1. */
@@ -123,7 +136,9 @@ for (const href of hrefs) {
   const name = nameOf(href);
   const opt = special[name] || {};
   const page = await browser.newPage();
-  await page.setViewport({ width: 1200, height: 750 });
+  await page.setViewport(VIEWPORT);
+  // Every page fetched as a first visit, so its bytes and load time count.
+  await page.setCacheEnabled(false);
   const errors = [];
   page.on('pageerror', (e) => errors.push(`exception: ${e.message.split('\n')[0]}`));
   // `/__status`, `/debug` and `/beacon` are the demos' reports to a dev
@@ -149,6 +164,16 @@ for (const href of hrefs) {
       errors.push(`console: ${m.text().split('\n')[0]}`);
     }
   });
+  // Bytes as fetched and when the last request ended.
+  let bytes = 0, lastDone = 0, t0 = 0;
+  page.on('requestfinished', async (r) => {
+    if (beacon(r.url())) return;
+    lastDone = performance.now();
+    try {
+      const len = Number(r.response()?.headers()['content-length']);
+      bytes += Number.isFinite(len) ? len : (await r.response().buffer()).length;
+    } catch {}
+  });
   page.on('requestfailed', (r) => {
     if (r.url().startsWith(origin) && !beacon(r.url())) errors.push(`request: ${r.url().slice(origin.length)} ${r.failure()?.errorText}`);
   });
@@ -160,6 +185,7 @@ for (const href of hrefs) {
   let shot = null, cover = 0;
   const speed = {};
   try {
+    t0 = performance.now();
     await page.goto(origin + href, { waitUntil: 'load', timeout: 60000 });
     await new Promise((r) => setTimeout(r, opt.wait || WAIT_MS));
     if (opt.click) {
@@ -176,7 +202,7 @@ for (const href of hrefs) {
           const r = el.getBoundingClientRect();
           const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
           const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
-          if (w < 200 || h < 150) continue;
+          if (w < 150 || h < 150) continue;
           if (!best || w * h > best.width * best.height) {
             best = { x: Math.max(r.left, 0), y: Math.max(r.top, 0), width: w, height: h };
           }
@@ -187,6 +213,11 @@ for (const href of hrefs) {
     // A Uint8Array from Puppeteer 22 on; pngjs and fs want a Buffer.
     // The page's own animation frames: a render loop that holds the main
     // thread shows here even where the page reports nothing.
+    const busy = async () => {
+      const m = await page.metrics();
+      return m.TaskDuration * 1000;
+    };
+    const busy0 = await busy();
     const raf = await page.evaluate(() => new Promise((done) => {
       let n = 0;
       const t0 = performance.now();
@@ -198,6 +229,7 @@ for (const href of hrefs) {
       requestAnimationFrame(tick);
     }));
     speed.raf = raf;
+    speed.cpu = (await busy() - busy0) / Math.max(1, raf * 3);
     shot = Buffer.from(await page.screenshot(clip ? { clip } : {}));
     fs.writeFileSync(path.join(out, `${name}.png`), shot);
     cover = coverage(shot);
@@ -212,11 +244,16 @@ for (const href of hrefs) {
   const slow = fps !== undefined && fps < SLOW_FPS;
   const backend = reported.backend || '';
   const first = reported.first !== undefined ? `${reported.first} ms` : '';
-  results.push({ name, href, errors: real, cover, blank, shot: !!shot, fps, slow, backend, first });
+  const loaded = lastDone ? (lastDone - t0) / 1000 : undefined;
+  const mb = bytes / 1e6;
+  results.push({ name, href, errors: real, cover, blank, shot: !!shot, fps, slow, backend, first,
+    raf: speed.raf, cpuMs: speed.cpu, mb, loaded });
   const status = real.length ? 'ERROR' : blank ? 'BLANK' : slow ? 'SLOW' : 'ok';
   console.log(`  ${status.padEnd(5)} ${name.padEnd(28)} drawn ${(cover * 100).toFixed(0).padStart(3)}%` +
     `  ${fps === undefined ? '   - ' : fps.toFixed(1).padStart(5)} fps${reported.fps !== undefined ? '' : '*'}` +
     `  ${backend.padEnd(7)} ${first.padEnd(8)}` +
+    ` ${speed.cpu === undefined ? '' : speed.cpu.toFixed(1).padStart(5) + ' ms/f'}` +
+    ` ${mb.toFixed(1).padStart(5)} MB ${loaded === undefined ? '' : loaded.toFixed(1).padStart(4) + ' s'}` +
     (real.length ? `  ${real[0].slice(0, 100)}` : ''));
   for (const e of real.slice(1, 4)) console.log(`        ${''.padEnd(28)}               ${e.slice(0, 110)}`);
   await page.close();
@@ -234,7 +271,7 @@ await sheet.setViewport({ width: 1000, height: 200 });
 await sheet.setContent(`<!doctype html><style>
   body { margin: 0; background: #111; color: #ddd; font: 14px -apple-system, sans-serif; }
   .row { display: grid; grid-template-columns: 220px 320px 320px; gap: 8px; padding: 6px 8px; border-bottom: 1px solid #333; align-items: center; }
-  img { width: 320px; height: 200px; object-fit: cover; background: #000; display: block; }
+  img { width: 320px; height: 200px; object-fit: contain; background: #000; display: block; }
   b { color: #f85149; } .h { color: #888; }
 </style><div class="row h"><span>page</span><span>gallery thumbnail</span><span>this run</span></div>` +
   rows.map((r) => `<div class="row"><span>${r.name} <b>${r.flag}</b></span>` +
@@ -258,7 +295,7 @@ server?.kill();
 const bad = results.filter((r) => r.errors.length || r.blank || !r.shot);
 const slow = results.filter((r) => r.slow);
 fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
-console.log(`\n${results.length} pages${noWebGpu ? ' (no WebGPU)' : ''}: ${bad.length} with errors or nothing drawn, ` +
+console.log(`\n${results.length} pages${noWebGpu ? ' (no WebGPU)' : ''}${mobile ? ' (phone)' : ''}: ${bad.length} with errors or nothing drawn, ` +
   `${slow.length} under ${SLOW_FPS} fps (* animation frames; the rest as the page counts them). ` +
   `Pictures, sheets and results.json in ${path.relative(repo, out)}`);
 process.exit(bad.length ? 1 : 0);

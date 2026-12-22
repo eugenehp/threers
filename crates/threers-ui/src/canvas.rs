@@ -391,7 +391,10 @@ impl CanvasPainter {
                 .and_then(|w| w.document())
                 .and_then(|doc| {
                     let e = doc.create_element("span").ok()?;
-                    let _ = e.set_attribute("style", "position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none");
+                    // Fixed, not absolute: an absolute box widens the page's
+                    // scrollable area even hidden, and at 64 times the size it
+                    // made a phone's page twice the screen's width.
+                    let _ = e.set_attribute("style", "position:fixed;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none");
                     doc.body()?.append_child(&e).ok()?;
                     Some(e)
                 });
@@ -404,13 +407,14 @@ impl CanvasPainter {
         .css_font();
         let _ = probe.set_attribute(
             "style",
-            &format!("position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none;font:{big}"),
+            &format!("position:fixed;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none;font:{big}"),
         );
         // The pair from the page; each glyph alone from the canvas, whose
         // widths are not rounded to the page's 1/64-pixel layout units — one
         // rounding per pair rather than three.
         probe.set_text_content(Some(&format!("{a}{b}")));
         let pair = probe.get_bounding_client_rect().width();
+        probe.set_text_content(None);
         self.first.set_font(&big);
         let alone = |c: char| {
             self.first

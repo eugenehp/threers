@@ -16,7 +16,7 @@ pub mod contrast;
 pub use threers_math::srgb;
 
 mod svg_number;
-pub use svg_number::format_svg_number;
+pub use svg_number::{format_svg_number, push_svg_number};
 
 pub use buffer_geometry_utils::*;
 

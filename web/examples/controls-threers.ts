@@ -41,7 +41,7 @@ const controls = new THREE.TrackballControls(camera, renderer.domElement);
 
 window.addEventListener('resize', () => {
     ({ w, h } = resizeCanvas());
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
 });

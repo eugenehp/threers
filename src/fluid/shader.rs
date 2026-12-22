@@ -70,6 +70,10 @@ pub(crate) static FLUID: std::sync::LazyLock<PassShader> = std::sync::LazyLock::
         // inverse goes in here and the hardware's encode puts the same bytes
         // back.
         const FLAG_ENCODE: u32 = 8u32;
+        // The flow pass: streaks over the view, and the streaks moving. The
+        // view itself (dye, speed, vorticity) is in bits 8 and 9.
+        const FLAG_LIC: u32 = 16u32;
+        const FLAG_LIC_MOTION: u32 = 32u32;
 
         // ------------------------------------------------------- utility
 
@@ -388,18 +392,16 @@ pub(crate) static FLUID: std::sync::LazyLock<PassShader> = std::sync::LazyLock::
             return fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y));
         }
 
-        // White noise, one value per output pixel: Dave Hoskins' hash12,
-        // written out by component (`p3 += dot(p3, p3.yzx + 33.33)`).
+        // White noise, one value per output pixel: the PCG hash (Jarzynski
+        // and Olano 2020) of the pixel's index. Integer, so both backends get
+        // the same noise to the bit; a float hash came out differently under
+        // the two Metal compilers wherever a multiply and an add fused.
         fn lic_noise(p: vec2f) -> f32 {
-            let q = floor(p);
-            var a = fract(q.x * 0.1031);
-            var b = fract(q.y * 0.1030);
-            var c = fract(q.x * 0.0973);
-            let d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
-            a = a + d;
-            b = b + d;
-            c = c + d;
-            return fract((a + b) * c);
+            var h = u32(max(p.x, 0.0)) + u32(max(p.y, 0.0)) * 4099u32;
+            h = h * 747796405u32 + 2891336453u32;
+            h = ((h >> ((h >> 28u32) + 4u32)) ^ h) * 277803737u32;
+            h = (h >> 22u32) ^ h;
+            return f32(h >> 8u32) / 16777216.0;
         }
 
         // One step of one output pixel along the flow at `p`: none where the
@@ -410,35 +412,98 @@ pub(crate) static FLUID: std::sync::LazyLock<PassShader> = std::sync::LazyLock::
             return select(vec2f(0.0), v / max(s, 1e-6) * u.texel_size, s > 1e-4);
         }
 
-        // Line integral convolution (Cabral & Leedom 1993): every pixel the
+        // Viridis (van der Walt and Smith), as a polynomial fit (Matt Zucker,
+        // CC0): dark blue through green to yellow, the same steps of lightness
+        // throughout, readable in grey and to most colour-blind eyes.
+        fn viridis(t: f32) -> vec3f {
+            let x = clamp(t, 0.0, 1.0);
+            let c0 = vec3f(0.2777273272234177, 0.005407344544966578, 0.3340998053353061);
+            let c1 = vec3f(0.1050930431085774, 1.404613529898575, 1.384590162594685);
+            let c2 = vec3f(-0.3308618287255563, 0.214847559468213, 0.09509516302823659);
+            let c3 = vec3f(-4.634230498983486, -5.799100973351585, -19.33244095627987);
+            let c4 = vec3f(6.228269936347081, 14.17993336680509, 56.69055260068105);
+            let c5 = vec3f(4.776384997670288, -13.74514537774601, -65.35303263337234);
+            let c6 = vec3f(-5.435455855934631, 4.645852612178535, 26.3124352495832);
+            return c0 + x * (c1 + x * (c2 + x * (c3 + x * (c4 + x * (c5 + x * c6)))));
+        }
+
+        // Spin either way from a dark middle: blue clockwise, orange
+        // anticlockwise, `t` from -1 to 1.
+        fn diverging(t: f32) -> vec3f {
+            let x = clamp(t, -1.0, 1.0);
+            let dark = vec3f(0.02, 0.02, 0.03);
+            return select(mix(dark, vec3f(1.0, 0.45, 0.1), x), mix(dark, vec3f(0.15, 0.5, 1.0), -x), x < 0.0);
+        }
+
+        // The weight of a sample `s` pixels down the streamline. Still, a
+        // taper to the ends; moving, a ripple along it too, whose phase
+        // (`dt`, 0 to 1) advances with time, so the pattern travels downstream
+        // and shows which way along its line the flow goes.
+        fn lic_weight(s: f32) -> f32 {
+            let taper = 1.0 - abs(s) / 21.0;
+            if ((u.flags & FLAG_LIC_MOTION) == 0u32) {
+                return taper;
+            }
+            return taper * (0.55 + 0.45 * sin(6.2831853 * (s / 20.0 + u.dt)));
+        }
+
+        // The view the flow pass draws under the streaks: the dye, the speed
+        // or the spin. `tex_a` velocity, `tex_b` dye, `tex_c` curl.
+        fn view_color(i: Frag) -> vec3f {
+            let kind = (u.flags >> 8u32) & 3u32;
+            if (kind == 1u32) {
+                let speed = length(tex_a(i.uv).xy);
+                return viridis(speed / (speed + u.value));
+            }
+            if (kind == 2u32) {
+                return diverging(tex_c(i.uv).x / u.radius);
+            }
+            return tex_b(i.uv).rgb;
+        }
+
+        // The flow, in place of the display: a view of the field (the dye,
+        // the speed or the vorticity) and, with FLAG_LIC, line integral
+        // convolution over it (Cabral and Leedom 1993). Every pixel the
         // average of white noise along its own streamline, traced twenty
-        // pixels each way with weights tapering to the ends. Pixels on one
-        // streamline average nearly the same noise and pixels across it
-        // different noise, so the flow shows as streaks everywhere at once —
-        // vortices, saddles, where it separates — not only where there is dye.
-        // `tex_a` velocity, `tex_b` dye; `texel_size` is the output's pixel,
-        // `value` the speed drawn at half brightness.
-        fn lic(i: Frag) -> vec4f {
+        // pixels each way: pixels on one streamline average nearly the same
+        // noise and pixels across it different noise, so the flow shows as
+        // streaks everywhere at once — vortices, saddles, where it separates —
+        // not only where there is dye. `texel_size` is the output's pixel,
+        // `value` the speed drawn at half brightness, `radius` the vorticity
+        // drawn at full colour.
+        fn flow(i: Frag) -> vec4f {
+            let base = view_color(i);
+            if ((u.flags & FLAG_LIC) == 0u32) {
+                return vec4f(undo_srgb(base), 1.0);
+            }
             let px = vec2f(1.0) / u.texel_size;
-            var sum = lic_noise(i.uv * px);
-            var total = 1.0;
+            let w0 = lic_weight(0.0);
+            var sum = w0 * lic_noise(i.uv * px);
+            var total = w0;
             var fwd = i.uv;
             var back = i.uv;
-            var w = 1.0;
+            var s = 0.0;
             for (var k = 0i32; k < 20i32; k += 1i32) {
-                w = w - 0.05;
+                s = s + 1.0;
                 fwd = fwd + lic_step(fwd);
                 back = back - lic_step(back);
-                sum = sum + w * (lic_noise(fwd * px) + lic_noise(back * px));
-                total = total + 2.0 * w;
+                let wf = lic_weight(s);
+                let wb = lic_weight(-s);
+                sum = sum + wf * lic_noise(fwd * px) + wb * lic_noise(back * px);
+                total = total + wf + wb;
             }
             // About twenty noise samples average to 0.5 give or take 0.06:
             // stretch that back out to a full range of grey.
             let g = clamp((sum / total - 0.5) * 4.0 + 0.5, 0.0, 1.0);
+            if (((u.flags >> 8u32) & 3u32) != 0u32) {
+                // A colour-mapped field carries the streaks itself.
+                return vec4f(undo_srgb(base * (0.3 + 1.1 * g)), 1.0);
+            }
             let speed = length(tex_a(i.uv).xy);
             let fast = speed / (speed + u.value);
-            let dye = tex_b(i.uv).rgb;
-            let c = vec3f(g) * (0.1 + 0.65 * fast) + dye * (0.35 + 0.9 * g);
+            // The dye keeps its own brightness on average (g averages 0.5),
+            // the streaks running through it.
+            let c = vec3f(g) * (0.1 + 0.65 * fast) + base * (0.5 + g);
             return vec4f(undo_srgb(c), 1.0);
         }
 

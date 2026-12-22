@@ -37,7 +37,7 @@ use super::{
     Shape, SplineCurve,
 };
 use crate::math::Vector2;
-use crate::utils::format_svg_number;
+use crate::utils::{format_svg_number, push_svg_number};
 use std::f32::consts::PI;
 
 /// Divisions used when a curve has no exact SVG form and has to be flattened.
@@ -88,13 +88,13 @@ impl PathSegment {
     }
 
     fn write(&self, out: &mut String, p: usize) {
-        let n = |v: f32| format_svg_number(v, p);
+        let n = |out: &mut String, v: f32| push_svg_number(out, v, p);
         match *self {
             PathSegment::Line { to } => {
                 out.push('L');
-                out.push_str(&n(to.x));
+                n(out, to.x);
                 out.push(' ');
-                out.push_str(&n(to.y));
+                n(out, to.y);
             }
             PathSegment::Quadratic { control, to } => {
                 out.push('Q');
@@ -102,7 +102,7 @@ impl PathSegment {
                     if i > 0 {
                         out.push(' ');
                     }
-                    out.push_str(&n(*v));
+                    n(out, *v);
                 }
             }
             PathSegment::Cubic { c1, c2, to } => {
@@ -111,7 +111,7 @@ impl PathSegment {
                     if i > 0 {
                         out.push(' ');
                     }
-                    out.push_str(&n(*v));
+                    n(out, *v);
                 }
             }
             PathSegment::Arc {
@@ -122,19 +122,19 @@ impl PathSegment {
                 to,
             } => {
                 out.push('A');
-                out.push_str(&n(radii.x));
+                n(out, radii.x);
                 out.push(' ');
-                out.push_str(&n(radii.y));
+                n(out, radii.y);
                 out.push(' ');
-                out.push_str(&n(x_rotation.to_degrees()));
+                n(out, x_rotation.to_degrees());
                 out.push(' ');
                 out.push(if large_arc { '1' } else { '0' });
                 out.push(' ');
                 out.push(if sweep { '1' } else { '0' });
                 out.push(' ');
-                out.push_str(&n(to.x));
+                n(out, to.x);
                 out.push(' ');
-                out.push_str(&n(to.y));
+                n(out, to.y);
             }
         }
     }
@@ -149,9 +149,9 @@ pub fn segments_to_path_data(
 ) -> String {
     let mut out = String::with_capacity(segments.len() * 16 + 16);
     out.push('M');
-    out.push_str(&format_svg_number(start.x, precision));
+    push_svg_number(&mut out, start.x, precision);
     out.push(' ');
-    out.push_str(&format_svg_number(start.y, precision));
+    push_svg_number(&mut out, start.y, precision);
     for s in segments {
         s.write(&mut out, precision);
     }

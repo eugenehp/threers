@@ -131,7 +131,7 @@ async function main() {
         const dpr = Math.min(devicePixelRatio || 1, 2);
         canvas.width = Math.floor(w * dpr);
         canvas.height = Math.floor(h * dpr);
-        renderer.setSize(canvas.width, canvas.height);
+        renderer.setSize(canvas.width, canvas.height, false);
         camera.aspect = canvas.width / canvas.height;
         camera.updateProjectionMatrix();
     });

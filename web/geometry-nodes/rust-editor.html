@@ -7,8 +7,17 @@
 <style>
   html, body { margin: 0; height: 100%; background: #1c1c1f; overflow: hidden; font: 13px system-ui, sans-serif; color: #e4e4e8; }
   #app { display: flex; height: 100%; }
-  #editor { flex: 0 0 62%; height: 100%; touch-action: none; outline: none; }
-  #view { flex: 1; position: relative; }
+  /* `min-width: 0`: a flex item's least width is otherwise its content's,
+     and a canvas's content is its device pixels, so on a 2× screen each
+     resize doubled the editor and squeezed the view to nothing. */
+  #editor { flex: 0 0 62%; height: 100%; min-width: 0; touch-action: none; outline: none; }
+  #view { flex: 1; position: relative; min-width: 0; }
+  /* A phone: the editor above the view. */
+  @media (max-width: 760px) {
+    #app { flex-direction: column; }
+    #editor { flex: 0 0 55%; width: 100%; height: auto; min-height: 0; }
+    #view { min-height: 0; }
+  }
   #canvas { width: 100%; height: 100%; display: block; }
   #status { position: absolute; left: 10px; bottom: 8px; color: #8d8d96; }
 </style>

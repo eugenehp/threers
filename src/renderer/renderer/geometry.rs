@@ -508,14 +508,28 @@ impl Renderer {
                 // instances of many uploads those, not the whole buffer.
                 let span = (version.is_none() && c.data.len() == data.len())
                     .then(|| {
-                        let first = c.data.iter().zip(&data).position(|(a, b)| a.to_bits() != b.to_bits())?;
-                        let last = c.data.iter().zip(&data).rposition(|(a, b)| a.to_bits() != b.to_bits())?;
+                        let first = c
+                            .data
+                            .iter()
+                            .zip(&data)
+                            .position(|(a, b)| a.to_bits() != b.to_bits())?;
+                        let last = c
+                            .data
+                            .iter()
+                            .zip(&data)
+                            .rposition(|(a, b)| a.to_bits() != b.to_bits())?;
                         Some((first, last + 1))
                     })
                     .flatten();
                 match span {
-                    Some((lo, hi)) => self.queue.write_buffer(&c.buffer, (lo * 4) as u64, bytemuck::cast_slice(&data[lo..hi])),
-                    None => self.queue.write_buffer(&c.buffer, 0, bytemuck::cast_slice(&data)),
+                    Some((lo, hi)) => self.queue.write_buffer(
+                        &c.buffer,
+                        (lo * 4) as u64,
+                        bytemuck::cast_slice(&data[lo..hi]),
+                    ),
+                    None => self
+                        .queue
+                        .write_buffer(&c.buffer, 0, bytemuck::cast_slice(&data)),
                 }
                 c.data = if version.is_some() { Vec::new() } else { data };
                 self.instance_stamps += 1;

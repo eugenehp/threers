@@ -211,6 +211,11 @@ pub use threers_audio as audio;
 /// [`threers-foam`](https://docs.rs/threers-foam) crate (`foam` feature).
 #[cfg(feature = "foam")]
 pub use threers_foam as foam;
+/// The tokio runtime the `async` feature brings (multi-threaded, with its
+/// macros), for driving loaders concurrently: `threers::tokio::main` and the
+/// rest, at the version threers is built against.
+#[cfg(feature = "async")]
+pub use tokio;
 pub mod cameras;
 #[cfg(feature = "captions")]
 pub mod captions;

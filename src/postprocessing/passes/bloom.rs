@@ -68,7 +68,11 @@ impl UnrealBloomPass {
 
     /// The working size: the composer's size times `resolution_scale`.
     fn apply_scale(&mut self) {
-        let s = if self.resolution_scale > 0.0 { self.resolution_scale.min(1.0) } else { 1.0 };
+        let s = if self.resolution_scale > 0.0 {
+            self.resolution_scale.min(1.0)
+        } else {
+            1.0
+        };
         self.width = ((self.base.0 as f32 * s).round() as u32).max(1);
         self.height = ((self.base.1 as f32 * s).round() as u32).max(1);
     }

@@ -370,7 +370,7 @@ function tileSpecs(crinkle, cells) {
             const w = Math.max(2, Math.floor(rect.width * dpr));
             const h = Math.max(2, Math.floor(rect.height * dpr));
             canvas.width = w; canvas.height = h;
-            renderer.setSize(w, h);
+            renderer.setSize(w, h, false);
             camera.aspect = w / h;
             // Distance that fits both grid extents inside the frustum.
             const vFov = (camera.fov * Math.PI) / 180;

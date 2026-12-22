@@ -69,7 +69,7 @@ async function main() {
   canvas.width = Math.round(r0.width * Math.min(devicePixelRatio || 1, 2));
   canvas.height = Math.round(r0.height * Math.min(devicePixelRatio || 1, 2));
   const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
-  renderer.setSize(canvas.width, canvas.height);
+  renderer.setSize(canvas.width, canvas.height, false);
   const camera = new THREE.PerspectiveCamera(40, canvas.width / canvas.height, 0.05, 500);
   camera.position.set(7, 6, 7);
   camera.lookAt(0, 0.3, 0);

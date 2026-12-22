@@ -48,6 +48,13 @@
   .stats dd { margin: 0; text-align: right; color: var(--text); }
   .big { font-size: 15px; color: var(--accent); font-weight: 600; }
   canvas { display: block; width: 100%; height: 100%; }
+  /* A phone: the view on top, the controls below it, the page scrolling. A
+     320 px panel beside the view left the view 70 px wide. */
+  @media (max-width: 760px) {
+    body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 55vh auto; height: auto; }
+    body > canvas, body > main { order: -1; min-width: 0; }
+    aside { border-right: 0; border-top: 1px solid var(--line); }
+  }
   .note {
     margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line);
     color: var(--muted); font-size: 11px; line-height: 1.6;

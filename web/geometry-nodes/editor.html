@@ -60,6 +60,12 @@
   #palette li.on, #palette li:hover { background: var(--hover); color: var(--title); }
   #view { position: relative; display: grid; grid-template-rows: 1fr 34%; min-height: 0; }
   #canvas { width: 100%; height: 100%; display: block; min-height: 0; }
+  /* A phone: the bar, the graph, then the view and its JSON under it, one
+     column; side by side the view was 160 px wide. */
+  @media (max-width: 760px) {
+    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 40px minmax(0, 1fr) minmax(0, 48%); }
+    #bar { grid-column: 1; }
+  }
   #json { width: 100%; height: 100%; resize: none; border: 0; border-top: 1px solid var(--border); background: var(--panel);
     color: var(--fg); font: 11px/1.45 ui-monospace, Menlo, monospace; padding: 8px; outline: none; }
   #hint { position: absolute; left: 10px; bottom: 8px; color: var(--muted); font-size: 11px; pointer-events: none; }

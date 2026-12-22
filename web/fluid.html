@@ -14,6 +14,14 @@
         background: rgba(10,10,18,.66); backdrop-filter: blur(10px);
         padding: 10px 12px 12px; border-radius: 10px; border: 1px solid #2a2a3c; }
   #ui[hidden] { display: none; }
+  /* Above the corner's "threers demos" link. */
+  #legend { position: fixed; left: 12px; bottom: 56px; width: 220px; padding: 8px 10px;
+            background: rgba(10,10,18,.66); backdrop-filter: blur(10px);
+            border: 1px solid #2a2a3c; border-radius: 10px; font-size: 11px; color: #b3aec9; }
+  #legend[hidden] { display: none; }
+  #legend .bar { height: 10px; border-radius: 3px; }
+  #legend .ticks { display: flex; justify-content: space-between; margin-top: 3px; }
+  #legend .name { margin-top: 2px; color: #9a8fd0; }
   /* The panel's own toggle. Off-screen on a desktop, where the panel is a
      corner of a large window and always welcome; on a phone it is most of
      the screen, so it has to be possible to put away. */
@@ -186,6 +194,20 @@
   <label><span>sunrays</span><input type="checkbox" id="sunrays"></label>
   <label><span>weight</span><input type="range" id="sunrays_weight" min="0.3" max="1" step="0.01"><output></output></label>
 
+  <h2>See the flow <span class="cost">replaces bloom</span></h2>
+  <!-- What is drawn: the dye, or the field itself by colour. -->
+  <label><span>view</span><select id="view">
+    <option value="0">dye</option>
+    <option value="1">speed</option>
+    <option value="2">vorticity (spin)</option>
+  </select></label>
+  <!-- Line integral convolution: noise smeared along every streamline, so the
+       flow itself shows as streaks, brighter where it is faster. -->
+  <label title="Draw the flow itself: streaks along every streamline (line integral convolution)"><span>flow lines</span><input type="checkbox" id="lic"></label>
+  <label title="Move the streaks downstream, to show which way the flow goes"><span>moving</span><input type="checkbox" id="lic_motion"></label>
+  <label><span>speed scale</span><input type="range" id="lic_speed" min="20" max="1000" step="10"><output></output></label>
+  <label><span>spin scale</span><input type="range" id="vorticity_scale" min="5" max="200" step="5"><output></output></label>
+
   </div>
 
   <button id="splat">random splats</button>
@@ -202,6 +224,8 @@
 </div>
 
 <div id="msg">starting…</div>
+<!-- The colour key of the speed and vorticity views. -->
+<div id="legend" class="only2d" hidden><div class="bar"></div><div class="ticks"><span></span><span></span><span></span></div><div class="name"></div></div>
 
 <script type="module">
 // The fluid lives in the main threers package, behind the `fluid` Cargo
@@ -239,12 +263,13 @@ addEventListener("unhandledrejection", (e) => report(e.reason));
 const SLIDERS = ["pressure_iterations", "multigrid_cycles", "multigrid_cycles3",
                  "speed", "splat_force", "curl", "density_dissipation",
                  "velocity_dissipation", "pressure", "splat_radius", "gradient_scale",
-                 "bloom_intensity", "bloom_threshold", "sunrays_weight",
+                 "bloom_intensity", "bloom_threshold", "sunrays_weight", "lic_speed",
+                 "vorticity_scale",
                  "resolution", "dye_resolution",
                  "buoyancy", "buoyancy_x", "buoyancy_y", "buoyancy_z",
                  "march_steps", "accumulate", "reject", "absorption", "emission",
                  "exposure"];
-const TOGGLES = ["shading", "colorful", "bloom", "sunrays", "multigrid", "maccormack",
+const TOGGLES = ["shading", "colorful", "bloom", "sunrays", "lic", "lic_motion", "multigrid", "maccormack",
                  "empty_space_skip", "cache_bindings", "compact_dye", "multigrid3",
                  "show_fps", "push"];
 
@@ -260,6 +285,7 @@ const DEFAULTS = {
   pressure: 0.8, splat_radius: 0.25, gradient_scale: 1,
   bloom_intensity: 0.8, bloom_threshold: 0.6, sunrays_weight: 1,
   shading: true, colorful: true, bloom: true, sunrays: true,
+  lic: false, lic_motion: true, lic_speed: 80, vorticity_scale: 40,
   maccormack: false, show_fps: true,
 };
 
@@ -334,6 +360,34 @@ for (const id of TOGGLES) {
   el.checked = DEFAULTS[id];
   el.onchange = () => fluid.set(knob(id), el.checked ? 1 : 0);
 }
+// The colour key of the speed and vorticity views, in the solver's units:
+// speed in grid cells a second (the scale is the middle of the bar), spin in
+// grid cells a second per cell (the scale is either end).
+function legend() {
+  const VIRIDIS = "#440154, #3b528b, #21918c, #5ec962, #fde725";
+  const view = +$("view").value;
+  const el = $("legend");
+  el.hidden = view === 0;
+  if (view === 0) return;
+  const [bar, ticks, name] = el.children;
+  const t = ticks.children;
+  if (view === 1) {
+    const mid = +$("lic_speed").value;
+    bar.style.background = `linear-gradient(to right, ${VIRIDIS})`;
+    t[0].textContent = "0"; t[1].textContent = `${mid}`; t[2].textContent = "faster";
+    name.textContent = "speed, grid cells / s";
+  } else {
+    const s = +$("vorticity_scale").value;
+    bar.style.background = "linear-gradient(to right, #2680ff, #050508, #ff731a)";
+    t[0].textContent = `−${s}`; t[1].textContent = "0"; t[2].textContent = `+${s}`;
+    name.textContent = "vorticity: clockwise · anticlockwise";
+  }
+}
+$("view").onchange = () => { fluid.set("view", +$("view").value); legend(); };
+$("lic_speed").addEventListener("input", legend);
+$("vorticity_scale").addEventListener("input", legend);
+
+
 $("quality").onchange = (e) => { fluid.quality(e.target.value); syncPanel(); stats(); };
 
 // A quality level moves the knobs it owns. Read them back off the simulation
@@ -386,6 +440,13 @@ function applyMode() {
     el.checked = !!want[id];
     fluid.set(knob(id), el.checked ? 1 : 0);
   }
+  // The view is a menu, not a slider or a toggle: back to the dye, as the
+  // simulation starts.
+  if (!three) {
+    $("view").value = "0";
+    fluid.set("view", 0);
+  }
+  legend();
 }
 $("splat").onclick = () => fluid.splats(15);
 $("pause").onclick = () => {
@@ -416,6 +477,20 @@ if (touch) {
 applyMode();
 syncPanel();
 stats();
+
+// `?lic` opens on the flow lines and `?view=speed` / `?view=vorticity` on a
+// view, for a link to them. After `applyMode`, which puts every knob back to
+// its default.
+if (params.has("lic")) {
+  $("lic").checked = true;
+  fluid.set("lic", 1);
+}
+const VIEWS = { dye: 0, speed: 1, vorticity: 2 };
+if (params.get("view") in VIEWS) {
+  $("view").value = String(VIEWS[params.get("view")]);
+  fluid.set("view", VIEWS[params.get("view")]);
+}
+legend();
 setInterval(() => { $("fps").textContent = fluid.fps().toFixed(0); stats(); }, 500);
 // Open on a desktop, closed on a phone: there the panel is a sheet over the
 // picture, and the picture is the point.

@@ -222,14 +222,24 @@ pub struct FluidConfig {
     pub sunrays: bool,
     pub sunrays_resolution: u32,
     pub sunrays_weight: f32,
-    /// Draw the flow itself, by line integral convolution, in place of the
-    /// shaded dye: white noise smeared along every streamline, so the flow
-    /// shows as streaks everywhere at once, brighter where it is faster, with
-    /// the dye over it. Off by default; bloom and sunrays do not apply.
+    /// What is drawn: the dye (the default), the speed or the vorticity.
+    /// Any view but the dye, like [`lic`](Self::lic), replaces the display:
+    /// bloom and sunrays do not apply.
+    pub view: FluidView,
+    /// Draw the flow itself over the view, by line integral convolution:
+    /// white noise smeared along every streamline, so the flow shows as
+    /// streaks everywhere at once — over the dye, brighter where it is
+    /// faster. Off by default.
     pub lic: bool,
-    /// The speed, in solver texels a second, that [`lic`](Self::lic) draws
-    /// at half brightness.
+    /// Move the streaks downstream, so they show which way along its line the
+    /// flow goes, which still ones cannot. On by default.
+    pub lic_motion: bool,
+    /// The speed, in solver texels a second, drawn at half brightness (or
+    /// mid-colour in [`FluidView::Speed`]).
     pub lic_speed: f32,
+    /// The vorticity, in the solver's units (texels a second per texel),
+    /// drawn at full colour in [`FluidView::Vorticity`].
+    pub vorticity_scale: f32,
     /// Seed for splat positions and hues. Fixed by default, so a headless
     /// render of N frames is the same picture every time.
     pub seed: u64,
@@ -267,11 +277,29 @@ impl Default for FluidConfig {
             sunrays: true,
             sunrays_resolution: 196,
             sunrays_weight: 1.0,
+            view: FluidView::Dye,
             lic: false,
-            lic_speed: 200.0,
+            lic_motion: true,
+            lic_speed: 80.0,
+            vorticity_scale: 40.0,
             seed: 0x5EED_F101_D1CE,
         }
     }
+}
+
+/// What the 2D fluid shows ([`FluidConfig::view`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FluidView {
+    /// The dye, as the original draws it.
+    #[default]
+    Dye = 0,
+    /// The flow's speed, by colour (viridis): dark where it is still, yellow
+    /// where it is fastest. [`FluidConfig::lic_speed`] is the middle.
+    Speed = 1,
+    /// The spin of the flow, by colour: blue clockwise, orange anticlockwise,
+    /// dark where there is none. [`FluidConfig::vorticity_scale`] is full
+    /// colour. Vortices, and the shear layers they roll up from.
+    Vorticity = 2,
 }
 
 /// How a field is carried along by the velocity.
@@ -850,6 +878,8 @@ pub struct FluidSim {
     rng: Rng,
     color_timer: f32,
     paused: bool,
+    /// Where the moving flow lines are in their cycle, 0 to 1.
+    flow_phase: f32,
 }
 
 #[cfg(feature = "fluid")]
@@ -938,6 +968,7 @@ impl FluidSim {
             rng: Rng::new(config.seed),
             color_timer: 0.0,
             paused: false,
+            flow_phase: 0.0,
         };
         // The dye and velocity fields start at zero, which is a fluid at rest
         // with nothing in it — correct, and invisible. The caller decides
@@ -1245,6 +1276,8 @@ impl FluidSim {
     /// still appears.
     pub fn update(&mut self, dt: f32) {
         let dt = dt * self.config.time_scale.max(0.0);
+        // A cycle and a half a second: about thirty pixels of travel.
+        self.flow_phase = (self.flow_phase + dt * 1.5).fract();
         self.update_colors(dt);
         self.apply_inputs();
         if !self.paused && dt > 0.0 {
@@ -1960,14 +1993,15 @@ impl FluidSim {
         let (format, size) = (target.format, target.size());
         let target = target.view;
         let mut enc = self.encoder("fluid render");
-        if c.bloom && !c.lic {
+        let encode = if format.is_srgb() { FLAG_ENCODE } else { 0 };
+        let flow = passes::flow_flags(&c, encode);
+        if c.bloom && flow.is_none() {
             self.record_bloom(&mut enc);
         }
-        if c.sunrays && !c.lic {
+        if c.sunrays && flow.is_none() {
             self.record_sunrays(&mut enc);
         }
 
-        let encode = if format.is_srgb() { FLAG_ENCODE } else { 0 };
         let mut flags = encode;
         if c.shading {
             flags |= FLAG_SHADING;
@@ -2000,22 +2034,30 @@ impl FluidSim {
                 ..Default::default()
             },
         );
-        // Line integral convolution reads the velocity and the dye instead,
-        // through the same block: the output's pixel and the half-bright speed.
-        if c.lic {
+        // The flow view reads the velocity, the dye and the curl instead,
+        // through the same block: the output's pixel, the half-bright speed,
+        // the full-colour vorticity and where the moving streaks are.
+        if let Some(flags) = flow {
             write(
                 &self.queue,
                 &self.ubos.display,
                 Params {
                     texel_size: [1.0 / w as f32, 1.0 / h as f32],
                     value: c.lic_speed.max(1e-3),
-                    flags: encode,
+                    radius: c.vorticity_scale.max(1e-3),
+                    dt: self.flow_phase,
+                    flags,
                     ..Default::default()
                 },
             );
         }
-        let bg_display = if c.lic {
-            self.bind(&self.ubos.display, &self.velocity.read, Some(&self.dye.read), None)
+        let bg_display = if flow.is_some() {
+            self.bind(
+                &self.ubos.display,
+                &self.velocity.read,
+                Some(&self.dye.read),
+                Some(&self.curl),
+            )
         } else {
             self.bind(
                 &self.ubos.display,
@@ -2069,9 +2111,9 @@ impl FluidSim {
         };
         {
             let mut pass = fullscreen::begin(&mut enc, target, Load::Clear);
-            if c.lic {
+            if flow.is_some() {
                 // Opaque: it covers the whole target, background and all.
-                pass.set_pipeline(&pipes.lic);
+                pass.set_pipeline(&pipes.flow);
                 pass.set_bind_group(0, &bg_display, &[]);
                 pass.draw(0..3, 0..1);
             } else if !c.transparent {
@@ -2083,7 +2125,7 @@ impl FluidSim {
                 pass.set_bind_group(0, &bg_background, &[]);
                 pass.draw(0..3, 0..1);
             }
-            if !c.lic {
+            if flow.is_none() {
                 pass.set_pipeline(display);
                 pass.set_bind_group(0, &bg_display, &[]);
                 pass.draw(0..3, 0..1);

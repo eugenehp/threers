@@ -307,6 +307,8 @@ struct Pipelines {
     color: Vec<(NSUInteger, Owned)>,
     /// The frame-rate read-out, composited over the finished picture.
     overlay: Vec<(NSUInteger, Owned)>,
+    /// The flow view (`FluidConfig::view`, `FluidConfig::lic`), opaque.
+    flow: Vec<(NSUInteger, Owned)>,
 }
 
 /// A 2D fluid simulation running on Metal.
@@ -322,6 +324,8 @@ pub struct MetalFluid {
 
     rng: u64,
     colour_timer: f32,
+    /// Where the moving flow lines are in their cycle, 0 to 1.
+    flow_phase: f32,
     paused: bool,
     /// The mouse and fingers, kept as the wgpu module keeps them.
     pointers: crate::fluid::Pointers,
@@ -404,6 +408,7 @@ impl MetalFluid {
             display_over: Vec::new(),
             color: Vec::new(),
             overlay: Vec::new(),
+            flow: Vec::new(),
         };
 
         let fluid = Self {
@@ -414,6 +419,7 @@ impl MetalFluid {
             pipes,
             rng: config.seed | 1,
             colour_timer: 0.0,
+            flow_phase: 0.0,
             paused: false,
             pointers: Default::default(),
             rate: Rate::default(),
@@ -744,6 +750,8 @@ impl MetalFluid {
     /// speed control.
     pub fn update(&mut self, device: &MetalDevice, dt: f32) {
         let dt = dt * self.config.time_scale.max(0.0);
+        // As on the wgpu side: a cycle and a half a second.
+        self.flow_phase = (self.flow_phase + dt * 1.5).fract();
         // The hues cycle, and the pointers' motion goes in even while paused,
         // as on the wgpu side.
         if self.config.colorful {
@@ -1124,20 +1132,41 @@ impl MetalFluid {
     ) -> Result<(), MetalError> {
         self.ensure_output_pipelines(device, format)?;
         let c = self.config;
-        if c.bloom {
-            self.bloom(cmd)?;
-        }
-        if c.sunrays {
-            self.sunrays(cmd)?;
-        }
         let encode_srgb = if pixel_format::is_srgb(format) {
             FLAG_ENCODE
         } else {
             0
         };
+        let flow = crate::fluid::passes::flow_flags(&c, encode_srgb);
+        if c.bloom && flow.is_none() {
+            self.bloom(cmd)?;
+        }
+        if c.sunrays && flow.is_none() {
+            self.sunrays(cmd)?;
+        }
         let (w, h) = (size.0.max(1), size.1.max(1));
 
-        if !c.transparent {
+        if let Some(flags) = flow {
+            // The flow view, opaque over the whole target: the velocity, the
+            // dye and the curl, as the wgpu module draws it.
+            let u = Params {
+                texel_size: [1.0 / w as f32, 1.0 / h as f32],
+                value: c.lic_speed.max(1e-3),
+                radius: c.vorticity_scale.max(1e-3),
+                dt: self.flow_phase,
+                flags,
+                ..Default::default()
+            };
+            let pipeline = self.output(&self.pipes.flow, format);
+            let textures = [
+                self.grids.velocity.read.id(),
+                self.grids.dye.read.id(),
+                self.grids.curl.id(),
+            ];
+            encode(cmd, pipeline, target, |enc| {
+                bind(enc, u, &textures);
+            })?;
+        } else if !c.transparent {
             let u = Params {
                 color: [c.back_color[0], c.back_color[1], c.back_color[2], 1.0],
                 flags: encode_srgb,
@@ -1167,21 +1196,24 @@ impl MetalFluid {
         // Loads rather than clears when the background has just been drawn,
         // and composites rather than replaces — the fluid has holes in it, and
         // its alpha where there is no dye is zero. That is the blend the wgpu
-        // module gets from one pass with two draws.
-        let over = !c.transparent;
-        let pipeline = if over {
-            self.output(&self.pipes.display_over, format)
-        } else {
-            self.output(&self.pipes.display, format)
-        };
-        let textures = [
-            self.grids.dye.read.id(),
-            self.grids.bloom.0.id(),
-            self.grids.sunrays.0.id(),
-        ];
-        encode_over(cmd, pipeline, target, over, |enc| {
-            bind(enc, u, &textures);
-        })?;
+        // module gets from one pass with two draws. The flow view was
+        // drawn above, opaque, in its place.
+        if flow.is_none() {
+            let over = !c.transparent;
+            let pipeline = if over {
+                self.output(&self.pipes.display_over, format)
+            } else {
+                self.output(&self.pipes.display, format)
+            };
+            let textures = [
+                self.grids.dye.read.id(),
+                self.grids.bloom.0.id(),
+                self.grids.sunrays.0.id(),
+            ];
+            encode_over(cmd, pipeline, target, over, |enc| {
+                bind(enc, u, &textures);
+            })?;
+        }
 
         if c.show_fps {
             // A third pass over the finished picture. The wgpu module gets
@@ -1361,6 +1393,11 @@ impl MetalFluid {
         if !self.pipes.color.iter().any(|(f, _)| *f == format) {
             let p = fullscreen_pipeline_with(device, "fluid_vs", "fluid_fs_color", format)?;
             self.pipes.color.push((format, p));
+        }
+        let flow = self.config.lic || self.config.view != crate::fluid::FluidView::Dye;
+        if flow && !self.pipes.flow.iter().any(|(f, _)| *f == format) {
+            let p = fullscreen_pipeline_with(device, "fluid_vs", "fluid_fs_flow", format)?;
+            self.pipes.flow.push((format, p));
         }
         if self.config.show_fps && !self.pipes.overlay.iter().any(|(f, _)| *f == format) {
             let p =
@@ -2053,7 +2090,7 @@ mod gpu_tests {
     }
 
     /// The rest of the wgpu module, one piece at a time and then all
-    /// together: bloom, sunrays, MacCormack advection and the multigrid
+    /// together: line integral convolution, bloom, sunrays, MacCormack advection and the multigrid
     /// solve draw the same fluid on both backends.
     #[test]
     #[cfg_attr(not(feature = "fluid"), ignore)]
@@ -2066,6 +2103,29 @@ mod gpu_tests {
             ..FluidConfig::default()
         };
         let cases = [
+            (
+                "flow lines",
+                FluidConfig {
+                    lic: true,
+                    lic_motion: false,
+                    ..base
+                },
+            ),
+            (
+                "moving flow lines over the speed",
+                FluidConfig {
+                    lic: true,
+                    view: crate::fluid::FluidView::Speed,
+                    ..base
+                },
+            ),
+            (
+                "vorticity",
+                FluidConfig {
+                    view: crate::fluid::FluidView::Vorticity,
+                    ..base
+                },
+            ),
             (
                 "bloom",
                 FluidConfig {

@@ -77,6 +77,16 @@ async function main() {
     stage.appendChild(renderer.domElement);
 
     let lastMarkup = '';
+    // Counted in place: a regex match over the document built an array of
+    // every curve, each frame.
+    const curves = (m) => {
+        let n = 0;
+        for (let i = 0; i < m.length; i++) {
+            const c = m.charCodeAt(i);
+            if (c === 67 || c === 81) n++; // C, Q
+        }
+        return n;
+    };
     const draw = () => {
         const t0 = performance.now();
         lastMarkup = renderer.render(scene, camera);
@@ -84,7 +94,7 @@ async function main() {
         const kb = (lastMarkup.length / 1024).toFixed(0);
         statsEl.textContent =
             `${renderer.info.render.faces} paths · ${kb} KB · ${ms.toFixed(1)} ms `
-            + `· ${(lastMarkup.match(/[CQ]/g) || []).length} curve segments`;
+            + `· ${curves(lastMarkup)} curve segments`;
     };
 
     // ---- controls ----

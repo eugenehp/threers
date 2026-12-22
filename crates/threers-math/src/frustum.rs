@@ -109,7 +109,11 @@ impl Bound for Plane {
         if len > 1e-20 {
             return self.normalize();
         }
-        let constant = if self.constant >= 0.0 { f32::MAX } else { -f32::MAX };
+        let constant = if self.constant >= 0.0 {
+            f32::MAX
+        } else {
+            -f32::MAX
+        };
         Plane::new(Vector3::new(0.0, 0.0, 0.0), constant)
     }
 }
@@ -135,10 +139,16 @@ mod tests {
         let proj = Matrix4::perspective(0.6, 1.0, 0.01, 1e7);
         assert_eq!(proj.elements[10], -1.0);
         let f = Frustum::from_projection_matrix(&proj);
-        assert!(f.planes.iter().all(|p| p.normal.x.is_finite() && p.constant.is_finite()));
+        assert!(f
+            .planes
+            .iter()
+            .all(|p| p.normal.x.is_finite() && p.constant.is_finite()));
         assert!(f.contains_point(Vector3::new(0.0, 0.0, -10.0)));
         assert!(f.intersects_sphere(&Sphere::new(Vector3::new(0.0, 0.0, -10.0), 1.0)));
-        assert!(f.intersects_box(&Box3::new(Vector3::new(-1.0, -1.0, -11.0), Vector3::new(1.0, 1.0, -9.0))));
+        assert!(f.intersects_box(&Box3::new(
+            Vector3::new(-1.0, -1.0, -11.0),
+            Vector3::new(1.0, 1.0, -9.0)
+        )));
         // still culls what is behind the eye or to the side
         assert!(!f.contains_point(Vector3::new(0.0, 0.0, 10.0)));
         assert!(!f.contains_point(Vector3::new(100.0, 0.0, -10.0)));

@@ -12024,9 +12024,31 @@ export class SVGRenderer {
     /// than nesting one document inside another.
     render(scene, camera) {
         const markup = this.renderToString(scene, camera);
-        this.info.render.faces = (markup.match(/<path/g) || []).length;
+        let faces = 0;
+        for (let i = markup.indexOf('<path'); i >= 0; i = markup.indexOf('<path', i + 5)) faces++;
+        this.info.render.faces = faces;
         this.info.render.vertices = this.info.render.faces * 3;
         if (!this.domElement) return markup;
+        // The body through the HTML parser, which reads SVG as foreign content
+        // in about a third of the XML parser's time, straight into place
+        // rather than parsed aside and moved node by node; the `<svg>` tag's
+        // attributes copied only when they change (a resize).
+        const open = markup.indexOf('>') + 1;
+        const close = markup.lastIndexOf('</svg>');
+        if (markup.startsWith('<svg') && open > 0 && close >= open && 'innerHTML' in this.domElement) {
+            const head = markup.slice(0, open);
+            if (head !== this._head) {
+                this._head = head;
+                const tag = new DOMParser().parseFromString(`${head}</svg>`, 'image/svg+xml').documentElement;
+                for (const attr of Array.from(tag.attributes)) {
+                    this.domElement.setAttribute(attr.name, attr.value);
+                }
+            }
+            const body = markup.slice(open, close);
+            if (this.autoClear) this.domElement.innerHTML = body;
+            else this.domElement.insertAdjacentHTML('beforeend', body);
+            return markup;
+        }
         if (this.autoClear) this.clear();
         const parsed = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
         for (const attr of Array.from(parsed.attributes)) {

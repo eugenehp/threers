@@ -517,7 +517,7 @@ async function main() {
   let [w, h] = size();
   canvas.width = w; canvas.height = h;
   const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
-  renderer.setSize(w, h);
+  renderer.setSize(w, h, false);
   const camera = new THREE.PerspectiveCamera(40, w / h, 0.01, 1000);
   camera.position.set(3, 2.4, 3.6);
   camera.lookAt(0, 0, 0);
@@ -569,7 +569,7 @@ async function main() {
   new ResizeObserver(() => {
     [w, h] = size();
     canvas.width = w; canvas.height = h;
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }).observe(canvas.parentElement);

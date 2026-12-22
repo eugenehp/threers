@@ -58,7 +58,11 @@ header nav {
 
 @media (max-width: 900px) {
     .layout {
-        grid-template-columns: 1fr;
+        /* `minmax(0, …)`: a bare `1fr` may not shrink below its content, so
+           the code panel's longest line set the column's width, the canvas
+           took it at device resolution, and a phone asked for a texture
+           tens of thousands of pixels wide. */
+        grid-template-columns: minmax(0, 1fr);
         grid-template-rows: 45vh 1fr;
         height: auto;
         min-height: calc(100% - 49px);
