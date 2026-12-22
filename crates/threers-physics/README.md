@@ -7,8 +7,8 @@ Pure Rust, no dependencies beyond `threers` itself, and wasm-ready.
 
 ```toml
 [dependencies]
-threers = "0.1.5"
-threers-physics = "0.1.5"
+threers = "0.1.6"
+threers-physics = "0.1.6"
 ```
 
 ```rust

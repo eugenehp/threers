@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6] — 2026-12-22
+
 ### Changed
 
 - **threers.dev/changelog** is a section of its own, linked from every page's header: the index runs newest first, grouped by minor version, each release with its date and how many entries it added, changed and fixed, and search; a release's page has every version beside it, "On this page" with each section's count, a filter (text, or a section's chip; kept in the link as `?q=` and `?kind=`) for long releases, a link to each entry, and links to its GitHub release, its diff from the version before, and crates.io.
@@ -15,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The PyPI project page's links work: the Python README linked into the repository by relative paths, which pypi.org has no repository to resolve; they point at GitHub and threers.dev now.
 - A WGSL `ShaderMaterial` that takes its shadows from the preamble (`compute_shadows`, `shadow_factor_*`) shades on the native Metal backend too. The preamble's `override`s were left out of its translation, so `THREERS_SHADOWS` was undefined and the material did not compile there; they are carried over at their defaults. A test now draws the same material's shadow on wgpu and Metal and compares them.
 
 ## [0.1.5] — 2026-12-22
@@ -8874,7 +8877,8 @@ on, and a second crate to make things move.
 - Opt-in `mesh-bvh` and `bvh-csg` (three-mesh-bvh / three-bvh-csg parity).
 - Web shim (`THREE.*`) and parity tooling.
 
-[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/eugenehp/threers/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/eugenehp/threers/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/eugenehp/threers/compare/v0.1.2...v0.1.4
 [0.1.2]: https://github.com/eugenehp/threers/compare/v0.1.0...v0.1.2

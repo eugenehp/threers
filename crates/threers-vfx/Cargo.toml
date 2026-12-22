@@ -13,7 +13,7 @@ keywords = ["particles", "vfx", "wgsl", "compute", "graphics"]
 categories = ["graphics", "game-development", "simulation"]
 
 [dependencies]
-threers-math = { path = "../threers-math", version = "0.1.5" }
+threers-math = { path = "../threers-math", version = "0.1.6" }
 
 [dev-dependencies]
 # Parses and validates every generated shader, and gives the tests the IR

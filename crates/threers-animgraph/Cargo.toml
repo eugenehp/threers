@@ -11,4 +11,4 @@ readme = "README.md"
 description = "Animation state machines and blend trees for threers: 1D and 2D blend spaces, transitions, layers and events over sampled poses"
 
 [dependencies]
-threers-math = { path = "../threers-math", version = "0.1.5" }
+threers-math = { path = "../threers-math", version = "0.1.6" }

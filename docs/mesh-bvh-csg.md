@@ -29,7 +29,7 @@ querying it; see [Native (desktop)](getting-started.md#native-desktop), where ba
 procedural city is what turned this up, for why that matters.
 
 ```rust
-// Cargo.toml: threers = { version = "0.1.5", features = ["mesh-bvh"] }
+// Cargo.toml: threers = { version = "0.1.6", features = ["mesh-bvh"] }
 use threers::mesh_bvh::{BuildOptions, MeshBvh, SAH};
 
 let bvh = MeshBvh::build(
@@ -44,7 +44,7 @@ let bvh = MeshBvh::build(
 ```
 
 ```rust
-// Cargo.toml: threers = { version = "0.1.5", features = ["bvh-csg"] }
+// Cargo.toml: threers = { version = "0.1.6", features = ["bvh-csg"] }
 use threers::{CsgBrush, CsgEvaluator, BoxGeometry, SUBTRACTION};
 
 let mut ev = CsgEvaluator::new();

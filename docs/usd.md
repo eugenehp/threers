@@ -10,7 +10,7 @@ because most scenes never touch USD; being pure code, it costs compile time and
 nothing else.
 
 ```rust
-// Cargo.toml: threers = { version = "0.1.5", features = ["usd"] }
+// Cargo.toml: threers = { version = "0.1.6", features = ["usd"] }
 use threers::loaders::UsdLoader;
 
 // One entry point for all three: the format is told apart by content, not by

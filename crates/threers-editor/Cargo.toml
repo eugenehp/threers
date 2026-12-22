@@ -18,8 +18,8 @@ categories = ["game-development", "game-engines"]
 bench = false
 
 [dependencies]
-threers-ecs = { path = "../threers-ecs", version = "0.1.5" }
-threers = { path = "../..", version = "0.1.5", default-features = false }
+threers-ecs = { path = "../threers-ecs", version = "0.1.6" }
+threers = { path = "../..", version = "0.1.6", default-features = false }
 
 [dev-dependencies]
 threers-ecs = { path = "../threers-ecs", features = ["window"] }

@@ -11,4 +11,4 @@ readme = "README.md"
 description = "Replication for threers games: snapshots, delta compression, reliable and unreliable channels over any transport, prediction and rollback"
 
 [dependencies]
-threers-math = { path = "../threers-math", version = "0.1.5" }
+threers-math = { path = "../threers-math", version = "0.1.6" }

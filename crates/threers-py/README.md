@@ -32,7 +32,7 @@ open("out.png", "wb").write(png)
 ```
 
 For the **full THREE.* API** (browser / npm), use the JavaScript package:
-`import THREE from '@threers/threers'`. Example: [`../threers-js/examples/cube.html`](../threers-js/examples/cube.html).
+`import THREE from '@threers/threers'`. Example: [`../threers-js/examples/cube.html`](https://github.com/eugenehp/threers/blob/main/crates/threers-js/examples/cube.html).
 
 ```bash
 python examples/cube.py cube.png
@@ -218,7 +218,7 @@ can open (Vulkan / Metal / DX12 / GLES).
 ## Architectures
 
 Wheels are built per platform (see
-[`.github/workflows/release-language-packages.yml`](../../.github/workflows/release-language-packages.yml)):
+[`.github/workflows/release-language-packages.yml`](https://github.com/eugenehp/threers/blob/main/.github/workflows/release-language-packages.yml)):
 
 | Host | Target |
 |------|--------|
@@ -232,7 +232,7 @@ Wheels are built per platform (see
 maturin build --release --features headless,physics,animation,fem --target aarch64-apple-darwin
 ```
 
-Language binding overview: [`docs/bindings.md`](../../docs/bindings.md).
+Language binding overview: [`docs/bindings.md`](https://threers.dev/docs/bindings.html).
 
 ## Layout
 

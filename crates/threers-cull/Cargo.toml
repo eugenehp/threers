@@ -11,7 +11,7 @@ readme = "README.md"
 description = "Visibility for threers: a scene BVH, frustum and software occlusion culling, level-of-detail selection and automatic instancing batches"
 
 [dependencies]
-threers-math = { path = "../threers-math", version = "0.1.5" }
+threers-math = { path = "../threers-math", version = "0.1.6" }
 
 [dev-dependencies]
 # Only to parse and validate the compute shader in a test.

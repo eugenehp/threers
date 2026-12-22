@@ -1,6 +1,6 @@
 {
   "name": "@threers/threers",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "exports": {
     ".": "./dist/mini/threejs-shim.js",
     "./mini": "./dist/mini/threejs-shim.js",
