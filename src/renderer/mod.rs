@@ -200,6 +200,7 @@ cfg_apple! {
     pub use layer::{LayerGpu, LayerRenderer};
 }
 pub use render_target::{CubeRenderTarget, RenderTarget};
+pub use renderer::shared_modules::PreparedShaders;
 #[allow(unused_imports)] // only the Metal backend reads it from outside
 pub(crate) use renderer::stored_clear;
 #[cfg(feature = "metal")]

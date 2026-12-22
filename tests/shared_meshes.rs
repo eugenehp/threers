@@ -53,7 +53,11 @@ struct Rig {
 
 impl Rig {
     fn new(gpu: &Gpu) -> Rig {
-        let renderer = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT, W, W);
+        // Lazy: only the pipelines a frame uses are built. An eager renderer
+        // compiles the whole catalogue, about a minute apiece on CI's software
+        // Vulkan, and these tests make many: eager, the file took 9.5 minutes,
+        // and the runner was lost partway through it twice.
+        let renderer = Renderer::new_lazy(gpu.device.clone(), gpu.queue.clone(), FORMAT, W, W);
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("target"),
             size: wgpu::Extent3d {

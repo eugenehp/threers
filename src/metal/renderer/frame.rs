@@ -104,7 +104,7 @@ impl MetalRenderer {
         let mut next_layer = [0usize; 3];
         for (r, caster) in casters.iter().enumerate() {
             let settings = caster.settings();
-            let filter = settings.filter.unwrap_or(self.shadow_type).code();
+            let filter = settings.filter_word(self.shadow_type);
             let (bias, normal_bias) = (settings.bias.max(0.0), settings.normal_bias.max(0.0));
             let mut rec = ShadowRecordGpu::default();
             match *caster {

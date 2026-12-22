@@ -49,6 +49,18 @@ pub struct ShadowSettings {
     /// This light's filter, in place of the renderer's
     /// ([`Renderer::set_shadow_type`](crate::Renderer::set_shadow_type)).
     pub filter: Option<ShadowType>,
+    /// How many compares a PCF lookup takes: 0 (the default) keeps the
+    /// filter's own — 12 for [`ShadowType::Pcf`], 24 for
+    /// [`ShadowType::PcfSoft`], 16 for [`ShadowType::Pcss`]'s filtering pass
+    /// (its blocker search stays as it is) — and otherwise up to 64.
+    ///
+    /// Each compare costs about as much as the next, and on a large target
+    /// the shadow lookups are a good share of the frame. Half the compares on
+    /// a half-size map give the same penumbra width and smoothness for half
+    /// the work: 512 texels with 12 taps, 1024 with 24 and 2048 with 64 make
+    /// fast, balanced and fine steps. [`ShadowType::Basic`] takes one compare
+    /// whatever this says.
+    pub taps: u32,
     /// Fit the directional shadow box (with `cascades` at 1) to the camera instead of the fixed cube
     /// on the origin: when > 0, the box covers the view frustum out to this
     /// many world units from the camera, plus `camera_far` toward the light
@@ -118,8 +130,19 @@ pub enum ShadowType {
     Pcss,
 }
 
+impl ShadowSettings {
+    /// The shader's `ShadowRecord.info.w`: the filter's
+    /// [`code`](ShadowType::code) (this light's, else `fallback`, the
+    /// renderer's) in the low byte, [`taps`](Self::taps) (at most 64) in the
+    /// second.
+    #[cfg(feature = "render")]
+    pub(crate) fn filter_word(&self, fallback: ShadowType) -> u32 {
+        self.filter.unwrap_or(fallback).code() | self.taps.min(64) << 8
+    }
+}
+
 impl ShadowType {
-    /// The shader's number for it (`ShadowRecord.info.w`).
+    /// The shader's number for it (the low byte of `ShadowRecord.info.w`).
     #[cfg(feature = "render")]
     pub(crate) fn code(self) -> u32 {
         match self {
@@ -146,6 +169,7 @@ impl Default for ShadowSettings {
             cascade_split: 0.6,
             light_size: 0.0,
             filter: None,
+            taps: 0,
             fit_view: 0.0,
             virtual_map: None,
         }

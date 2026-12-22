@@ -63,31 +63,17 @@ impl Renderer {
             Some(8) => 8,
             _ => MSAA_SAMPLES,
         };
+        // Before `pipeline_cache` moves out of `options`.
+        let shader_source = main_shader_source(&device, &options);
         let pipeline_source =
             super::super::pipeline_state::PipelineSource::new(options.lazy, options.pipeline_cache);
         // Point and spot lights through the clustered light list, where the
         // device has the storage buffer for it: the module that reads it and
         // the frame group's binding 5 go together.
         let clustered_lights = super::super::caps::supports_clustered_lights(&device);
-        let shader_source: String = {
-            let src = super::super::shader::for_msaa_samples(
-                if clustered_lights {
-                    super::super::shader::clustered_shader_source()
-                } else {
-                    super::super::shader::legacy_shader_source()
-                },
-                msaa_samples,
-            );
-            if options.sample_shading && !cfg!(target_arch = "wasm32") {
-                super::super::shader::for_sample_shading(&src)
-            } else {
-                src.into_owned()
-            }
-        };
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("threers shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.as_str().into()),
-        });
+        // Built-in modules, parsed once for every renderer on the device (#13).
+        let shared_modules = super::shared_modules::SharedModules::for_device(&device);
+        let shader = shared_modules.module(&device, "threers shader", &shader_source);
 
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -1160,17 +1146,12 @@ impl Renderer {
         // Less test, no blend — it composites the refracted/reflected background
         // itself), sampling the captured ss-color from env-group binding 9.
         let glass_shader = glass_cookies.then(|| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("threers shader (glass with cookies)"),
-                source: wgpu::ShaderSource::Wgsl(
-                    if clustered_lights {
-                        super::super::shader::clustered_glass_cookie_shader_source()
-                    } else {
-                        super::super::shader::glass_cookie_shader_source()
-                    }
-                    .into(),
-                ),
-            })
+            let source = if clustered_lights {
+                super::super::shader::clustered_glass_cookie_shader_source()
+            } else {
+                super::super::shader::glass_cookie_shader_source()
+            };
+            shared_modules.module(&device, "threers shader (glass with cookies)", &source)
         });
         if let Some(m) = &glass_shader {
             state_pipes.borrow_mut().mark_shadow_module(m);
@@ -1274,10 +1255,11 @@ impl Renderer {
             bind_group_layouts: &[Some(&ss_blit_bgl)],
             immediate_size: 0,
         });
-        let ss_blit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("threers ss blit shader"),
-            source: wgpu::ShaderSource::Wgsl(super::super::shader::SS_BLIT_SHADER.into()),
-        });
+        let ss_blit_shader = shared_modules.module(
+            &device,
+            "threers ss blit shader",
+            super::super::shader::SS_BLIT_SHADER,
+        );
         let make_ss_blit_pipeline = |fmt: wgpu::TextureFormat, label: &str| {
             pipeline_source.create(
                 &device,
@@ -1413,10 +1395,11 @@ impl Renderer {
             bind_group_layouts: &[Some(&taa_bgl)],
             immediate_size: 0,
         });
-        let taa_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("threers taa shader"),
-            source: wgpu::ShaderSource::Wgsl(super::super::shader::TAA_SHADER.into()),
-        });
+        let taa_shader = shared_modules.module(
+            &device,
+            "threers taa shader",
+            super::super::shader::TAA_SHADER,
+        );
         let make_taa = |fmt: wgpu::TextureFormat, label: &str| {
             pipeline_source.create(
                 &device,
@@ -1574,10 +1557,11 @@ impl Renderer {
                 },
             ],
         });
-        let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("threers oit resolve shader"),
-            source: wgpu::ShaderSource::Wgsl(super::super::shader::OIT_RESOLVE_SHADER.into()),
-        });
+        let resolve_shader = shared_modules.module(
+            &device,
+            "threers oit resolve shader",
+            super::super::shader::OIT_RESOLVE_SHADER,
+        );
         let resolve_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("threers oit resolve layout"),
             bind_group_layouts: &[Some(&oit_resolve_bgl)],
@@ -1699,10 +1683,8 @@ impl Renderer {
                     },
                 ],
             });
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("threers depth copy shader"),
-                source: wgpu::ShaderSource::Wgsl(DEPTH_COPY_SHADER.into()),
-            });
+            let module =
+                shared_modules.module(&device, "threers depth copy shader", DEPTH_COPY_SHADER);
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("threers depth copy layout"),
                 bind_group_layouts: &[Some(&bgl)],
@@ -1764,12 +1746,11 @@ impl Renderer {
                         count: None,
                     }],
                 });
-                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("threers depth resolve shader"),
-                    source: wgpu::ShaderSource::Wgsl(
-                        super::super::shader::DEPTH_RESOLVE_SHADER.into(),
-                    ),
-                });
+                let module = shared_modules.module(
+                    &device,
+                    "threers depth resolve shader",
+                    super::super::shader::DEPTH_RESOLVE_SHADER,
+                );
                 let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("threers depth resolve layout"),
                     bind_group_layouts: &[Some(&bgl)],
@@ -2848,10 +2829,11 @@ impl Renderer {
 
         // Post-fx fullscreen-quad pipeline. Reads one input texture, writes
         // to a render attachment matching the surface format.
-        let postfx_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("threers postfx shader"),
-            source: wgpu::ShaderSource::Wgsl(crate::renderer::shader::postfx_shader().into()),
-        });
+        let postfx_shader = shared_modules.module(
+            &device,
+            "threers postfx shader",
+            crate::renderer::shader::postfx_shader(),
+        );
         let postfx_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers postfx bgl"),
             entries: &[
@@ -3976,9 +3958,11 @@ impl Renderer {
             tex_bg_cache: HashMap::new(),
             main_shader: shader.clone(),
             map_variants: HashMap::new(),
+            shared_modules,
             shader_sources: HashMap::from([(shader.clone(), shader_source)]),
             solid_shaders: HashMap::new(),
             no_solid_shaders: false,
+            solid_draws: 0,
             variant_bg_cache: HashMap::new(),
             sampler_linear_repeat,
             samplers,
@@ -4008,6 +3992,30 @@ impl Renderer {
         // setters still override them.
         renderer.set_ssao_kernel(&default_ssao_kernel());
         renderer.set_ssao_noise(&default_ssao_noise());
+        renderer.prepare_solid_twins();
         renderer
+    }
+}
+
+/// The main shader's WGSL as a renderer made with `options` on `device` builds
+/// it: over the clustered light list where the device has the storage buffer,
+/// sized to its MSAA, and shaded per sample if asked.
+pub(super) fn main_shader_source(device: &wgpu::Device, options: &RendererOptions) -> String {
+    let msaa_samples = match options.msaa_samples {
+        Some(8) => 8,
+        _ => MSAA_SAMPLES,
+    };
+    let src = super::super::shader::for_msaa_samples(
+        if super::super::caps::supports_clustered_lights(device) {
+            super::super::shader::clustered_shader_source()
+        } else {
+            super::super::shader::legacy_shader_source()
+        },
+        msaa_samples,
+    );
+    if options.sample_shading && !cfg!(target_arch = "wasm32") {
+        super::super::shader::for_sample_shading(&src)
+    } else {
+        src.into_owned()
     }
 }

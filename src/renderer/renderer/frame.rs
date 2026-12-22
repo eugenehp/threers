@@ -2468,7 +2468,7 @@ impl Renderer {
             });
         for (r, caster) in casters.iter().enumerate() {
             let settings = caster.settings();
-            let filter = settings.filter.unwrap_or(self.shadow_type).code();
+            let filter = settings.filter_word(self.shadow_type);
             let bias = settings.bias.max(0.0);
             let normal_bias = settings.normal_bias.max(0.0);
             let mut rec = ShadowRecordGpu::zeroed();
@@ -4803,8 +4803,9 @@ impl Renderer {
                             | Topology::Instanced
                             | Topology::InstancedWire
                             | Topology::Skinned
-                            | Topology::SkinnedWire
-                    ) && !(d.alpha_test > 0.0)
+                            | Topology::SkinnedWire // No alpha test: 0, or anything no opacity is below
+                                                    // (a NaN never discards in the shader either).
+                    ) && (d.alpha_test <= 0.0 || d.alpha_test.is_nan())
                         && d.clip_plane == [0.0; 4]
                         && !matches!(
                             d.kind,
@@ -4814,10 +4815,12 @@ impl Renderer {
                                 | MaterialKind::Atmosphere
                         );
                     let pipe = if never_discards && !self.no_solid_shaders {
+                        self.solid_draws += 1;
                         solid_pipeline(
                             &mut self.state_pipelines,
                             &mut self.solid_shaders,
                             &self.shader_sources,
+                            &self.shared_modules,
                             &self.device,
                             pipe,
                         )

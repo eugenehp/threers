@@ -2706,25 +2706,33 @@ fn shadow_pcss(rec : ShadowFilter, layer : i32, centre : vec3<f32>, t : vec3<f32
         gap = (dr - db) / max(db * dr, 1e-6) * rec.pcss.w;
     }
     let r = clamp(gap, texel, 64.0 * texel);
-    return shadow_pcf(kind, layer, centre, t, b, depth, r, 16u, world_pos);
+    return shadow_pcf(kind, layer, centre, t, b, depth, r, shadow_taps_or(rec.info.w, 16u), world_pos);
+}
+
+// The record's compares per PCF lookup (`ShadowSettings::taps`, the second
+// byte of `info.w`), or the filter's own count where it sets none.
+fn shadow_taps_or(word : u32, own : u32) -> u32 {
+    let taps = (word >> 8u) & 0xffu;
+    return select(own, taps, taps > 0u);
 }
 
 // The record's filter at one lookup.
 fn shadow_filter(rec : ShadowFilter, layer : i32, centre : vec3<f32>, t : vec3<f32>, b : vec3<f32>, depth : f32, world_pos : vec3<f32>) -> f32 {
     let kind = rec.info.x;
     let r = rec.params.z;
-    switch (rec.info.w) {
+    // The filter in the low byte, a tap count above it.
+    switch (rec.info.w & 0xffu) {
         case 0u: {
             return shadow_tap(kind, layer, centre, t, b, vec2<f32>(0.0), depth);
         }
         case 2u: {
-            return shadow_pcf(kind, layer, centre, t, b, depth, max(r * 2.0, 2.0 * rec.params.w), 24u, world_pos);
+            return shadow_pcf(kind, layer, centre, t, b, depth, max(r * 2.0, 2.0 * rec.params.w), shadow_taps_or(rec.info.w, 24u), world_pos);
         }
         case 3u: {
             return shadow_pcss(rec, layer, centre, t, b, depth, world_pos);
         }
         default: {
-            return shadow_pcf(kind, layer, centre, t, b, depth, r, SHADOW_TAPS, world_pos);
+            return shadow_pcf(kind, layer, centre, t, b, depth, r, shadow_taps_or(rec.info.w, SHADOW_TAPS), world_pos);
         }
     }
 }
@@ -6179,7 +6187,8 @@ fn vsm_shadow(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>, one_tap 
     let p = (to_light * vec4<f32>(world_pos + world_normal * how.y, 1.0)).xyz;
     if (p.z < 0.0 || p.z > 1.0) { return 1.0; }
     let depth = p.z - how.x;
-    let mode = frame.shadows[r].info.w;
+    let word = frame.shadows[r].info.w;
+    let mode = word & 0xffu;
     if (one_tap || mode == 0u) {
         return vsm_tap(base, level, p.xy, depth);
     }
@@ -6205,15 +6214,15 @@ fn vsm_shadow(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>, one_tap 
         }
         if (count == 0.0) { return 1.0; }
         let gap = (depth - sum / count) * scale;
-        return vsm_disc(base, level, p.xy, depth, clamp(gap, texel, 64.0 * texel), 16u, phi);
+        return vsm_disc(base, level, p.xy, depth, clamp(gap, texel, 64.0 * texel), shadow_taps_or(word, 16u), phi);
     }
     if (mode == 2u) {
-        return vsm_disc(base, level, p.xy, depth, max(how.z * 2.0, 2.0) * texel, 24u, phi);
+        return vsm_disc(base, level, p.xy, depth, max(how.z * 2.0, 2.0) * texel, shadow_taps_or(word, 24u), phi);
     }
     if (how.z <= 0.0) {
         return vsm_tap(base, level, p.xy, depth);
     }
-    return vsm_disc(base, level, p.xy, depth, how.z * texel, SHADOW_TAPS, phi);
+    return vsm_disc(base, level, p.xy, depth, how.z * texel, shadow_taps_or(word, SHADOW_TAPS), phi);
 }
 "#
 );
@@ -6338,7 +6347,6 @@ mod msaa_sample_tests {
         }
     }
 
-    #[test]
     #[test]
     fn sample_shading_interpolates_every_input_per_sample() {
         let src = super::for_sample_shading(super::legacy_shader_source());

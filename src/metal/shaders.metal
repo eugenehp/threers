@@ -1281,6 +1281,13 @@ static inline float shadow_pcf(thread const ShadowMaps &maps, uint kind, int lay
 
 /// Percentage-closer soft shadows with a comparison-only blocker search —
 /// see `shadow_pcss` in `renderer/shader.rs`.
+/// The record's compares per PCF lookup (`ShadowSettings::taps`, the second
+/// byte of `info.w`), or the filter's own count where it sets none.
+static inline uint shadow_taps_or(uint word, uint own) {
+    uint taps = (word >> 8u) & 0xffu;
+    return taps > 0u ? taps : own;
+}
+
 static inline float shadow_pcss(thread const ShadowMaps &maps, constant ShadowRecord &rec, int layer, float3 centre,
                                 float3 t, float3 b, float depth, float3 world_pos) {
     uint kind = rec.info.x;
@@ -1315,18 +1322,19 @@ static inline float shadow_pcss(thread const ShadowMaps &maps, constant ShadowRe
         gap = (dr - db) / max(db * dr, 1e-6) * rec.pcss.w;
     }
     float r = clamp(gap, texel, 64.0 * texel);
-    return shadow_pcf(maps, kind, layer, centre, t, b, depth, r, 16u, world_pos);
+    return shadow_pcf(maps, kind, layer, centre, t, b, depth, r, shadow_taps_or(rec.info.w, 16u), world_pos);
 }
 
 static inline float shadow_filter(thread const ShadowMaps &maps, constant ShadowRecord &rec, int layer, float3 centre,
                                   float3 t, float3 b, float depth, float3 world_pos) {
     uint kind = rec.info.x;
     float r = rec.params.z;
-    switch (rec.info.w) {
+    // The filter in the low byte, a tap count above it.
+    switch (rec.info.w & 0xffu) {
         case 0u: return shadow_tap(maps, kind, layer, centre, t, b, float2(0.0), depth);
-        case 2u: return shadow_pcf(maps, kind, layer, centre, t, b, depth, max(r * 2.0, 2.0 * rec.params.w), 24u, world_pos);
+        case 2u: return shadow_pcf(maps, kind, layer, centre, t, b, depth, max(r * 2.0, 2.0 * rec.params.w), shadow_taps_or(rec.info.w, 24u), world_pos);
         case 3u: return shadow_pcss(maps, rec, layer, centre, t, b, depth, world_pos);
-        default: return shadow_pcf(maps, kind, layer, centre, t, b, depth, r, SHADOW_TAPS, world_pos);
+        default: return shadow_pcf(maps, kind, layer, centre, t, b, depth, r, shadow_taps_or(rec.info.w, SHADOW_TAPS), world_pos);
     }
 }
 

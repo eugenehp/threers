@@ -363,7 +363,7 @@ impl MetalRenderer {
         }
         self.pmrem_cache
             .entry(crate::renderer::gpu_texture::cube_cache_key(cube))
-            .or_insert_with(|| crate::PmremGenerator::from_cube(cube.clone()))
+            .or_insert_with(|| crate::PmremGenerator::shared(cube))
             .clone()
     }
 

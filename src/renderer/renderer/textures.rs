@@ -489,12 +489,9 @@ impl Renderer {
         } else {
             super::super::shader::shader_source_with_maps(&mm::prelude(v))
         };
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("threers material variant shader"),
-                source: wgpu::ShaderSource::Wgsl(source.as_str().into()),
-            });
+        let module =
+            self.shared_modules
+                .module(&self.device, "threers material variant shader", &source);
         self.shader_sources.insert(module.clone(), source);
         let b = mm::bindings(v);
         let mut entries = vec![
@@ -667,7 +664,7 @@ impl Renderer {
         }
         self.pmrem_cache
             .entry(cube_cache_key(cube))
-            .or_insert_with(|| crate::PmremGenerator::from_cube(cube.clone()))
+            .or_insert_with(|| crate::PmremGenerator::shared(cube))
             .clone()
     }
 

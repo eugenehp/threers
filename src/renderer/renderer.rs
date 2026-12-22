@@ -814,10 +814,13 @@ fn variant_pipeline(
 /// built the first time a module needs one: for an opaque draw that can never
 /// discard, which Apple GPUs then cull with hidden-surface removal. `pipe`
 /// itself when its module's source was not kept (a shader material's).
+// Modules key by their wgpu id, which does not change.
+#[allow(clippy::mutable_key_type)]
 fn solid_pipeline(
     pipes: &mut super::pipeline_state::StatePipelines,
     twins: &mut HashMap<wgpu::ShaderModule, wgpu::ShaderModule>,
     sources: &HashMap<wgpu::ShaderModule, String>,
+    shared: &shared_modules::SharedModules,
     device: &wgpu::Device,
     pipe: Pipeline,
 ) -> Pipeline {
@@ -830,10 +833,11 @@ fn solid_pipeline(
     let twin = twins
         .entry(module)
         .or_insert_with(|| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("threers solid shader"),
-                source: wgpu::ShaderSource::Wgsl(super::shader::solid_shader_source(source).into()),
-            })
+            shared.module(
+                device,
+                "threers solid shader",
+                &super::shader::solid_shader_source(source),
+            )
         })
         .clone();
     pipes.fragment_twin(device, &pipe, &twin)
@@ -1017,6 +1021,8 @@ mod occlusion;
 mod postfx;
 mod replay;
 mod shared;
+pub(crate) mod shared_modules;
+use shared_modules::PreparedShaders;
 mod targets;
 mod textures;
 mod vsm;
@@ -1726,12 +1732,16 @@ pub struct Renderer {
     /// The WGSL of the main module and each material variant, kept to build
     /// its discard-free twin the first time an opaque draw needs it.
     shader_sources: HashMap<wgpu::ShaderModule, String>,
+    /// Built-in modules shared with the device's other renderers (#13).
+    shared_modules: std::sync::Arc<shared_modules::SharedModules>,
     /// Those twins built so far, by the module each stands in for
     /// (`shader::solid_shader_source`).
     solid_shaders: HashMap<wgpu::ShaderModule, wgpu::ShaderModule>,
     /// Every draw on the shader that can discard, as before the twins
     /// (`force_discarding_shaders`).
     no_solid_shaders: bool,
+    /// Draws that have run on a discard-free twin, ever (`solid_draw_count`).
+    solid_draws: u64,
     /// three.js `WebGLCubeUVMaps`: each cube texture lighting a
     /// Standard/Physical material, prefiltered through PMREM once, by its
     /// source's upload key.
@@ -3559,6 +3569,69 @@ impl Renderer {
         self.force_depth_replay = on;
     }
 
+    /// Parse the main shader's modules for renderers on `device` made with
+    /// `options` now — the shader and its discard-free twin — rather than in
+    /// a first frame (#13). Parsing the main shader is about 15 ms on an
+    /// Apple GPU; call this on a thread of the app's own before the first
+    /// draw, and keep what it returns until a renderer is made. Renderers on
+    /// one device share their built-in modules whether or not this was
+    /// called: the first to need one makes it for the rest.
+    pub fn prepare_shader_modules(
+        device: &std::sync::Arc<wgpu::Device>,
+        options: &RendererOptions,
+    ) -> PreparedShaders {
+        let store = shared_modules::SharedModules::for_device(device);
+        let source = construct::main_shader_source(device, options);
+        store.module(device, "threers shader", &source);
+        store.module(
+            device,
+            "threers solid shader",
+            &super::shader::solid_shader_source(&source),
+        );
+        PreparedShaders::new(store)
+    }
+
+    /// How many built-in shader modules this renderer shares with the other
+    /// renderers on its device.
+    #[doc(hidden)]
+    pub fn shared_shader_module_count(&self) -> usize {
+        self.shared_modules.len()
+    }
+
+    /// The discard-free twins (#10) of the pipelines opaque meshes draw with,
+    /// made with the rest of the catalogue: a lazy renderer records them, so
+    /// a warm-up builds them, and an eager one builds them now rather than in
+    /// its first frame.
+    fn prepare_solid_twins(&mut self) {
+        let bases = [
+            &self.pipeline_tri,
+            &self.pipeline_tri_nocull,
+            &self.pipeline_tri_wire,
+            &self.pipeline_instanced,
+            &self.pipeline_instanced_wire,
+            &self.pipeline_skinned,
+            &self.pipeline_skinned_wire,
+            &self.pipeline_tri_f16,
+            &self.pipeline_tri_nocull_f16,
+            &self.pipeline_tri_wire_f16,
+            &self.pipeline_instanced_f16,
+            &self.pipeline_instanced_wire_f16,
+            &self.pipeline_skinned_f16,
+            &self.pipeline_skinned_wire_f16,
+        ]
+        .map(Pipeline::clone);
+        for base in bases {
+            solid_pipeline(
+                &mut self.state_pipelines,
+                &mut self.solid_shaders,
+                &self.shader_sources,
+                &self.shared_modules,
+                &self.device,
+                base,
+            );
+        }
+    }
+
     /// Draw every opaque mesh with the main shader as it is, `discard`s and
     /// all, rather than its discard-free twin. For comparing the two.
     #[doc(hidden)]
@@ -3566,12 +3639,11 @@ impl Renderer {
         self.no_solid_shaders = on;
     }
 
-    /// How many discard-free twins of the main shader and its material
-    /// variants have been built: one for each module an opaque draw that
-    /// can never discard has run on.
+    /// How many draws have run on a discard-free twin of the main shader or
+    /// a material variant, over the renderer's life.
     #[doc(hidden)]
-    pub fn solid_shader_count(&self) -> usize {
-        self.solid_shaders.len()
+    pub fn solid_draw_count(&self) -> u64 {
+        self.solid_draws
     }
 
     /// Whether the last render was multisampled. MSAA asked for

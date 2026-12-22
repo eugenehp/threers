@@ -88,10 +88,10 @@ fn opaque_draws_run_the_discard_free_twin_and_draw_the_same() {
         let a = solid.render_to_rgba(&mut opaque_scene(), &camera());
         let b = stock.render_to_rgba(&mut opaque_scene(), &camera());
         assert!(
-            solid.renderer().solid_shader_count() > 0,
+            solid.renderer().solid_draw_count() > 0,
             "msaa {msaa}: no opaque draw ran the discard-free twin"
         );
-        assert_eq!(stock.renderer().solid_shader_count(), 0);
+        assert_eq!(stock.renderer().solid_draw_count(), 0);
         // Single-sampled, the twin is the same shader arithmetic and draws the
         // same bytes. Multisampled on Apple GPUs (M4 Pro, 2026-12), a handful of
         // pixels on the sphere move by up to 3 steps, most likely as
@@ -147,5 +147,5 @@ fn draws_that_discard_keep_the_shader_that_can() {
     clipped.clip_plane = Some(Plane::new(Vector3::new(1.0, 0.0, 0.0), 0.0));
     s.add(clipped);
     r.render_to_rgba(&mut s, &camera());
-    assert_eq!(r.renderer().solid_shader_count(), 0);
+    assert_eq!(r.renderer().solid_draw_count(), 0);
 }

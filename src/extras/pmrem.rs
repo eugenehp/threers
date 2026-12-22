@@ -5,7 +5,7 @@ use super::cube_uv::{
 use crate::math::Vector3;
 use crate::textures::{CubeTexture, CubeUvAtlas, TextureFormat};
 use std::f32::consts::PI;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Number of PMREM LOD planes — matches three.js for a 256³ cube (lodMax=8).
 pub const PMREM_MIP_LEVELS: u32 = 11;
@@ -71,6 +71,24 @@ const BLUR_POLE_AXES: [Vector3; 10] = [
     },
 ];
 
+/// How many input cubes [`PmremGenerator::shared`] keeps the prefiltered
+/// result of.
+pub const SHARED_PMREM_CAPACITY: usize = 24;
+
+/// One [`PmremGenerator::shared`] entry: the input's identity, its face
+/// buffers (weakly: the cache keeps no input alive), and the result, made by
+/// the first caller.
+struct SharedPmrem {
+    key: (u64, u16, u32),
+    faces: [Weak<Vec<u8>>; 6],
+    out: Arc<OnceLock<Arc<CubeTexture>>>,
+}
+
+fn shared_pmrem() -> &'static Mutex<Vec<SharedPmrem>> {
+    static CACHE: OnceLock<Mutex<Vec<SharedPmrem>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
 /// Prefiltered MipMap Radiance Environment generator. Builds a CPU-side
 /// roughness mip chain and uploads it as a cube texture pyramid for IBL.
 pub struct PmremGenerator;
@@ -93,6 +111,53 @@ impl PmremGenerator {
             return input;
         }
         Arc::new(Self::generate_pmrem(&input, input.size))
+    }
+
+    /// [`from_cube`](Self::from_cube), made once per input cube for the whole
+    /// process (#16): every renderer that lights with the same environment,
+    /// and every call, gets the same prefiltered cube. Prefiltering runs on
+    /// the CPU (about 15 ms for a 128² cube), so without this each new canvas
+    /// or offscreen renderer spent that in its first frame.
+    ///
+    /// Callers asking at the same time wait for the first one. An app can
+    /// call this ahead, on a thread of its own, and the renderers then find
+    /// it done. Kept for the last [`SHARED_PMREM_CAPACITY`] cubes, by the
+    /// cube's id, format and size; an entry is used only while the cube still
+    /// holds the face pixels it was made from, so a clone given new faces is
+    /// prefiltered anew.
+    pub fn shared(input: &Arc<CubeTexture>) -> Arc<CubeTexture> {
+        if input.is_cube_uv() {
+            return input.clone();
+        }
+        let cell = {
+            let mut cache = shared_pmrem().lock().unwrap_or_else(|e| e.into_inner());
+            let key = (input.id, input.format.code(), input.size);
+            let found = cache.iter().position(|e| {
+                e.key == key
+                    && e.faces
+                        .iter()
+                        .zip(&input.faces)
+                        .all(|(w, f)| w.upgrade().is_some_and(|w| Arc::ptr_eq(&w, f)))
+            });
+            let entry = match found {
+                // The most recent last.
+                Some(i) => cache.remove(i),
+                None => SharedPmrem {
+                    key,
+                    faces: std::array::from_fn(|i| Arc::downgrade(&input.faces[i])),
+                    out: Arc::new(OnceLock::new()),
+                },
+            };
+            let cell = entry.out.clone();
+            cache.push(entry);
+            // Drop the least recently used, and any whose faces are gone.
+            cache.retain(|e| e.faces.iter().all(|w| w.strong_count() > 0));
+            let excess = cache.len().saturating_sub(SHARED_PMREM_CAPACITY);
+            cache.drain(..excess);
+            cell
+        };
+        // Outside the lock: another cube's prefilter does not wait for this.
+        cell.get_or_init(|| Self::from_cube(input.clone())).clone()
     }
 
     /// Build a PMREM CubeUV atlas from `input` at the requested base face size.
@@ -1124,6 +1189,50 @@ mod tests {
         // is free rather than a second blur over the first.
         let again = PmremGenerator::from_cube(out.clone());
         assert!(Arc::ptr_eq(&out, &again));
+    }
+
+    /// `shared` prefilters a cube once for everyone (#16): the same result for
+    /// the cube and its clones, from any thread, made by one of them; a clone
+    /// given new faces under the same id gets its own.
+    #[test]
+    fn shared_prefilters_each_cube_once() {
+        let cube = Arc::new(CubeTexture::new(
+            16,
+            TextureFormat::Rgba8Unorm,
+            std::array::from_fn(|i| solid(16, 30 * i as u8, 90, 10)),
+        ));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let c = cube.clone();
+                std::thread::spawn(move || PmremGenerator::shared(&c))
+            })
+            .collect();
+        let outs: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(outs[0].is_cube_uv());
+        assert!(
+            outs.iter().all(|o| Arc::ptr_eq(o, &outs[0])),
+            "prefiltered more than once"
+        );
+
+        let clone = Arc::new((*cube).clone());
+        assert!(Arc::ptr_eq(&PmremGenerator::shared(&clone), &outs[0]));
+
+        let mut repainted = (*cube).clone();
+        repainted.faces = std::array::from_fn(|_| Arc::new(solid(16, 250, 0, 0)));
+        let fresh = PmremGenerator::shared(&Arc::new(repainted));
+        assert!(
+            !Arc::ptr_eq(&fresh, &outs[0]),
+            "new faces reused the old prefilter"
+        );
+        assert_eq!(
+            *fresh.faces[0],
+            *PmremGenerator::from_cube(Arc::new(CubeTexture::new(
+                16,
+                TextureFormat::Rgba8Unorm,
+                std::array::from_fn(|_| solid(16, 250, 0, 0))
+            )))
+            .faces[0]
+        );
     }
 
     /// Probe the prefiltered environment around a single bright sun and report

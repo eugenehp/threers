@@ -907,6 +907,11 @@ impl StatePipelines {
         let pipeline = self.source.build(device, r.clone(), Some(r.stock()));
         self.recipes.insert(pipeline.clone(), r);
         self.solid.insert(base.clone(), pipeline.clone());
+        // The twin of a catalogue pipeline is catalogue too, so a warm-up's
+        // state variants (`variants_of_initial`) cover what frames draw.
+        if self.initial.contains(base) {
+            self.initial.push(pipeline.clone());
+        }
         pipeline
     }
 

@@ -15,7 +15,10 @@ categories = ["graphics", "api-bindings"]
 # The app's own crate is the static library app/build.sh links.
 crate-type = ["rlib"]
 
-[dependencies]
+# Apple platforms only, as the crate itself is (`lib.rs`): anywhere else it is
+# empty, and builds — so `cargo publish` can verify it on a Linux runner,
+# where `objc2` refuses to compile.
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "visionos"))'.dependencies]
 # the Metal renderer and the UI; `xr` for the frame an app sees (the head,
 # pointers, the room's panel), which is plain data
 threers = { path = "../..", version = "0.1.7", default-features = false, features = ["metal", "ui", "xr", "usd"] }

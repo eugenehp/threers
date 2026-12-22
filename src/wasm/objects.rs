@@ -336,6 +336,19 @@ impl WebLight {
         }
     }
 
+    /// This renderer's `ShadowSettings::taps`: how many compares a PCF
+    /// lookup takes, 0 for the filter's own count, else up to 64. Half the
+    /// compares on a half-size map keep the penumbra for half the work.
+    #[wasm_bindgen(js_name = setShadowTaps)]
+    pub fn set_shadow_taps(&mut self, taps: u32) {
+        match &mut self.inner {
+            LightInner::Directional(l) => l.shadow.taps = taps.min(64),
+            LightInner::Spot(l) => l.shadow.taps = taps.min(64),
+            LightInner::Point(l) => l.shadow.taps = taps.min(64),
+            _ => {}
+        }
+    }
+
     /// three.js `light.shadow.bias`, `.normalBias` and `.radius`: the depth
     /// offset, the offset along the surface normal, and how soft the edge is
     /// (the radius, in shadow-map texels, it is filtered over; 1 by default).
