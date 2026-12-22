@@ -1,6 +1,6 @@
 # @threers/threers (npm / Deno / Node ESM)
 
-Published JavaScript package for [threers](https://github.com/eugenehp/threers):
+Published JavaScript package for [threers](https://threers.dev):
 the `THREE.*` shim plus **two** WebAssembly builds so browsers only download
 what they need.
 
@@ -17,7 +17,7 @@ what they need.
 
 For **native** Node (host GPU / headless without wasm), use
 [`threers-node`](../threers-node) (napi-rs). Neon is not used; Deno stays on this
-wasm package. Architecture matrix: [`docs/bindings.md`](../../docs/bindings.md).
+wasm package. Architecture matrix: [`docs/bindings.md`](https://threers.dev/docs/bindings.html).
 
 > WebGPU is required for rendering (Chrome 113+, or Firefox with the flag).
 >

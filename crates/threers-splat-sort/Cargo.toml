@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-splat-sort"
 readme = "README.md"
 description = "Back-to-front ordering of Gaussian splats by depth: a radix sort over SIMD-made keys; threers' splat sorter, on its own so the wasm build can optimise it for speed"

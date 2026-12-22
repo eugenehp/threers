@@ -107,7 +107,7 @@
 //!
 //! Rigid-body physics lives in the companion crate
 //! [`threers-physics`](https://docs.rs/threers-physics). Language bindings:
-//! see [`docs/bindings.md`](https://github.com/eugenehp/threers/blob/main/docs/bindings.md)
+//! see [`docs/bindings.md`](https://threers.dev/docs/bindings.html)
 //! (wasm ESM, napi-rs Node native, PyO3).
 //!
 //! # Modules

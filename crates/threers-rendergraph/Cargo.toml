@@ -8,6 +8,7 @@ description = "A render graph: passes declare what they read and write, and the 
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-rendergraph"
 keywords = ["render-graph", "wgpu", "frame-graph", "graphics", "gamedev"]
 categories = ["graphics", "rendering", "game-engines"]

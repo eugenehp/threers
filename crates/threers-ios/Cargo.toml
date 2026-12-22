@@ -6,6 +6,7 @@ authors = ["Eugene Hauptmann"]
 description = "threers apps on iPhone, iPad, Apple Vision Pro and the Mac in Rust, drawn with Metal or RealityKit: a window, AR over the camera (ARKit from Rust), RealityKit views and volumes, and an immersive space, behind one generic Swift shell"
 license = "MIT"
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 readme = "README.md"
 keywords = ["ios", "visionos", "arkit", "metal", "xr"]
 categories = ["graphics", "api-bindings"]

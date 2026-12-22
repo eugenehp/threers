@@ -69,23 +69,24 @@ impl Renderer {
         // device has the storage buffer for it: the module that reads it and
         // the frame group's binding 5 go together.
         let clustered_lights = super::super::caps::supports_clustered_lights(&device);
+        let shader_source: String = {
+            let src = super::super::shader::for_msaa_samples(
+                if clustered_lights {
+                    super::super::shader::clustered_shader_source()
+                } else {
+                    super::super::shader::legacy_shader_source()
+                },
+                msaa_samples,
+            );
+            if options.sample_shading && !cfg!(target_arch = "wasm32") {
+                super::super::shader::for_sample_shading(&src)
+            } else {
+                src.into_owned()
+            }
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers shader"),
-            source: wgpu::ShaderSource::Wgsl({
-                let src = super::super::shader::for_msaa_samples(
-                    if clustered_lights {
-                        super::super::shader::clustered_shader_source()
-                    } else {
-                        super::super::shader::legacy_shader_source()
-                    },
-                    msaa_samples,
-                );
-                if options.sample_shading && !cfg!(target_arch = "wasm32") {
-                    super::super::shader::for_sample_shading(&src).into()
-                } else {
-                    src.into_owned().into()
-                }
-            }),
+            source: wgpu::ShaderSource::Wgsl(shader_source.as_str().into()),
         });
 
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -3767,6 +3768,7 @@ impl Renderer {
             // every existing scene and the parity renders along with them.
             tone_mapping: ToneMapping::None,
             specular_antialiasing: false,
+            silhouette_specular_fade: true,
             tone_map_pass: true,
             exposure: 1.0,
             msaa_targets: None,
@@ -3974,6 +3976,9 @@ impl Renderer {
             tex_bg_cache: HashMap::new(),
             main_shader: shader.clone(),
             map_variants: HashMap::new(),
+            shader_sources: HashMap::from([(shader.clone(), shader_source)]),
+            solid_shaders: HashMap::new(),
+            no_solid_shaders: false,
             variant_bg_cache: HashMap::new(),
             sampler_linear_repeat,
             samplers,

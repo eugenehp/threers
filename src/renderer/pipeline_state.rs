@@ -645,6 +645,9 @@ pub(crate) struct StatePipelines {
     /// be rebuilt with one group swapped ([`relayout`](Self::relayout)).
     layouts: HashMap<wgpu::PipelineLayout, Vec<Option<wgpu::BindGroupLayout>>>,
     relayouts: HashMap<(Pipeline, u64), Pipeline>,
+    /// Each pipeline's twin on its shader's discard-free module
+    /// ([`fragment_twin`](Self::fragment_twin)).
+    solid: HashMap<Pipeline, Pipeline>,
     swapped_layouts: HashMap<(wgpu::PipelineLayout, u64), wgpu::PipelineLayout>,
     /// Reversed depth: [`variant`](Self::variant) flips every depth compare
     /// and negates the bias, default state included.
@@ -867,6 +870,44 @@ impl StatePipelines {
         self.recipes.insert(pipeline.clone(), r);
         self.relayouts.insert((base.clone(), key), pipeline.clone());
         Some(pipeline)
+    }
+
+    /// The module `base`'s fragment stage runs, if `base` was recorded.
+    pub(crate) fn fragment_module(&self, base: &Pipeline) -> Option<&wgpu::ShaderModule> {
+        self.recipes
+            .get(base)?
+            .fragment
+            .as_ref()
+            .map(|(f, _)| &f.module)
+    }
+
+    /// `base` with its fragment stage on `module`, all else the same: the
+    /// discard-free twin of its shader (`shader::solid_shader_source`) for a
+    /// draw that can never discard. Cached per `base`, whose fragment module
+    /// names the twin; the result is recorded, so [`variant`](Self::variant),
+    /// [`cull_variant`](Self::cull_variant) and
+    /// [`compact_variant`](Self::compact_variant) apply to it. `base` itself
+    /// when it was not made by [`create`](Self::create) or has no fragment.
+    pub(crate) fn fragment_twin(
+        &mut self,
+        device: &wgpu::Device,
+        base: &Pipeline,
+        module: &wgpu::ShaderModule,
+    ) -> Pipeline {
+        if let Some(p) = self.solid.get(base) {
+            return p.clone();
+        }
+        let Some(mut r) = self.recipes.get(base).cloned() else {
+            return base.clone();
+        };
+        let Some((f, _)) = r.fragment.as_mut() else {
+            return base.clone();
+        };
+        f.module = module.clone();
+        let pipeline = self.source.build(device, r.clone(), Some(r.stock()));
+        self.recipes.insert(pipeline.clone(), r);
+        self.solid.insert(base.clone(), pipeline.clone());
+        pipeline
     }
 
     /// `base` culling `cull` instead: `base` itself when it already does (or

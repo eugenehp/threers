@@ -493,8 +493,9 @@ impl Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("threers material variant shader"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
+                source: wgpu::ShaderSource::Wgsl(source.as_str().into()),
             });
+        self.shader_sources.insert(module.clone(), source);
         let b = mm::bindings(v);
         let mut entries = vec![
             uv_sets_entry(),

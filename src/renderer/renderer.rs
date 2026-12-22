@@ -810,6 +810,35 @@ fn variant_pipeline(
         })
 }
 
+/// `pipe` on the discard-free twin of its fragment module (#10), the twin
+/// built the first time a module needs one: for an opaque draw that can never
+/// discard, which Apple GPUs then cull with hidden-surface removal. `pipe`
+/// itself when its module's source was not kept (a shader material's).
+fn solid_pipeline(
+    pipes: &mut super::pipeline_state::StatePipelines,
+    twins: &mut HashMap<wgpu::ShaderModule, wgpu::ShaderModule>,
+    sources: &HashMap<wgpu::ShaderModule, String>,
+    device: &wgpu::Device,
+    pipe: Pipeline,
+) -> Pipeline {
+    let Some(module) = pipes.fragment_module(&pipe).cloned() else {
+        return pipe;
+    };
+    let Some(source) = sources.get(&module) else {
+        return pipe;
+    };
+    let twin = twins
+        .entry(module)
+        .or_insert_with(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("threers solid shader"),
+                source: wgpu::ShaderSource::Wgsl(super::shader::solid_shader_source(source).into()),
+            })
+        })
+        .clone();
+    pipes.fragment_twin(device, &pipe, &twin)
+}
+
 /// three.js `WebGLShadowMap`'s `shadowSide` for a material `side`: a
 /// front-sided caster records its back faces, a back-sided one its front
 /// faces, and a double-sided one both.
@@ -1197,6 +1226,8 @@ pub struct Renderer {
     msaa_samples: u32,
     /// See [`set_specular_antialiasing`](Self::set_specular_antialiasing).
     specular_antialiasing: bool,
+    /// See [`set_silhouette_specular_fade`](Self::set_silhouette_specular_fade).
+    silhouette_specular_fade: bool,
     tone_mapping: ToneMapping,
     /// Whether this pass's destination is the picture itself, and so gets
     /// [`tone_mapping`](Self::tone_mapping). three.js applies tone mapping to
@@ -1692,6 +1723,15 @@ pub struct Renderer {
     /// layout (see `material_maps`).
     map_variants:
         HashMap<super::material_maps::MapVariant, (wgpu::ShaderModule, wgpu::BindGroupLayout)>,
+    /// The WGSL of the main module and each material variant, kept to build
+    /// its discard-free twin the first time an opaque draw needs it.
+    shader_sources: HashMap<wgpu::ShaderModule, String>,
+    /// Those twins built so far, by the module each stands in for
+    /// (`shader::solid_shader_source`).
+    solid_shaders: HashMap<wgpu::ShaderModule, wgpu::ShaderModule>,
+    /// Every draw on the shader that can discard, as before the twins
+    /// (`force_discarding_shaders`).
+    no_solid_shaders: bool,
     /// three.js `WebGLCubeUVMaps`: each cube texture lighting a
     /// Standard/Physical material, prefiltered through PMREM once, by its
     /// source's upload key.
@@ -3519,6 +3559,21 @@ impl Renderer {
         self.force_depth_replay = on;
     }
 
+    /// Draw every opaque mesh with the main shader as it is, `discard`s and
+    /// all, rather than its discard-free twin. For comparing the two.
+    #[doc(hidden)]
+    pub fn force_discarding_shaders(&mut self, on: bool) {
+        self.no_solid_shaders = on;
+    }
+
+    /// How many discard-free twins of the main shader and its material
+    /// variants have been built: one for each module an opaque draw that
+    /// can never discard has run on.
+    #[doc(hidden)]
+    pub fn solid_shader_count(&self) -> usize {
+        self.solid_shaders.len()
+    }
+
     /// Whether the last render was multisampled. MSAA asked for
     /// ([`set_msaa`](Self::set_msaa)) is not always MSAA delivered: a frame
     /// drawn into a float target, or with a live depth to read back
@@ -3601,6 +3656,25 @@ impl Renderer {
 
     pub fn specular_antialiasing(&self) -> bool {
         self.specular_antialiasing
+    }
+
+    /// Fade Standard and Physical materials' specular from directional, point
+    /// and spot lights (the clearcoat's too) over a silhouette's last pixel
+    /// (on by default).
+    ///
+    /// Where a surface turns away from the camera, n · v runs through zero
+    /// inside that pixel and GGX's visibility term peaks there: a grazing
+    /// highlight far thinner than the pixel lands on a few of them as white
+    /// specks along the edge, worst on bevels seen edge-on under a low sun or
+    /// a light close to the object. On, the specular fades where n · v is
+    /// below its own change across the pixel, and only there. Off, highlights
+    /// are three.js's to the pixel, specks included.
+    pub fn set_silhouette_specular_fade(&mut self, on: bool) {
+        self.silhouette_specular_fade = on;
+    }
+
+    pub fn silhouette_specular_fade(&self) -> bool {
+        self.silhouette_specular_fade
     }
 
     /// Measure GPU time for [`gpu_frame_ms`](Self::gpu_frame_ms) and

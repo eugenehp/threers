@@ -8,6 +8,7 @@ description = "Virtual texturing for threers: a texture far larger than GPU memo
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-vt"
 keywords = ["virtual-texture", "megatexture", "streaming", "graphics", "gamedev"]
 categories = ["graphics", "rendering", "game-engines"]

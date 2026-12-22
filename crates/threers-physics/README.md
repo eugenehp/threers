@@ -1,6 +1,6 @@
 # threers-physics
 
-Rigid-body physics for [threers](https://github.com/eugenehp/threers): gravity,
+Rigid-body physics for [threers](https://threers.dev): gravity,
 collisions, joints, scene queries and inverse kinematics.
 
 Pure Rust, no dependencies beyond `threers` itself, and wasm-ready.
@@ -93,7 +93,7 @@ world.sync_to_scene_interpolated(&mut arena);  // simulation -> meshes
 
 For ragdoll / limp handovers use `threers-animation`'s `PhysicsBlend` and
 `sync_to_scene_where` so the crossfade is not overwritten — see
-[`docs/animation.md`](../../docs/animation.md).
+[`docs/animation.md`](https://threers.dev/docs/animation.html).
 
 `step` accumulates real frame time and consumes it in fixed internal steps, so
 the simulation behaves identically at 30, 60 or 144 fps and a stalled frame

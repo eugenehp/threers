@@ -1,6 +1,6 @@
 # threers-fem
 
-Finite and boundary element analysis for [threers](https://github.com/eugenehp/threers):
+Finite and boundary element analysis for [threers](https://threers.dev):
 a tetrahedral mesher, linear elasticity, heat conduction and modal analysis
 (FEM), and potential problems and acoustics (BEM). Pure Rust, wasm-ready, no
 dependencies beyond `threers` itself (without its renderer).
@@ -55,7 +55,7 @@ triangles.
 | Steady conduction: held at 80 °C at the wall, cooled by still air | BEM: a cabinet's pressure wave at 800 Hz and its directivity, with no mesh of the air |
 
 The full guide — meshing, every analysis, solver costs, the bindings, how
-it is tested and its limits — is [docs/fem.md](https://github.com/eugenehp/threers/blob/main/docs/fem.md).
+it is tested and its limits — is [docs/fem.md](https://threers.dev/docs/fem.html).
 
 ## In the browser, Python and Node
 

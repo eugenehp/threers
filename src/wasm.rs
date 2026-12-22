@@ -965,6 +965,15 @@ impl WebRenderer {
         self.renderer.set_specular_antialiasing(on);
     }
 
+    /// Fade grazing highlights over a silhouette's last pixel, so they leave
+    /// no white specks along the edge — see
+    /// [`Renderer::set_silhouette_specular_fade`](crate::Renderer::set_silhouette_specular_fade).
+    /// On by default; off renders highlights as three.js does.
+    #[wasm_bindgen(js_name = setSilhouetteSpecularFade)]
+    pub fn set_silhouette_specular_fade(&mut self, on: bool) {
+        self.renderer.set_silhouette_specular_fade(on);
+    }
+
     /// threers's reflective transparency on Standard and Physical — see
     /// [`Renderer::set_reflective_transparency`](crate::Renderer::set_reflective_transparency).
     /// Off by default, as three.js renders.

@@ -1,6 +1,6 @@
 # threers-math
 
-The math under [threers](https://github.com/eugenehp/threers): vectors,
+The math under [threers](https://threers.dev): vectors,
 matrices, quaternions, Euler angles, colours, colour scales and ramps, boxes,
 spheres, rays, planes and frustums, Delaunay triangulation, convex hulls and
 Voronoi cells, Web Mercator and globe coordinates, and tone mapping — with

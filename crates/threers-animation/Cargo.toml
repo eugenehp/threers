@@ -9,6 +9,7 @@ description = "Tweens, springs, timelines and cinematic camera animation for thr
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-animation"
 keywords = ["animation", "tween", "easing", "camera", "three-js"]
 categories = ["game-development", "graphics", "multimedia"]

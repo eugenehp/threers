@@ -1,6 +1,6 @@
 # threers (Python)
 
-Python bindings for [threers](https://github.com/eugenehp/threers) via
+Python bindings for [threers](https://threers.dev) via
 [PyO3](https://pyo3.rs) / [maturin](https://www.maturin.rs).
 
 ```bash

@@ -1,6 +1,6 @@
 # threers-nav
 
-Navigation meshes for [threers](https://github.com/eugenehp/threers): built
+Navigation meshes for [threers](https://threers.dev): built
 from level geometry in the manner of Recast, queried in the manner of Detour,
 written from scratch with no dependencies beyond `threers-math`.
 

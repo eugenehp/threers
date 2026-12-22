@@ -1428,8 +1428,9 @@ struct FrameUniforms {
     spot_lights     : array<SpotLight,  8>,
     hemi_lights     : array<HemiLight,  8>,
     rect_lights     : array<RectLight,  8>,
-    /// x: rect-area light count, y: 1 for geometric specular antialiasing
-    /// (`Renderer::set_specular_antialiasing`), z: 1 for reflective
+    /// x: rect-area light count, y: bit 0 for geometric specular
+    /// antialiasing (`Renderer::set_specular_antialiasing`), bit 1 with the
+    /// silhouette fade off (`Renderer::set_silhouette_specular_fade`), z: 1 for reflective
     /// transparency (`Renderer::set_reflective_transparency`), w: the
     /// transmission capture's mip count (0 = none).
     light_counts2   : vec4<u32>,
@@ -4003,6 +4004,20 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
     // normal map: taken here, before any branch, so every material and
     // shader variant reads its screen-space derivatives at the same point.
     let deriv_frame = three_tangent_frame(in.world_pos, n_flat, in.uv);
+    // At a silhouette n · v runs through zero inside the last pixel, where
+    // GGX's visibility term peaks: a grazing highlight far thinner than the
+    // pixel lands on a few of them as white specks along the edge (#12).
+    // Directional, point and spot specular, the clearcoat's too, fade over
+    // the pixel where n · v is below its own change across it. The geometric
+    // normal's, so a normal map's detail does not fade a highlight; taken
+    // here, in uniform control flow, for the derivative. Off
+    // (`Renderer::set_silhouette_specular_fade`), highlights are three.js's.
+    let rim_n_dot_v = dot(n_flat, v_dir);
+    let rim_keep = select(
+        clamp(rim_n_dot_v / max(fwidth(rim_n_dot_v), 1e-6), 0.0, 1.0),
+        1.0,
+        (frame.light_counts2.y & 2u) != 0u,
+    );
 
     // Normal mapping. The slot and FLAG_NORMAL_MAP were already plumbed through
     // from the material; this is where the sampled tangent-space normal finally
@@ -4354,7 +4369,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
     let n_view_flat = (frame.view * vec4<f32>(n_flat, 0.0)).xyz;
     let n_dxy = max(abs(dpdx(n_view_flat)), abs(dpdy(n_view_flat)));
     let geometry_roughness = max(max(n_dxy.x, n_dxy.y), n_dxy.z);
-    let specular_aa = frame.light_counts2.y == 1u;
+    let specular_aa = (frame.light_counts2.y & 1u) != 0u;
     if (specular_aa) {
         roughness = specular_aa_roughness(n_geom, roughness_env);
     } else {
@@ -4529,7 +4544,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         let dt = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
         lit = lit + l.color.rgb * (dt.diffuse * sss_keep * attenuation
             + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, 1.0, attenuation));
-        spec_lit = spec_lit + l.color.rgb * dt.specular * attenuation;
+        spec_lit = spec_lit + l.color.rgb * dt.specular * attenuation * rim_keep;
 
         // Twilight. A hard Lambert terminator is what an airless body has; on
         // one with an atmosphere, light scatters round the limb and carries a
@@ -4597,7 +4612,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         let pt = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
         lit = lit + l.color.rgb * (att * sf_pt * pt.diffuse * sss_keep
             + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, att, sf_pt));
-        spec_lit = spec_lit + l.color.rgb * att * sf_pt * pt.specular;
+        spec_lit = spec_lit + l.color.rgb * att * sf_pt * pt.specular * rim_keep;
         if (sheen_strength > 0.0) {
             sheen_lit = sheen_lit + l.color.rgb * att * sf_pt * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough);
         }
@@ -4619,7 +4634,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         let st = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
         lit = lit + lc * (att * sf_sp * st.diffuse * sss_keep
             + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, att, sf_sp));
-        spec_lit = spec_lit + lc * att * sf_sp * st.specular;
+        spec_lit = spec_lit + lc * att * sf_sp * st.specular * rim_keep;
         if (sheen_strength > 0.0) {
             sheen_lit = sheen_lit + lc * att * sf_sp * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough);
         }
@@ -4688,7 +4703,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             let l = frame.dir_lights[i];
             let to_light = -normalize(l.direction.xyz);
             let att = lit_shadow_dir(i, receive_shadow);
-            cc_lit = cc_lit + l.color.rgb * att
+            cc_lit = cc_lit + l.color.rgb * att * rim_keep
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
         for (var i : u32 = 0u; i < ll.x; i = i + 1u) {
@@ -4698,7 +4713,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             let to_light = to_light_vec / max(d, 0.0001);
             let att = punctual_attenuation(d, l.params.x, l.params.y);
             let sf_pt = select(1.0, light_shadow(l.color.w), receive_shadow);
-            cc_lit = cc_lit + l.color.rgb * att * sf_pt
+            cc_lit = cc_lit + l.color.rgb * att * sf_pt * rim_keep
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
         for (var i : u32 = 0u; i < ll.y; i = i + 1u) {
@@ -4714,7 +4729,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             }
             let att = punctual_attenuation(d, l.params.x, l.params.y) * cone;
             let sf_sp = select(1.0, light_shadow(l.color.w), receive_shadow);
-            cc_lit = cc_lit + l.color.rgb * spot_cookie(in.world_pos, l) * att * sf_sp
+            cc_lit = cc_lit + l.color.rgb * spot_cookie(in.world_pos, l) * att * sf_sp * rim_keep
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
     }
@@ -6270,8 +6285,60 @@ pub(crate) fn for_sample_shading(source: &str) -> String {
     format!("{}{}{}", &source[..start], body, &source[end..])
 }
 
+/// The main shader (or a material variant of it) with every `discard` taken
+/// out (#10): the module an opaque draw that can never discard runs — no
+/// alpha test, no clip plane, and not a line, points, a sprite or an
+/// atmosphere. Apple GPUs turn hidden-surface removal off for a pipeline
+/// whose fragment shader can discard, taken or not, and then shade every
+/// hidden fragment of an opaque scene. The bindings are the same, so a
+/// pipeline swaps its fragment module and keeps its layout.
+pub(crate) fn solid_shader_source(source: &str) -> String {
+    source.replace("discard;", "")
+}
+
 #[cfg(test)]
 mod msaa_sample_tests {
+    /// Whether any function or entry point of `src` can discard.
+    fn can_discard(src: &str) -> bool {
+        use naga::Statement;
+        fn block(b: &naga::Block) -> bool {
+            b.iter().any(|s| match s {
+                Statement::Kill => true,
+                Statement::Block(b) => block(b),
+                Statement::If { accept, reject, .. } => block(accept) || block(reject),
+                Statement::Switch { cases, .. } => cases.iter().any(|c| block(&c.body)),
+                Statement::Loop {
+                    body, continuing, ..
+                } => block(body) || block(continuing),
+                _ => false,
+            })
+        }
+        let m = naga::front::wgsl::parse_str(src).expect("the shader parses");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&m)
+        .expect("the shader validates");
+        m.functions.iter().any(|(_, f)| block(&f.body))
+            || m.entry_points.iter().any(|e| block(&e.function.body))
+    }
+
+    #[test]
+    fn the_solid_twin_validates_and_cannot_discard() {
+        use crate::renderer::material_maps as mm;
+        let maps = mm::prelude(mm::MapVariant::default().with(mm::MapRole::ALL[0]));
+        for src in [
+            super::legacy_shader_source().to_owned(),
+            super::clustered_shader_source().to_owned(),
+            super::shader_source_with_maps(&maps),
+        ] {
+            assert!(can_discard(&src), "the shader this starts from discards");
+            assert!(!can_discard(&super::solid_shader_source(&src)));
+        }
+    }
+
+    #[test]
     #[test]
     fn sample_shading_interpolates_every_input_per_sample() {
         let src = super::for_sample_shading(super::legacy_shader_source());

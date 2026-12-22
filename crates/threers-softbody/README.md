@@ -24,7 +24,7 @@ assert!(part.lattice.tet_count() > 0);
 
 Building creatures from signed distance fields, binding them for the browser,
 and drawing them is threers' side — see
-[docs/softbody.md](https://github.com/eugenehp/threers/blob/main/docs/softbody.md)
+[docs/softbody.md](https://threers.dev/docs/softbody.html)
 and the demo, `web/examples/jelly.html`.
 
 | | |

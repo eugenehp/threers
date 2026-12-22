@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-nav"
 readme = "README.md"
 description = "Navigation meshes for threers: built from level geometry, with path queries, string pulling and crowd steering"

@@ -1,6 +1,6 @@
 # threers-node (napi-rs)
 
-Native **Node.js** addon for [threers](https://github.com/eugenehp/threers) via
+Native **Node.js** addon for [threers](https://threers.dev) via
 [napi-rs](https://napi.rs) (`#[napi]` macros + generated types).
 
 | Runtime | Package | Notes |
@@ -198,7 +198,7 @@ npm run build && npm test
 | `aarch64-unknown-linux-gnu` | `@threers/node-linux-arm64-gnu` |
 | `x86_64-pc-windows-msvc` | `@threers/node-win32-x64-msvc` |
 
-See [docs/bindings.md](../../docs/bindings.md) and the release workflow
+See [docs/bindings.md](https://threers.dev/docs/bindings.html) and the release workflow
 `.github/workflows/release-language-packages.yml`.
 
 ## Cargo features

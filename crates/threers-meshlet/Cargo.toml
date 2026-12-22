@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-meshlet"
 readme = "README.md"
 description = "Meshlets and a cluster LOD hierarchy for threers: virtual geometry built on the CPU, and the cut of it a view needs"

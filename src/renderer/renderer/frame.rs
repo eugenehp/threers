@@ -2394,7 +2394,7 @@ impl Renderer {
         };
         frame_u.light_counts2 = [
             n_rect as u32,
-            self.specular_antialiasing as u32,
+            self.specular_antialiasing as u32 | (!self.silhouette_specular_fade as u32) << 1,
             self.reflective_transparency as u32,
             capture_levels,
         ];
@@ -4792,6 +4792,38 @@ impl Renderer {
                         pipe,
                         d.map_variant,
                     );
+                    // An opaque surface that can never discard runs the
+                    // shader's discard-free twin (#10): Apple GPUs keep
+                    // hidden-surface removal off for any pipeline that might.
+                    let never_discards = matches!(
+                        d.topology,
+                        Topology::Triangle
+                            | Topology::TriangleNoCull
+                            | Topology::TriangleWire
+                            | Topology::Instanced
+                            | Topology::InstancedWire
+                            | Topology::Skinned
+                            | Topology::SkinnedWire
+                    ) && !(d.alpha_test > 0.0)
+                        && d.clip_plane == [0.0; 4]
+                        && !matches!(
+                            d.kind,
+                            MaterialKind::Line
+                                | MaterialKind::Points
+                                | MaterialKind::Sprite
+                                | MaterialKind::Atmosphere
+                        );
+                    let pipe = if never_discards && !self.no_solid_shaders {
+                        solid_pipeline(
+                            &mut self.state_pipelines,
+                            &mut self.solid_shaders,
+                            &self.shader_sources,
+                            &self.device,
+                            pipe,
+                        )
+                    } else {
+                        pipe
+                    };
                     let pipe = self.state_pipelines.variant(&self.device, &pipe, &d.state);
                     let pipe = match side_cull(d.topology.is_faces(), d.side) {
                         Some(cull) => self.state_pipelines.cull_variant(&self.device, &pipe, cull),

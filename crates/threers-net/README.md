@@ -1,6 +1,6 @@
 # threers-net
 
-Replication for [threers](https://github.com/eugenehp/threers) games:
+Replication for [threers](https://threers.dev) games:
 bit-packed serialisation, unreliable-sequenced and reliable-ordered channels
 over any datagram transport, entity snapshots with per-client delta
 compression and interest filtering, snapshot interpolation, and client

@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-animgraph"
 readme = "README.md"
 description = "Animation state machines and blend trees for threers: 1D and 2D blend spaces, transitions, layers and events over sampled poses"

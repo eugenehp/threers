@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-cull"
 readme = "README.md"
 description = "Visibility for threers: a scene BVH, frustum and software occlusion culling, level-of-detail selection and automatic instancing batches"

@@ -1,6 +1,6 @@
 # threers-captions
 
-The caption data model for [threers](https://github.com/eugenehp/threers):
+The caption data model for [threers](https://threers.dev):
 timed-text tracks and cues with their style, SubRip (`.srt`) and WebVTT
 (`.vtt`) parsing and writing, and WCAG contrast and legibility checks.
 

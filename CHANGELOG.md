@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Opaque surfaces that can never discard draw with a discard-free twin of the main shader (#10). Apple GPUs keep hidden-surface removal off for any pipeline whose fragment shader can discard, even when it never does, and then shade every hidden fragment of an opaque scene; the reporter measured 10 ms of GPU time a frame against 4 ms at 4K. A mesh takes the twin when it has no alpha test and no clip plane and is not a line, points, a sprite or an atmosphere; its material variant gets one too. The twin is built the first time a module needs it. Single-sampled it draws the same bytes; under 4x MSAA on Apple GPUs a few pixels move by up to 3 steps in 255. The native Metal backend's shaders still discard as before.
+- Every crate's manifest names threers.dev as its homepage, and the crate READMEs link to threers.dev and its docs rather than to the repository.
+
+### Added
+
+- `Renderer::set_silhouette_specular_fade` (`setSilhouetteSpecularFade` in the wasm package), on by default: Standard and Physical materials' specular from directional, point and spot lights, the clearcoat's too, fades over a silhouette's last pixel (#12). n · v runs through zero inside that pixel and GGX's visibility term peaks there, so a grazing highlight far thinner than the pixel landed on a few of them as white specks along the edge, worst on bevels seen edge-on under a low sun or a lamp close by. The fade applies only where n · v is below its own change across the pixel, from the unperturbed normal, so a normal map's detail keeps its highlights; off, highlights are three.js's to the pixel. Rect-area and environment light are unchanged, and the native Metal backend draws as before. `examples/silhouette_specular.rs` shows it, `F` toggling it, and `--png` writes the frame both ways side by side.
+- READMEs for threers-pdf, threers-font, threers-metafile and threers-spell, which crates.io showed without one, and clearer descriptions for threers-pdf and threers-font.
+
 ## [0.1.6] — 2026-12-22
 
 ### Changed

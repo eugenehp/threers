@@ -1,6 +1,6 @@
 # threers-video
 
-Video for [threers](https://github.com/eugenehp/threers):
+Video for [threers](https://threers.dev):
 
 - **Export** rendered frames to MP4 (H.264), MOV (HEVC), WebM (VP9), GIF and
   APNG, with soft or burned-in captions — through threers' pure-Rust encoders,

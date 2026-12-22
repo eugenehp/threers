@@ -6,8 +6,9 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-pdf"
-description = "PDF documents read and drawn to pixels without the system: objects and cross-references (streams too), filters, the content of pages (paths, text, images, shadings, patterns), and fonts embedded or not (TrueType, OpenType, CFF, Type 1, Type 3) through threers-font"
+description = "Read PDFs and draw their pages to pixels in pure Rust: text in embedded fonts, images (JPEG, JPEG 2000, JBIG2, CCITT), shadings, patterns and transparency, broken and encrypted files, and each page's text. No system libraries."
 keywords = ["pdf", "render", "rasterize", "viewer"]
 categories = ["graphics", "multimedia::images", "parser-implementations"]
 

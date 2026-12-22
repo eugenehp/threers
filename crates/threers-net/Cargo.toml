@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-net"
 readme = "README.md"
 description = "Replication for threers games: snapshots, delta compression, reliable and unreliable channels over any transport, prediction and rollback"

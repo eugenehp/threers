@@ -6,6 +6,7 @@ rust-version = "1.99"
 license = "MIT"
 authors = ["Eugene Hauptmann"]
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-swipe"
 readme = "README.md"
 description = "Gesture (swipe) typing for the threers on-screen keyboard: a layout-agnostic CTC model trained on synthetic and recorded swipes, and a lexicon beam decoder"

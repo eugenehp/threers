@@ -1,6 +1,6 @@
 # threers-ui
 
-The retained UI of [threers](https://github.com/eugenehp/threers): boxes
+The retained UI of [threers](https://threers.dev): boxes
 styled with a subset of CSS, laid out with flexbox, painted through any 2D
 `Painter`, hit-tested for input, and described to assistive technology as an
 accessibility tree with WCAG contrast checks.

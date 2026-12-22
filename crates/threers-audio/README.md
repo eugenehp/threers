@@ -1,6 +1,6 @@
 # threers-audio
 
-Audio for [threers](https://github.com/eugenehp/threers) scenes, modeled on
+Audio for [threers](https://threers.dev) scenes, modeled on
 three.js: `Audio` (a buffer and how to play it), `AudioListener`,
 `PositionalAudio` with its distance models and cone, `SpatialMix` (gain and
 pan for one listener) and `AudioAnalyser`. It is the data and the maths;

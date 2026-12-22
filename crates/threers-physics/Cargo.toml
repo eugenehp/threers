@@ -9,6 +9,7 @@ description = "Rigid-body physics for threers — gravity, collisions, joints, s
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers-physics"
 keywords = ["physics", "collision", "rigid-body", "kinematics", "three-js"]
 categories = ["game-development", "simulation", "wasm"]
