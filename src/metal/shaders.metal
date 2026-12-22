@@ -1424,9 +1424,36 @@ static inline float shadow_hard(constant Frame &frame, int r, thread const Shado
 
 /// The shadow of the light whose `color.w` is `color_w`, from a fragment's
 /// cache of every record's.
-static inline float cached_shadow(thread const float *cache, float color_w) {
+/// Every record's shadow at a fragment (`compute_shadows` in
+/// `renderer/shader.rs`), laid out as there (issue #11): record 0, the one
+/// shadow-casting light most scenes have, is a scalar of its own, and the
+/// array holds records 1 and up, written only when the frame has them. An
+/// array indexed at run time lives in stack memory rather than registers, so
+/// with one light it is now never touched; a record past `count` reads as lit
+/// without it. The array is the caller's own local, reached by pointer: as a
+/// member, indexed at run time, it would take the whole struct (`first`
+/// included) into stack memory with it (see `ThreersWgsl::shadow_cache`).
+struct ShadowCache {
+    float first;
+    uint count;
+    thread float *rest;
+};
+
+static inline void shadows_set(thread ShadowCache &c, uint r, float s) {
+    if (r == 0u) {
+        c.first = s;
+    } else {
+        c.rest[r] = s;
+    }
+    c.count = max(c.count, r + 1u);
+}
+
+static inline float cached_shadow(thread const ShadowCache &c, float color_w) {
     int r = int(color_w + 0.5) - 1;
-    return (r < 0 || r >= 16) ? 1.0 : cache[r];
+    if (r < 0 || uint(r) >= c.count) {
+        return 1.0;
+    }
+    return r == 0 ? c.first : c.rest[r];
 }
 
 /// One direct light (three.js's `RE_Direct_*`). Lambert, Phong and Toon take
@@ -1635,14 +1662,12 @@ static inline Shaded shade(Surface s,
     // Every record's shadow once (`compute_shadows` in `renderer/shader.rs`:
     // one inlined copy of the filters rather than one per light loop).
     ShadowMaps maps = { shadow_map, spot_map, point_map, shadow_samp };
-    float shadow_cache[16];
-    for (uint r = 0u; r < 16u; ++r) {
-        shadow_cache[r] = 1.0;
-    }
+    float shadow_rest[16];
+    ShadowCache shadow_cache = { 1.0, 0u, shadow_rest };
     if (receives_shadow) {
         uint count = min(frame.shadow_info.x, 16u);
         for (uint r = 0u; r < count; ++r) {
-            shadow_cache[r] = shadow_at(frame, int(r), maps, world_pos, s.n);
+            shadows_set(shadow_cache, r, shadow_at(frame, int(r), maps, world_pos, s.n));
         }
     }
     Shaded o;
@@ -3479,14 +3504,12 @@ fragment FurOut fs_fur(FIn in [[stage_in]],
     float3 t = normalize(in.tangent.xyz);
     float3 v = normalize(frame.camera_pos[0].xyz - in.world_pos);
     ShadowMaps maps = { shadow_map, spot_map, point_map, shadow_samp };
-    float shadow_cache[16];
-    for (uint r = 0u; r < 16u; ++r) {
-        shadow_cache[r] = 1.0;
-    }
+    float shadow_rest[16];
+    ShadowCache shadow_cache = { 1.0, 0u, shadow_rest };
     if (draw.object.x != 0u) {
         uint count = min(frame.shadow_info.x, 16u);
         for (uint r = 0u; r < count; ++r) {
-            shadow_cache[r] = shadow_at(frame, int(r), maps, in.world_pos, n);
+            shadows_set(shadow_cache, r, shadow_at(frame, int(r), maps, in.world_pos, n));
         }
     }
     float3 tint = mix(fur.d[2].rgb, fur.d[3].rgb, h) * in.color.rgb;

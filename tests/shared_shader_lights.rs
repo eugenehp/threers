@@ -54,6 +54,16 @@ fn lit_ground() -> ShaderMaterial {
 /// The ground under a box, the sun casting (or not), a point light off to
 /// one side and a hemisphere light.
 fn ground_scene(cast: bool, receive: bool, point: bool) -> Scene {
+    ground_scene_with(lit_ground(), cast, receive, point)
+}
+
+/// [`ground_scene`] with the ground drawn by `ground_material`.
+fn ground_scene_with(
+    ground_material: ShaderMaterial,
+    cast: bool,
+    receive: bool,
+    point: bool,
+) -> Scene {
     let mut s = Scene::new();
     s.background = Color::new(0.0, 0.0, 0.0);
     s.add_light(HemisphereLight::new(
@@ -78,7 +88,7 @@ fn ground_scene(cast: bool, receive: bool, point: bool) -> Scene {
     }
     let mut ground = Object3D::mesh(Mesh::new(
         PlaneGeometry::new(8.0, 8.0),
-        Material::Shader(lit_ground()),
+        Material::Shader(ground_material),
     ));
     ground.rotate_x(-std::f32::consts::FRAC_PI_2);
     ground.receive_shadow = receive;
@@ -224,4 +234,51 @@ fn shared_lights_shadows_and_maps_match_across_backends() {
             "{what}: wgpu and Metal differ by {mean:.2} mean, {p99} p99"
         );
     }
+}
+
+/// A WGSL `ShaderMaterial` that asks the preamble for its shadows
+/// (`compute_shadows`, then `shadow_factor_dir`) shades the same on Metal as
+/// on wgpu. On Metal the preamble's cache is translated, and record 0 lives
+/// in a scalar of its own there as on wgpu (issue #11): read from the array
+/// instead, the first light's shadow went missing.
+#[test]
+fn wgsl_material_shadows_match_across_backends() {
+    if threers::metal::MetalDevice::new().is_err() {
+        eprintln!("skipping: no Metal device");
+        return;
+    }
+    let shadow_as_grey = || {
+        let m = ShaderMaterial::new(
+            "@fragment\n\
+             fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
+             compute_shadows(in.world_pos, vec3<f32>(0.0, 1.0, 0.0));\n\
+             let s = shadow_factor_dir(0u);\n\
+             return vec4<f32>(vec3<f32>(0.2 + 0.8 * s), 1.0);\n\
+             }\n",
+        );
+        m.validate(true).expect("the material's WGSL");
+        m
+    };
+    let scene = |cast: bool| ground_scene_with(shadow_as_grey(), cast, true, false);
+    let mut cam = PerspectiveCamera::new(50.0, W as f32 / H as f32, 0.1, 50.0);
+    cam.position = Vector3::new(0.0, 5.0, 6.0);
+    cam.look_at(Vector3::ZERO);
+
+    let mut shades = Vec::new();
+    for (metal, backend) in [(false, "wgpu"), (true, "Metal")] {
+        let mut hr = build(metal);
+        let shadowed = hr.render_to_rgba(&mut scene(true), &cam);
+        let unshadowed = hr.render_to_rgba(&mut scene(false), &cam);
+        let shade = darker(&unshadowed, &shadowed, 60);
+        assert!(
+            shade > 60,
+            "{backend}: the box casts a shadow of {shade} px"
+        );
+        shades.push(shade);
+    }
+    let (wgpu, metal) = (shades[0] as f64, shades[1] as f64);
+    assert!(
+        (wgpu - metal).abs() <= 0.15 * wgpu.max(metal),
+        "the shadow is {wgpu} px on wgpu and {metal} px on Metal"
+    );
 }

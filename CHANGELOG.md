@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Shadow lookups stay out of arrays indexed at run time (#11). Every lit fragment reset a 16-entry shadow cache and read it by an index known only at run time, and the PBR shader also filled and read an eight-entry array of the directional lights' shadows; on Metal such arrays live in the GPU thread's memory rather than in registers, which cost a chart filling a 4K canvas several milliseconds of GPU a frame. Record 0, the one shadow-casting light most scenes have, is now a scalar of its own; the array holds records 1 and up, written only when the frame has them; a record past the frame's count reads as lit without touching it; and each light reads its shadow where it is used (`lit_shadow_dir`). Frames are the same bit for bit. Shaders that set the cache themselves use `clear_shadows` and `set_shadow`.
+- The native Metal backend takes the same shadow layout (#11): the built-in lit and fur shaders keep record 0 in a register and reach the array, records 1 and up, through a pointer (an array member indexed at run time would take its whole struct into stack memory), and a WGSL `ShaderMaterial`'s translated cache does the same.
+
+### Fixed
+
+- A WGSL `ShaderMaterial` that takes its shadows from the preamble (`compute_shadows`, `shadow_factor_*`) shades on the native Metal backend too. The preamble's `override`s were left out of its translation, so `THREERS_SHADOWS` was undefined and the material did not compile there; they are carried over at their defaults. A test now draws the same material's shadow on wgpu and Metal and compares them.
 
 ## [0.1.5] — 2026-12-22
 

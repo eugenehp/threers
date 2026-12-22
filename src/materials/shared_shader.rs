@@ -1626,7 +1626,12 @@ struct ThreersWgsl {
     /// record number, it would put this whole struct in stack memory, and
     /// the snow cover drew ten times slower under MSAA (75 ms, against 8).
     /// Null in the vertex stage, which takes no shadow lookups.
+    /// It holds records 1 and up only: record 0 is `shadow_first`, and
+    /// `shadow_count` says how many this fragment has, as in the preamble
+    /// (issue #11). Scalars, so they can be members.
     thread float *shadow_cache;
+    float shadow_first;
+    uint shadow_count;
     ThreersSsColor ss_color_tex;
     ThreersSsSamp ss_color_samp;
     ThreersSsDepth ss_depth_tex;
@@ -1717,7 +1722,10 @@ struct ThreersWgsl {
     int light_shadow_record(float color_w) const { return int(color_w + 0.5) - 1; }
     float light_shadow(float color_w) const {
         int r = light_shadow_record(color_w);
-        return (r < 0 || r >= 16) ? 1.0 : shadow_cache[r];
+        if (r < 0 || uint(r) >= shadow_count) {
+            return 1.0;
+        }
+        return r == 0 ? shadow_first : shadow_cache[r];
     }
     float shadow_factor_dir(uint i) const { return light_shadow(frame.dir_lights[i].color.w); }
     float shadow_factor_spot(uint i) const { return light_shadow(frame.spot_lights[i].color.w); }
@@ -1797,7 +1805,8 @@ fragment float4 fs_custom(FIn fin [[stage_in]],
                        threers_wgsl_mesh(draw), user, s0, s1, s2, lens, &maps, &env, &ss, &ut, &vt };
     float shadow_cache[16];
     sh.shadow_cache = shadow_cache;
-    for (uint r = 0; r < 16; r++) { shadow_cache[r] = 1.0; }
+    sh.shadow_first = 1.0;
+    sh.shadow_count = 0u;
     VsOut vin = threers_vsout(fin, frame, draw);
     return threers_raw_out(sh.fs_main($ARGS), frame);
 }
@@ -1890,7 +1899,8 @@ fragment float4 fs_custom(WgslVaryings w [[stage_in]],
                        threers_wgsl_mesh(draw), user, s0, s1, s2, lens, &maps, &env, &ss, &ut, &vt };
     float shadow_cache[16];
     sh.shadow_cache = shadow_cache;
-    for (uint r = 0; r < 16; r++) { shadow_cache[r] = 1.0; }
+    sh.shadow_first = 1.0;
+    sh.shadow_count = 0u;
     VsOut vin;
     vin.clip_pos = w.clip_pos;
     vin.world_pos = w.world_pos;
@@ -1909,7 +1919,10 @@ fragment float4 fs_custom(WgslVaryings w [[stage_in]],
 ";
 
 /// Every top-level `const` of wgpu's shader preamble, as MSL — the `MAT_*`
-/// kinds and `FLAG_*` bits a WGSL material tests — translated once.
+/// kinds and `FLAG_*` bits a WGSL material tests — translated once. And its
+/// `override`s, at their defaults: `compute_shadows` tests `THREERS_SHADOWS`,
+/// and without it here a material that took its shadows from the preamble did
+/// not compile on Metal (whose pipelines always have the shadow filters).
 #[cfg(feature = "render")]
 fn preamble_constants() -> &'static str {
     static CONSTS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1917,7 +1930,13 @@ fn preamble_constants() -> &'static str {
         let source = crate::renderer::shader::legacy_shader_source();
         let mut out = String::new();
         let mut rest = source;
-        while let Some(at) = rest.find("\nconst ") {
+        let next = |r: &str| {
+            [r.find("\nconst "), r.find("\noverride ")]
+                .into_iter()
+                .flatten()
+                .min()
+        };
+        while let Some(at) = next(rest) {
             let tail = &rest[at + 1..];
             let Some(end) = tail.find(';') else { break };
             if let Ok(items) = parse_items(&tail[..=end]) {
