@@ -69,23 +69,36 @@ impl Renderer {
         // device has the storage buffer for it: the module that reads it and
         // the frame group's binding 5 go together.
         let clustered_lights = super::super::caps::supports_clustered_lights(&device);
+        let shader_source: std::borrow::Cow<'static, str> = {
+            let src = super::super::shader::for_msaa_samples(
+                if clustered_lights {
+                    super::super::shader::clustered_shader_source()
+                } else {
+                    super::super::shader::legacy_shader_source()
+                },
+                msaa_samples,
+            );
+            if options.sample_shading && !cfg!(target_arch = "wasm32") {
+                super::super::shader::for_sample_shading(&src).into()
+            } else {
+                src
+            }
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers shader"),
-            source: wgpu::ShaderSource::Wgsl({
-                let src = super::super::shader::for_msaa_samples(
-                    if clustered_lights {
-                        super::super::shader::clustered_shader_source()
-                    } else {
-                        super::super::shader::legacy_shader_source()
-                    },
-                    msaa_samples,
-                );
-                if options.sample_shading && !cfg!(target_arch = "wasm32") {
-                    super::super::shader::for_sample_shading(&src).into()
-                } else {
-                    src.into_owned().into()
-                }
-            }),
+            source: wgpu::ShaderSource::Wgsl(shader_source.clone()),
+        });
+        // Its `discard`-free twin, for the opaque draws that never discard
+        // (`shader::solid_shader_source`). Not in a `precompiled-shaders`
+        // build: a recording made before the twin existed has none of its
+        // stages, and every opaque draw keeps the main shader there.
+        let solid_shader = (!cfg!(feature = "precompiled-shaders")).then(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("threers shader, solid"),
+                source: wgpu::ShaderSource::Wgsl(
+                    super::super::shader::solid_shader_source(&shader_source).into(),
+                ),
+            })
         });
 
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -3973,6 +3986,7 @@ impl Renderer {
             mesh_bytes: Vec::new(),
             tex_bg_cache: HashMap::new(),
             main_shader: shader.clone(),
+            solid_shader,
             map_variants: HashMap::new(),
             variant_bg_cache: HashMap::new(),
             sampler_linear_repeat,
@@ -3989,6 +4003,39 @@ impl Renderer {
             default_transparent,
             color_format,
         };
+
+        // The opaque pipelines on the solid twin (`StatePipelines::remodule`).
+        // A lazy renderer records them with the rest of its catalogue, so its
+        // warm-up builds them as it does the stock ones. An eager one builds
+        // the twins it draws with on first use, as it does its shadow and
+        // state variants: building all twelve here (MSAA and f16 included)
+        // made it about a third slower to construct.
+        let lazy = renderer.state_pipelines.source().is_deferred();
+        let twins = renderer.solid_shader.clone().filter(|_| lazy).map(|solid| {
+            [
+                renderer.pipeline_tri.clone(),
+                renderer.pipeline_tri_nocull.clone(),
+                renderer.pipeline_instanced.clone(),
+                renderer.pipeline_skinned.clone(),
+                renderer.pipeline_tri_msaa.clone(),
+                renderer.pipeline_tri_nocull_msaa.clone(),
+                renderer.pipeline_instanced_msaa.clone(),
+                renderer.pipeline_skinned_msaa.clone(),
+                renderer.pipeline_tri_f16.clone(),
+                renderer.pipeline_tri_nocull_f16.clone(),
+                renderer.pipeline_instanced_f16.clone(),
+                renderer.pipeline_skinned_f16.clone(),
+            ]
+            .map(|base| (base, solid.clone()))
+        });
+        for (base, solid) in twins.into_iter().flatten() {
+            renderer.state_pipelines.remodule_initial(
+                &renderer.device,
+                &base,
+                &renderer.main_shader,
+                &solid,
+            );
+        }
 
         // Screen-space ambient occlusion needs a sample kernel and a rotation
         // noise texture, and until now the only code that ever uploaded them

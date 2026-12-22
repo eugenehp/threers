@@ -6276,6 +6276,21 @@ pub fn clustered_shader_source() -> &'static str {
     SOURCE.get_or_init(|| source_with(&legacy_prelude(), "", CLUSTERED_LIGHT_LISTS))
 }
 
+/// `source`, the main shader as a renderer compiles it ([`legacy_shader_source`]
+/// or [`clustered_shader_source`], for its sample count and shading), with
+/// every `discard` taken out: the module the opaque draws that can never
+/// discard draw with (no clip plane, no alpha test, not a dashed line or an
+/// atmosphere; `Renderer`'s `solid_draw`). Bindings, entry points and layout
+/// are the main shader's, so its pipelines take it in place of that one.
+///
+/// A fragment shader that can discard turns off a tile-based GPU's
+/// hidden-surface removal (Apple's, and most phones'), whether or not the
+/// `discard` is ever reached: every opaque fragment is then shaded, hidden or
+/// not, and a double-sided mesh pays for its back faces as well as its front.
+pub fn solid_shader_source(source: &str) -> String {
+    source.replace("discard;", "{}")
+}
+
 /// The refraction pass's shader where its layout has room for `ltc_tex`
 /// (`glass_cookies` in the renderer): [`legacy_shader_source`] with spot-light
 /// cookies in `fs_ss_glass`. Without that room — WebGL2, and a browser's

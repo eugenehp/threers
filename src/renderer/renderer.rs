@@ -1688,6 +1688,11 @@ pub struct Renderer {
     /// The main shader module, on the legacy material-map layout — the module
     /// a material shader variant replaces.
     main_shader: wgpu::ShaderModule,
+    /// [`main_shader`](Self::main_shader) with no `discard`
+    /// (`shader::solid_shader_source`): the opaque draws that can never
+    /// discard draw with it, so a tile-based GPU removes their hidden
+    /// surfaces before shading them. `None` in a `precompiled-shaders` build.
+    solid_shader: Option<wgpu::ShaderModule>,
     /// Material shader variants built so far: each one's module and group-2
     /// layout (see `material_maps`).
     map_variants:

@@ -2345,6 +2345,23 @@ impl Renderer {
                 }
             }
         }
+        // An opaque draw that can never discard (no clip plane, no alpha test,
+        // not a dashed line or an atmosphere) draws with the main shader's
+        // `discard`-free twin (`shader::solid_shader_source`), so a tile-based
+        // GPU removes the surfaces hidden behind it before shading them. Not a
+        // material variant: those have modules of their own.
+        let solid_draw = |d: &DrawMesh| {
+            matches!(
+                d.topology,
+                Topology::Triangle
+                    | Topology::TriangleNoCull
+                    | Topology::Instanced
+                    | Topology::Skinned
+            ) && d.map_variant.is_none()
+                && d.alpha_test <= 0.0
+                && d.clip_plane == [0.0; 4]
+                && !matches!(d.kind, MaterialKind::Line | MaterialKind::Atmosphere)
+        };
         // An automatic batch counts as the meshes it stands for.
         let objects = |d: &DrawMesh| d.batched.max(1) as usize;
         let drawn: usize = draws
@@ -4622,6 +4639,7 @@ impl Renderer {
             let mut last_variant: Option<super::super::material_maps::MapVariant> = None;
             let mut last_side: u32 = u32::MAX;
             let mut last_compact = false;
+            let mut last_solid = false;
             // Group 3 is the scene's environment unless a material has its own.
             let mut env_bound: (Option<MaterialEnvKey>, bool) = (None, false);
             for (i, d) in draws.iter().enumerate() {
@@ -4685,6 +4703,7 @@ impl Renderer {
                     || last_state != d.state
                     || last_variant != d.map_variant
                     || last_side != d.side
+                    || last_solid != solid_draw(d)
                 {
                     let biased = d.polygon_offset.and_then(|(factor, units)| {
                         let code = biased_topology(d.topology)?;
@@ -4792,6 +4811,15 @@ impl Renderer {
                         pipe,
                         d.map_variant,
                     );
+                    let pipe = match &self.solid_shader {
+                        Some(solid) if solid_draw(d) => self.state_pipelines.remodule(
+                            &self.device,
+                            &pipe,
+                            &self.main_shader,
+                            solid,
+                        ),
+                        _ => pipe,
+                    };
                     let pipe = self.state_pipelines.variant(&self.device, &pipe, &d.state);
                     let pipe = match side_cull(d.topology.is_faces(), d.side) {
                         Some(cull) => self.state_pipelines.cull_variant(&self.device, &pipe, cull),
@@ -4812,6 +4840,7 @@ impl Renderer {
                     let pipe = pipe_keep[i].get_or_init(|| pipe);
                     enc!(set_pipeline(pipe));
                     last_side = d.side;
+                    last_solid = solid_draw(d);
                     last_topology = Some(d.topology);
                     last_bias = d.polygon_offset;
                     last_state = d.state;

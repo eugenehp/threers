@@ -569,6 +569,12 @@ impl PipelineSource {
         }
     }
 
+    /// Whether pipelines are built on first use rather than when made (a
+    /// lazy renderer's source).
+    pub(crate) fn is_deferred(&self) -> bool {
+        self.deferred
+    }
+
     /// Every deferred pipeline nothing has built yet, in the order they were
     /// made. Built ones are dropped from the list, except those validation
     /// rejected, which [`failed`](Self::failed) still reports.
@@ -645,6 +651,8 @@ pub(crate) struct StatePipelines {
     /// be rebuilt with one group swapped ([`relayout`](Self::relayout)).
     layouts: HashMap<wgpu::PipelineLayout, Vec<Option<wgpu::BindGroupLayout>>>,
     relayouts: HashMap<(Pipeline, u64), Pipeline>,
+    /// [`remodule`](Self::remodule)'s pipelines, by base and module.
+    remodules: HashMap<(Pipeline, wgpu::ShaderModule), Pipeline>,
     swapped_layouts: HashMap<(wgpu::PipelineLayout, u64), wgpu::PipelineLayout>,
     /// Reversed depth: [`variant`](Self::variant) flips every depth compare
     /// and negates the bias, default state included.
@@ -867,6 +875,64 @@ impl StatePipelines {
         self.recipes.insert(pipeline.clone(), r);
         self.relayouts.insert((base.clone(), key), pipeline.clone());
         Some(pipeline)
+    }
+
+    /// `base` with its fragment stage running `module` in place of `from`,
+    /// same layout and vertex stage: an opaque draw's pipeline on the main
+    /// shader's `discard`-free twin (`shader::solid_shader_source`). The
+    /// vertex stage stays `from`'s, so a solid draw places its vertices with
+    /// the same compiled code as every other pass (an `Equal` depth test
+    /// between them, the depth replay). Recorded, so
+    /// [`variant`](Self::variant) and [`cull_variant`](Self::cull_variant)
+    /// apply to it. `base` itself when it was not made here or its fragment
+    /// stage is not `from`'s.
+    pub(crate) fn remodule(
+        &mut self,
+        device: &wgpu::Device,
+        base: &Pipeline,
+        from: &wgpu::ShaderModule,
+        module: &wgpu::ShaderModule,
+    ) -> Pipeline {
+        if let Some(p) = self.remodules.get(&(base.clone(), module.clone())) {
+            return p.clone();
+        }
+        let Some(recipe) = self.recipes.get(base) else {
+            return base.clone();
+        };
+        let mut r = recipe.clone();
+        let mut swapped = false;
+        if let Some((f, _)) = r.fragment.as_mut()
+            && &f.module == from
+        {
+            f.module = module.clone();
+            swapped = true;
+        }
+        let p = if swapped {
+            let p = self.source.build(device, r.clone(), Some(r.stock()));
+            self.recipes.insert(p.clone(), r);
+            p
+        } else {
+            base.clone()
+        };
+        self.remodules
+            .insert((base.clone(), module.clone()), p.clone());
+        p
+    }
+
+    /// [`remodule`](Self::remodule) for a pipeline of the renderer's initial
+    /// catalogue: the result joins it, so a warm-up builds it and
+    /// [`variants_of_initial`](Self::variants_of_initial) makes its variants.
+    pub(crate) fn remodule_initial(
+        &mut self,
+        device: &wgpu::Device,
+        base: &Pipeline,
+        from: &wgpu::ShaderModule,
+        module: &wgpu::ShaderModule,
+    ) {
+        let p = self.remodule(device, base, from, module);
+        if &p != base && !self.initial.contains(&p) {
+            self.initial.push(p);
+        }
     }
 
     /// `base` culling `cull` instead: `base` itself when it already does (or
