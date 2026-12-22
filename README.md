@@ -8,7 +8,7 @@ API, so existing three.js code runs with an import change.
 [![crates.io](https://img.shields.io/crates/v/threers.svg)](https://crates.io/crates/threers)
 [![docs.rs](https://docs.rs/threers/badge.svg)](https://docs.rs/threers)
 [![demos](https://img.shields.io/badge/demos-live-2ea44f)](https://threers.dev/examples/)
-· **0.1.7** · [Changelog](CHANGELOG.md) · MIT AND Apache-2.0
+· **0.1.8** · [Changelog](CHANGELOG.md) · MIT AND Apache-2.0
 
 **[Live demos](https://threers.dev/examples/)** ·
 [Quick start](#quick-start) ·

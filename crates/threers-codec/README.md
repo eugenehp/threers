@@ -26,7 +26,7 @@ re-exports it as `threers::codec`.
 
 ```toml
 [dependencies]
-threers-codec = "0.1.7"
+threers-codec = "0.1.8"
 ```
 
 ```rust,no_run

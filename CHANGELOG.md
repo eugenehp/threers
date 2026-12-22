@@ -7,14 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] — 2026-12-22
+
 ### Added
 
 - Renderers on one device share their built-in shader modules (#13): the main shader, its material variants and discard-free twins, glass, TAA, OIT, depth and post-processing modules are each parsed once per device, by the first renderer that needs them. Parsing the main shader is about 15 ms on an Apple GPU, and each new canvas, bloom glow or mask renderer, or warm-up renderer used to pay it in its first frame. `Renderer::prepare_shader_modules(&device, &options)` parses the main shader and its twin ahead, on a thread of the app's own; keep the `PreparedShaders` it returns until a renderer is made. A device is known by its `Arc`, as for shared geometry, and a `ShaderMaterial`'s own module is never shared.
 - `ShadowSettings::taps` (`setShadowTaps` on a wasm light): how many compares a PCF lookup takes, 0 for the filter's own count (12 for `Pcf`, 24 for `PcfSoft`, 16 for `Pcss`'s filtering pass) and otherwise up to 64 (#15). Each compare costs about as much as the next, so half the compares on a half-size map give the same penumbra for half the work: 512 texels with 12 taps, 1024 with 24 and 2048 with 64 make fast, balanced and fine steps. It rides in the second byte of the shadow record's filter word, on wgpu (virtual shadow maps included) and the native Metal backend.
 - `PmremGenerator::shared` prefilters an environment cube once for the whole process (#16). The prefilter runs on the CPU, about 15 ms for a 128² cube, and every renderer lighting with the same environment used to make its own, so a new canvas or offscreen renderer spent that in its first frame. Both renderers (wgpu and native Metal) now go through it; callers asking at the same time wait for the first, and an app can call it ahead on a thread of its own. It keeps the last 24 cubes, by id, format and size, and reuses an entry only while the cube still holds the face pixels it was made from, so a clone given new faces is prefiltered again. The cache holds the input's faces weakly and keeps no input alive.
 
+- `UnrealBloomPass::resolution_scale`: the share of the composer's size the bloom works at (1, the default, is three.js's full size; 0.5 is a quarter of the fill for a blur that loses nothing visible), kept across the composer's `setSize`.
+- `utils::sdf_mesh`: a closed mesh around a union of capsules (tapered cylinders with round ends), the zero set of their signed distance by surface nets, so branching tubes join with no seams (`capsule_union_mesh`). `simplify::simplify_locked` holds chosen vertices where they are, and `simplify::simplify_parallel` thins a large mesh in slabs on several threads, welding back along locked seams.
+- `InstancedMesh.setCustom(slot, components, array)` in the three.js shim: two per-instance custom columns a `ShaderMaterial` reads as `in.icustom0` / `in.icustom1` (threers' own; three.js has no such slot).
+- An instance buffer whose contents changed uploads only the span that changed, so an animation moving a few instances of many no longer uploads the whole buffer.
+
 ### Fixed
 
+- Frustum culling with a far plane lost to precision (far / near above about 1e8, or an infinite far plane): the far plane came out with no normal, normalised to NaN, and culled every object. It now bounds nothing, and the other planes still cull.
 - crates.io publishing from CI: `threers-ios` asked for `objc2` on every platform, though the crate is empty off Apple ones, so `cargo publish` could not verify it on the Linux runner and stopped the whole batch. Its dependencies are Apple-only now.
 - The discard-free twins (#10) are made with the renderer's pipeline catalogue: a lazy renderer's warm-up builds them, and an eager one builds them up front, rather than either compiling them in the first frame that draws an opaque mesh.
 - CI's `shared_meshes` test makes lazy renderers: eager ones compiled the whole catalogue apiece on the runner's software Vulkan, about nine minutes for the file, and the runner was lost partway through it twice.
@@ -8901,7 +8909,8 @@ on, and a second crate to make things move.
 - Opt-in `mesh-bvh` and `bvh-csg` (three-mesh-bvh / three-bvh-csg parity).
 - Web shim (`THREE.*`) and parity tooling.
 
-[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/eugenehp/threers/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/eugenehp/threers/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/eugenehp/threers/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/eugenehp/threers/compare/v0.1.4...v0.1.5

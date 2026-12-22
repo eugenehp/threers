@@ -13,7 +13,7 @@ native.
 
 ```toml
 # Cargo.toml
-threers = { version = "0.1.7", features = ["rlx", "rlx-geo"] }
+threers = { version = "0.1.8", features = ["rlx", "rlx-geo"] }
 ```
 
 ```rust
