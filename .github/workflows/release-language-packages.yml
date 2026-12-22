@@ -196,15 +196,24 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      # With zig for Linux, as scripts/release-all.sh builds them: maturin tags
+      # a wheel by the build machine's glibc, and on ubuntu-latest (26.04) it
+      # knew no manylinux tag, so the x86_64 wheel came out `linux_x86_64`,
+      # which PyPI refuses. zig links against an old glibc whatever the host.
       - name: Install maturin
-        run: pip install maturin
+        run: pip install 'maturin[zig]'
+      # dist/ starts empty: a wheel committed there once (0.0.8) went up with
+      # the 0.1.4 ones, and became the project's first release on PyPI.
       - name: Build wheel
         working-directory: crates/threers-py
-        run: >
-          maturin build --release
-          --features headless,physics,animation,fem
-          --target ${{ matrix.target }}
-          -o dist
+        shell: bash
+        run: |
+          rm -rf dist
+          maturin build --release \
+            --features headless,physics,animation,fem \
+            --target ${{ matrix.target }} \
+            ${{ contains(matrix.target, 'linux') && '--zig' || '' }} \
+            -o dist
       - name: Upload wheel
         uses: actions/upload-artifact@v7
         with:

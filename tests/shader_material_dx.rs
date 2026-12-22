@@ -146,6 +146,59 @@ fn a_bad_shader_skips_its_draw_instead_of_ending_the_program() {
     );
 }
 
+/// A shader naga accepts can still be one the device refuses: this one is valid
+/// WGSL, but it reads a binding the custom pipeline layout does not have, so
+/// wgpu rejects the pipeline. That refusal used to land in whatever error scope
+/// the frame was drawn under — natively the uncaptured-error handler, which
+/// panics — and now costs this one material, as a typo does (issue #14).
+#[test]
+fn a_shader_the_device_refuses_skips_its_draw_too() {
+    let refused = ShaderMaterial::new(
+        "@group(3) @binding(99) var<uniform> stray: vec4<f32>;\n\
+         @fragment\n\
+         fn fs_main(in: VsOut) -> @location(0) vec4<f32> { return stray; }\n",
+    );
+    if ShaderMaterial::VALIDATION_AVAILABLE {
+        assert!(
+            refused.validate(true).is_ok(),
+            "the test needs a shader naga passes: {:?}",
+            refused.validate(true)
+        );
+    }
+    let Ok(mut r) = HeadlessRenderer::builder()
+        .size(32, 32)
+        .color_format(threers::wgpu::TextureFormat::Rgba8Unorm)
+        .build()
+    else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let mut scene = Scene::new();
+    scene.background = Color::from_hex(0x000000);
+    scene.add_mesh(BoxGeometry::new(4.0, 4.0, 0.1), Material::Shader(refused));
+    let mut good = Object3D::mesh(Mesh::new(
+        BoxGeometry::new(1.0, 1.0, 0.1),
+        Material::Shader(ShaderMaterial::new(GOOD)),
+    ));
+    good.position = Vector3::new(0.0, 0.0, 1.0);
+    scene.add(good);
+
+    let mut cam = PerspectiveCamera::new(45.0, 1.0, 0.1, 100.0);
+    cam.position = Vector3::new(0.0, 0.0, 3.0);
+    cam.look_at(Vector3::ZERO);
+    scene.update_world();
+
+    // Two frames, as above: the refusal is remembered, and neither frame ends
+    // the process.
+    let px = r.render_to_rgba(&mut scene, &cam);
+    let _ = r.render_to_rgba(&mut scene, &cam);
+    let centre = ((16 * 32 + 16) * 4) as usize;
+    assert!(
+        px[centre] > 0 || px[centre + 1] > 0,
+        "the material the device takes should still have drawn"
+    );
+}
+
 /// The fov trap, closed. `new` takes degrees and the field is radians, so
 /// `camera.fov.to_radians()` — which reads correctly — is wrong by 57x and
 /// fails silently.

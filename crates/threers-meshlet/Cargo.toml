@@ -11,4 +11,4 @@ readme = "README.md"
 description = "Meshlets and a cluster LOD hierarchy for threers: virtual geometry built on the CPU, and the cut of it a view needs"
 
 [dependencies]
-threers-math = { path = "../threers-math", version = "0.1.4" }
+threers-math = { path = "../threers-math", version = "0.1.5" }

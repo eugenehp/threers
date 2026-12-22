@@ -2627,6 +2627,64 @@ fn custom_vertex_buffers(
 /// moves, grows or hides casts the shadow of what is drawn, not of the mesh it
 /// was handed. Bound with a copy of the frame uniforms whose `view_proj` is
 /// the pass's light, so a stage written for the camera needs no change.
+/// Error scopes of a custom shader's own, around its module and pipeline.
+///
+/// naga validating the module (`validate_custom_shader`) does not mean the
+/// device takes it: a backend can still refuse to compile it, and wgpu rejects
+/// a pipeline whose shader reaches a binding the layout does not have. Without
+/// scopes of its own that refusal lands in whatever scope the application's
+/// frame is drawn under, or the device's uncaptured-error handler (natively a
+/// panic), which can cost the frame or the device for one material. Under
+/// these it comes back as an `Err`, and the renderer skips that material.
+///
+/// Natively the scopes are read on the spot (wgpu reports there at once). A
+/// browser cannot block on them: the scopes still keep the refusal out of the
+/// frame's, and it is logged when it resolves; that material's draws then
+/// fail validation as they did before.
+#[must_use = "pop the scopes to learn whether the device refused the shader"]
+struct OwnErrorScopes {
+    // Declared innermost first: dropped unpopped (an early return), the
+    // guards pop in this order, which is the order wgpu needs.
+    validation: wgpu::ErrorScopeGuard,
+    internal: wgpu::ErrorScopeGuard,
+}
+
+impl OwnErrorScopes {
+    fn push(device: &wgpu::Device) -> Self {
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        Self {
+            validation,
+            internal,
+        }
+    }
+
+    /// `Err` with what the device said, if it refused anything made since
+    /// [`push`](Self::push).
+    fn pop(self) -> Result<(), String> {
+        let Self {
+            validation,
+            internal,
+        } = self;
+        let validation = validation.pop();
+        let internal = internal.pop();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let refused = pollster::block_on(validation).or(pollster::block_on(internal));
+            refused.map_or(Ok(()), |e| Err(format!("the device refused it: {e}")))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            wasm_bindgen_futures::spawn_local(async move {
+                for e in [validation.await, internal.await].into_iter().flatten() {
+                    log::error!("shader material: the device refused it: {e}");
+                }
+            });
+            Ok(())
+        }
+    }
+}
+
 /// Biased and culled as the built-in shadow pipelines are.
 fn build_custom_shadow_pipeline(
     device: &wgpu::Device,
@@ -2646,39 +2704,40 @@ fn build_custom_shadow_pipeline(
         1,
     );
     validate_custom_shader(&source, custom_preamble_lines())?;
+    let scopes = OwnErrorScopes::push(device);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("threers custom shadow shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let buffers = custom_vertex_buffers(instanced, points, compact);
-    Ok(
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("threers custom shadow pipeline"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_custom"),
-                buffers: &buffers,
-                compilation_options: Default::default(),
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("threers custom shadow pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_custom"),
+            buffers: &buffers,
+            compilation_options: Default::default(),
+        },
+        fragment: None,
+        primitive: primitive(wgpu::PrimitiveTopology::TriangleList, cull),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
             },
-            fragment: None,
-            primitive: primitive(wgpu::PrimitiveTopology::TriangleList, cull),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
-                },
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
         }),
-    )
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    scopes.pop()?;
+    Ok(pipeline)
 }
 
 /// Compile a custom-shader pipeline (alpha-blended, no depth write — treated as
@@ -2715,12 +2774,13 @@ fn build_custom_pipeline(
         samples,
     );
     validate_custom_shader(&source, custom_preamble_lines())?;
+    let scopes = OwnErrorScopes::push(device);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("threers custom shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let vertex_buffers = custom_vertex_buffers(instanced, points, false);
-    Ok(pipes.create(
+    let pipeline = pipes.create(
         device,
         &wgpu::RenderPipelineDescriptor {
             label: Some("threers custom pipeline"),
@@ -2798,7 +2858,9 @@ fn build_custom_pipeline(
             multiview_mask: None,
             cache: None,
         },
-    ))
+    );
+    scopes.pop()?;
+    Ok(pipeline)
 }
 
 /// Whether a fragment shader may write `@builtin(sample_mask)` without being

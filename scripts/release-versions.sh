@@ -135,6 +135,9 @@ for f in docs:
     text = re.sub(rf'(threers[\w-]*\s*=\s*){q}', rf'\g<1>"{new}"', text)
     text = re.sub(rf'(threers[\w-]*\s*=\s*\{{[^\n}}]*\bversion\s*=\s*){q}', rf'\g<1>"{new}"', text)
     text = re.sub(rf'(threers@){re.escape(old)}\b', rf'\g<1>{new}', text)
+    if f == root / "README.md":
+        # The version line under the badges: `· **OLD** · [Changelog]`.
+        text = re.sub(rf'(?m)^(· \*\*){re.escape(old)}(\*\* · \[Changelog\])', rf'\g<1>{new}\g<2>', text)
     if f.name == "releasing.md":
         text = re.sub(rf'\bv{re.escape(old)}\b', f"v{new}", text)
         text = re.sub(rf"'threers {re.escape(old)}'", f"'threers {new}'", text)

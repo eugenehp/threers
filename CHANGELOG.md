@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-22
+
+### Fixed
+
+- A `ShaderMaterial` the device refuses costs that one material, not the frame or the device (#14). naga validating the module does not mean the backend compiles it, nor that wgpu takes its pipeline (a binding the layout does not have, say), and the refusal used to land in whatever error scope the application drew the frame under, natively the uncaptured-error handler, which panics. The custom module and pipeline, and their shadow-pass twins, are now made under error scopes of their own (Validation and Internal), and a refusal is skipped and logged once as a compile error is. In a browser, which cannot wait on a scope, the refusal is kept out of the frame's scope and logged when it arrives.
+
 ## [0.1.4] — 2026-12-21
 
 ### Added
@@ -8854,7 +8860,8 @@ on, and a second crate to make things move.
 - Opt-in `mesh-bvh` and `bvh-csg` (three-mesh-bvh / three-bvh-csg parity).
 - Web shim (`THREE.*`) and parity tooling.
 
-[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/eugenehp/threers/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/eugenehp/threers/compare/v0.1.2...v0.1.4
 [0.1.2]: https://github.com/eugenehp/threers/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/eugenehp/threers/compare/v0.0.12...v0.1.0

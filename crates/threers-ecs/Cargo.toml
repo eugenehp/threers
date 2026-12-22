@@ -158,13 +158,13 @@ name = "race"
 required-features = ["physics", "window", "audio"]
 
 [dependencies]
-threers = { path = "../..", version = "0.1.4" }
-threers-physics = { path = "../threers-physics", version = "0.1.4", optional = true }
-threers-video = { path = "../threers-video", version = "0.1.4", optional = true }
-threers-cook = { path = "../threers-cook", version = "0.1.4", optional = true }
-threers-nav = { path = "../threers-nav", version = "0.1.4", optional = true }
-threers-vfx = { path = "../threers-vfx", version = "0.1.4", optional = true }
-threers-animgraph = { path = "../threers-animgraph", version = "0.1.4", optional = true }
+threers = { path = "../..", version = "0.1.5" }
+threers-physics = { path = "../threers-physics", version = "0.1.5", optional = true }
+threers-video = { path = "../threers-video", version = "0.1.5", optional = true }
+threers-cook = { path = "../threers-cook", version = "0.1.5", optional = true }
+threers-nav = { path = "../threers-nav", version = "0.1.5", optional = true }
+threers-vfx = { path = "../threers-vfx", version = "0.1.5", optional = true }
+threers-animgraph = { path = "../threers-animgraph", version = "0.1.5", optional = true }
 slotmap = "1.0"
 # `no_time`: Rhai's timestamps read a clock a browser does not have.
 rhai = { version = "1", optional = true, features = ["no_time"] }

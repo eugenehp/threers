@@ -11,4 +11,4 @@ readme = "README.md"
 description = "Navigation meshes for threers: built from level geometry, with path queries, string pulling and crowd steering"
 
 [dependencies]
-threers-math = { path = "../threers-math", version = "0.1.4" }
+threers-math = { path = "../threers-math", version = "0.1.5" }

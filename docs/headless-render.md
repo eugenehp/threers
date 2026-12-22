@@ -426,7 +426,7 @@ cargo run --release -p threers-video --example export_vp9 -- --out /tmp/cube.web
 ```
 
 ```rust
-// Cargo.toml: threers = "0.1.4", threers-video = "0.1.4"
+// Cargo.toml: threers = "0.1.5", threers-video = "0.1.5"
 use threers::HeadlessRenderer;
 use threers_video::{export_video, VideoCodec, VideoOptions};
 

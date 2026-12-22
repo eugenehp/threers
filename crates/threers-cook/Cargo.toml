@@ -14,4 +14,4 @@ description = "Cooked asset packs for threers: content-addressed chunks, a depen
 
 [dev-dependencies]
 # The tests' random numbers. The library itself needs nothing.
-threers-math = { path = "../threers-math", version = "0.1.4" }
+threers-math = { path = "../threers-math", version = "0.1.5" }
