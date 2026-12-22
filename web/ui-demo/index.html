@@ -545,9 +545,12 @@ window.addEventListener("keydown", (e) => {
 });
 // Debug reports: after each touch and focus change, what the field and its text
 // input are doing, sent to the server as a request it logs.
-// On by default while touch editing is being made to work on phones;
-// `?nodebug` turns it off.
-const debugging = !new URLSearchParams(location.search).has("nodebug");
+// On by default while touch editing is being made to work on phones, served
+// by serve.py, which logs them; `?nodebug` turns it off. Off on the hosted
+// site, which has no `/debug` to answer (`?debug` turns it on there).
+const query = new URLSearchParams(location.search);
+const hosted = /(^|\.)threers\.dev$|\.github\.io$/.test(location.hostname);
+const debugging = query.has("debug") || (!hosted && !query.has("nodebug"));
 function report(what) {
   if (!debugging) return;
   setTimeout(() => {

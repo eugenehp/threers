@@ -388,6 +388,60 @@ pub(crate) static FLUID: std::sync::LazyLock<PassShader> = std::sync::LazyLock::
             return fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y));
         }
 
+        // White noise, one value per output pixel: Dave Hoskins' hash12,
+        // written out by component (`p3 += dot(p3, p3.yzx + 33.33)`).
+        fn lic_noise(p: vec2f) -> f32 {
+            let q = floor(p);
+            var a = fract(q.x * 0.1031);
+            var b = fract(q.y * 0.1030);
+            var c = fract(q.x * 0.0973);
+            let d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+            a = a + d;
+            b = b + d;
+            c = c + d;
+            return fract((a + b) * c);
+        }
+
+        // One step of one output pixel along the flow at `p`: none where the
+        // fluid is still, so a still region keeps its noise unsmeared.
+        fn lic_step(p: vec2f) -> vec2f {
+            let v = tex_a(p).xy;
+            let s = length(v);
+            return select(vec2f(0.0), v / max(s, 1e-6) * u.texel_size, s > 1e-4);
+        }
+
+        // Line integral convolution (Cabral & Leedom 1993): every pixel the
+        // average of white noise along its own streamline, traced twenty
+        // pixels each way with weights tapering to the ends. Pixels on one
+        // streamline average nearly the same noise and pixels across it
+        // different noise, so the flow shows as streaks everywhere at once —
+        // vortices, saddles, where it separates — not only where there is dye.
+        // `tex_a` velocity, `tex_b` dye; `texel_size` is the output's pixel,
+        // `value` the speed drawn at half brightness.
+        fn lic(i: Frag) -> vec4f {
+            let px = vec2f(1.0) / u.texel_size;
+            var sum = lic_noise(i.uv * px);
+            var total = 1.0;
+            var fwd = i.uv;
+            var back = i.uv;
+            var w = 1.0;
+            for (var k = 0i32; k < 20i32; k += 1i32) {
+                w = w - 0.05;
+                fwd = fwd + lic_step(fwd);
+                back = back - lic_step(back);
+                sum = sum + w * (lic_noise(fwd * px) + lic_noise(back * px));
+                total = total + 2.0 * w;
+            }
+            // About twenty noise samples average to 0.5 give or take 0.06:
+            // stretch that back out to a full range of grey.
+            let g = clamp((sum / total - 0.5) * 4.0 + 0.5, 0.0, 1.0);
+            let speed = length(tex_a(i.uv).xy);
+            let fast = speed / (speed + u.value);
+            let dye = tex_b(i.uv).rgb;
+            let c = vec3f(g) * (0.1 + 0.65 * fast) + dye * (0.35 + 0.9 * g);
+            return vec4f(undo_srgb(c), 1.0);
+        }
+
         // `tex_a` dye, `tex_b` bloom, `tex_c` sunrays; the three flags were
         // `#define`s and three variants in the original.
         fn display(i: Frag) -> vec4f {

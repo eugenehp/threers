@@ -233,6 +233,8 @@ mod wgpu_side {
         pub checkerboard: wgpu::RenderPipeline,
         /// The frame-rate read-out, composited over the finished picture.
         pub overlay: wgpu::RenderPipeline,
+        /// The flow by line integral convolution (`FluidConfig::lic`), opaque.
+        pub lic: wgpu::RenderPipeline,
     }
 
     impl Pipelines {
@@ -356,6 +358,7 @@ mod wgpu_side {
                     color: p("fs_color", None),
                     checkerboard: p("fs_checkerboard", None),
                     overlay: p("fs_overlay", Some(wgpu::BlendState::ALPHA_BLENDING)),
+                    lic: p("fs_lic", None),
                 }
             })
         }

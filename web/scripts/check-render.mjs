@@ -38,6 +38,14 @@ const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');
 const { PNG } = createRequire(path.join(repo, 'tests/parity/'))('pngjs');
 
 const WAIT_MS = 7000;
+// Assets a page checks for and does without: the Earth imagery is fetched,
+// not ours to ship (earth draws a procedural globe), and the probe's hold-out
+// planes are generated (web/scripts/stage-site.mjs, .gitignore).
+const OPTIONAL = [
+  '/web/assets/earth/day.jpg',
+  '/web/assets/probe/cornell_input.bin',
+  '/web/assets/probe/cornell_ref.bin',
+];
 const SLOW_FPS = Number(process.env.SLOW_FPS || 20);
 const noWebGpu = process.env.NO_WEBGPU === '1';
 // As web/scripts/capture-thumbs.mjs has them: pages that need longer, the
@@ -69,7 +77,9 @@ const nameOf = (href) =>
 const index = fs.readFileSync(path.join(repo, 'web/examples/index.html'), 'utf8');
 let hrefs = [...index.matchAll(/<a class="card" href="([^"]+)"/g)].map((m) => m[1]);
 for (const f of fs.readdirSync(path.join(repo, 'web/examples')).sort()) {
-  if (f.endsWith('.html') && f !== 'index.html' && !hrefs.includes(`/web/examples/${f}`)) {
+  // video-export-test.html is a test harness the site does not publish.
+  if (f.endsWith('.html') && f !== 'index.html' && f !== 'video-export-test.html' &&
+      !hrefs.includes(`/web/examples/${f}`)) {
     hrefs.push(`/web/examples/${f}`);
   }
 }
@@ -116,9 +126,12 @@ for (const href of hrefs) {
   await page.setViewport({ width: 1200, height: 750 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(`exception: ${e.message.split('\n')[0]}`));
-  // `/__status` is the demos' beacon to a dev server (tests/parity's), which
-  // a static host answers with 404: not an error of the page.
-  const beacon = (url) => url.startsWith(origin + '/__status');
+  // `/__status`, `/debug` and `/beacon` are the demos' reports to a dev
+  // server (tests/parity's, web/ui-demo/serve.py), which a static host
+  // answers with 404; and some pages look for assets the site leaves out on
+  // purpose and do without them. Neither is an error of the page.
+  const beacon = (url) => /^\/(__status|debug|beacon)\?/.test(url.slice(origin.length)) ||
+    OPTIONAL.some((a) => url.slice(origin.length).split('?')[0] === a);
   // What the page tells its beacon: the last value of each field.
   const reported = {};
   page.on('request', (r) => {
@@ -193,7 +206,8 @@ for (const href of hrefs) {
   }
   // Demos built without a feature say so on purpose; that is a message.
   const real = [...new Set(errors)].filter((e) => !/rebuild wasm|Rebuild with|disabled/i.test(e));
-  const blank = shot !== null && cover < 0.01;
+  // Half a percent: a small model in a large view (cuboct) covers about one.
+  const blank = shot !== null && cover < 0.005;
   const fps = reported.fps !== undefined ? Number(reported.fps) : speed.raf;
   const slow = fps !== undefined && fps < SLOW_FPS;
   const backend = reported.backend || '';

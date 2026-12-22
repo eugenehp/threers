@@ -222,6 +222,14 @@ pub struct FluidConfig {
     pub sunrays: bool,
     pub sunrays_resolution: u32,
     pub sunrays_weight: f32,
+    /// Draw the flow itself, by line integral convolution, in place of the
+    /// shaded dye: white noise smeared along every streamline, so the flow
+    /// shows as streaks everywhere at once, brighter where it is faster, with
+    /// the dye over it. Off by default; bloom and sunrays do not apply.
+    pub lic: bool,
+    /// The speed, in solver texels a second, that [`lic`](Self::lic) draws
+    /// at half brightness.
+    pub lic_speed: f32,
     /// Seed for splat positions and hues. Fixed by default, so a headless
     /// render of N frames is the same picture every time.
     pub seed: u64,
@@ -259,6 +267,8 @@ impl Default for FluidConfig {
             sunrays: true,
             sunrays_resolution: 196,
             sunrays_weight: 1.0,
+            lic: false,
+            lic_speed: 200.0,
             seed: 0x5EED_F101_D1CE,
         }
     }
@@ -1950,10 +1960,10 @@ impl FluidSim {
         let (format, size) = (target.format, target.size());
         let target = target.view;
         let mut enc = self.encoder("fluid render");
-        if c.bloom {
+        if c.bloom && !c.lic {
             self.record_bloom(&mut enc);
         }
-        if c.sunrays {
+        if c.sunrays && !c.lic {
             self.record_sunrays(&mut enc);
         }
 
@@ -1990,12 +2000,30 @@ impl FluidSim {
                 ..Default::default()
             },
         );
-        let bg_display = self.bind(
-            &self.ubos.display,
-            &self.dye.read,
-            Some(&self.bloom),
-            Some(&self.sunrays),
-        );
+        // Line integral convolution reads the velocity and the dye instead,
+        // through the same block: the output's pixel and the half-bright speed.
+        if c.lic {
+            write(
+                &self.queue,
+                &self.ubos.display,
+                Params {
+                    texel_size: [1.0 / w as f32, 1.0 / h as f32],
+                    value: c.lic_speed.max(1e-3),
+                    flags: encode,
+                    ..Default::default()
+                },
+            );
+        }
+        let bg_display = if c.lic {
+            self.bind(&self.ubos.display, &self.velocity.read, Some(&self.dye.read), None)
+        } else {
+            self.bind(
+                &self.ubos.display,
+                &self.dye.read,
+                Some(&self.bloom),
+                Some(&self.sunrays),
+            )
+        };
         let bg_background = self.bind(&self.ubos.background, &self.dye.read, None, None);
         // `radius` is the frame time the chart is full at and `curl` the
         // refresh it draws a line for; both come from `Rate`, so all three
@@ -2041,7 +2069,12 @@ impl FluidSim {
         };
         {
             let mut pass = fullscreen::begin(&mut enc, target, Load::Clear);
-            if !c.transparent {
+            if c.lic {
+                // Opaque: it covers the whole target, background and all.
+                pass.set_pipeline(&pipes.lic);
+                pass.set_bind_group(0, &bg_display, &[]);
+                pass.draw(0..3, 0..1);
+            } else if !c.transparent {
                 pass.set_pipeline(&pipes.color);
                 pass.set_bind_group(0, &bg_background, &[]);
                 pass.draw(0..3, 0..1);
@@ -2050,9 +2083,11 @@ impl FluidSim {
                 pass.set_bind_group(0, &bg_background, &[]);
                 pass.draw(0..3, 0..1);
             }
-            pass.set_pipeline(display);
-            pass.set_bind_group(0, &bg_display, &[]);
-            pass.draw(0..3, 0..1);
+            if !c.lic {
+                pass.set_pipeline(display);
+                pass.set_bind_group(0, &bg_display, &[]);
+                pass.draw(0..3, 0..1);
+            }
             if c.show_fps {
                 // A third draw in the same pass, so the read-out composites
                 // over what the other two left without another attachment.
