@@ -1,6 +1,19 @@
 """Fur and hair from Python — run after `maturin develop`."""
 
+import pytest
+
 import threers
+
+
+def _renderer():
+    """A 96×96 renderer, or a skip: as the other suites do, without the
+    `headless` feature or a GPU adapter (CI's runners have none)."""
+    if threers.HeadlessRenderer is None:
+        pytest.skip("built without `headless`")
+    try:
+        return threers.HeadlessRenderer(96, 96)
+    except RuntimeError as e:
+        pytest.skip(f"no GPU adapter: {e}")
 
 
 def _lit(rgba: bytes) -> int:
@@ -30,9 +43,7 @@ def test_fur_material_options():
 
 
 def test_fur_and_hair_draw_past_the_surface():
-    if threers.HeadlessRenderer is None:
-        return
-    renderer = threers.HeadlessRenderer(96, 96)
+    renderer = _renderer()
     renderer.set_msaa(4)
     for kind in ("fur", "hair"):
         scene, camera = _scene()
@@ -53,9 +64,7 @@ def test_fur_and_hair_draw_past_the_surface():
 
 
 def test_stroke_fur_moves_the_coat_and_it_springs_back():
-    if threers.HeadlessRenderer is None:
-        return
-    renderer = threers.HeadlessRenderer(96, 96)
+    renderer = _renderer()
     scene, camera = _scene()
     fur = threers.FurMaterial(length=0.4, density=50, tip_color=0xFFE0B0)
     h = scene.add_fur(threers.Geometry.sphere(1.0, 32, 16), fur)

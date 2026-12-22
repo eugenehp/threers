@@ -79,6 +79,32 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
+      # Accessibility, SEO and best practices of the site's own pages, from the
+      # staged copy (lighthouserc.json). Reported, not blocking: the scores are
+      # in the run's summary and its lighthouse artifact.
+      - name: Lighthouse
+        continue-on-error: true
+        run: |
+          npx --yes @lhci/cli@0.18.0 autorun --config=web/lighthouserc.json
+          node web/scripts/lighthouse-summary.mjs .lighthouseci >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lighthouse
+          path: .lighthouseci
+          if-no-files-found: ignore
+      # The same site on Cloudflare Pages too, once the repository has a
+      # CLOUDFLARE_PROJECT variable and CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID
+      # secrets: Cloudflare takes the _headers the staging writes (a year's
+      # caching for the hashed wasm, brotli), which GitHub Pages cannot.
+      # docs/deploying.md has the switch-over.
+      - name: Cloudflare Pages
+        if: vars.CLOUDFLARE_PROJECT != ''
+        run: npx --yes wrangler@4 pages deploy site --project-name="$PROJECT" --branch=main --commit-dirty=true
+        env:
+          PROJECT: ${{ vars.CLOUDFLARE_PROJECT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
   deploy:
     needs: build

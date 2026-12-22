@@ -44,7 +44,7 @@ export function headTags({ siteUrl, pagePath, title, description, image = DEFAUL
 }
 
 /** A whole page in the site's chrome: what the docs and the 404 page are. */
-export function sitePage({ siteUrl, pagePath, title, description, image, body, noindex = false, current = '' }) {
+export function sitePage({ siteUrl, pagePath, title, description, image, body, noindex = false, current = '', version = '' }) {
   const nav = (href, label, key, cls = '') =>
     `<a${cls ? ` class="${cls}"` : ''} href="${href}"${key && current === key ? ' aria-current="page"' : ''}>${label}</a>`;
   return `<!DOCTYPE html>
@@ -68,6 +68,7 @@ export function sitePage({ siteUrl, pagePath, title, description, image, body, n
             <nav aria-label="Site">
                 ${nav('/examples/', 'Examples', 'examples')}
                 ${nav('/docs/', 'Docs', 'docs')}
+                ${nav('/web/playground/', 'Playground', 'playground', 'wide')}
                 ${nav('https://docs.rs/threers', 'API', '', 'wide')}
                 ${nav('https://github.com/eugenehp/threers', 'GitHub', '')}
                 <button class="theme-btn" id="theme-btn" type="button">◑ system</button>
@@ -79,11 +80,12 @@ ${body}
     </main>
     <footer class="site-footer">
         <div class="wrap">
-            <span>threers · MIT AND Apache-2.0 · © Eugene Hauptmann and contributors</span>
+            <span>threers <a href="/changelog/" data-version>${version ? `v${escape(version)}` : ''}</a> · MIT AND Apache-2.0 · © Eugene Hauptmann and contributors</span>
             <nav aria-label="Footer">
                 <a href="/">Home</a>
                 <a href="/examples/">Examples</a>
                 <a href="/docs/">Docs</a>
+                <a href="/changelog/">Changelog</a>
                 <a href="https://github.com/eugenehp/threers">Source</a>
             </nav>
         </div>

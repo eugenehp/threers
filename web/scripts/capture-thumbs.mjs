@@ -24,6 +24,7 @@
 // that the Pages build fetches.
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,6 +39,10 @@ const clipsOnly = process.env.CLIPS_ONLY === '1';
 const clips = clipsOnly || process.env.CLIPS === '1';
 const clipDir = path.join(repo, 'web/examples/clips');
 const CLIP_MS = 4000, CLIP_W = 640, CLIP_H = 400;
+// A page that draws slowly (a busy GPU, a heavy demo) is captured for longer,
+// up to MAX_CLIP_MS, until it has MIN_FRAMES, and played back at no less than
+// MIN_FPS: a time-lapse rather than a slideshow.
+const MIN_FRAMES = 40, MAX_CLIP_MS = 30000, MIN_FPS = 12;
 const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');
 
 // Pages that need longer than the default to have something worth showing,
@@ -45,7 +50,10 @@ const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');
 // its text) — the fluid is black until something stirs it.
 const WAIT_MS = 7000;
 const special = {
-  'materials': { wait: 15000 },
+  // `drag`: the clip turns the view with a slow drag across the canvas, for a
+  // demo that stands still until someone orbits it.
+  'materials': { wait: 15000, drag: true },
+  'bvh-csg-threers': { drag: true },
   'earth': { wait: 15000 },
   'openscad-printer': { wait: 15000 },
   'openscad-gallery': { wait: 12000 },
@@ -117,22 +125,47 @@ for (const href of cards) {
       // Screenshots as fast as they come (~20 a second here; headless Chrome's
       // screencast sends a frame only when the compositor draws one, which a
       // WebGPU canvas never asks for), played back at the rate they were
-      // taken, then cover-cropped and made H.264, which every browser plays.
+      // taken (MIN_FPS at least), then cover-cropped and made H.264, which
+      // every browser plays.
       fs.mkdirSync(clipDir, { recursive: true });
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `threers-clip-${name}-`));
       const t0 = Date.now();
       let frames = 0;
-      while (Date.now() - t0 < CLIP_MS) {
+      const seen = new Set();
+      const box = clip ?? { x: 0, y: 0, width: 1200, height: 750 };
+      const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+      if (opt.drag) {
+        await page.mouse.move(cx - box.width * 0.15, cy);
+        await page.mouse.down();
+      }
+      for (;;) {
+        const elapsed = Date.now() - t0;
+        if ((elapsed >= CLIP_MS && frames >= MIN_FRAMES) || elapsed >= MAX_CLIP_MS) break;
+        // A third of the width over the clip, there and back: a slow orbit.
+        if (opt.drag) {
+          const t = Math.min(1, elapsed / Math.max(CLIP_MS, 1)), sweep = Math.sin(t * Math.PI);
+          await page.mouse.move(cx - box.width * 0.15 + sweep * box.width * 0.3, cy + sweep * box.height * 0.03);
+        }
         const jpg = await page.screenshot({ type: 'jpeg', quality: 90, ...(clip ? { clip } : {}) });
+        seen.add(createHash('sha1').update(jpg).digest('hex'));
         fs.writeFileSync(path.join(tmp, `${String(frames++).padStart(4, '0')}.jpg`), jpg);
       }
-      const rate = (frames / ((Date.now() - t0) / 1000)).toFixed(2);
+      if (opt.drag) await page.mouse.up();
+      const measured = frames / ((Date.now() - t0) / 1000);
+      const rate = Math.max(measured, MIN_FPS).toFixed(2);
       const mp4 = path.join(clipDir, `${name}.mp4`);
-      execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', rate, '-i', path.join(tmp, '%04d.jpg'),
-        '-vf', `scale=${CLIP_W}:${CLIP_H}:force_original_aspect_ratio=increase,crop=${CLIP_W}:${CLIP_H},fps=24`,
-        '-c:v', 'libx264', '-preset', 'slow', '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', mp4]);
+      if (seen.size <= 2) {
+        // Nothing moved: no clip, and the card keeps its picture.
+        fs.rmSync(mp4, { force: true });
+        console.log(`  --     ${name}.mp4  (still: ${seen.size} distinct of ${frames} frames, no clip)`);
+      } else {
+        execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', rate, '-i', path.join(tmp, '%04d.jpg'),
+          '-vf', `scale=${CLIP_W}:${CLIP_H}:force_original_aspect_ratio=increase,crop=${CLIP_W}:${CLIP_H},fps=24`,
+          '-c:v', 'libx264', '-preset', 'slow', '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', mp4]);
+        console.log(`${(fs.statSync(mp4).size / 1024).toFixed(0).padStart(4)} KB  ${name}.mp4  (${frames} frames, ${seen.size} distinct, ` +
+          `${measured.toFixed(1)}/s${measured < MIN_FPS ? `, played at ${MIN_FPS}` : ''})`);
+      }
       fs.rmSync(tmp, { recursive: true, force: true });
-      console.log(`${(fs.statSync(mp4).size / 1024).toFixed(0).padStart(4)} KB  ${name}.mp4  (${frames} frames, ${rate}/s)`);
       if (clipsOnly) {
         await page.close();
         continue;

@@ -46,14 +46,16 @@ function findChrome() {
 }
 
 async function loadPuppeteer(repo) {
-  const dir = path.join(repo, 'web', 'node_modules', '.cache', 'stage-site');
+  // A directory of its own: npm prunes from a prefix whatever its (absent)
+  // package.json does not list, so sharing one with marked removed it.
+  const dir = path.join(repo, 'web', 'node_modules', '.cache', 'stage-site-puppeteer');
   const pkg = path.join(dir, 'node_modules', 'puppeteer-core', 'package.json');
   if (!fs.existsSync(pkg) || JSON.parse(fs.readFileSync(pkg, 'utf8')).version !== PUPPETEER) {
     fs.mkdirSync(dir, { recursive: true });
     execFileSync('npm', ['install', '--no-save', '--no-package-lock', '--no-audit', '--no-fund',
       '--prefix', dir, `puppeteer-core@${PUPPETEER}`], { stdio: 'inherit' });
   }
-  const entry = path.join(dir, 'node_modules', 'puppeteer-core', 'lib', 'esm', 'puppeteer', 'puppeteer-core.js');
+  const entry = path.join(dir, 'node_modules', 'puppeteer-core', 'lib', 'puppeteer', 'puppeteer-core.js');
   return (await import(pathToFileURL(entry).href)).default;
 }
 

@@ -122,7 +122,8 @@ function freshDocsPreview() {
     const built = fs.existsSync(stamp) ? fs.statSync(stamp).mtimeMs : 0;
     const sources = [
         ...fs.readdirSync(path.join(repoRoot, 'docs')).filter((f) => f.endsWith('.md')).map((f) => path.join(repoRoot, 'docs', f)),
-        ...['site-docs.mjs', 'site-seo.mjs', 'preview-docs.mjs'].map((f) => path.join(repoRoot, 'web', 'scripts', f)),
+        path.join(repoRoot, 'CHANGELOG.md'), path.join(repoRoot, 'Cargo.toml'),
+        ...['site-docs.mjs', 'site-seo.mjs', 'site-changelog.mjs', 'preview-docs.mjs'].map((f) => path.join(repoRoot, 'web', 'scripts', f)),
     ];
     if (sources.some((f) => fs.statSync(f).mtimeMs > built)) {
         execFileSync(process.execPath, [path.join(repoRoot, 'web', 'scripts', 'preview-docs.mjs')], { stdio: 'inherit' });
@@ -148,8 +149,9 @@ const handler = (req, res) => {
         res.end();
         return;
     }
-    // /docs/ and /docs/<guide>.html; /docs/<guide>.md and the pictures are the repo's.
-    const docsPage = (url === '/docs' || url === '/docs/' || /^\/docs\/[\w-]+\.html$/.test(url))
+    // /docs/, /docs/<guide>.html and the same under /changelog/; the
+    // guides' Markdown and pictures are the repo's.
+    const docsPage = (/^\/(docs|changelog)\/?$/.test(url) || /^\/(docs|changelog)\/[\w.-]+\.(html|xml)$/.test(url))
         && !fs.existsSync(path.join(repoRoot, url));
     if (docsPage) {
         try {
@@ -159,7 +161,7 @@ const handler = (req, res) => {
             res.end(`building the docs pages failed: ${e.message}`);
             return;
         }
-        if (!url.endsWith('.html')) url = '/docs/index.html';
+        if (!/\.(html|xml)$/.test(url)) url = `${url.replace(/\/$/, '')}/index.html`;
     }
     const fromPkg = pkgDir && url.startsWith('/web/pkg/');
     const root = fromPkg ? pkgDir : docsPage ? docsPreview : repoRoot;

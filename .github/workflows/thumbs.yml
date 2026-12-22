@@ -1,0 +1,56 @@
+# The gallery's pictures and video cards, captured again from the live site
+# each week: thumbnails into a pull request, clips into the site-media release
+# (web/scripts/site-media.sh). WebGPU wants a real GPU, which GitHub's own
+# runners do not have, so this runs only where the repository's THUMBS_RUNNER
+# variable names a self-hosted runner label with one (a machine with Chrome
+# and ffmpeg). Without that variable the job is skipped.
+name: thumbs
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: thumbs
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    if: vars.THUMBS_RUNNER != ''
+    runs-on: ${{ vars.THUMBS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Puppeteer (the parity harness's)
+        working-directory: tests/parity
+        run: npm ci
+      - name: Thumbnails and clips from the live site
+        run: CLIPS=1 node web/scripts/capture-thumbs.mjs
+        env:
+          ORIGIN: https://threers.dev
+          CHROME: ${{ vars.THUMBS_CHROME }}
+      - name: Clips to the site-media release
+        run: bash web/scripts/site-media.sh upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Thumbnails as a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet -- web/examples/thumbs && { echo "thumbnails unchanged"; exit 0; }
+          branch="thumbs/$(date -u +%Y-%m-%d)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b "$branch"
+          git add web/examples/thumbs
+          git commit -m 'Refresh the gallery thumbnails'
+          git push -u origin "$branch"
+          gh pr create --title 'Refresh the gallery thumbnails' \
+            --body 'Captured from https://threers.dev by .github/workflows/thumbs.yml.'

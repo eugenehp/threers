@@ -3,31 +3,34 @@
 Twenty-six crates publish to **crates.io**. Language packages publish to npm and
 PyPI (not crates.io). See also [`docs/bindings.md`](bindings.md).
 
-| Artifact | Version | Registry | On the index (2026-11-20) |
+| Artifact | Version | Registry | On the index (2026-12-21) |
 |---|---|---|---|
-| `threers-math` | 0.1.4 | crates.io | 0.1.0; `threers::math`, with no dependencies |
-| `threers-captions` | 0.1.4 | crates.io | 0.1.0; the caption data model, with no dependencies |
-| `threers-ui` | 0.1.4 | crates.io | 0.1.0; `threers::ui` without the overlay painter, on `threers-math` and `threers-captions` |
-| `threers-swipe` | 0.1.4 | crates.io | not yet: its first publish; gesture typing for `threers-ui`'s keyboard (training, decoding, next words, English weights in `weights/`), on `threers-ui` — publish after it |
-| `threers-font` | 0.1.4 | crates.io | 0.1.0; TrueType fonts rendered and shaped as FreeType and HarfBuzz do |
-| `threers-spell` | 0.1.4 | crates.io | not yet: its first publish; spellcheck and autocorrect for text input |
-| `threers-audio` | 0.1.4 | crates.io | 0.1.0; `threers::audio`, on `threers-math` |
-| `threers-codec` | 0.1.4 | crates.io | 0.1.0 |
-| `threers-softbody` | 0.1.4 | crates.io | 0.1.0; the soft-body lattice and solver (`gpu` feature: WebGPU compute) |
-| `threers-splat-sort` | 0.1.4 | crates.io | 0.1.0; the SIMD radix sort for Gaussian splats |
+| `threers-math` | 0.1.4 | crates.io | 0.1.2; `threers::math`, with no dependencies |
+| `threers-captions` | 0.1.4 | crates.io | 0.1.2; the caption data model, with no dependencies |
+| `threers-ui` | 0.1.4 | crates.io | 0.1.2; `threers::ui` without the overlay painter, on `threers-math` and `threers-captions` |
+| `threers-swipe` | 0.1.4 | crates.io | 0.1.2; gesture typing for `threers-ui`'s keyboard (training, decoding, next words, English weights in `weights/`), on `threers-ui` — publish after it |
+| `threers-font` | 0.1.4 | crates.io | 0.1.2; TrueType fonts rendered and shaped as FreeType and HarfBuzz do |
+| `threers-spell` | 0.1.4 | crates.io | 0.1.2; spellcheck and autocorrect for text input |
+| `threers-audio` | 0.1.4 | crates.io | 0.1.2; `threers::audio`, on `threers-math` |
+| `threers-codec` | 0.1.4 | crates.io | 0.1.2 |
+| `threers-softbody` | 0.1.4 | crates.io | 0.1.2; the soft-body lattice and solver (`gpu` feature: WebGPU compute) |
+| `threers-splat-sort` | 0.1.4 | crates.io | 0.1.2; the SIMD radix sort for Gaussian splats |
 | `threers-cull` | 0.1.4 | crates.io | not yet: its first publish; culling and batching, on `threers-math` — `threers` depends on it, so publish it first |
 | `threers-meshlet` | 0.1.4 | crates.io | not yet: its first publish; meshlets and their levels of detail, on `threers-math` — `threers` depends on it, so publish it first |
 | `threers-rendergraph` | 0.1.4 | crates.io | not yet: its first publish; frames as passes over resources, run with memory shared and unneeded passes dropped, on `wgpu` — `threers` depends on it (`graph`), so publish it first |
 | `threers-vt` | 0.1.4 | crates.io | not yet: its first publish; virtual texture bookkeeping, with no dependencies — `threers` depends on it (`virtual_texture`), so publish it first |
 | `threers-nav`, `threers-net`, `threers-vfx`, `threers-animgraph`, `threers-cook` | 0.1.4 | crates.io | not yet: their first publish; each on `threers-math` or nothing |
-| `threers` | 0.1.4 | crates.io | 0.1.0 |
-| `threers-physics` | 0.1.4 | crates.io | 0.1.0 |
-| `threers-animation` | 0.1.4 | crates.io | 0.1.0 |
-| `threers-probe` | 0.1.4 | crates.io | 0.1.0 |
-| `threers-fem` | 0.1.4 | crates.io | 0.1.0; finite and boundary element analysis |
-| `threers-ios` | 0.1.4 | crates.io | 0.1.0; threers apps on iPhone, iPad, Vision Pro and the Mac |
-| `threers-video` | 0.1.4 | crates.io | 0.1.0; video export, sequences and `VideoPlayer`, on top of `threers` |
-| `@threers/threers` (npm ESM) | 0.1.4 | npm / Deno | not yet; **mini** (default) + **full** wasm entries ([`crates/threers-js`](../crates/threers-js)) |
+| `threers-foam` | 0.1.4 | crates.io | not yet: its first publish; Radiant Foam (3D Delaunay/Voronoi foams, ray traversal, volume rendering, subsurface scattering), an optional dependency of `threers` (`foam`) — publish it first |
+| `threers-metafile` | 0.1.4 | crates.io | not yet: its first publish; Windows metafiles (EMF and WMF) read into paths, text and pictures, written as PDF or SVG, with no dependencies |
+| `threers-pdf` | 0.1.4 | crates.io | not yet: its first publish; PDF read and drawn without the system, on `threers-font` — publish after it |
+| `threers` | 0.1.4 | crates.io | 0.1.2 |
+| `threers-physics` | 0.1.4 | crates.io | 0.1.2 |
+| `threers-animation` | 0.1.4 | crates.io | 0.1.2 |
+| `threers-probe` | 0.1.4 | crates.io | 0.1.2 |
+| `threers-fem` | 0.1.4 | crates.io | 0.1.2; finite and boundary element analysis |
+| `threers-ios` | 0.1.4 | crates.io | 0.1.2; threers apps on iPhone, iPad, Vision Pro and the Mac |
+| `threers-video` | 0.1.4 | crates.io | 0.1.2; video export, sequences and `VideoPlayer`, on top of `threers` |
+| `@threers/threers` (npm ESM) | 0.1.4 | npm / Deno | 0.0.12; **mini** (default) + **full** wasm entries ([`crates/threers-js`](../crates/threers-js)) |
 | `threers-node` | 0.1.4 | npm | not yet; per-arch `.node` via `@threers/node-*` ([`crates/threers-node`](../crates/threers-node)) |
 | `threers` (PyPI) | 0.1.4 | PyPI | not yet; per-platform wheels ([`crates/threers-py`](../crates/threers-py)) |
 
