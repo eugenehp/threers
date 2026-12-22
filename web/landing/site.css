@@ -36,7 +36,7 @@
     --accent-ink: #ffffff;
     --good: #1a7f37;
     --warn: #9a6700;
-    --c-comment: #6e7781;
+    --c-comment: #59636e;
     --c-keyword: #cf222e;
     --c-string: #0a3069;
     --c-number: #0550ae;
@@ -56,7 +56,7 @@
         --accent-ink: #ffffff;
         --good: #1a7f37;
         --warn: #9a6700;
-        --c-comment: #6e7781;
+        --c-comment: #59636e;
         --c-keyword: #cf222e;
         --c-string: #0a3069;
         --c-number: #0550ae;
@@ -80,6 +80,11 @@ body {
 
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
+/* Links inside running text are underlined, not told apart by colour alone. */
+:is(p, li, td, .site-footer span) > a, .prose :is(p, li, td) a {
+    text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.15em;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
 
 code, pre, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 :not(pre) > code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--panel-2); font-size: 0.9em; }
@@ -273,3 +278,19 @@ pre .f { color: var(--c-call); }
     object-fit: cover; border-radius: 5px; opacity: 0; transition: opacity 0.25s; pointer-events: none; background: transparent;
 }
 .card.clip-on .card-clip { opacity: 1; }
+
+/* Changelog (web/scripts/site-changelog.mjs). */
+.changelog { padding-top: 32px; }
+.changelog > h1 { margin: 0 0 8px; font-size: clamp(28px, 4vw, 40px); letter-spacing: -0.02em; }
+.changelog .lead { color: var(--muted); }
+.changelog .crumbs { margin: 0 0 12px; font-size: 14px; }
+.changelog .release-date { color: var(--muted); font-size: 14px; }
+.releases { margin: 20px 0 0; padding: 0; list-style: none; max-width: 900px; }
+.releases li a {
+    display: grid; grid-template-columns: 120px 110px 1fr; gap: 12px; align-items: baseline;
+    padding: 12px 14px; border-bottom: 1px solid var(--border); color: var(--text);
+}
+.releases li a:hover { background: var(--panel); text-decoration: none; }
+.releases time { color: var(--muted); font-size: 13px; }
+.releases span { color: var(--muted); font-size: 14px; }
+@media (max-width: 700px) { .releases li a { grid-template-columns: 1fr; gap: 2px; } }

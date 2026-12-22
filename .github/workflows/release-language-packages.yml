@@ -27,10 +27,11 @@ jobs:
   npm-esm:
     name: npm @threers/threers (wasm ESM)
     runs-on: ubuntu-latest
-    # setup-node's .npmrc reads the token from here, and since v7 it no longer
-    # exports a placeholder, so every npm command in the job needs it set.
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    # npm publishes by trusted publishing (OIDC, the workflow's `id-token:
+    # write`), with no token: on npmjs.com each package names this repository
+    # and release-language-packages.yml as its trusted publisher. No
+    # `registry-url` below either: setup-node's .npmrc would ask for a
+    # NODE_AUTH_TOKEN that is not there.
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -45,7 +46,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
+      - name: npm with trusted publishing (11.5.1 or later)
+        run: npm install -g npm@^11.5.1 && npm --version
       # Only the wasm package: the default `language` target also builds the host
       # napi addon and PyPI wheel, which have their own jobs (and no maturin here).
       - name: Build npm ESM
@@ -96,7 +98,7 @@ jobs:
         run: >
           npx napi build --platform --release
           --target ${{ matrix.settings.target }}
-          --features headless,physics,animation
+          --features headless,physics,animation,fem
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -111,14 +113,17 @@ jobs:
     needs: napi
     if: startsWith(github.ref, 'refs/tags/') || inputs.publish
     runs-on: ubuntu-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    # Trusted publishing, as npm-esm. A package's trusted publisher can only be
+    # set once the package exists, so the first version of threers-node and of
+    # each @threers/node-* is published by hand, with 2FA, from the
+    # npm-node-packages artifact this job uploads (docs/releasing.md).
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
+      - name: npm with trusted publishing (11.5.1 or later)
+        run: npm install -g npm@^11.5.1 && npm --version
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
@@ -141,6 +146,18 @@ jobs:
             esac
           done
           ls -la npm/* || true
+      # The packages as tarballs, for a publish by hand (a package's first).
+      - name: Pack
+        working-directory: crates/threers-node
+        run: |
+          mkdir -p ../../npm-node-packages
+          for d in npm/*/; do (cd "$d" && npm pack --pack-destination ../../../../npm-node-packages); done
+          npm pack --pack-destination ../../npm-node-packages
+          ls -la ../../npm-node-packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-node-packages
+          path: npm-node-packages
       # Every platform package before the parent that lists them as optional
       # dependencies, and none missing: a parent published without one installs
       # on that platform and then cannot load. A rerun skips what is already up.
@@ -185,7 +202,7 @@ jobs:
         working-directory: crates/threers-py
         run: >
           maturin build --release
-          --features headless,physics,animation
+          --features headless,physics,animation,fem
           --target ${{ matrix.target }}
           -o dist
       - name: Upload wheel

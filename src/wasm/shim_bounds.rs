@@ -141,6 +141,10 @@ macro_rules! kernels {
     ($($(#[$doc:meta])* $js:literal fn $name:ident($r:ident) $(-> $ret:ty)? $body:block)*) => {$(
         $(#[$doc])*
         #[wasm_bindgen(js_name = $js)]
+        // `$body` is a block inside the function's own: `-> bool { expr }`
+        // reads as `{ { expr } }` to the lint, which is how the kernels are
+        // written, not a mistake in one of them.
+        #[allow(unused_braces)]
         pub fn $name() $(-> $ret)? {
             #[allow(unused_mut)]
             let mut $r = Slots::new();

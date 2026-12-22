@@ -36,7 +36,7 @@ export const GROUPS = [
 ];
 
 export async function loadMarked(repo) {
-  const dir = path.join(repo, 'web', 'node_modules', '.cache', 'stage-site');
+  const dir = path.join(repo, 'web', 'node_modules', '.cache', 'stage-site-marked');
   const entry = path.join(dir, 'node_modules', 'marked', 'lib', 'marked.esm.js');
   const have = path.join(dir, 'node_modules', 'marked', 'package.json');
   if (!fs.existsSync(have) || JSON.parse(fs.readFileSync(have, 'utf8')).version !== MARKED) {
@@ -50,6 +50,16 @@ export async function loadMarked(repo) {
 const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const stripTags = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"').replace(/&#39;/g, '\'').replace(/&amp;/g, '&');
+
+/**
+ * A table whose header row is empty (`| | |`, a two-column list of names and
+ * what they are) has its first column as the row headers instead, so each
+ * cell has a header to be read with.
+ */
+function rowHeaders(html) {
+  return html.replace(/<table>\s*<thead>\s*<tr>((?:\s*<th[^>]*>\s*<\/th>)+)\s*<\/tr>\s*<\/thead>([\s\S]*?)<\/table>/g,
+    (m, heads, rest) => `<table>${rest.replace(/<tr>\s*<td([^>]*)>([\s\S]*?)<\/td>/g, '<tr><th scope="row"$1>$2</th>')}</table>`);
+}
 
 /** GitHub's heading anchors: lower case, punctuation dropped, spaces to dashes. */
 function slugger() {
@@ -150,7 +160,7 @@ export async function buildDocs({ repo, out, page }) {
           const id = slug(stripTags(html));
           ids.get(name).add(id);
           headings.push({ depth, id, text: stripTags(html).trim() });
-          return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true">#</a>${html}</h${depth}>\n`;
+          return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${html}</h${depth}>\n`;
         },
         link({ href, title, tokens }) {
           const text = this.parser.parseInline(tokens);
@@ -175,7 +185,7 @@ export async function buildDocs({ repo, out, page }) {
       },
     });
     // The "Part of the threers documentation" line is the site's header here.
-    const body = marked.parse(md.replace(/^Part of the \[threers\]\([^)]*\) documentation\.\s*$/m, ''));
+    const body = rowHeaders(marked.parse(md.replace(/^Part of the \[threers\]\([^)]*\) documentation\.\s*$/m, '')));
     const { title, summary } = meta.get(name);
     const firstImage = body.match(/<img src="(images\/[^"]+)"/)?.[1];
     // "On this page", for a guide long enough to want one.

@@ -39,8 +39,13 @@ fn value(v: &JsValue) -> Value {
     } else if Array::is_array(v) || js_sys::ArrayBuffer::is_view(v) {
         Value::Array(js_sys::Float64Array::new(v).to_vec())
     } else {
+        // JavaScript's own `Number(v)`: a string such as "12" is 12. js-sys
+        // deprecates `Number::new` for `Number::from`, but that takes Rust
+        // numbers, not a JsValue, so nothing else converts like this.
+        #[allow(deprecated)]
+        let number = js_sys::Number::new(v).value_of();
         Value::Other {
-            number: js_sys::Number::new(v).value_of(),
+            number,
             truthy: v.is_truthy(),
         }
     }

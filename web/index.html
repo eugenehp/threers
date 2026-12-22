@@ -47,6 +47,7 @@
                 "description": "A drop-in three.js replacement for Rust and the browser, on wgpu: one Rust core that runs natively, headless, and as WebAssembly on WebGPU or WebGL2.",
                 "url": "https://threers.dev/",
                 "codeRepository": "https://github.com/eugenehp/threers",
+                "softwareVersion": "0.1.4",
                 "programmingLanguage": ["Rust", "JavaScript", "TypeScript", "Python", "WGSL"],
                 "runtimePlatform": ["WebAssembly", "WebGPU", "WebGL2", "Metal", "Vulkan", "DirectX 12"],
                 "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
@@ -135,6 +136,7 @@
             <nav aria-label="Site">
                 <a href="/examples/">Examples</a>
                 <a href="/docs/">Docs</a>
+                <a class="wide" href="/web/playground/">Playground</a>
                 <a class="wide" href="https://docs.rs/threers">API</a>
                 <a href="https://github.com/eugenehp/threers">GitHub</a>
                 <button class="theme-btn" id="theme-btn" type="button">◑ system</button>
@@ -145,7 +147,7 @@
     <main id="main" data-pagefind-body>
         <div class="wrap hero">
             <div>
-                <p class="eyebrow">Open source · Rust · WebGPU</p>
+                <p class="eyebrow">Open source · Rust · WebGPU · <a href="/changelog/" data-version>v0.1.4</a></p>
                 <h1>three.js, <em>rebuilt in Rust</em>.</h1>
                 <p class="pitch">threers keeps the <code>THREE.*</code> API you know and runs it on one Rust core:
                     natively, headless on a server, and in the browser as WebAssembly on WebGPU or WebGL2.
@@ -451,12 +453,13 @@ with open("cube.png", "wb") as f:
 
     <footer class="site-footer">
         <div class="wrap">
-            <span>threers · MIT AND Apache-2.0 · © Eugene Hauptmann and contributors</span>
+            <span>threers <a href="/changelog/" data-version>v0.1.4</a> · MIT AND Apache-2.0 · © Eugene Hauptmann and contributors</span>
             <nav aria-label="Footer">
                 <a href="/examples/">Examples</a>
                 <a href="/docs/">Docs</a>
+                <a href="/web/playground/">Playground</a>
                 <a href="/tests/parity/">Parity with three.js</a>
-                <a href="https://github.com/eugenehp/threers/blob/main/CHANGELOG.md">Changelog</a>
+                <a href="/changelog/">Changelog</a>
                 <a href="https://crates.io/crates/threers">crates.io</a>
                 <a href="https://www.npmjs.com/package/@threers/threers">npm</a>
                 <a href="https://github.com/eugenehp/threers">Source</a>

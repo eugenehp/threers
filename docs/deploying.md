@@ -73,6 +73,46 @@ left out too, because every host above compresses on the fly with brotli;
 `PRECOMPRESS=1` writes `.br` and `.gz` beside each file for a server that
 serves those (nginx `brotli_static` / `gzip_static`, Caddy `precompressed`).
 
+## Media, previews and audits
+
+- **Video cards.** The gallery plays a short clip of a demo over its card.
+  The clips are captured from the live site on a machine with a GPU
+  (`CLIPS_ONLY=1 node web/scripts/capture-thumbs.mjs`, needs ffmpeg) and kept
+  out of the repository: `bash web/scripts/site-media.sh upload` puts them in a
+  `site-media` release, and the Pages build fetches them from there
+  (`site-media.sh fetch`). Without the release the cards stay pictures.
+  `.github/workflows/thumbs.yml` does all of it each week on a self-hosted GPU
+  runner, once the repository variable `THUMBS_RUNNER` names its label
+  (`THUMBS_CHROME` for Chrome's path there), and opens a pull request with any
+  thumbnails that changed.
+- **Preview pictures.** The staging draws a 1200×630 JPEG per demo for link
+  previews with headless Chrome (`web/scripts/site-cards.mjs`; `CHROME_PATH`,
+  `CARDS=0` to skip), where the gallery's thumbnails are 480×300 WebP that some
+  previews do not show.
+- **Lighthouse.** The Pages build scores the landing page, the gallery, the
+  docs and the changelog (`web/lighthouserc.json`) and puts the table in the
+  run's summary. It reports; it does not block the deploy.
+
+## Cloudflare in front
+
+GitHub Pages serves every file with `cache-control: max-age=600` and gzip, so a
+returning visitor checks the 3.6 MB wasm again every ten minutes, and a new one
+downloads 4.5 MB of gzip where brotli would be 3.6. The staging's `_headers`
+fixes both on Cloudflare Pages: a year's caching for the content-hashed wasm,
+and brotli. To move:
+
+1. Create a Cloudflare Pages project (direct upload), and in the repository set
+   the variable `CLOUDFLARE_PROJECT` to its name and the secrets
+   `CLOUDFLARE_API_TOKEN` (Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`. The Pages
+   workflow then deploys the same `site/` there as well.
+2. Add `threers.dev` as the project's custom domain, which moves its DNS to
+   Cloudflare (or point a CNAME at `<project>.pages.dev`).
+3. Check `curl -sI https://threers.dev/web/pkg/threers_bg.<hash>.wasm` shows
+   `cache-control: public, max-age=31536000, immutable` and `content-encoding: br`,
+   then remove the custom domain from GitHub Pages.
+
+The build is the same either way, with an empty `BASE`.
+
 ## GitHub Pages
 
 `.github/workflows/pages.yml` runs `web/build-site.sh` on every push to `main`

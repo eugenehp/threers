@@ -1,27 +1,26 @@
 // The landing page's live scene: the threers wasm drawing in the hero, faded
 // in over the grid of demo pictures once its first frame is up. The wasm is
 // 3–4 MB over the wire, so it loads only once the page is idle and the hero
-// is on screen, and not at all for reduced motion, Save-Data or a slow
-// connection; the pictures stay then.
-//
-// It draws with the mini build (core renderer, WebGPU only: ~1.6 MB over the
-// wire against ~3.6 MB for the demos' full one), which web/build-site.sh stages in
-// /web/hero/, with the wasm renamed threers_hero_bg.wasm so the staging's
-// content hashing tells it from the full build's. Without that directory (the
-// dev server, until built) it falls back to the full build in /web/pkg/.
+// is on screen, and not at all for reduced motion, Save-Data, a slow
+// connection, a phone or a narrow window; the pictures stay then.
+// Once loaded, the wasm is in the cache for every demo, which use the same
+// file. (A mini build would be ~1.6 MB against ~3.6 MB, but it drew nothing
+// here in headless tests, with WebGPU validation errors the full build does
+// not have; check it in a real browser before trying it again.)
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const conn = navigator.connection;
 const slow = conn && (conn.saveData || /(^|-)2g|3g/.test(conn.effectiveType || ''));
+// A phone or a narrow window has the scene below the pictures, in one column,
+// where 3–4 MB of wasm compiling would only slow the page it is reading.
+const small = !matchMedia('(min-width: 861px) and (hover: hover) and (pointer: fine)').matches;
 
 const BUILDS = [
-    { shim: ['/web/hero', 'threejs-shim.js'], wasm: '/web/hero/pkg/threers_hero_bg.wasm' },
     { shim: ['/web', 'threejs-shim.js'], wasm: '/web/pkg/threers_bg.wasm' },
 ];
 
 export function startHero(box, builds = BUILDS) {
-    // No WebGPU: the mini build has no WebGL2 backend, and the pictures will do.
-    if (!box || reduceMotion || slow || !navigator.gpu) return;
+    if (!box || reduceMotion || slow || small) return;
     const canvas = box.querySelector('canvas');
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
     const seen = new IntersectionObserver((entries) => {

@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] — 2026-12-21
+
 ### Added
 
-- The demo site moved to <https://threers.dev>, over HTTPS. A landing page (`web/index.html`) at its root: a live threers scene loaded once the page is idle (skipped for reduced motion, Save-Data and slow connections), a WebGPU check that says which demos the browser can run, the same scene in Rust, Browser, Node and Python tabs with highlighted code, and the author and contributors (from GitHub's API at build time). The gallery at `/examples/` (the old `/web/examples/` redirects there), grouped by area with a filter (`?q=`), rewritten card text and WebGL2 / no-GPU badges; every demo also has a short address that forwards to it (`/examples/jelly/`). The guides in `docs/` are pages under `/docs/`, with an index. The site's own pages have light and dark themes (following the system, or chosen), and every page a description, canonical address and social card, with `sitemap.xml`, `robots.txt` and a 404 page (`web/scripts/site-docs.mjs`, `web/scripts/site-seo.mjs`). The landing page's snippets are files CI builds and runs (`examples/landing_cube.rs` by clippy, the Python one by `tests/test_landing.py`) and `web/scripts/landing-snippets.mjs` checks they match. The dev server serves a folder's `index.html`.
+- **threers.dev.** The site moved to <https://threers.dev>, over HTTPS. A landing page (`web/index.html`) at its root: a live threers scene loaded once the page is idle (skipped for reduced motion, Save-Data and slow connections), a WebGPU check that says which demos the browser can run, the same scene in Rust, Browser, Node and Python tabs with highlighted code, the version, and the author and contributors (from GitHub's API at build time). The gallery at `/examples/` (the old `/web/examples/` redirects there), grouped by area with a filter (`?q=`), rewritten card text, WebGL2 / no-GPU badges, and **video cards** that play a short clip of the demo on hover (clips captured by `CLIPS=1 web/scripts/capture-thumbs.mjs`, kept out of the repository in the `site-media` release, `web/scripts/site-media.sh`); every demo also has a short address that forwards to it (`/examples/jelly/`), a link back to the gallery, and a notice when the browser lacks WebGPU and the demo needs it (`web/landing/demo-chrome.js`). A **playground** (`/web/playground/`): three.js code in an editor beside a live preview on threers, with examples and shareable links; the landing page's browser snippet opens in it. The guides in `docs/` are pages under `/docs/`, with an index, search (Pagefind), "On this page", previous and next, and a check that every `#anchor` link has its heading; a new guide compares threers with three.js (`docs/vs-threejs.md`). The changelog is pages under `/changelog/`, one per release, with an RSS feed. The site's pages have light and dark themes, and every page a description, canonical address and social card (1200×630 preview pictures drawn at build time, `web/scripts/site-cards.mjs`; `og:video` where a demo has a clip), with `sitemap.xml`, `robots.txt` and a 404 page (`web/scripts/site-docs.mjs`, `site-seo.mjs`, `site-changelog.mjs`). The Pages build reports Lighthouse scores, can deploy to Cloudflare Pages as well (`CLOUDFLARE_PROJECT`), and `.github/workflows/thumbs.yml` refreshes thumbnails and clips on a GPU runner (`THUMBS_RUNNER`). The landing page's snippets are files CI builds and runs (`examples/landing_cube.rs` by clippy, the Python one by `tests/test_landing.py`) and `web/scripts/landing-snippets.mjs` checks they match. The dev server serves a folder's `index.html`, and `/docs/` and `/changelog/` built from the Markdown.
 - Clustered lighting: a scene can have hundreds of point and spot lights, each pixel shading only those that reach it.
 - `Renderer::set_auto_instancing`: opaque meshes that share a geometry and a material are drawn as one instanced draw. Off by default.
 - `Renderer::set_occlusion_culling` (`occlusion` feature): meshes wholly behind large nearby ones are not drawn. Off by default.
@@ -77,61 +79,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PLATFORMS=all ./scripts/release-all.sh publish` builds every Node addon and
   PyPI wheel on one Mac (zig for Linux, xwin for Windows) and runs the Linux
   ones in Docker (`scripts/test-linux-builds.sh`) before uploading them.
-
-### Changed
-
-- Renderers on one device share their geometry uploads: a mesh's vertex and index buffers, its uv sets, morph targets and skinning attributes, and the buffer pool, so a scene drawn by several renderers (a bloom's, a pipeline warm-up) uploads each mesh once (#8). `Renderer::set_share_geometry` / `renderer.shareGeometry` turns it off for one renderer; `Renderer::device_geometry_bytes` counts the shared meshes once. `set_buffer_pool_bytes` and `buffer_pool_stats` now apply to the device's pool.
-- A `ShaderMaterial` with a vertex stage of its own draws `Points` with it: one record a point and six corners each from `vertex_index`, as the built-in point shader does (#7).
-- Opaque pipelines draw with no blend state rather than `BlendState::REPLACE`. On Apple GPUs an enabled blend state cost a lit, shadowed scene its hidden-surface removal: about 10× the main pass's GPU time in a 190-layer test on an M4 Pro (#5).
-- Every device the crate creates (headless, window, browser) asks for the
-  compression families, 16-bit unorm and float filtering the adapter has
-  (`gpu::TEXTURE_FEATURES`). Windows and the browser asked for none, so BC
-  textures failed there even on GPUs that sample them.
-- KTX2 loads every format above, linear BC included (it refused linear BC1 and
-  BC7, and so normal maps); what it still refuses names itself.
-- `WebTexture.setSrgb` applies to every format with an sRGB twin, compressed
-  ones included. The CPU path tracer, post-processing passes, the USD exporter
-  and the tensor conversions read every format, BC7 and ASTC included.
-- `threers-physics`: the MuJoCo port, `threers_physics::mj`, is behind the
-  `mujoco` feature, off by default. Its parity tests run in a Docker image,
-  `crates/threers-physics/parity/Dockerfile`, which builds MuJoCo at a pinned
-  commit and the reference tool; `scripts/parity-reference.sh` builds and
-  runs it. See `crates/threers-physics/parity/README.md`.
-- The parity harness's reference tool is Rust (`crates/threers-physics/mujoco-ref`,
-  bindgen over MuJoCo's headers, outside the workspace) in place of
-  `parity/mjref.c` and `scripts/mjb-layout.c`; it writes the same references
-  byte for byte. Plugins are loaded in name order, so MJB files' plugin slots
-  no longer depend on the directory listing.
-
-### Removed
-
-- The last C and C++ sources: the hand-written C headers of
-  `threers-candles`, `threers-fluid-ios` and `threers-fluid2d` (generate one
-  with cbindgen, e.g. `cbindgen --lang c crates/threers-fluid2d -o
-  threers_fluid2d.h`; their header-sync tests went with them), and the
-  OpenEXR read-back of deep EXRs in `tests/deep_exr.rs` (`read_deep.cpp`).
-
-### Fixed
-
-- A skinned geometry's joints and weights were never re-read after its vertices changed.
-- The path tracer kept a stale scene when only a light's colour (point, spot and hemisphere lights; the green or blue of the others), direction, distance or decay changed.
-- MJCF height fields given by `elevation` are read top row first, as MuJoCo reads them (they were upside down).
-- MJCF: the `multiccd` and `island` flags are MuJoCo disable flags, on unless the file turns them off (they were read as off).
-- `threers-physics` `mj`: closed the last rounding differences from MuJoCo. Primitive inertias are evaluated in MuJoCo's order, and "simple" bodies keep their compiled mass-matrix diagonal (`dof_M0`). Geom and site frames are not renormalized. `fromto` frames follow `mjuu_z2quat`. The spatial helpers (`dot6`, the motion and force cross products) and the velocity and RNE passes sum in MuJoCo's order. The capsule pile, 2e-4 from MuJoCo before, now matches to 1e-16.
-
-- Web: frames no longer pile up behind a slow GPU in Firefox. Firefox queues canvas frames without limit when the GPU falls behind (on a Retina Mac the picture trailed the input by seconds), so the shim's `setAnimationLoop` now skips a display frame while the GPU is `renderer.maxFramesAhead` frames behind (default 2, 0 to turn it off; a frame still runs every 250 ms). `WebRenderer::framesInFlight` (new) counts the canvas frames presented and not yet finished, and polls the device so WebGL2's count moves too.
-- `threers-physics`: a settling stack could fail to sleep. The contact wake check ran after gravity was integrated and before the solve, so every resting neighbour read a step of gravity (0.16 m/s at 60 Hz, over the 0.05 threshold) as motion and woke the first body to doze, every step. It now uses the speed each body had when the step began; and bodies sleep and wake by island — an island sleeps when every body in it has rested long enough, and a sleeping island wakes whole — so a box no longer sleeps on top of a stack still shifting beneath it.
-- The flipboard's GIFs are written without dithering and with a light lossy pass (2): a moving board's 6 s clip 7.2 MB → 2.2 MB at 41 dB, where dithering made files bigger and no better; natively they now stream a frame at a time instead of holding the clip.
-- USD export wired roughness and metalness maps from the image's red channel, which three.js (and this crate) keep in green and blue — red is occlusion in a packed map — and dropped the material's roughness and metalness, which those maps scale; every such material exported at the wrong roughness. They read green and blue now (the same for a grey map), with the factors on the texture's scale.
-- GIF: the default octree quantizer shrank its tree while pixels were still arriving, always folding the first branch a walk from child 0 met, so it spent the palette merging dark colours again and again: a mostly dark frame lost every shade between its darkest greys (a flip-board's grey flaps came out as the black behind them, mean error ~21 of 255). It now builds the whole tree and folds the branch that adds the least error per colour freed (mean error 0.08 on the same frame); `octree_keeps_the_shades_of_a_dark_frame` fails on the old quantizer.
-- USD export wrote a material prim, and a copy of every image it uses, for each mesh, even when meshes shared one material; it writes each material once and binds it from every mesh that shares it.
-- USD export dropped visibility tracks; they are written as `visibility` time samples, which read back as the same track.
-- `web/build.sh`: `NATIVE_CODEC=1` left the GIF encoder out, so `encodeGifRgba` (and the export-video page's GIF) failed with "feature disabled"; it adds `gif` too.
-
-## [0.1.4] — 2026-12-11
-
-### Added
-
 - **Learned temporal anti-aliasing, experimental** (`Antialias::Learned`, `TemporalAaPass`'s `learned`): a trained network chooses the resolve's blend, clip width and a 3×3 reconstruction filter per pixel. In the gallery it has 12% less error and 10% less flicker than `Temporal` (3.78 against 4.31, 3.32 against 3.67), and 7% and 12% less on held-out CAD parts; it costs 11–26 ms a frame more at 1080p (M4 Pro, Radeon 780M), so it is not the default (docs/headless-render.md, "Learned temporal"). `learnedEvery` runs the network every Nth frame and reuses its choices between (2: error 4.01, flicker 3.23). Runs as WGSL (exported by rlx's `rlx-shader`) on native and WebGPU up to 1920×1080 in 115 MiB of scratch; elsewhere it is `Temporal`. `scripts/export-learned-taa.sh` rebuilds it from new weights.
 - `HeadlessRenderer::adapter_info`: the GPU a renderer draws on, for reports.
 - The anti-aliasing gallery measures flicker (a quarter-pixel camera creep) and 4K cost, takes readback out of its timings and warns when the GPU was busy, shows a difference map, the motion test and the sliding box in its loupe, and merges another machine's run (`AA_COMPARE`).
@@ -260,6 +207,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renderers on one device share their geometry uploads: a mesh's vertex and index buffers, its uv sets, morph targets and skinning attributes, and the buffer pool, so a scene drawn by several renderers (a bloom's, a pipeline warm-up) uploads each mesh once (#8). `Renderer::set_share_geometry` / `renderer.shareGeometry` turns it off for one renderer; `Renderer::device_geometry_bytes` counts the shared meshes once. `set_buffer_pool_bytes` and `buffer_pool_stats` now apply to the device's pool.
+- A `ShaderMaterial` with a vertex stage of its own draws `Points` with it: one record a point and six corners each from `vertex_index`, as the built-in point shader does (#7).
+- Opaque pipelines draw with no blend state rather than `BlendState::REPLACE`. On Apple GPUs an enabled blend state cost a lit, shadowed scene its hidden-surface removal: about 10× the main pass's GPU time in a 190-layer test on an M4 Pro (#5).
+- Every device the crate creates (headless, window, browser) asks for the
+  compression families, 16-bit unorm and float filtering the adapter has
+  (`gpu::TEXTURE_FEATURES`). Windows and the browser asked for none, so BC
+  textures failed there even on GPUs that sample them.
+- KTX2 loads every format above, linear BC included (it refused linear BC1 and
+  BC7, and so normal maps); what it still refuses names itself.
+- `WebTexture.setSrgb` applies to every format with an sRGB twin, compressed
+  ones included. The CPU path tracer, post-processing passes, the USD exporter
+  and the tensor conversions read every format, BC7 and ASTC included.
+- `threers-physics`: the MuJoCo port, `threers_physics::mj`, is behind the
+  `mujoco` feature, off by default. Its parity tests run in a Docker image,
+  `crates/threers-physics/parity/Dockerfile`, which builds MuJoCo at a pinned
+  commit and the reference tool; `scripts/parity-reference.sh` builds and
+  runs it. See `crates/threers-physics/parity/README.md`.
+- The parity harness's reference tool is Rust (`crates/threers-physics/mujoco-ref`,
+  bindgen over MuJoCo's headers, outside the workspace) in place of
+  `parity/mjref.c` and `scripts/mjb-layout.c`; it writes the same references
+  byte for byte. Plugins are loaded in name order, so MJB files' plugin slots
+  no longer depend on the directory listing.
 - Licence: `MIT AND Apache-2.0` for `threers` and its npm and PyPI packages. The CMAA2 port (`src/postprocessing/cmaa2/`) is Intel's Apache-2.0 code; `NOTICE` and the Apache licence text now ship in the crate and in every package, whose files CI keeps equal to the source's.
 - `HeadlessConfig` gained `antialias`, `antialias_memory`, `supersample_auto`, `post_aa`, `pixel_filter`, `msaa_samples` and `sample_shading`, and `metal::MetalHeadlessConfig` gained `upscale`. Code that builds either with a complete struct literal needs `..Default::default()`; the builders are unchanged.
 - **Geometry nodes**: fields evaluate each node once, only where it is needed. A node a field reads several times (`n × n`, one noise feeding a selection and an offset) runs once per evaluation, its values handed to the last reader rather than copied; Set Position shares one evaluation between its Selection, Position and Offset, and `Field::evaluate_many` does the same for any fields on one context. Switch and Index Switch evaluate only the branches some element takes, and branches that depend on nothing but their element run on just those elements. With the `parallel` feature, noise, textures, random values, rotations and arithmetic on large domains spread over rayon. A million-point displacement with a shared noise: 266 → 136 ms single-threaded, 544 → 193 ms wall with `parallel`; a per-point Switch between a Voronoi and a noise: 323 → 190 ms. Results are bit-identical (`benches/geometry_nodes.rs` checks against the old evaluator). `FieldContext` has an `index()` method, defaulted.
@@ -271,8 +240,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lights**: `SpotLight` is no longer `Copy` (it holds its `map`). `CpuTexture` and `TextureCache` moved from `raytrace` to `textures` (still re-exported from `raytrace`), so the raster renderers can use them without the path tracer. `RtLight::Spot` has a `cookie` field.
 - **UI** (refactor, no change in behaviour): `input.rs`'s `Input` methods split by topic into `input/timers.rs`, `input/drag.rs`, `input/swipe.rs`, `input/touch.rs` and `input/scroll.rs` (3718 → 2343 lines); `calc()` moved to `css/calc.rs`; `layout.rs`'s tests to `layout/tests.rs`, and `css.rs`'s, `paint.rs`'s, `pickers.rs`'s and `view/kit_controls.rs`'s to files of their own; `depth.rs`'s widgets (`flip_card`, `card_deck`, `cube`, `split_flap`) to `depth/widgets.rs`, re-exported where they were. `line_field` and `text_area` share one pointer handler (`fields::TextPress`: place, drag, word, line, Shift-extend); a second click now counts as a double only within 4 px vertically too. `TextPress` has tests of its own (`fields::press_tests`). Clippy-clean in `threers-ui` (type aliases for long handler types, `view::kit`'s tests after its items).
 
+### Removed
+
+- The last C and C++ sources: the hand-written C headers of
+  `threers-candles`, `threers-fluid-ios` and `threers-fluid2d` (generate one
+  with cbindgen, e.g. `cbindgen --lang c crates/threers-fluid2d -o
+  threers_fluid2d.h`; their header-sync tests went with them), and the
+  OpenEXR read-back of deep EXRs in `tests/deep_exr.rs` (`read_deep.cpp`).
+
 ### Fixed
 
+- Python: the fur tests skip without a GPU adapter, as the rest of the suite does, rather than failing CI's runners, and skip (rather than pass) without the `headless` feature.
+- A skinned geometry's joints and weights were never re-read after its vertices changed.
+- The path tracer kept a stale scene when only a light's colour (point, spot and hemisphere lights; the green or blue of the others), direction, distance or decay changed.
+- MJCF height fields given by `elevation` are read top row first, as MuJoCo reads them (they were upside down).
+- MJCF: the `multiccd` and `island` flags are MuJoCo disable flags, on unless the file turns them off (they were read as off).
+- `threers-physics` `mj`: closed the last rounding differences from MuJoCo. Primitive inertias are evaluated in MuJoCo's order, and "simple" bodies keep their compiled mass-matrix diagonal (`dof_M0`). Geom and site frames are not renormalized. `fromto` frames follow `mjuu_z2quat`. The spatial helpers (`dot6`, the motion and force cross products) and the velocity and RNE passes sum in MuJoCo's order. The capsule pile, 2e-4 from MuJoCo before, now matches to 1e-16.
+
+- Web: frames no longer pile up behind a slow GPU in Firefox. Firefox queues canvas frames without limit when the GPU falls behind (on a Retina Mac the picture trailed the input by seconds), so the shim's `setAnimationLoop` now skips a display frame while the GPU is `renderer.maxFramesAhead` frames behind (default 2, 0 to turn it off; a frame still runs every 250 ms). `WebRenderer::framesInFlight` (new) counts the canvas frames presented and not yet finished, and polls the device so WebGL2's count moves too.
+- `threers-physics`: a settling stack could fail to sleep. The contact wake check ran after gravity was integrated and before the solve, so every resting neighbour read a step of gravity (0.16 m/s at 60 Hz, over the 0.05 threshold) as motion and woke the first body to doze, every step. It now uses the speed each body had when the step began; and bodies sleep and wake by island — an island sleeps when every body in it has rested long enough, and a sleeping island wakes whole — so a box no longer sleeps on top of a stack still shifting beneath it.
+- The flipboard's GIFs are written without dithering and with a light lossy pass (2): a moving board's 6 s clip 7.2 MB → 2.2 MB at 41 dB, where dithering made files bigger and no better; natively they now stream a frame at a time instead of holding the clip.
+- USD export wired roughness and metalness maps from the image's red channel, which three.js (and this crate) keep in green and blue — red is occlusion in a packed map — and dropped the material's roughness and metalness, which those maps scale; every such material exported at the wrong roughness. They read green and blue now (the same for a grey map), with the factors on the texture's scale.
+- GIF: the default octree quantizer shrank its tree while pixels were still arriving, always folding the first branch a walk from child 0 met, so it spent the palette merging dark colours again and again: a mostly dark frame lost every shade between its darkest greys (a flip-board's grey flaps came out as the black behind them, mean error ~21 of 255). It now builds the whole tree and folds the branch that adds the least error per colour freed (mean error 0.08 on the same frame); `octree_keeps_the_shades_of_a_dark_frame` fails on the old quantizer.
+- USD export wrote a material prim, and a copy of every image it uses, for each mesh, even when meshes shared one material; it writes each material once and binds it from every mesh that shares it.
+- USD export dropped visibility tracks; they are written as `visibility` time samples, which read back as the same track.
+- `web/build.sh`: `NATIVE_CODEC=1` left the GIF encoder out, so `encodeGifRgba` (and the export-video page's GIF) failed with "feature disabled"; it adds `gif` too.
 - ASTC: a debug build panicked decoding blocks whose weight grid interpolates with both fractions large (`16 - fs - ft + w11` went below zero in `u32` midway); release builds wrapped to the right value. Reordered; every block format still decodes as the GPU does (`tests/texture_formats.rs`, whose BC7 mode-7 block generator overflowed the same way).
 - Geometry nodes: Volume Cube with a huge `resolution` overflowed counting its voxels instead of refusing them (10⁷ cubed is past `i64`).
 - Geometry nodes: image generators (noise, cells, tiles, field to image) run their rows on threads with the `parallel` feature; a 4096² noise was 47 s of one core in a debug build.

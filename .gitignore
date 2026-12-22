@@ -31,8 +31,9 @@ pnpm-debug.log*
 # megabyte or four of built wasm, and three of them were being both committed
 # and published before this line existed.
 /web/pkg-*/
-# The landing page's mini build (web/build-hero.sh).
-/web/hero/
+# Lighthouse CI's reports (web/lighthouserc.json): the Pages run keeps its own
+# as an artifact.
+/.lighthouseci/
 # The video cards' clips (web/scripts/capture-thumbs.mjs), shipped through the
 # `site-media` release (web/scripts/site-media.sh), not the repository.
 /web/examples/clips/

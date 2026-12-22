@@ -51,6 +51,12 @@ stage_variant() {
   # them, and a bundler copies the .wasm — so in the package they only tripled
   # the wasm's share of the download (mini: 1.16 MB + 0.38 + 0.47).
   rm -f "$dest/pkg/"*.wasm.br "$dest/pkg/"*.wasm.gz "$dest/pkg/build-id.txt"
+  # wasm-bindgen writes a `*` .gitignore into its output, and npm honours a
+  # nested .gitignore when the package has no .npmignore: with it here, the
+  # tarball left out pkg/ whole — no wasm, no glue — and 0.0.12 shipped so.
+  # A threers_bg_simd.wasm is whatever an earlier SIMD=1 build left in
+  # web/pkg; the shim never loads it, and it was the same 7.5 MB in both.
+  rm -f "$dest/pkg/.gitignore" "$dest/pkg/"*_simd.wasm
 
   if [[ -d "$WEB/deps" ]]; then
     mkdir -p "$dest/deps"
@@ -104,6 +110,14 @@ EOF
 
 [[ -f "$ROOT/LICENSE" ]] && cp "$ROOT/LICENSE" "$PKG/LICENSE"
 [[ -f "$ROOT/LICENSE-MIT" ]] && cp "$ROOT/LICENSE-MIT" "$PKG/LICENSE-MIT"
+
+# What npm will actually ship: both variants' wasm and glue, or stop here
+# rather than publish a package that cannot load.
+echo "==> checking the npm tarball's contents"
+packed=$(cd "$PKG" && npm pack --dry-run --json 2>/dev/null)
+for f in dist/mini/pkg/threers_bg.wasm dist/mini/pkg/threers.js dist/full/pkg/threers_bg.wasm dist/full/pkg/threers.js; do
+  grep -q "\"path\": *\"$f\"" <<<"$packed" || { echo "ERROR: npm pack leaves out $f" >&2; exit 1; }
+done
 
 # Size summary for pack/CI logs.
 echo "==> dist ready"

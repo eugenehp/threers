@@ -35,8 +35,8 @@
   "optionalDependencies": {
     "@threers/node-darwin-arm64": "0.1.4",
     "@threers/node-darwin-x64": "0.1.4",
-    "@threers/node-linux-arm64-gnu": "0.1.4",
     "@threers/node-linux-x64-gnu": "0.1.4",
+    "@threers/node-linux-arm64-gnu": "0.1.4",
     "@threers/node-win32-x64-msvc": "0.1.4"
   },
   "devDependencies": {

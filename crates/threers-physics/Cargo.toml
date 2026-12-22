@@ -12,6 +12,11 @@ repository = "https://github.com/eugenehp/threers"
 documentation = "https://docs.rs/threers-physics"
 keywords = ["physics", "collision", "rigid-body", "kinematics", "three-js"]
 categories = ["game-development", "simulation", "wasm"]
+# The MuJoCo parity references (`parity/golden`, ~70 MB) and what makes them
+# stay in the repository: crates.io takes 10 MB a crate, and with them the
+# upload was 30 MB and crates.io answered 502. The library reads none of it;
+# only `tests/parity.rs` does, so run that suite from the repository.
+exclude = ["parity/", "mujoco-ref/"]
 
 # Without this the unit tests are also built as a benchmark target, and cargo
 # hands them criterion's arguments — which they do not understand.

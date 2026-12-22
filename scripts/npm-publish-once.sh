@@ -40,10 +40,14 @@ echo "+ npm publish $* ($name@$version)"
 # the outcome this script exists for, not a failure.
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-if npm publish "$@" 2>&1 | tee "$log"; then
+# Only npm's errors are copied to the log: its output stays on the terminal,
+# which npm needs to sign in through the browser when the account asks for
+# 2FA on publish (piped, it gives up with EOTP and prints the URL instead).
+if npm publish "$@" 2> >(tee "$log" >&2); then
   status published
   exit 0
 fi
+sleep 1 # the tee behind npm's errors may still be writing the log
 if grep -q "cannot publish over the previously published versions" "$log"; then
   echo "$name@$version is already on npm; skipping"
   status skipped

@@ -67,6 +67,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { CARD_H, CARD_W, renderCards } from './site-cards.mjs';
+import { buildChangelog, readVersion } from './site-changelog.mjs';
 import { buildDocs } from './site-docs.mjs';
 import {
   DEFAULT_IMAGE, fillContributors, markClips, readGallery, shortName, sitePage, tagPages, writeAliases, writeSitemap,
@@ -188,8 +189,20 @@ if (siteUrl !== 'https://threers.dev') {
     if (t !== s) fs.writeFileSync(f, t);
   }
 }
-const page = ({ path: pagePath, ...rest }) => sitePage({ siteUrl, pagePath, current: 'docs', ...rest });
+// The version the site shows (Cargo.toml's): in every `data-version` link and
+// the landing page's structured data.
+const version = readVersion(repo);
+for (const f of walk(out).filter((f) => f.endsWith('.html'))) {
+  const s = fs.readFileSync(f, 'utf8');
+  const t = s.replace(/(data-version>)[^<]*(<)/g, `$1v${version}$2`)
+    .replace(/("softwareVersion":\s*")[^"]*(")/, `$1${version}$2`);
+  if (t !== s) fs.writeFileSync(f, t);
+}
+const page = ({ path: pagePath, ...rest }) => sitePage({ siteUrl, pagePath, current: 'docs', version, ...rest });
 const { written: docs, broken: brokenAnchors } = await buildDocs({ repo, out, page });
+const changelog = await buildChangelog({
+  repo, out, siteUrl, page: (o) => page({ ...o, current: 'changelog' }),
+});
 // `/docs/materials.md` on the dev server (which serves the Markdown) is
 // `/docs/materials.html` here.
 const docLink = /(["'=])\/docs\/([\w-]+)\.md(?=[#"'])/g;
@@ -226,7 +239,7 @@ const contributors = process.env.CONTRIBUTORS === '0'
 // GitHub Pages serves this for any missing path, at any depth, so its links
 // are root-absolute (and rebased below like every other page's).
 fs.writeFileSync(path.join(out, '404.html'), sitePage({
-  siteUrl, pagePath: '/404.html', title: 'Not found · threers', noindex: true,
+  siteUrl, pagePath: '/404.html', title: 'Not found · threers', noindex: true, version,
   body: `<div class="wrap not-found">
     <h1>Nothing here</h1>
     <p class="lead">That page doesn't exist, or it moved when the site did. The demos are now under
@@ -237,7 +250,7 @@ fs.writeFileSync(path.join(out, '404.html'), sitePage({
 }));
 writeSitemap({
   out, siteUrl,
-  paths: ['/', '/examples/', ...docs.map((d) => d.path), ...demos, '/tests/parity/'],
+  paths: ['/', '/examples/', '/web/playground/', ...docs.map((d) => d.path), ...changelog, ...demos, '/tests/parity/'],
 });
 
 // --- hashed wasm -------------------------------------------------------------
@@ -422,6 +435,7 @@ if (brokenAnchors.length) {
   log(`    ${brokenAnchors.length} links to a heading no guide has${strict ? '' : ' (STRICT=1 fails on these)'}:`);
   for (const { from, href } of brokenAnchors) log(`      ${from}: ${href}`);
 }
+console.log(`    v${version}: ${changelog.length} changelog pages and a feed`);
 console.log(`    ${siteUrl}: ${docs.length} docs pages, ${demos.length} demos tagged, ${aliases.length} short addresses, ` +
   (contributors.ok ? `${contributors.count} contributors` : `contributors left as a link (${contributors.reason})`));
 for (const { f, n } of all.filter((x) => !/\.(br|gz|map)$/.test(x.f)).sort((a, b) => b.n - a.n).slice(0, 6)) {

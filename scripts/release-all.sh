@@ -168,8 +168,88 @@ for p in json.load(sys.stdin)["packages"]:
         state = "unpublished" if e.code == 404 else "unknown"
     except Exception:
         state = "unknown"
+    # A crate with no version on crates.io at all is "new": creating one is what
+    # crates.io rate-limits, where a new version of an existing crate is not.
+    if state == "unpublished":
+        try:
+            urllib.request.urlopen(urllib.request.Request(
+                f"https://crates.io/api/v1/crates/{name}",
+                headers={"User-Agent": "threers-release"}), timeout=20)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                state = "new"
+        except Exception:
+            pass
     print(name, ver, state)
 '
+}
+
+# crates.io limits how fast an account creates *new* crates: past a burst it
+# answers 429 "try again after <date>" and `cargo publish` stops there, leaving
+# every crate after it unpublished. New versions of existing crates are not
+# held to that limit. So this publishes whatever is pending, and on a 429 it
+# publishes the pending crates that already exist on crates.io meanwhile, waits
+# until the time crates.io gave, and goes on — the state is read again each
+# round, so nothing already up is sent twice. Another error stops it as before.
+# MAX_WAIT_MIN (default 120) caps a single wait; MAX_PUBLISH_ROUNDS (default
+# 30) the number of rounds.
+publish_crates() {
+  local round=0 status out wait_until secs name ver state
+  while :; do
+    local pending=() existing=()
+    while read -r name ver state; do
+      [[ "$state" == published ]] && continue
+      pending+=(-p "$name")
+      [[ "$state" == unpublished ]] && existing+=(-p "$name")
+    done < <(crate_publish_state)
+    (( ${#pending[@]} )) || return 0
+    if [[ "$DRY_RUN" == "1" ]]; then
+      run cargo publish "${pending[@]}"
+      return 0
+    fi
+
+    out="$(mktemp)"
+    echo "+ cargo publish ${pending[*]}"
+    status=0
+    cargo publish "${pending[@]}" 2>&1 | tee "$out" || status=$?
+    if (( status == 0 )); then
+      rm -f "$out"
+      return 0
+    fi
+    # "Please try again after Tue, 22 Dec 2026 03:29:09 GMT" → seconds since the epoch.
+    wait_until="$(python3 - "$out" <<'PY'
+import re, sys
+from email.utils import parsedate_to_datetime
+text = open(sys.argv[1], errors="replace").read()
+m = re.search(r"429 Too Many Requests.*?try again after ([A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT)", text, re.S)
+print(int(parsedate_to_datetime(m.group(1)).timestamp()) if m else "")
+PY
+)"
+    rm -f "$out"
+    [[ -n "$wait_until" ]] || return "$status"   # not the rate limit: a real failure
+
+    round=$((round + 1))
+    if (( round > ${MAX_PUBLISH_ROUNDS:-30} )); then
+      echo "crates.io: still rate-limited after $((round - 1)) rounds; run publish again later" >&2
+      return "$status"
+    fi
+    # The existing crates are not limited; send them now rather than after the
+    # wait. One that needs a still-new crate fails here and goes next round.
+    if (( ${#existing[@]} )); then
+      log "crates.io: rate-limited on a new crate; publishing the existing ones meanwhile"
+      echo "+ cargo publish ${existing[*]}"
+      cargo publish "${existing[@]}" \
+        || log "crates.io: some of those need a crate that is not up yet; they go next round"
+    fi
+    secs=$(( wait_until - $(date +%s) + 30 ))
+    (( secs > 0 )) || secs=30
+    if (( secs > ${MAX_WAIT_MIN:-120} * 60 )); then
+      echo "crates.io asks for a ${secs}s wait, more than MAX_WAIT_MIN=${MAX_WAIT_MIN:-120} minutes; run publish again later" >&2
+      return "$status"
+    fi
+    log "crates.io: rate limit, waiting $((secs / 60)) min $((secs % 60)) s (round $round), then going on"
+    sleep "$secs"
+  done
 }
 
 # Packaging several crates at once unpacks them into a local registry under
@@ -210,9 +290,10 @@ release_crates() {
     clear_stale_local_registry
     run cargo package "${pkgs[@]}" --allow-dirty
   elif [[ "$ACTION" == "publish" ]]; then
-    # cargo orders these by dependency and waits for each to reach the index.
-    # If one fails, rerunning picks up from it: the ones before are skipped.
-    run cargo publish "${pkgs[@]}"
+    # cargo orders these by dependency and waits for each to reach the index;
+    # publish_crates rides out crates.io's limit on new crates. If something
+    # else fails, rerunning picks up from it: the ones before are skipped.
+    publish_crates
     local p
     for p in "${pkgs[@]}"; do
       [[ "$p" == -p ]] || note published "crates.io $p $VERSION"
@@ -272,8 +353,8 @@ release_npm_node() {
     fi
     local cross=()
     [[ "$t" == "$(rustc -vV | sed -n 's/^host: //p')" || "$t" == *-apple-darwin ]] || cross=(-x)
-    (cd "$ROOT/crates/threers-node" && run npx napi build --platform --release --target "$t" ${cross[@]+"${cross[@]}"} \
-       --features headless,physics,animation)
+    (quiet_zig_linker "$t"; cd "$ROOT/crates/threers-node" && run npx napi build --platform --release --target "$t" ${cross[@]+"${cross[@]}"} \
+       --features headless,physics,animation,fem)
     built+=("$plat")
   done
 
@@ -360,6 +441,18 @@ linux_gate() {
   }
 }
 
+# Cross-builds for Linux link through zig, whose linker says "ignoring
+# deprecated linker optimization setting '1'" about the -O1 rustc passes to
+# any GNU-style linker: once per artifact, harmless, and only here (CI builds
+# Linux on Linux). So the lint is off for these builds alone, through the
+# target's own RUSTFLAGS, where a real linker warning elsewhere still shows.
+quiet_zig_linker() {
+  [[ "$1" == *-linux-* && "$1" != "$(rustc -vV | sed -n 's/^host: //p')" ]] || return 0
+  local var
+  var="CARGO_TARGET_$(tr '[:lower:]-' '[:upper:]_' <<<"$1")_RUSTFLAGS"
+  export "$var=${!var:+${!var} }-A linker_messages"
+}
+
 # The wheel filename pieces that identify a Rust target's wheel.
 wheel_tag() {
   case "$1" in
@@ -413,8 +506,8 @@ release_pypi() {
     local zig=()
     [[ "$t" == *-linux-* ]] && zig=(--zig)
     # shellcheck disable=SC2054  # one cargo feature list, not three elements
-    (cd "$ROOT/crates/threers-py" && run "${MATURIN:-maturin}" build --release --target "$t" ${zig[@]+"${zig[@]}"} \
-       --features headless,physics,animation -o "$dist")
+    (quiet_zig_linker "$t"; cd "$ROOT/crates/threers-py" && run "${MATURIN:-maturin}" build --release --target "$t" ${zig[@]+"${zig[@]}"} \
+       --features headless,physics,animation,fem -o "$dist")
     nbuilt=$((nbuilt + 1))
   done
   ls -la "$dist"/threers-"$VERSION"-*.whl 2>/dev/null || true
