@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7] — 2026-12-22
+
 ### Changed
 
 - Opaque surfaces that can never discard draw with a discard-free twin of the main shader (#10). Apple GPUs keep hidden-surface removal off for any pipeline whose fragment shader can discard, even when it never does, and then shade every hidden fragment of an opaque scene; the reporter measured 10 ms of GPU time a frame against 4 ms at 4K. A mesh takes the twin when it has no alpha test and no clip plane and is not a line, points, a sprite or an atmosphere; its material variant gets one too. The twin is built the first time a module needs it. Single-sampled it draws the same bytes; under 4x MSAA on Apple GPUs a few pixels move by up to 3 steps in 255. The native Metal backend's shaders still discard as before.
@@ -8887,7 +8889,8 @@ on, and a second crate to make things move.
 - Opt-in `mesh-bvh` and `bvh-csg` (three-mesh-bvh / three-bvh-csg parity).
 - Web shim (`THREE.*`) and parity tooling.
 
-[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/eugenehp/threers/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/eugenehp/threers/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/eugenehp/threers/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/eugenehp/threers/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/eugenehp/threers/compare/v0.1.2...v0.1.4

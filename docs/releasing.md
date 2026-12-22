@@ -5,34 +5,34 @@ PyPI (not crates.io). See also [`docs/bindings.md`](bindings.md).
 
 | Artifact | Version | Registry | On the index (2026-12-22) |
 |---|---|---|---|
-| `threers-math` | 0.1.6 | crates.io | 0.1.4; `threers::math`, with no dependencies |
-| `threers-captions` | 0.1.6 | crates.io | 0.1.4; the caption data model, with no dependencies |
-| `threers-ui` | 0.1.6 | crates.io | 0.1.4; `threers::ui` without the overlay painter, on `threers-math` and `threers-captions` |
-| `threers-swipe` | 0.1.6 | crates.io | 0.1.4; gesture typing for `threers-ui`'s keyboard (training, decoding, next words, English weights in `weights/`), on `threers-ui` — publish after it |
-| `threers-font` | 0.1.6 | crates.io | 0.1.4; TrueType fonts rendered and shaped as FreeType and HarfBuzz do |
-| `threers-spell` | 0.1.6 | crates.io | 0.1.4; spellcheck and autocorrect for text input |
-| `threers-audio` | 0.1.6 | crates.io | 0.1.4; `threers::audio`, on `threers-math` |
-| `threers-codec` | 0.1.6 | crates.io | 0.1.4 |
-| `threers-softbody` | 0.1.6 | crates.io | 0.1.4; the soft-body lattice and solver (`gpu` feature: WebGPU compute) |
-| `threers-splat-sort` | 0.1.6 | crates.io | 0.1.4; the SIMD radix sort for Gaussian splats |
-| `threers-cull` | 0.1.6 | crates.io | 0.1.4; culling and batching, on `threers-math` — `threers` depends on it, so publish it first |
-| `threers-meshlet` | 0.1.6 | crates.io | 0.1.4; meshlets and their levels of detail, on `threers-math` — `threers` depends on it, so publish it first |
-| `threers-rendergraph` | 0.1.6 | crates.io | 0.1.4; frames as passes over resources, run with memory shared and unneeded passes dropped, on `wgpu` — `threers` depends on it (`graph`), so publish it first |
-| `threers-vt` | 0.1.6 | crates.io | 0.1.4; virtual texture bookkeeping, with no dependencies — `threers` depends on it (`virtual_texture`), so publish it first |
-| `threers-nav`, `threers-net`, `threers-vfx`, `threers-animgraph`, `threers-cook` | 0.1.6 | crates.io | 0.1.4; each on `threers-math` or nothing |
-| `threers-foam` | 0.1.6 | crates.io | 0.1.4; Radiant Foam (3D Delaunay/Voronoi foams, ray traversal, volume rendering, subsurface scattering), an optional dependency of `threers` (`foam`) — publish it first |
-| `threers-metafile` | 0.1.6 | crates.io | 0.1.4; Windows metafiles (EMF and WMF) read into paths, text and pictures, written as PDF or SVG, with no dependencies |
-| `threers-pdf` | 0.1.6 | crates.io | 0.1.4; PDF read and drawn without the system, on `threers-font` — publish after it |
-| `threers` | 0.1.6 | crates.io | 0.1.4 |
-| `threers-physics` | 0.1.6 | crates.io | 0.1.4 |
-| `threers-animation` | 0.1.6 | crates.io | 0.1.4 |
-| `threers-probe` | 0.1.6 | crates.io | 0.1.4 |
-| `threers-fem` | 0.1.6 | crates.io | 0.1.4; finite and boundary element analysis |
-| `threers-ios` | 0.1.6 | crates.io | 0.1.4; threers apps on iPhone, iPad, Vision Pro and the Mac |
-| `threers-video` | 0.1.6 | crates.io | 0.1.4; video export, sequences and `VideoPlayer`, on top of `threers` |
-| `@threers/threers` (npm ESM) | 0.1.6 | npm / Deno | 0.1.4 (0.0.12 deprecated: it shipped without its wasm); **mini** (default) + **full** wasm entries ([`crates/threers-js`](../crates/threers-js)) |
-| `threers-node` | 0.1.6 | npm | 0.1.4, with its five `@threers/node-*` platform packages; per-arch `.node` via `@threers/node-*` ([`crates/threers-node`](../crates/threers-node)) |
-| `threers` (PyPI) | 0.1.6 | PyPI | 0.1.5, all five platforms (and a stray 0.0.8 to yank); per-platform wheels ([`crates/threers-py`](../crates/threers-py)) |
+| `threers-math` | 0.1.7 | crates.io | 0.1.4; `threers::math`, with no dependencies |
+| `threers-captions` | 0.1.7 | crates.io | 0.1.4; the caption data model, with no dependencies |
+| `threers-ui` | 0.1.7 | crates.io | 0.1.4; `threers::ui` without the overlay painter, on `threers-math` and `threers-captions` |
+| `threers-swipe` | 0.1.7 | crates.io | 0.1.4; gesture typing for `threers-ui`'s keyboard (training, decoding, next words, English weights in `weights/`), on `threers-ui` — publish after it |
+| `threers-font` | 0.1.7 | crates.io | 0.1.4; TrueType fonts rendered and shaped as FreeType and HarfBuzz do |
+| `threers-spell` | 0.1.7 | crates.io | 0.1.4; spellcheck and autocorrect for text input |
+| `threers-audio` | 0.1.7 | crates.io | 0.1.4; `threers::audio`, on `threers-math` |
+| `threers-codec` | 0.1.7 | crates.io | 0.1.4 |
+| `threers-softbody` | 0.1.7 | crates.io | 0.1.4; the soft-body lattice and solver (`gpu` feature: WebGPU compute) |
+| `threers-splat-sort` | 0.1.7 | crates.io | 0.1.4; the SIMD radix sort for Gaussian splats |
+| `threers-cull` | 0.1.7 | crates.io | 0.1.4; culling and batching, on `threers-math` — `threers` depends on it, so publish it first |
+| `threers-meshlet` | 0.1.7 | crates.io | 0.1.4; meshlets and their levels of detail, on `threers-math` — `threers` depends on it, so publish it first |
+| `threers-rendergraph` | 0.1.7 | crates.io | 0.1.4; frames as passes over resources, run with memory shared and unneeded passes dropped, on `wgpu` — `threers` depends on it (`graph`), so publish it first |
+| `threers-vt` | 0.1.7 | crates.io | 0.1.4; virtual texture bookkeeping, with no dependencies — `threers` depends on it (`virtual_texture`), so publish it first |
+| `threers-nav`, `threers-net`, `threers-vfx`, `threers-animgraph`, `threers-cook` | 0.1.7 | crates.io | 0.1.4; each on `threers-math` or nothing |
+| `threers-foam` | 0.1.7 | crates.io | 0.1.4; Radiant Foam (3D Delaunay/Voronoi foams, ray traversal, volume rendering, subsurface scattering), an optional dependency of `threers` (`foam`) — publish it first |
+| `threers-metafile` | 0.1.7 | crates.io | 0.1.4; Windows metafiles (EMF and WMF) read into paths, text and pictures, written as PDF or SVG, with no dependencies |
+| `threers-pdf` | 0.1.7 | crates.io | 0.1.4; PDF read and drawn without the system, on `threers-font` — publish after it |
+| `threers` | 0.1.7 | crates.io | 0.1.4 |
+| `threers-physics` | 0.1.7 | crates.io | 0.1.4 |
+| `threers-animation` | 0.1.7 | crates.io | 0.1.4 |
+| `threers-probe` | 0.1.7 | crates.io | 0.1.4 |
+| `threers-fem` | 0.1.7 | crates.io | 0.1.4; finite and boundary element analysis |
+| `threers-ios` | 0.1.7 | crates.io | 0.1.4; threers apps on iPhone, iPad, Vision Pro and the Mac |
+| `threers-video` | 0.1.7 | crates.io | 0.1.4; video export, sequences and `VideoPlayer`, on top of `threers` |
+| `@threers/threers` (npm ESM) | 0.1.7 | npm / Deno | 0.1.4 (0.0.12 deprecated: it shipped without its wasm); **mini** (default) + **full** wasm entries ([`crates/threers-js`](../crates/threers-js)) |
+| `threers-node` | 0.1.7 | npm | 0.1.4, with its five `@threers/node-*` platform packages; per-arch `.node` via `@threers/node-*` ([`crates/threers-node`](../crates/threers-node)) |
+| `threers` (PyPI) | 0.1.7 | PyPI | 0.1.5, all five platforms (and a stray 0.0.8 to yank); per-platform wheels ([`crates/threers-py`](../crates/threers-py)) |
 
 Everything else under `crates/` is a demo, a bench, a binding or not ready
 for the index, and says `publish = false`: `threers-ocean`,
@@ -54,7 +54,7 @@ the same way:
 
 ```toml
 # crates/threers-physics/Cargo.toml
-threers = { path = "../..", version = "0.1.6", features = ["mesh-bvh"] }
+threers = { path = "../..", version = "0.1.7", features = ["mesh-bvh"] }
 ```
 
 A path dependency is what the workspace builds against; the `version` is what the
@@ -222,7 +222,7 @@ cargo publish -p threers-physics             # only after the first is on the in
 cargo publish -p threers-probe               # likewise
 cargo publish -p threers-animation           # after threers-physics, which it depends on
 cargo publish -p threers-video               # after threers and threers-codec
-git tag -a v0.1.6 -m 'threers 0.1.6' && git push --tags
+git tag -a v0.1.7 -m 'threers 0.1.7' && git push --tags
 
 # 7. Language packages — one script locally; CI on tag push.
 ./scripts/release-versions.sh                    # versions aligned?
@@ -230,7 +230,7 @@ git tag -a v0.1.6 -m 'threers 0.1.6' && git push --tags
 PUBLISH=1 ./scripts/release-all.sh publish     # upload (or push tag → CI)
 
 # Multi-arch npm-node + PyPI: push v* tag → .github/workflows/release-language-packages.yml
-git tag -a v0.1.6 -m 'threers 0.1.6' && git push --tags
+git tag -a v0.1.7 -m 'threers 0.1.7' && git push --tags
 ```
 
 ## One command (`scripts/release-all.sh`)
@@ -307,7 +307,7 @@ without one installs on that platform and then cannot load.
 
 ```bash
 # After crates.io publish + version bump:
-git tag v0.1.6 && git push origin v0.1.6
+git tag v0.1.7 && git push origin v0.1.7
 ```
 
 ## npm ESM (`crates/threers-js`)
