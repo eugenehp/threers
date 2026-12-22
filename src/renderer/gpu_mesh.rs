@@ -1,6 +1,5 @@
 use crate::core::BufferGeometry;
 use std::sync::{Arc, Mutex, OnceLock};
-use wgpu::util::DeviceExt;
 
 /// Vertex and index buffers given back by geometry that was replaced, kept for
 /// the next upload of about the same size: it writes into one instead of
@@ -104,7 +103,7 @@ impl BufferPool {
             queue.write_buffer(&b, 0, contents);
             return b;
         }
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents,
             usage,
@@ -410,7 +409,7 @@ impl GpuMesh {
         self.wire_indices.get_or_init(|| {
             let flat = geom.wireframe_indices();
             (!flat.is_empty()).then(|| {
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let buffer = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
                     label: Some("threers wireframe index buffer"),
                     contents: bytemuck::cast_slice(&flat),
                     usage: wgpu::BufferUsages::INDEX,
@@ -451,7 +450,7 @@ impl GpuMesh {
         }
         let vertices = (out.len() / k) as u32;
         out.extend(std::iter::repeat_n(0.0, k));
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some("threers wide line segments"),
             contents: bytemuck::cast_slice(&out),
             usage: wgpu::BufferUsages::VERTEX,

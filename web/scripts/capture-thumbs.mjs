@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const origin = (process.env.ORIGIN || 'https://eugenehp.github.io/threers').replace(/\/$/, '');
+const origin = (process.env.ORIGIN || 'https://threers.dev').replace(/\/$/, '');
 const outDir = path.join(repo, 'web/examples/thumbs');
 const W = 480, H = 300, QUALITY = 0.8;
 const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');

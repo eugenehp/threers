@@ -9,7 +9,7 @@
 # humanoid, chaotic and long, is bounded near MuJoCo's own noise floor.
 #
 # The references come from MuJoCo built with -ffp-contract=off (see
-# scripts/parity-reference.sh): fused multiply-adds would otherwise put
+# parity/Dockerfile): fused multiply-adds would otherwise put
 # MuJoCo's own rounding, not its source arithmetic, in the goldens.
 pendulum           1500   5      1e-12
 double_pendulum    1000   5      1e-12

@@ -9,7 +9,9 @@ cargo build --release --target aarch64-apple-ios -p threers-fluid2d
 # → target/aarch64-apple-ios/release/libthreers_fluid2d.a
 ```
 
-Add the `.a` and `include/threers_fluid2d.h` to the Xcode target and link
+Generate a C header with cbindgen
+(`cbindgen --lang c crates/threers-fluid2d -o threers_fluid2d.h`), add it and
+the `.a` to the Xcode target and link
 `Metal`. Or, from a Rust static library of your own, depend on the crate:
 the symbols come through in your `.a`.
 
@@ -44,5 +46,4 @@ cmd.commit()
 
 A splat with `erase` set takes its colour out of the dye, down to zero.
 
-`the_header_declares_every_export` keeps the header and the library in step;
 `a_fluid_comes_up_paints_and_clears` runs the C path on a real device.

@@ -19,8 +19,8 @@
 //! threers_candles_frame(candles, dt)
 //! ```
 //!
-//! The header is `include/threers_candles.h`; `the_header_declares_every_export`
-//! holds it to this file.
+//! A C header for the exports can be generated with cbindgen:
+//! `cbindgen --lang c crates/threers-candles -o threers_candles.h`.
 
 #![cfg(any(
     target_os = "macos",
@@ -369,38 +369,6 @@ mod tests {
     use super::*;
     use crate::table::{room, sweep};
     use threers::prelude::*;
-
-    #[test]
-    fn the_header_declares_every_export() {
-        let src = include_str!("lib.rs");
-        let header = include_str!("../include/threers_candles.h");
-        let mut exported: Vec<String> = src
-            .match_indices("extern \"C\" fn ")
-            .map(|(i, m)| {
-                let rest = &src[i + m.len()..];
-                rest[..rest.find('(').unwrap()].trim().to_string()
-            })
-            .filter(|n| n.starts_with("threers_candles_"))
-            .collect();
-        let mut declared: Vec<String> = header
-            .lines()
-            .filter(|l| {
-                l.contains("threers_candles_")
-                    && l.contains('(')
-                    && !l.trim_start().starts_with("//")
-            })
-            .map(|l| {
-                let i = l.find("threers_candles_").unwrap();
-                l[i..i + l[i..].find('(').unwrap()].to_string()
-            })
-            .collect();
-        exported.sort();
-        declared.sort();
-        exported.dedup();
-        declared.dedup();
-        assert_eq!(exported, declared);
-        assert_eq!(exported.len(), 21);
-    }
 
     /// A recorded frame: the copy's command buffer comes back uncommitted,
     /// runs once committed, and the texture holds the table — not black.

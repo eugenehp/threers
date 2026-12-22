@@ -2,8 +2,8 @@
 # and staged as one static site.
 #
 # Once, in the repository's Settings → Pages: Source "GitHub Actions". The site
-# is then https://eugenehp.github.io/threers/ — or, after a custom domain is
-# set there, that domain. The base path comes from configure-pages (`/threers`
+# is https://threers.dev/, the custom domain set there (without one it would be
+# https://eugenehp.github.io/threers/). The base path comes from configure-pages (`/threers`
 # for the project site, empty under a custom domain), so a domain needs no
 # change here.
 name: pages
@@ -21,6 +21,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/wasm-bindgen-cli.sh'
+      - 'docs/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -64,6 +65,10 @@ jobs:
         run: web/build-site.sh
         env:
           BASE: ${{ steps.pages.outputs.base_path }}
+          # Canonical and social-card URLs: https://threers.dev.
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+          # The landing page's contributors, from the API, unthrottled.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A link to a file the build did not produce fails the deploy.
           STRICT: '1'
       - uses: actions/upload-pages-artifact@v4

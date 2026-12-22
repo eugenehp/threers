@@ -518,7 +518,7 @@ impl Renderer {
             inv_proj: op.camera.inv_proj,
             proj: op.camera.proj,
         };
-        let buffer = wgpu::util::DeviceExt::create_buffer_init(
+        let buffer = crate::gpu::create_buffer_init(
             &*self.device,
             &wgpu::util::BufferInitDescriptor {
                 label: Some("threers postfx op uniforms"),

@@ -362,8 +362,8 @@ keeps every surface a pixel sees at its own depth (`raytrace::deep`): a
 compositor slots other renders between them afterwards, and an edge pixel
 keeps both its foreground and its background. Flattened, it is the flat
 render over a transparent background for the same samples, to 3·10⁻⁷;
-`DeepImage::encode_exr` writes an OpenEXR deep scanline file that OpenEXR
-3.4 reads back sample for sample (`tests/deep_exr.rs`).
+`DeepImage::encode_exr` writes an OpenEXR deep scanline file
+(`tests/deep_exr.rs`).
 
 **Distributed rendering.** Split one render's samples between machines or
 processes: worker `k` of `n`, each tracing `s` samples, sets

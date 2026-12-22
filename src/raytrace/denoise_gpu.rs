@@ -145,8 +145,7 @@ impl GpuDenoiser {
                 }
             }
         }
-        use wgpu::util::DeviceExt;
-        let weights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let weights = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some("denoiser weights"),
             contents: bytemuck::cast_slice(&flat),
             usage: wgpu::BufferUsages::STORAGE,

@@ -85,6 +85,7 @@ description = "Drop-in three.js replacement for Rust and WebAssembly (wgpu) — 
 license = "MIT AND Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
 documentation = "https://docs.rs/threers"
 keywords = ["three-js", "wgpu", "webgpu", "graphics", "wasm"]
 categories = ["graphics", "rendering", "wasm", "game-development"]

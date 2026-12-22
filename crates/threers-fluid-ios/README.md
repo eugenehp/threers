@@ -12,7 +12,9 @@ cargo build --release --target aarch64-apple-ios -p threers-fluid-ios
 # → target/aarch64-apple-ios/release/libthreers_fluid_ios.a
 ```
 
-Add that `.a` and `include/threers_fluid.h` to the Xcode target, link
+Generate a C header for it with cbindgen
+(`cbindgen --lang c crates/threers-fluid-ios -o threers_fluid.h`), add the
+`.a` and the header to the Xcode target, link
 `Metal`, `QuartzCore` and `UIKit`, and drive it from a `CAMetalLayer`-backed
 view:
 
@@ -73,8 +75,7 @@ thing you could change, and those were ten calling conventions to get wrong
 across a language boundary. A key with three floats is one, and it is the
 shape the browser build has used all along — `fluid.set(name, value)`. An
 unknown key does nothing, so an app built against an older header keeps
-working. `the_header_matches_the_library` checks the header against the
-exports, including the count.
+working.
 
 ## The budget is the interesting argument
 

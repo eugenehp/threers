@@ -75,15 +75,16 @@ hosted runner lacks.
 ## Before a pull request
 
 ```bash
-rustfmt --edition 2024 <the files you changed>
+cargo fmt --all
 cargo clippy -p threers --all-targets
 cargo check --all-targets
 scripts/test-no-skips.py -p <the crate you changed>
 ```
 
-Check `git diff` after formatting. `rustfmt.toml` pins the 2021 style edition,
-and parts of the tree haven't been through it. If a whole-tree `cargo fmt`
-reflows code you didn't touch, leave those changes out of your pull request.
+The tree is formatted as `rustfmt.toml` has it (the 2021 style edition), and
+CI checks it. If `cargo fmt --all` changes files you didn't touch, your
+rustfmt differs from CI's: leave those changes out of your pull request and
+say so.
 
 Some changes need more:
 
@@ -100,11 +101,13 @@ Some changes need more:
 - **Metal:** run the suite again with `MTL_DEBUG_LAYER=1`.
 - **A decoder or parser of untrusted input:** fuzz it, including spliced and
   truncated streams. In wasm, a panic or a failed allocation aborts the page.
-- **MuJoCo parity** (`crates/threers-physics`): a new scene goes in
-  `parity/manifest.txt`, and `scripts/parity-reference.sh` writes its goldens
-  from a MuJoCo checkout. Run that script on Linux, because macOS's libm and
-  libc++ change the last bits. [docs/physics.md](docs/physics.md) has the
-  details.
+- **MuJoCo parity** (`crates/threers-physics`, feature `mujoco`, off by
+  default): a new scene goes in `parity/manifest.txt`, and
+  `scripts/parity-reference.sh` writes its goldens in the parity Docker image
+  (`crates/threers-physics/parity/Dockerfile`), which also runs the tests
+  (`docker run --rm -v "$PWD":/threers threers-parity test`). Linux, because
+  macOS's libm and libc++ change the last bits.
+  [docs/physics.md](docs/physics.md) has the details.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs formatting,
 clippy, the minimum Rust version, a feature matrix, Apple targets, codec

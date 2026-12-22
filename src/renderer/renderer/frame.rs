@@ -1878,7 +1878,7 @@ impl Renderer {
                             interleaved.extend_from_slice(&j.array[i * 4..i * 4 + 4]);
                             interleaved.extend_from_slice(&w.array[i * 4..i * 4 + 4]);
                         }
-                        let buf = wgpu::util::DeviceExt::create_buffer_init(
+                        let buf = crate::gpu::create_buffer_init(
                             &*self.device,
                             &wgpu::util::BufferInitDescriptor {
                                 label: Some("threers skin attrs"),
@@ -1904,7 +1904,7 @@ impl Renderer {
                     while bone_data.len() < MAX_BONES * 16 {
                         bone_data.extend_from_slice(&identity.elements);
                     }
-                    let bone_buf = wgpu::util::DeviceExt::create_buffer_init(
+                    let bone_buf = crate::gpu::create_buffer_init(
                         &*self.device,
                         &wgpu::util::BufferInitDescriptor {
                             label: Some("threers bone matrices"),
@@ -2845,7 +2845,7 @@ impl Renderer {
                     order: crate::math::EulerOrder::ALL[key.2[3] as usize],
                 },
             );
-            let buf = wgpu::util::DeviceExt::create_buffer_init(
+            let buf = crate::gpu::create_buffer_init(
                 &*self.device,
                 &wgpu::util::BufferInitDescriptor {
                     label: Some("threers material env uniforms"),

@@ -191,7 +191,7 @@ impl SsaoComposite {
             cache: None,
         });
         let encoded = u32::from(!format.is_srgb());
-        let params = wgpu::util::DeviceExt::create_buffer_init(
+        let params = crate::gpu::create_buffer_init(
             &**device,
             &wgpu::util::BufferInitDescriptor {
                 label: Some("ssao composite params"),

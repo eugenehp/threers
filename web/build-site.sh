@@ -3,7 +3,7 @@
 # lot as one static site in site/ — what .github/workflows/pages.yml publishes.
 #
 #   web/build-site.sh                    # → site/, for a host serving it at /
-#   BASE=/threers web/build-site.sh      # → site/, for eugenehp.github.io/threers
+#   BASE=/threers web/build-site.sh      # → site/, for a project site at /threers/
 #   python3 -m http.server --directory site 8080
 #
 # One wasm for all the threers pages: `full` plus WebGL2 (browsers without

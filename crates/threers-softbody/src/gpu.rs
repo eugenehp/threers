@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 use crate::sim::SoftBody;
 
@@ -135,6 +134,39 @@ struct Pipes {
     damp: wgpu::ComputePipeline,
 }
 
+/// A buffer of `usage` holding `contents`, written through the queue rather
+/// than mapped at creation, which is what `DeviceExt::create_buffer_init` does.
+///
+/// Safari sometimes hands back an empty `ArrayBuffer` from `getMappedRange` on
+/// a buffer mapped at creation, and wgpu's view over it then throws out of the
+/// wasm (`RangeError: Length out of range of buffer`); a queue write maps
+/// nothing. `threers::gpu::create_buffer_init` does the same for the renderer.
+fn filled_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    contents: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    let size = (contents.len() as u64)
+        .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+        .max(wgpu::COPY_BUFFER_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    if contents.len() as u64 == size {
+        queue.write_buffer(&buffer, 0, contents);
+    } else {
+        let mut padded = contents.to_vec();
+        padded.resize(size as usize, 0);
+        queue.write_buffer(&buffer, 0, &padded);
+    }
+    buffer
+}
+
 fn vec4s(a: &[f32]) -> Vec<[f32; 4]> {
     a.as_chunks::<3>()
         .0
@@ -158,11 +190,13 @@ impl GpuSolver {
         let n = sim.n;
         let nb = sim.blocks.len();
         let storage = |label: &str, bytes: &[u8], extra: wgpu::BufferUsages| {
-            d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: if bytes.is_empty() { &[0u8; 16] } else { bytes },
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra,
-            })
+            filled_buffer(
+                d,
+                &queue,
+                label,
+                if bytes.is_empty() { &[0u8; 16] } else { bytes },
+                wgpu::BufferUsages::STORAGE | extra,
+            )
         };
         let state = d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("softbody state"),
@@ -341,11 +375,13 @@ impl GpuSolver {
             range_words[o..o + 4].copy_from_slice(&s.to_ne_bytes());
             range_words[o + 4..o + 8].copy_from_slice(&c.to_ne_bytes());
         }
-        let range_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("softbody ranges"),
-            contents: &range_words,
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let range_buf = filled_buffer(
+            d,
+            &queue,
+            "softbody ranges",
+            &range_words,
+            wgpu::BufferUsages::UNIFORM,
+        );
 
         let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
             binding,

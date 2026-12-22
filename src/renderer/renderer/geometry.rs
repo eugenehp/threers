@@ -546,7 +546,7 @@ impl Renderer {
         let frame = self.instance_frame;
         let device = &self.device;
         let (buffer, used) = self.batch_buffers.entry(key).or_insert_with(|| {
-            let buffer = wgpu::util::DeviceExt::create_buffer_init(
+            let buffer = crate::gpu::create_buffer_init(
                 &**device,
                 &wgpu::util::BufferInitDescriptor {
                     label: Some("threers batch instances"),
@@ -735,7 +735,7 @@ impl Renderer {
             self.wire_span_cache.clear();
         }
         let flat = geom.wireframe_indices_in(start, end);
-        let buf = wgpu::util::DeviceExt::create_buffer_init(
+        let buf = crate::gpu::create_buffer_init(
             &*self.device,
             &wgpu::util::BufferInitDescriptor {
                 label: Some("threers wireframe span index buffer"),

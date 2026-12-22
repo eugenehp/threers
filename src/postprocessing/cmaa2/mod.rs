@@ -188,8 +188,7 @@ impl Cmaa2 {
             edges_width,
             _pad: [0; 2],
         };
-        use wgpu::util::DeviceExt;
-        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let params = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some("threers cmaa2 params"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -197,7 +196,7 @@ impl Cmaa2 {
         // Counters zero, list heads empty (0xFFFFFFFF), the rest anything.
         let mut init = vec![0u32; work_words as usize];
         init[heads_at as usize..].fill(u32::MAX);
-        let work = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let work = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some("threers cmaa2 work"),
             contents: bytemuck::cast_slice(&init),
             usage: wgpu::BufferUsages::STORAGE,

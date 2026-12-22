@@ -228,18 +228,14 @@ impl Ssao {
             entries: &entries,
         });
         let params = [near, far, radius, strength, tan_half_fov, aspect, 0.0, 0.0];
-        let ubo = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("threers ssao params"),
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: true,
-        });
-        ubo.slice(..)
-            .get_mapped_range_mut()
-            .expect("buffer range is mapped")
-            .slice(..)
-            .copy_from_slice(bytemuck::cast_slice(&params));
-        ubo.unmap();
+        let ubo = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("threers ssao params"),
+                contents: bytemuck::cast_slice(&params),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            },
+        );
 
         let mut bg_entries = vec![wgpu::BindGroupEntry {
             binding: 0,

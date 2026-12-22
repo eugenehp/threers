@@ -381,15 +381,20 @@ on both cones, a sensor zoo, contact sensors, a cable, attached models,
 islands falling asleep and woken, rings of both kinds of distance field
 with primitives and meshes dropped on them, a tactile fingertip, PID and
 DC-motor and orientation servos, delays,
-and MuJoCo's humanoid — has MuJoCo's trajectory beside it (`parity/golden`,
-written by `scripts/parity-reference.sh /path/to/mujoco`). MuJoCo is built
-for it with `-ffp-contract=off`: left to itself the compiler fuses
-multiply-adds on arm64, and the goldens would hold one compiler's rounding
-rather than MuJoCo's source arithmetic. The reference is MuJoCo's upstream
-`main` (4.2.1) built on Linux with GCC: the port reproduces libstdc++'s
-hash-table order (mesh polygons), `std::hash` and `nth_element`, and
-glibc's libm, so the goldens are written and the test run on Linux (from a
-Mac, in a container); on macOS a few scenes part in the last bits.
+and MuJoCo's humanoid — has MuJoCo's trajectory beside it (`parity/golden`).
+The engine is the `mujoco` feature of `threers-physics`, off by default;
+the parity tests need it. References and tests run in the parity image,
+`crates/threers-physics/parity/Dockerfile`: MuJoCo's upstream `main` (4.2.1,
+pinned) built on Linux with GCC and `-ffp-contract=off` — left to itself the
+compiler fuses multiply-adds, and the goldens would hold one compiler's
+rounding rather than MuJoCo's source arithmetic — and the reference tool,
+`crates/threers-physics/mujoco-ref` (Rust, linking libmujoco through
+bindgen; outside the workspace, so nothing else builds or links MuJoCo).
+`docker run … threers-parity test` runs the tests, `reference` rewrites the
+goldens (`scripts/parity-reference.sh` builds and runs it), `layout` the MJB
+layout. Linux because the port reproduces libstdc++'s hash-table order
+(mesh polygons), `std::hash` and `nth_element`, and glibc's libm; on macOS a
+few scenes part in the last bits.
 `parity/inverse.txt` adds inverse
 dynamics on four scenes. The test prints, per scene, the largest qpos,
 qvel and sensor differences, when they first exceed 1e-3 and 1e-2, the
@@ -504,7 +509,7 @@ straight into a compiled `Model`: the arrays as MuJoCo compiled them —
 its hull graphs, polygons, hierarchies and octrees included — so nothing
 is compiled again. The format is a memory dump tied to one MuJoCo
 version; `mj/mjb_layout.txt` is this build's (MuJoCo 4.2.1), made by
-`scripts/mjb-layout.c` against MuJoCo's headers, and a file from another
+the parity image's `mjb-layout` from MuJoCo's own field lists, and a file from another
 version is refused. Flexes come with MuJoCo's own elements, edges,
 stiffness and bending, shells with their cages (an MJB file keeps no Young's
 modulus to work them out from). A file names its plugins only by the slot the writing process

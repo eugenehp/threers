@@ -1,0 +1,2 @@
+# MuJoCo writes its warnings here when it runs from this directory.
+MUJOCO_LOG.TXT

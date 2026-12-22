@@ -28,7 +28,7 @@ SKIP_BUILD=1 web/build-site.sh          # stage what is built already
 |---|---|
 | Vercel | Project root `site/`, no build command; `vercel.json` is in it |
 | GitHub Pages | `.github/workflows/pages.yml` builds and publishes it — see below |
-| Netlify, Cloudflare Pages | Publish directory `site/`; `_headers` and `_redirects` are in it |
+| Netlify, Cloudflare Pages | Publish directory `site/`; `_headers` is in it |
 | nginx, Caddy, S3 + CloudFront | Upload `site/`; set the headers below yourself |
 
 What the staging does to its copy (`web/` is not changed):
@@ -49,6 +49,22 @@ What the staging does to its copy (`web/` is not changed):
 - **Headers** for the hosts that take a file of them.
 - **A size check**: it fails if any file is over 25 MB (`MAX_FILE_MB`),
   Cloudflare Pages' per-file limit and the tightest of the hosts above.
+- **The site's layout.** The landing page (`web/index.html`) goes to `/` and
+  the gallery (`web/examples/index.html`) to `/examples/`; their old addresses
+  redirect. Every demo also gets a short address that forwards to it, query
+  and hash kept: `/examples/jelly/?creature=bear`.
+- **The docs as pages.** `docs/*.md` become `/docs/<name>.html`, grouped on an
+  index at `/docs/` (`web/scripts/site-docs.mjs`, Markdown by marked, fetched
+  once into `web/node_modules/.cache`). Links between guides stay on the site,
+  links elsewhere in the repository go to GitHub, and the pictures a guide
+  shows are copied beside it.
+- **Search and link previews** (`web/scripts/site-seo.mjs`). Each demo page
+  takes a description, a canonical address and an Open Graph / Twitter card
+  from its card in the gallery, unless it has its own; the landing page's
+  contributors come from GitHub's API (`GITHUB_TOKEN` when set,
+  `CONTRIBUTORS=0` to skip; on any failure the page keeps its link to GitHub);
+  and `sitemap.xml`, `robots.txt` and a 404 page are written. Absolute
+  addresses use `SITE_URL`, by default `https://threers.dev` plus `BASE`.
 
 Left out: `node_modules`, TypeScript sources and declarations, build scripts,
 and the 6 GB of fetched Earth imagery (`web/assets/earth/`, whose `CREDITS` is
@@ -61,8 +77,10 @@ serves those (nginx `brotli_static` / `gzip_static`, Caddy `precompressed`).
 
 `.github/workflows/pages.yml` runs `web/build-site.sh` on every push to `main`
 (and on demand, from the Actions tab) and deploys `site/`. Turn it on once:
-Settings → Pages → Source **GitHub Actions**. The gallery is then at
-<https://eugenehp.github.io/threers/>.
+Settings → Pages → Source **GitHub Actions**. The site is at
+<https://threers.dev/>, the custom domain set there: the landing page
+(`web/index.html`) at the root and the gallery (`web/examples/index.html`) at
+<https://threers.dev/examples/>. The demos keep their paths under `/web/`.
 
 A project site is served from `/threers/`, while the pages name each other
 from the server root (`/web/pkg/threers.js`) as the dev server serves them.

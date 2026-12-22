@@ -48,6 +48,7 @@ println!("{:?}", world.body(ball).unwrap().translation());
 | **Decomposition** | approximate convex decomposition of a concave mesh into a `Shape::Compound` |
 | **Terrain** | heightfield colliders, and `snapshot` for saving and restoring a whole world |
 | **Diagnostics** | per-step counts, timings and warnings — including islands, and the NaN or infinity a caller wrote into a public field |
+| **MuJoCo** | `mj`: a port of MuJoCo's simulation pipeline in joint coordinates, held bit-exact to MuJoCo itself — `mujoco` (see [MuJoCo parity](#mujoco-parity)) |
 
 ## Conventions worth knowing up front
 
@@ -167,8 +168,30 @@ takes about 16 ms of it.
 | `openscad` | Colliders straight from OpenSCAD solids, with no STL round trip. |
 | `mechanism` | Servo drives, joint state readout, and gear / rack / screw couplings. |
 | `assembly` | Mates, the pose solve, interference and travel checks, driven motion. Implies `mechanism`. |
+| `mujoco` | `threers_physics::mj`, the MuJoCo port: `Model::compile` from MJCF or `mj::mjb::load` from MuJoCo's binary files, then `Data::step`. Off by default; nothing links MuJoCo itself. |
 
 `parallel` keeps input order, so enabling it does not change the simulation.
+
+### MuJoCo parity
+
+The `mujoco` engine is tested against MuJoCo, not against itself: every scene
+in `parity/scenes` has MuJoCo's own trajectory beside it in `parity/golden`,
+and `tests/parity.rs` holds the port to it, most scenes to the last bit. The
+references are written, and the tests run, in a Docker image,
+[`parity/Dockerfile`](parity/Dockerfile): MuJoCo at a pinned commit, built on
+Linux with GCC and `-ffp-contract=off`, and the Rust tool that drives it
+([`mujoco-ref`](mujoco-ref)). [`parity/README.md`](parity/README.md) has the
+details; in short, from the repository root:
+
+```sh
+docker build -t threers-parity -f crates/threers-physics/parity/Dockerfile crates/threers-physics
+docker run --rm -v "$PWD":/threers threers-parity test        # the parity tests
+scripts/parity-reference.sh                                    # rewrite the references
+```
+
+On macOS the tests run (`cargo test -p threers-physics --features mujoco
+--test parity`) but a few scenes part from the Linux references in the last
+bits: MuJoCo's results there depend on libc++ and Apple's libm.
 
 ### Going faster
 

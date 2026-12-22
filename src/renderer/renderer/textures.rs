@@ -597,7 +597,7 @@ impl Renderer {
         if textures.is_empty() {
             rows.extend([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]);
         }
-        let xforms = wgpu::util::DeviceExt::create_buffer_init(
+        let xforms = crate::gpu::create_buffer_init(
             &*self.device,
             &wgpu::util::BufferInitDescriptor {
                 label: Some("threers material map transforms"),

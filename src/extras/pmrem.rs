@@ -1944,7 +1944,7 @@ fn bilinear_cube_uv(direction: vec3<f32>, mip_int: f32) -> vec3<f32> {
             roughness: 0.45,
             _pad: [0.0; 2],
         };
-        let param_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let param_buf = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some("params"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,

@@ -19,7 +19,7 @@ classifiers = [
   "Programming Language :: Rust",
   "Topic :: Multimedia :: Graphics :: 3D Rendering",
 ]
-urls = { Homepage = "https://github.com/eugenehp/threers", Repository = "https://github.com/eugenehp/threers" }
+urls = { Homepage = "https://threers.dev", Documentation = "https://threers.dev/docs/", Repository = "https://github.com/eugenehp/threers" }
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]

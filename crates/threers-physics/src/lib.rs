@@ -105,6 +105,7 @@ pub mod material;
 pub mod math;
 #[cfg(all(feature = "assembly", feature = "openscad"))]
 pub mod mechanism;
+#[cfg(feature = "mujoco")]
 pub mod mj;
 pub mod narrowphase;
 pub mod query;

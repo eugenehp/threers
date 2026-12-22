@@ -1,4 +1,5 @@
 # MuJoCo binary models of the scenes and the plugin registry each was
-# written with, from scripts/parity-reference.sh: version-locked, so not kept.
+# written with, from scripts/parity-reference.sh (the parity image):
+# version-locked, so not kept.
 *.mjb
 *.plugins

@@ -3304,8 +3304,7 @@ impl Renderer {
         };
         let frame_buffer_for_bg = frame_buffer.clone();
         let probe_buffer = {
-            use wgpu::util::DeviceExt;
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
                 label: Some("threers probe volume"),
                 contents: bytemuck::cast_slice(&crate::probe_volume::ProbeVolume::pack_none()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -3608,7 +3607,7 @@ impl Renderer {
             default_cube_uv_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let make_env_uniform = |u: EnvUniforms, label: &str| {
-            wgpu::util::DeviceExt::create_buffer_init(
+            crate::gpu::create_buffer_init(
                 &*device,
                 &wgpu::util::BufferInitDescriptor {
                     label: Some(label),

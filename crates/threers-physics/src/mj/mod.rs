@@ -11,6 +11,10 @@
 //! `engine_sensor.c`), in double precision, so a model stepped here follows
 //! MuJoCo's trajectory: `tests/parity.rs` holds it to MuJoCo's own runs.
 //!
+//! Enabled by the `mujoco` feature (off by default). The parity tests and
+//! their references run in the Docker image of `parity/Dockerfile`; see
+//! `parity/README.md`.
+//!
 //! ```no_run
 //! use threers::loaders::robot::{parse_mjcf, NoAssets};
 //! use threers_physics::mj::{Data, Model};
@@ -626,7 +630,7 @@ mod tests {
         assert!((period - want).abs() < 2e-3, "{period} vs {want}");
     }
 
-    /// Steps a model as `scripts/parity-reference.sh`'s harness does, its
+    /// Steps a model as the parity harness (`mujoco-ref`'s `mjref`) does, its
     /// controls sweeping their ranges, and compares the first coordinates with
     /// MuJoCo 4.2.1's.
     fn against_mujoco(xml: &str, steps: usize, ncon: usize, want: &[f64]) {

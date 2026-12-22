@@ -1,6 +1,7 @@
 //! Parity with MuJoCo: every scene in `parity/manifest.txt` run here and
 //! compared, frame by frame, with the trajectory MuJoCo wrote for it
-//! (`parity/golden`, from `scripts/parity-reference.sh`).
+//! (`parity/golden`, from `scripts/parity-reference.sh`, run in
+//! `parity/Dockerfile`'s image with the tests themselves).
 //!
 //! The run prints a table — per scene, the largest qpos, qvel and sensor
 //! differences and when qpos first strays by 1 mm (or mrad) and by 1 cm —
@@ -173,7 +174,8 @@ fn sensor_error(robot: &SpawnedRobot, theirs: &[f64]) -> f64 {
     worst
 }
 
-/// MuJoCo's harness control for actuator `k` at time `t` (see `mjref.c`).
+/// MuJoCo's harness control for actuator `k` at time `t` (see
+/// `mujoco-ref`'s `parity_ctrl`).
 fn parity_ctrl(range: Option<(f32, f32)>, k: usize, t: f64) -> f32 {
     let s = (2.0 * std::f64::consts::PI * 0.5 * (k + 1) as f64 * t).sin();
     match range {

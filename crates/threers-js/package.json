@@ -80,7 +80,7 @@
     "url": "git+https://github.com/eugenehp/threers.git",
     "directory": "crates/threers-js"
   },
-  "homepage": "https://github.com/eugenehp/threers/tree/main/crates/threers-js",
+  "homepage": "https://threers.dev",
   "bugs": {
     "url": "https://github.com/eugenehp/threers/issues"
   },

@@ -301,6 +301,8 @@ jobs:
         run: |
           cargo build --release --lib --target wasm32-unknown-unknown
           wasm-bindgen target/wasm32-unknown-unknown/release/threers.wasm --target web --out-dir js-pkg
+          # As web/build.sh does; math-imports.test.mjs checks it.
+          bash web/scripts/bind-math-imports.sh js-pkg/threers.js
       # The shim's typings are generated and not committed: generate them
       # against this wasm build and type-check what a consumer would get.
       - name: Shim typings type-check
@@ -309,6 +311,10 @@ jobs:
           cd web && npm ci --ignore-scripts
           node scripts/generate-shim-types.mjs
           npx tsc --noEmit --strict threejs-shim.d.ts video-export.d.ts
+      # The landing page's code is the files CI builds and runs: Rust by
+      # clippy --all-targets, Python by tests/test_landing.py.
+      - name: Landing page snippets
+        run: node web/scripts/landing-snippets.mjs
       - name: JS tests
         working-directory: crates/threers-js
         run: THREERS_PKG_DIR=${{ github.workspace }}/js-pkg node --test test/*.mjs

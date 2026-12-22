@@ -25,9 +25,9 @@
 //! cmd.commit()
 //! ```
 //!
-//! Built with `metal-fluid`: no wgpu, no scene renderer. The header is
-//! `include/threers_fluid2d.h`; `the_header_declares_every_export` holds it
-//! to this file.
+//! Built with `metal-fluid`: no wgpu, no scene renderer. A C header for the
+//! exports can be generated with cbindgen:
+//! `cbindgen --lang c crates/threers-fluid2d -o threers_fluid2d.h`.
 
 // Metal exists only on Apple's platforms. Elsewhere the crate is empty, so
 // the workspace still builds there.
@@ -476,53 +476,8 @@ pub unsafe extern "C" fn threers_fluid2d_render_on(
 
 #[cfg(test)]
 mod tests {
-    /// Every `extern "C"` function here is declared in the header, and the
-    /// header declares nothing that is not here.
     #[test]
-    fn the_header_declares_every_export() {
-        let src = include_str!("lib.rs");
-        let header = include_str!("../include/threers_fluid2d.h");
-        let names = |text: &str, marker: &str| -> Vec<String> {
-            text.match_indices(marker)
-                .map(|(i, _)| {
-                    let rest = &text[i + marker.len()..];
-                    rest[..rest.find('(').unwrap()]
-                        .trim()
-                        .trim_start_matches('*')
-                        .to_string()
-                })
-                .collect()
-        };
-        let mut exported = names(src, "extern \"C\" fn ");
-        exported.retain(|n| n.starts_with("threers_fluid2d_"));
-        let declared: Vec<String> = header
-            .lines()
-            .filter(|l| {
-                l.contains("threers_fluid2d_")
-                    && l.contains('(')
-                    && !l.trim_start().starts_with("//")
-            })
-            .map(|l| {
-                let i = l.find("threers_fluid2d_").unwrap();
-                l[i..l[i..].find('(').unwrap() + i].to_string()
-            })
-            .collect();
-        let mut a = exported.clone();
-        let mut b = declared.clone();
-        a.sort();
-        b.sort();
-        a.dedup();
-        b.dedup();
-        assert_eq!(a, b, "header and library disagree");
-        assert_eq!(
-            a.len(),
-            17,
-            "a function was added or removed: update the header and this count"
-        );
-    }
-
-    #[test]
-    fn the_config_layout_matches_the_header() {
+    fn the_config_layout_is_packed() {
         // Twelve four-byte fields, no padding.
         assert_eq!(std::mem::size_of::<super::ThreersFluid2dConfig>(), 48);
         assert_eq!(std::mem::size_of::<super::ThreersFluid2dSplat>(), 36);

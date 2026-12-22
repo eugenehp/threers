@@ -185,14 +185,12 @@ impl GpuSolver {
         stiff: &[f64],
         diag: &[f64],
     ) -> GpuProblem<'_> {
-        use wgpu::util::DeviceExt;
         let dofs = 8 * per_node;
         let total = stiff.len() * per_node;
         let params = [n as u32, per_node as u32, dofs as u32, total as u32];
         let storage = wgpu::BufferUsages::STORAGE;
         let buffer = |label: &str, data: &[f32], usage: wgpu::BufferUsages| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            crate::gpu::create_buffer_init(&self.device, &wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents: bytemuck::cast_slice(data),
                     usage,
@@ -203,9 +201,7 @@ impl GpuSolver {
 
         GpuProblem {
             solver: self,
-            uniform: self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            uniform: crate::gpu::create_buffer_init(&self.device, &wgpu::util::BufferInitDescriptor {
                     label: Some("cg params"),
                     contents: bytemuck::cast_slice(&params),
                     usage: wgpu::BufferUsages::UNIFORM,

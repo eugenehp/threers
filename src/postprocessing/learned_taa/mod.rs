@@ -26,7 +26,6 @@
 
 use std::sync::Arc;
 
-use wgpu::util::DeviceExt;
 
 const NET_WGSL: &str = include_str!("net.wgsl");
 const NET_MANIFEST: &str = include_str!("net.json");
@@ -526,7 +525,7 @@ impl LearnedTaa {
                 })
             })
             .collect();
-        let weights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let weights = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
             label: Some("threers learned taa weights"),
             contents: NET_WEIGHTS,
             usage: wgpu::BufferUsages::STORAGE,
@@ -641,7 +640,7 @@ impl LearnedTaa {
             compose_layout,
             compose_module,
             compose: Vec::new(),
-            branch: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            branch: crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
                 label: Some("threers learned taa branch"),
                 contents: if NET_COMPOSE.len() > 12 {
                     &NET_COMPOSE[12..]

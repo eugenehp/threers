@@ -560,7 +560,7 @@ fn fs_out(@builtin(position) p : vec4<f32>) -> @location(0) vec4<f32> {
             inv_proj: camera.inv_proj,
             proj: camera.proj,
         };
-        let buffer = wgpu::util::DeviceExt::create_buffer_init(
+        let buffer = crate::gpu::create_buffer_init(
             &*self.device,
             &wgpu::util::BufferInitDescriptor {
                 label: Some("threers postfx uniforms"),

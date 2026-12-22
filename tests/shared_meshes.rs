@@ -403,8 +403,8 @@ fn a_device_goes_with_its_last_renderer() {
     );
 }
 
-/// Two threads upload the same geometry at once: one upload is kept, both
-/// draw with it.
+/// Two threads upload the same geometry at once, both renderers alive
+/// throughout: one upload is kept, and both draw with it.
 #[test]
 fn renderers_on_two_threads_keep_one_upload() {
     let Some(gpu) = gpu() else {
@@ -423,7 +423,11 @@ fn renderers_on_two_threads_keep_one_upload() {
                         let (mut scene, _) = scene_of(g.clone());
                         barrier.wait();
                         rig.render(&mut scene);
-                        rig.renderer.vertex_buffer(&g).expect("uploaded").clone()
+                        let buffer = rig.renderer.vertex_buffer(&g).expect("uploaded").clone();
+                        // Both still hold their upload, or the second to finish
+                        // rightly finds the first's gone and keeps its own.
+                        barrier.wait();
+                        buffer
                     })
                 })
                 .collect();

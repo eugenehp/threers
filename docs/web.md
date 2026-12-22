@@ -2,8 +2,6 @@
 
 Part of the [threers](../README.md) documentation.
 
-# Web (browser)
-
 Build the wasm package and serve the repo root (or use the parity server below):
 
 ```bash
@@ -26,6 +24,31 @@ three.js's do on its 8-bit canvas. An sRGB canvas or render target is encoded
 by the hardware instead, and never twice. Configure the canvas with
 `navigator.gpu.getPreferredCanvasFormat()` and leave colour management to
 threers. `Color` values are linear, as in three.js with colour management on.
+
+## Running the demos locally
+
+Every page under `web/` (the [examples gallery](https://threers.dev/examples/)
+and the demos it links) is served by the parity harness's server, from the
+repository root:
+
+```bash
+cd tests/parity && node server.js
+# open http://localhost:8087/examples/ (the landing page is /web/)
+```
+
+It also listens on the LAN and prints the addresses (`HOST=127.0.0.1` keeps it
+local). Over plain http there, browsers allow WebGL2 but not WebGPU or
+WebCodecs, so:
+
+```bash
+HTTPS=1 node server.js
+```
+
+serves https with a certificate made for localhost and the LAN addresses: from
+mkcert when it is installed (run `mkcert -install` once, and install mkcert's
+`rootCA.pem` on phones), else self-signed (browsers warn once); or give your own
+with `CERT=… KEY=…`. A demo with a wasm of its own needs that wasm built first:
+`web/build-site.sh` builds them all.
 
 ## Large scenes: backends, workers, uploads and memory
 

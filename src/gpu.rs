@@ -388,6 +388,63 @@ async fn request_adapter(
         .map_err(|e| format!("no adapter: {e}"))
 }
 
+/// A buffer made with `contents` in it: `wgpu::util::DeviceExt::create_buffer_init`,
+/// except on the browser's WebGPU, where it is filled by `GPUQueue.writeBuffer`
+/// rather than mapped at creation.
+///
+/// Safari sometimes hands back an empty `ArrayBuffer` from `getMappedRange` on
+/// a buffer it reports as mapped (seen on a 256-byte vertex buffer, 2026-12,
+/// Safari 27.2, intermittently), and wgpu's view over it then throws
+/// `RangeError: Length out of range of buffer` out of the wasm, taking the
+/// renderer under construction with it. A queue write maps nothing. It lands
+/// before anything submitted afterwards, as the mapped contents would, and
+/// adds `COPY_DST` to the usage, which a buffer for `MAP_WRITE` cannot take, so
+/// those are still mapped.
+///
+/// Use this, not `DeviceExt::create_buffer_init`, anywhere a renderer on the
+/// web can reach.
+pub fn create_buffer_init(
+    device: &wgpu::Device,
+    desc: &wgpu::util::BufferInitDescriptor<'_>,
+) -> wgpu::Buffer {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(raw) = device.as_webgpu()
+        && !desc.contents.is_empty()
+        && !desc.usage.contains(wgpu::BufferUsages::MAP_WRITE)
+    {
+        // The size `create_buffer_init` gives it: a multiple of four, which
+        // `writeBuffer` needs of the data too.
+        let len = desc.contents.len() as u64;
+        let size = len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: desc.label,
+            size,
+            usage: desc.usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let target = buffer
+            .as_webgpu()
+            .expect("a WebGPU device makes WebGPU buffers");
+        let written = if len == size {
+            raw.queue()
+                .write_buffer_with_f64_and_u8_slice(target, 0.0, desc.contents)
+        } else {
+            let mut padded = desc.contents.to_vec();
+            padded.resize(size as usize, 0);
+            raw.queue()
+                .write_buffer_with_f64_and_u8_slice(target, 0.0, &padded)
+        };
+        // It throws only for what the descriptor above already rules out (a
+        // size that is not a multiple of four, a destroyed buffer); a buffer
+        // the GPU could not make is an error on the device, as in wgpu.
+        if let Err(e) = written {
+            log::error!("writeBuffer into {:?} failed: {e:?}", desc.label);
+        }
+        return buffer;
+    }
+    wgpu::util::DeviceExt::create_buffer_init(device, desc)
+}
+
 /// Getting a device in a test, and skipping cleanly when there is not one.
 ///
 /// Every GPU test in this crate opens by asking for an adapter and bailing out

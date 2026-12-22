@@ -50,7 +50,7 @@
     "url": "git+https://github.com/eugenehp/threers.git",
     "directory": "crates/threers-node"
   },
-  "homepage": "https://github.com/eugenehp/threers/tree/main/crates/threers-node",
+  "homepage": "https://threers.dev",
   "bugs": {
     "url": "https://github.com/eugenehp/threers/issues"
   },

@@ -964,9 +964,7 @@ impl GpuBackend {
         self.caps.check_storage(accum_bytes, "film accum")?;
 
         let mk = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
-            use wgpu::util::DeviceExt;
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            crate::gpu::create_buffer_init(&self.device, &wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents,
                     usage,
@@ -2996,13 +2994,12 @@ fn build_accel(
     queue: &wgpu::Queue,
     scene: &RaytraceScene,
 ) -> Result<Accel, RaytraceError> {
-    use wgpu::util::DeviceExt;
     let positions: Vec<f32> = scene
         .tris
         .iter()
         .flat_map(|t| t.iter().flat_map(|p| [p.x, p.y, p.z]))
         .collect();
-    let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let vertices = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
         label: Some("pathtrace BLAS vertices"),
         contents: bytemuck::cast_slice(if positions.is_empty() {
             &[0.0f32; 9][..]

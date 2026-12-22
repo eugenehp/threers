@@ -1,0 +1,14 @@
+[package]
+name = "threers-mujoco-ref"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "MuJoCo's side of the threers-physics parity harness: links the real libmujoco (through bindgen) to write reference trajectories and the MJB layout. Built in the parity Docker image only."
+license = "MIT"
+
+# Not a member of the threers workspace: nothing there builds or links
+# MuJoCo. Built by `parity/Dockerfile`.
+[workspace]
+
+[build-dependencies]
+bindgen = "0.72"

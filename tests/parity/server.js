@@ -122,6 +122,12 @@ const handler = (req, res) => {
     }
     let url = req.url.split('?')[0];
     if (url === '/tests/parity' || url === '/tests/parity/') url = '/tests/parity/index.html';
+    // The gallery's address on the site (web/scripts/stage-site.mjs); the
+    // Rust sources beside it are still served from /examples/.
+    if (url === '/examples' || url === '/examples/') url = '/web/examples/index.html';
+    // A folder's index.html, as a static host serves it: /web/ is the
+    // landing page, /web/fem/ the FEM demo.
+    if (url.endsWith('/') && fs.existsSync(path.join(repoRoot, url, 'index.html'))) url += 'index.html';
     if (url === '/') {
         res.writeHead(302, corsHeaders({ Location: '/tests/parity/index.html' }));
         res.end();

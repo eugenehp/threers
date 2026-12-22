@@ -39,6 +39,9 @@ mechanism = []
 assembly = ["mechanism", "threers/assembly-check"]
 # Colliders straight from a `Solid`, with no STL round trip.
 openscad = ["threers/openscad"]
+# `mj`: the joint-space engine, a port of MuJoCo held bit-exact to it by
+# the parity tests (`tests/parity.rs`, run in `parity/Dockerfile`). Opt in.
+mujoco = []
 
 [dependencies]
 # `mesh-bvh` powers triangle-mesh colliders and mesh raycasts. It is a
@@ -127,6 +130,15 @@ name = "zero_gravity_orbits"
 [[test]]
 name = "mechanism"
 required-features = ["mechanism"]
+
+# Against MuJoCo itself, from references its own build wrote.
+[[test]]
+name = "parity"
+required-features = ["mujoco"]
+
+[[test]]
+name = "actuator_callbacks"
+required-features = ["mujoco"]
 
 [[test]]
 name = "servo_half_turn"

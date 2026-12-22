@@ -185,7 +185,6 @@ pub(super) fn displacements(
     f: &[f64],
     product: &dyn Fn(&[f64]) -> Vec<f64>,
 ) -> Option<(Vec<f64>, usize)> {
-    use wgpu::util::DeviceExt;
     let gpu = device()?;
     let nodes = body.nodes.len();
     let total = nodes * 3;
@@ -230,7 +229,7 @@ pub(super) fn displacements(
     let device = &gpu.device;
     let storage = wgpu::BufferUsages::STORAGE;
     let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        threers::gpu::create_buffer_init(device, &wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents,
             usage,
@@ -667,7 +666,6 @@ pub(super) struct DeviceCycle {
 impl DeviceCycle {
     /// `mg` uploaded, or `None` without a device.
     pub(super) fn new(mg: &super::Multigrid, el: &Element) -> Option<DeviceCycle> {
-        use wgpu::util::DeviceExt;
         let gpu = device()?;
         let pipelines = cycle_pipelines(gpu);
         let device = &gpu.device;
@@ -679,7 +677,7 @@ impl DeviceCycle {
             } else {
                 contents
             };
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            threers::gpu::create_buffer_init(device, &wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents,
                 usage,

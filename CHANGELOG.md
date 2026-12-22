@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The demo site moved to <https://threers.dev>, over HTTPS. A landing page (`web/index.html`) at its root: a live threers scene loaded once the page is idle (skipped for reduced motion, Save-Data and slow connections), a WebGPU check that says which demos the browser can run, the same scene in Rust, Browser, Node and Python tabs with highlighted code, and the author and contributors (from GitHub's API at build time). The gallery at `/examples/` (the old `/web/examples/` redirects there), grouped by area with a filter (`?q=`), rewritten card text and WebGL2 / no-GPU badges; every demo also has a short address that forwards to it (`/examples/jelly/`). The guides in `docs/` are pages under `/docs/`, with an index. The site's own pages have light and dark themes (following the system, or chosen), and every page a description, canonical address and social card, with `sitemap.xml`, `robots.txt` and a 404 page (`web/scripts/site-docs.mjs`, `web/scripts/site-seo.mjs`). The landing page's snippets are files CI builds and runs (`examples/landing_cube.rs` by clippy, the Python one by `tests/test_landing.py`) and `web/scripts/landing-snippets.mjs` checks they match. The dev server serves a folder's `index.html`.
 - Clustered lighting: a scene can have hundreds of point and spot lights, each pixel shading only those that reach it.
 - `Renderer::set_auto_instancing`: opaque meshes that share a geometry and a material are drawn as one instanced draw. Off by default.
 - `Renderer::set_occlusion_culling` (`occlusion` feature): meshes wholly behind large nearby ones are not drawn. Off by default.
@@ -91,6 +92,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebTexture.setSrgb` applies to every format with an sRGB twin, compressed
   ones included. The CPU path tracer, post-processing passes, the USD exporter
   and the tensor conversions read every format, BC7 and ASTC included.
+- `threers-physics`: the MuJoCo port, `threers_physics::mj`, is behind the
+  `mujoco` feature, off by default. Its parity tests run in a Docker image,
+  `crates/threers-physics/parity/Dockerfile`, which builds MuJoCo at a pinned
+  commit and the reference tool; `scripts/parity-reference.sh` builds and
+  runs it. See `crates/threers-physics/parity/README.md`.
+- The parity harness's reference tool is Rust (`crates/threers-physics/mujoco-ref`,
+  bindgen over MuJoCo's headers, outside the workspace) in place of
+  `parity/mjref.c` and `scripts/mjb-layout.c`; it writes the same references
+  byte for byte. Plugins are loaded in name order, so MJB files' plugin slots
+  no longer depend on the directory listing.
+
+### Removed
+
+- The last C and C++ sources: the hand-written C headers of
+  `threers-candles`, `threers-fluid-ios` and `threers-fluid2d` (generate one
+  with cbindgen, e.g. `cbindgen --lang c crates/threers-fluid2d -o
+  threers_fluid2d.h`; their header-sync tests went with them), and the
+  OpenEXR read-back of deep EXRs in `tests/deep_exr.rs` (`read_deep.cpp`).
 
 ### Fixed
 

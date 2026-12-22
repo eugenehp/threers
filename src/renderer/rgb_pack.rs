@@ -333,36 +333,32 @@ impl RgbPack {
             if ao.is_some() { 1.0f32 } else { 0.0 },
             if mb_on { shutter } else { 0.0 },
         ];
-        let ubo = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("threers rgb pack params"),
-            size: 208,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: true,
-        });
-        {
-            let mut m = ubo
-                .slice(..)
-                .get_mapped_range_mut()
-                .expect("buffer range is mapped");
-            m.slice(..16).copy_from_slice(bytemuck::cast_slice(&params));
-            m.slice(16..32)
-                .copy_from_slice(bytemuck::cast_slice(&fparams));
-            m.slice(32..96)
-                .copy_from_slice(bytemuck::cast_slice(&inv_vp));
-            m.slice(96..160)
-                .copy_from_slice(bytemuck::cast_slice(&prev_vp));
-            m.slice(160..168)
-                .copy_from_slice(bytemuck::cast_slice(&[ov_w, ov_h]));
-            m.slice(168..176)
-                .copy_from_slice(bytemuck::cast_slice(&[film.vignette, film.grain]));
-            m.slice(176..192)
-                .copy_from_slice(bytemuck::cast_slice(&[film.seed, 0.0f32, 0.0f32, 0.0f32]));
-            // Depth of field is set per frame, like the reprojection: focus
-            // moves and the camera's clip range can too.
-            m.slice(192..208)
-                .copy_from_slice(bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 0.0]));
-        }
-        ubo.unmap();
+        let mut m = [0u8; 208];
+        m[..16].copy_from_slice(bytemuck::cast_slice(&params));
+        m[16..32]
+            .copy_from_slice(bytemuck::cast_slice(&fparams));
+        m[32..96]
+            .copy_from_slice(bytemuck::cast_slice(&inv_vp));
+        m[96..160]
+            .copy_from_slice(bytemuck::cast_slice(&prev_vp));
+        m[160..168]
+            .copy_from_slice(bytemuck::cast_slice(&[ov_w, ov_h]));
+        m[168..176]
+            .copy_from_slice(bytemuck::cast_slice(&[film.vignette, film.grain]));
+        m[176..192]
+            .copy_from_slice(bytemuck::cast_slice(&[film.seed, 0.0f32, 0.0f32, 0.0f32]));
+        // Depth of field is set per frame, like the reprojection: focus
+        // moves and the camera's clip range can too.
+        m[192..208]
+            .copy_from_slice(bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 0.0]));
+        let ubo = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("threers rgb pack params"),
+                contents: &m,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            },
+        );
 
         // A 1x1 stand-in when there is no bloom: the binding must be filled
         // either way, and a branch in the shader on a uniform is cheaper than

@@ -150,19 +150,14 @@ impl Bloom {
         // params: threshold, radius, direction x, direction y
         let ubo = |t: f32, r: f32, dx: f32, dy: f32| {
             let v = [t, r, dx, dy];
-            let b = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("threers bloom params"),
-                size: 16,
-                usage: wgpu::BufferUsages::UNIFORM,
-                mapped_at_creation: true,
-            });
-            b.slice(..)
-                .get_mapped_range_mut()
-                .expect("buffer range is mapped")
-                .slice(..)
-                .copy_from_slice(bytemuck::cast_slice(&v));
-            b.unmap();
-            b
+            crate::gpu::create_buffer_init(
+                &device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("threers bloom params"),
+                    contents: bytemuck::cast_slice(&v),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                },
+            )
         };
 
         let sampled = |binding: u32| wgpu::BindGroupLayoutEntry {
@@ -381,18 +376,14 @@ impl Bloom {
         // 32-byte block.
         let ubo = |t: f32, r: f32, dx: f32, dy: f32, dec: f32| {
             let v = [t, r, dx, dy, dec, 0.0, 0.0, 0.0f32];
-            let b = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("threers bloom raster params"),
-                size: 32,
-                usage: wgpu::BufferUsages::UNIFORM,
-                mapped_at_creation: true,
-            });
-            b.slice(..)
-                .get_mapped_range_mut()
-                .expect("buffer range is mapped")
-                .copy_from_slice(bytemuck::cast_slice(&v));
-            b.unmap();
-            b
+            crate::gpu::create_buffer_init(
+                &device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("threers bloom raster params"),
+                    contents: bytemuck::cast_slice(&v),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                },
+            )
         };
         let bind = |tex: &wgpu::TextureView, u: wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- The site's landing page: web/scripts/stage-site.mjs moves it to /,
+         rewrites https://threers.dev to the site's own address, and fills in
+         the contributors. Its URLs are root-absolute, so it reads the same at
+         /web/ on the dev server. The code blocks are the files they name
+         (web/scripts/landing-snippets.mjs). -->
+    <title>threers: three.js for Rust, WebGPU and WebAssembly</title>
+    <meta name="description" content="threers is a drop-in three.js replacement written in Rust on wgpu. One core renders natively, headless and in the browser on WebGPU or WebGL2, with the THREE.* API, path tracing, physics, CAD and video codecs.">
+    <meta name="keywords" content="three.js, Rust, WebGPU, WebGL2, WebAssembly, wgpu, 3D, renderer, path tracing, Gaussian splats, OpenSCAD, CAD, physics">
+    <meta name="author" content="Eugene Hauptmann">
+    <link rel="canonical" href="https://threers.dev/">
+    <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <link rel="icon" href="/web/landing/favicon.svg" type="image/svg+xml">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="threers">
+    <meta property="og:title" content="threers: three.js for Rust, WebGPU and WebAssembly">
+    <meta property="og:description" content="A drop-in three.js replacement in Rust. One core renders natively, headless and in the browser, with path tracing, physics, CAD and video codecs. Dozens of live demos.">
+    <meta property="og:url" content="https://threers.dev/">
+    <meta property="og:image" content="https://threers.dev/docs/images/dart_frog.jpg">
+    <meta property="og:image:width" content="960">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="A red poison dart frog on a mossy branch, path traced by threers">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="threers: three.js for Rust, WebGPU and WebAssembly">
+    <meta name="twitter:description" content="A drop-in three.js replacement in Rust. One core renders natively, headless and in the browser. Dozens of live demos.">
+    <meta name="twitter:image" content="https://threers.dev/docs/images/dart_frog.jpg">
+
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "@id": "https://threers.dev/#website",
+                "name": "threers",
+                "url": "https://threers.dev/"
+            },
+            {
+                "@type": "SoftwareSourceCode",
+                "name": "threers",
+                "description": "A drop-in three.js replacement for Rust and the browser, on wgpu: one Rust core that runs natively, headless, and as WebAssembly on WebGPU or WebGL2.",
+                "url": "https://threers.dev/",
+                "codeRepository": "https://github.com/eugenehp/threers",
+                "programmingLanguage": ["Rust", "JavaScript", "TypeScript", "Python", "WGSL"],
+                "runtimePlatform": ["WebAssembly", "WebGPU", "WebGL2", "Metal", "Vulkan", "DirectX 12"],
+                "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
+                "keywords": "three.js, Rust, WebGPU, WebAssembly, wgpu, renderer, path tracing",
+                "author": {
+                    "@type": "Person",
+                    "name": "Eugene Hauptmann",
+                    "url": "https://github.com/eugenehp"
+                },
+                "isPartOf": { "@id": "https://threers.dev/#website" }
+            }
+        ]
+    }
+    </script>
+
+    <script src="/web/landing/theme.js"></script>
+    <link rel="stylesheet" href="/web/landing/site.css">
+    <style>
+        .hero { display: grid; grid-template-columns: 1fr 1.05fr; gap: 48px; align-items: center; padding-top: 64px; padding-bottom: 56px; }
+        .hero > * { min-width: 0; }
+        .eyebrow { margin: 0 0 12px; color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+        .hero h1 { margin: 0 0 18px; font-size: clamp(34px, 5vw, 54px); line-height: 1.06; letter-spacing: -0.025em; }
+        .hero h1 em { font-style: normal; color: var(--accent); }
+        .hero .pitch { margin: 0 0 26px; color: var(--muted); font-size: 18px; max-width: 540px; }
+        .buttons { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
+        .install { display: grid; gap: 6px; max-width: 420px; }
+        .install code {
+            display: block; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px;
+            background: var(--panel); font-size: 13px;
+        }
+        .install code::before { content: '$ '; color: var(--muted); }
+
+        /* The pictures, with the live scene (web/landing/hero.js) fading in over them. */
+        .hero-stage { position: relative; border-radius: 10px; overflow: hidden; background: #0b0e13; border: 1px solid var(--border); }
+        .mosaic { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; transition: opacity 0.8s; }
+        .mosaic a { display: block; }
+        .mosaic img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; }
+        .hero-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.8s; pointer-events: none; }
+        .hero-stage.live canvas { opacity: 1; }
+        .hero-stage.live .mosaic { opacity: 0; }
+        .hero-stage .caption {
+            position: absolute; left: 10px; bottom: 10px; padding: 3px 9px; border-radius: 999px;
+            background: rgba(11, 14, 19, 0.75); color: #c9d1d9; font-size: 12px; opacity: 0; transition: opacity 0.8s;
+        }
+        .hero-stage.live .caption { opacity: 1; }
+
+        .why { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; }
+        .why h3 { margin: 0 0 6px; font-size: 16px; }
+        .why p { margin: 0; color: var(--muted); font-size: 15px; }
+        .more { display: inline-block; margin-top: 20px; font-weight: 600; }
+
+        .areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+        .area { padding: 16px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+        .area h3 { margin: 0 0 10px; font-size: 15px; }
+        .area ul { margin: 0; padding: 0; list-style: none; }
+        .area li { padding: 4px 0; color: var(--muted); font-size: 14px; }
+        .area li a { font-weight: 600; }
+
+        .lang-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; }
+        .lang-tabs button {
+            padding: 7px 14px; border: 1px solid var(--border); border-radius: 6px;
+            background: transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+        }
+        .lang-tabs button:hover { color: var(--text); }
+        .lang-tabs button[aria-selected="true"] { background: var(--panel); color: var(--text); border-color: var(--accent); }
+        .panel p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+
+        .people { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+        .person { display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); }
+        .person:hover { border-color: var(--accent); text-decoration: none; }
+        .person img { width: 36px; height: 36px; border-radius: 50%; background: var(--panel-2); }
+        .person small { display: block; color: var(--muted); font-size: 12px; }
+        .people h3 { flex-basis: 100%; margin: 8px 0 0; font-size: 15px; }
+        .people + .people { margin-top: 24px; }
+
+        @media (max-width: 860px) {
+            .hero { grid-template-columns: 1fr; padding-top: 40px; gap: 32px; }
+        }
+    </style>
+</head>
+<body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+        <div class="wrap">
+            <a class="brand" href="/web/"><img src="/web/landing/favicon.svg" alt="" width="22" height="22">threers</a>
+            <nav aria-label="Site">
+                <a href="/examples/">Examples</a>
+                <a href="/docs/">Docs</a>
+                <a class="wide" href="https://docs.rs/threers">API</a>
+                <a href="https://github.com/eugenehp/threers">GitHub</a>
+                <button class="theme-btn" id="theme-btn" type="button">◑ system</button>
+            </nav>
+        </div>
+    </header>
+
+    <main id="main">
+        <div class="wrap hero">
+            <div>
+                <p class="eyebrow">Open source · Rust · WebGPU</p>
+                <h1>three.js, <em>rebuilt in Rust</em>.</h1>
+                <p class="pitch">threers keeps the <code>THREE.*</code> API you know and runs it on one Rust core:
+                    natively, headless on a server, and in the browser as WebAssembly on WebGPU or WebGL2.
+                    Bring your three.js code; change an import.</p>
+                <div class="buttons">
+                    <a class="button primary" href="/examples/">Try the live demos</a>
+                    <a class="button" href="#start">Get started</a>
+                </div>
+                <div class="install">
+                    <code>cargo add threers</code>
+                    <code>npm i @threers/threers</code>
+                </div>
+                <p class="gpu-note" role="status"></p>
+            </div>
+            <div class="hero-stage" id="hero-stage">
+                <div class="mosaic">
+                    <a href="/web/examples/jelly.html" title="Gummy creatures"><img src="/web/examples/thumbs/jelly.webp" alt="Gummy creatures that tear and grow back" width="480" height="300"></a>
+                    <a href="/web/examples/fur.html" title="Fur and hair"><img src="/web/examples/thumbs/fur.webp" alt="Shell fur and strand hair" width="480" height="300"></a>
+                    <a href="/web/splats.html" title="Gaussian splats"><img src="/web/examples/thumbs/splats.webp" alt="A Gaussian splat capture" width="480" height="300"></a>
+                    <a href="/web/examples/dunes.html" title="Dunes"><img src="/web/examples/thumbs/dunes.webp" alt="Wind-blown sand dunes" width="480" height="300"></a>
+                    <a href="/web/examples/flipboard.html" title="Split-flap board"><img src="/web/examples/thumbs/flipboard.webp" alt="A split-flap departures board" width="480" height="300"></a>
+                    <a href="/web/ocean.html" title="Ocean water"><img src="/web/examples/thumbs/ocean.webp" alt="Open ocean water at sunset" width="480" height="300"></a>
+                    <a href="/web/fem/" title="Finite elements"><img src="/web/examples/thumbs/fem.webp" alt="A stress field from finite elements" width="480" height="300"></a>
+                    <a href="/web/examples/earth.html" title="Earth, sun and flare"><img src="/web/examples/thumbs/earth.webp" alt="The Earth lit by the sun" width="480" height="300"></a>
+                    <a href="/web/examples/materials.html" title="Materials"><img src="/web/examples/thumbs/materials.webp" alt="A grid of physically based materials" width="480" height="300"></a>
+                </div>
+                <canvas aria-hidden="true"></canvas>
+                <span class="caption">live: threers in WebAssembly, in this page</span>
+            </div>
+        </div>
+
+        <section class="section">
+            <div class="wrap">
+                <h2>Why threers</h2>
+                <p class="lead">three.js made 3D on the web approachable. threers brings that API to places a
+                    browser library can't go, and adds what a renderer in Rust can do.</p>
+                <div class="why">
+                    <div>
+                        <h3>The API you already know</h3>
+                        <p>A JavaScript shim exposes <code>THREE.*</code>: scenes, meshes, materials, loaders,
+                            controls and post-processing, compared with three.js scene by scene.</p>
+                    </div>
+                    <div>
+                        <h3>One core, everywhere</h3>
+                        <p>The same Rust renders in the browser, in a desktop or mobile app, on Apple Vision Pro,
+                            and on a server with no window, from Rust, JavaScript, Node or Python.</p>
+                    </div>
+                    <div>
+                        <h3>More than a renderer</h3>
+                        <p>Path tracing, Gaussian splats, soft bodies, fluids, rigid bodies, FEM, OpenSCAD and
+                            exact CAD booleans, geometry nodes, and video encoders and decoders.</p>
+                    </div>
+                    <div>
+                        <h3>Pure Rust, no system libraries</h3>
+                        <p>Codecs, fonts, image formats and CAD kernels are written in Rust, so the whole
+                            engine compiles to WebAssembly.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="wrap">
+                <h2>Live in your browser</h2>
+                <p class="lead">Every demo is the same Rust core compiled to WebAssembly, most with their source
+                    beside them. Nothing to install.</p>
+                <div class="cards">
+                    <a class="card" href="/web/examples/jelly.html">
+                        <img src="/web/examples/thumbs/jelly.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Gummy creatures</strong>
+                        <span>Pull a jellyfish, gecko or bear apart and watch it grow back: soft bodies built from signed distance fields.</span>
+                    </a>
+                    <a class="card" href="/web/splats.html">
+                        <img src="/web/examples/thumbs/splats.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Gaussian splats</strong>
+                        <span>Open a captured scene of millions of splats, sorted every frame. Drop in your own PLY or .spz.</span>
+                        <span class="badges"><span class="badge">WebGL2</span></span>
+                    </a>
+                    <a class="card" href="/web/examples/fur.html">
+                        <img src="/web/examples/thumbs/fur.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Fur and hair</strong>
+                        <span>Shell fur and strand hair that move with wind and inertia and cast shadows, free of aliasing.</span>
+                    </a>
+                    <a class="card" href="/web/fem/">
+                        <img src="/web/examples/thumbs/fem.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Finite and boundary elements</strong>
+                        <span>Mesh a part, then solve stress, vibration and heat, and a loudspeaker's sound field.</span>
+                    </a>
+                    <a class="card" href="/web/examples/flipboard.html">
+                        <img src="/web/examples/thumbs/flipboard.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Split-flap board</strong>
+                        <span>Type your own messages and watch every flap turn. Export a GIF, an MP4 or an animated USDZ.</span>
+                    </a>
+                    <a class="card" href="/web/openscad-playground.html">
+                        <img src="/web/examples/thumbs/openscad-playground.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>OpenSCAD playground</strong>
+                        <span>Write OpenSCAD and see the part as you type, on an exact, watertight CSG kernel.</span>
+                    </a>
+                    <a class="card" href="/web/examples/dunes.html">
+                        <img src="/web/examples/thumbs/dunes.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Dunes</strong>
+                        <span>A sea of sand shaped by the wind under a desert sky.</span>
+                    </a>
+                    <a class="card" href="/web/geometry-nodes/editor.html">
+                        <img src="/web/examples/thumbs/geometry-nodes-editor.webp" alt="" width="480" height="300" loading="lazy">
+                        <strong>Geometry nodes</strong>
+                        <span>Build geometry from a graph of nodes and see the result in 3D as you wire it.</span>
+                    </a>
+                </div>
+                <a class="more" href="/examples/">All the demos →</a>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="wrap">
+                <h2>What's in it</h2>
+                <p class="lead">The core is always on: scene graph, geometry, PBR materials, lights and shadows,
+                    custom WGSL, post-processing, controls, animation, and loaders for glTF, OBJ, STL, PLY, FBX,
+                    Collada, HDR and EXR. Everything else is a Cargo feature away.</p>
+                <div class="areas">
+                    <div class="area">
+                        <h3>Rendering</h3>
+                        <ul>
+                            <li><a href="/docs/materials.md">Materials</a>: clearcoat, transmission, sheen, iridescence, IBL, area lights</li>
+                            <li><a href="/docs/path-tracing.md">Path tracing</a> on CPU and GPU, with denoising</li>
+                            <li><a href="/docs/splats.md">Gaussian splats</a> on WebGPU, WebGL2 and Metal</li>
+                            <li><a href="/docs/planets.md">Planets</a>, atmospheres and starfields</li>
+                        </ul>
+                    </div>
+                    <div class="area">
+                        <h3>Simulation</h3>
+                        <ul>
+                            <li><a href="/docs/particles.md">Particles, snow and sand</a> that pile up and drift</li>
+                            <li><a href="/docs/softbody.md">Soft bodies</a> that tear and grow back</li>
+                            <li><a href="/docs/fluid.md">Fluids</a> in 2D and 3D as render passes</li>
+                            <li><a href="/docs/physics.md">Rigid bodies</a> and <a href="/docs/fem.md">FEM / BEM</a></li>
+                        </ul>
+                    </div>
+                    <div class="area">
+                        <h3>Geometry and CAD</h3>
+                        <ul>
+                            <li><a href="/docs/geometry_nodes.md">Geometry nodes</a>, about 215 of them</li>
+                            <li><a href="/docs/sdf.md">Signed distance fields</a>, meshed or ray marched</li>
+                            <li><a href="/docs/openscad.md">OpenSCAD</a> and <a href="/docs/mesh-bvh-csg.md">BVH CSG</a></li>
+                            <li>NURBS, B-rep and STEP; <a href="/docs/lattices.md">lattices</a></li>
+                        </ul>
+                    </div>
+                    <div class="area">
+                        <h3>Media and interchange</h3>
+                        <ul>
+                            <li><a href="/docs/codecs.md">Video</a>: pure-Rust encoders and decoders, video on meshes to 8K</li>
+                            <li><a href="/docs/usd.md">USD</a>, <a href="/docs/gltf.md">glTF</a>, Draco, KTX2, Alembic</li>
+                            <li><a href="/docs/marks.md">Map layers</a> and <a href="/docs/colors.md">colour</a></li>
+                            <li><a href="/docs/captions.md">Captions</a> and <a href="/docs/svg.md">SVG</a> output</li>
+                        </ul>
+                    </div>
+                    <div class="area">
+                        <h3>Platforms</h3>
+                        <ul>
+                            <li><a href="/docs/web.md">Web</a> on WebGPU or <a href="/docs/webgl.md">WebGL2</a></li>
+                            <li><a href="/docs/headless-render.md">Headless</a> rendering with no window</li>
+                            <li><a href="/docs/apple-platforms.md">Metal and visionOS</a>, <a href="/docs/android.md">Android</a></li>
+                            <li><a href="/docs/xr.md">XR</a> on WebXR and Apple Vision Pro</li>
+                        </ul>
+                    </div>
+                    <div class="area">
+                        <h3>Apps and games</h3>
+                        <ul>
+                            <li><a href="/docs/embedding.md">Embedding</a> in Tauri, Wry, winit or raw handles</li>
+                            <li><a href="/docs/ecs.md">threers-ecs</a>: entities, systems, input, sound, replays</li>
+                            <li><a href="/docs/deploying.md">Deploying</a> as a static site</li>
+                            <li><a href="/docs/bindings.md">Bindings</a> for Python and Node</li>
+                        </ul>
+                    </div>
+                </div>
+                <a class="more" href="/docs/">All the documentation →</a>
+            </div>
+        </section>
+
+        <section class="section" id="start">
+            <div class="wrap">
+                <h2>Get started</h2>
+                <p class="lead">The same scene, a lit orange cube, in each language: rendered to a PNG with no
+                    window from Rust, Node and Python, and drawn as three.js in the browser.</p>
+                <div class="lang-tabs" role="tablist" aria-label="Language">
+                    <button type="button" role="tab" id="tab-rust" aria-controls="panel-rust" aria-selected="true" data-tab="rust">Rust</button>
+                    <button type="button" role="tab" id="tab-js" aria-controls="panel-js" aria-selected="false" tabindex="-1" data-tab="js">Browser</button>
+                    <button type="button" role="tab" id="tab-node" aria-controls="panel-node" aria-selected="false" tabindex="-1" data-tab="node">Node</button>
+                    <button type="button" role="tab" id="tab-python" aria-controls="panel-python" aria-selected="false" tabindex="-1" data-tab="python">Python</button>
+                </div>
+                <div class="panel" role="tabpanel" id="panel-rust" aria-labelledby="tab-rust" data-panel="rust">
+                    <p><code>cargo add threers</code> · <a href="/docs/getting-started.md">getting started</a></p>
+<pre data-lang="rust" data-snippet="examples/landing_cube.rs">use threers::prelude::*;
+
+fn main() {
+    let mut scene = Scene::new();
+    scene.add(Object3D::mesh(Mesh::new(
+        BoxGeometry::new(1.0, 1.0, 1.0),
+        Material::Standard(StandardMaterial::new(Color::from_hex(0xff8844))),
+    )));
+    let mut sun = DirectionalLight::new(Color::WHITE, 3.0);
+    sun.direction = Vector3::new(-1.0, -2.0, -1.5).normalize();
+    scene.add_light(sun);
+    scene.add_light(AmbientLight::new(Color::WHITE, 0.4));
+
+    let mut camera = PerspectiveCamera::new(50.0, 16.0 / 9.0, 0.1, 100.0);
+    camera.position = Vector3::new(3.0, 2.0, 4.0);
+    camera.look_at(Vector3::ZERO);
+
+    let mut renderer = HeadlessRenderer::builder().size(1280, 720).build().unwrap();
+    renderer.set_msaa(4); // antialiasing: off by default, as in three.js
+    let rgba = renderer.render_to_rgba(&amp;mut scene, &amp;camera);
+    std::fs::write("cube.png", threers::encode_png(1280, 720, &amp;rgba)).unwrap();
+}</pre>
+                </div>
+                <div class="panel" role="tabpanel" id="panel-js" aria-labelledby="tab-js" data-panel="js" hidden>
+                    <p><code>npm i @threers/threers</code> · the <code>THREE.*</code> API on WebGPU or WebGL2, so three.js code runs with an import change</p>
+<pre data-lang="js" data-snippet="crates/threers-js/examples/landing_cube.mjs">import THREE, { initThreers } from '@threers/threers';
+
+await initThreers();
+const canvas = document.querySelector('canvas');
+const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
+const scene = new THREE.Scene();
+scene.add(new THREE.Mesh(
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshStandardMaterial({ color: 0xff8844 }),
+));
+scene.add(new THREE.DirectionalLight(0xffffff, 3));
+scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+
+const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
+camera.position.set(3, 2, 4);
+camera.lookAt(0, 0, 0);
+renderer.render(scene, camera);</pre>
+                </div>
+                <div class="panel" role="tabpanel" id="panel-node" aria-labelledby="tab-node" data-panel="node" hidden>
+                    <p>The native addon, headless on the host's GPU with no wasm · not on npm yet: build
+                        <a href="https://github.com/eugenehp/threers/tree/main/crates/threers-node">crates/threers-node</a>
+                        with <code>npm i &amp;&amp; npm run build</code></p>
+<pre data-lang="js" data-snippet="crates/threers-node/examples/landing_cube.cjs">const { Scene, PerspectiveCamera, HeadlessRenderer } = require('threers-node');
+const fs = require('node:fs');
+
+const scene = new Scene();
+scene.setBackground(0x202030);
+scene.addBox(1, 1, 1, 0xff8844, 0, 0.5, 0);
+scene.addAmbientLight(0xffffff, 0.4);
+scene.addDirectionalLight(0xffffff, 3, { x: 3, y: 5, z: 4 });
+
+const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 100);
+camera.setPosition(3, 2, 4);
+camera.lookAt(0, 0.5, 0);
+
+const renderer = new HeadlessRenderer(1280, 720);
+fs.writeFileSync('cube.png', renderer.renderPng(scene, camera));</pre>
+                </div>
+                <div class="panel" role="tabpanel" id="panel-python" aria-labelledby="tab-python" data-panel="python" hidden>
+                    <p>Not on PyPI yet: build
+                        <a href="https://github.com/eugenehp/threers/tree/main/crates/threers-py">crates/threers-py</a>
+                        with <code>maturin develop</code></p>
+<pre data-lang="python" data-snippet="crates/threers-py/examples/landing_cube.py">import threers
+
+scene = threers.Scene()
+scene.set_background(0x202030)
+scene.add_box(1, 1, 1, color=0xff8844, y=0.5)
+scene.add_ambient_light(0xFFFFFF, 0.4)
+scene.add_directional_light(0xFFFFFF, 3.0, position=(3, 5, 4))
+
+camera = threers.PerspectiveCamera(50, 16 / 9, 0.1, 100)
+camera.set_position(3, 2, 4)
+camera.look_at(0, 0.5, 0)
+
+renderer = threers.HeadlessRenderer(1280, 720)
+renderer.set_msaa(4)  # antialiasing: off by default, as in three.js
+with open("cube.png", "wb") as f:
+    f.write(renderer.render_png(scene, camera))</pre>
+                </div>
+            </div>
+        </section>
+
+        <section class="section" id="people">
+            <div class="wrap">
+                <h2>Who makes it</h2>
+                <p class="lead">threers is open source under MIT and Apache-2.0. Issues, demos and pull requests
+                    are welcome: see <a href="https://github.com/eugenehp/threers/blob/main/CONTRIBUTING.md">contributing</a>.</p>
+                <div class="people">
+                    <h3>Author</h3>
+                    <a class="person" href="https://github.com/eugenehp" rel="author">
+                        <img src="https://github.com/eugenehp.png?size=72" alt="" width="36" height="36" loading="lazy">
+                        <span>Eugene Hauptmann<small>creator and maintainer</small></span>
+                    </a>
+                </div>
+                <div class="people" id="contributors">
+                    <h3>Contributors</h3>
+                    <!-- contributors -->
+                    <a href="https://github.com/eugenehp/threers/graphs/contributors">Everyone who has contributed, on GitHub →</a>
+                    <!-- /contributors -->
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="wrap">
+            <span>threers · MIT AND Apache-2.0 · © Eugene Hauptmann and contributors</span>
+            <nav aria-label="Footer">
+                <a href="/examples/">Examples</a>
+                <a href="/docs/">Docs</a>
+                <a href="/tests/parity/">Parity with three.js</a>
+                <a href="https://github.com/eugenehp/threers/blob/main/CHANGELOG.md">Changelog</a>
+                <a href="https://crates.io/crates/threers">crates.io</a>
+                <a href="https://www.npmjs.com/package/@threers/threers">npm</a>
+                <a href="https://github.com/eugenehp/threers">Source</a>
+            </nav>
+        </div>
+    </footer>
+
+    <script type="module">
+        import { highlightAll } from '/web/landing/highlight.js';
+        import { showGpuNote } from '/web/landing/webgpu.js';
+        import { startHero } from '/web/landing/hero.js';
+
+        highlightAll();
+        showGpuNote();
+        startHero(document.getElementById('hero-stage'));
+
+        // The Get started tabs: click, or the arrow keys between them.
+        const tabs = [...document.querySelectorAll('.lang-tabs [role=tab]')];
+        const select = (tab) => {
+            for (const t of tabs) {
+                const on = t === tab;
+                t.setAttribute('aria-selected', String(on));
+                t.tabIndex = on ? 0 : -1;
+                document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+            }
+        };
+        tabs.forEach((tab, i) => {
+            tab.addEventListener('click', () => select(tab));
+            tab.addEventListener('keydown', (e) => {
+                const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+                if (!step) return;
+                const next = tabs[(i + step + tabs.length) % tabs.length];
+                select(next);
+                next.focus();
+            });
+        });
+    </script>
+</body>
+</html>

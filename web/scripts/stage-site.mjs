@@ -33,6 +33,19 @@
 //   `BASE=/threers` prefixes every root-absolute `/web/`, `/tests/` and
 //   `/examples/` URL in the copy. Leave it empty for a host that serves the
 //   site at its root.
+// - **The site's layout.** The landing page (`web/index.html`) goes to `/`
+//   and the gallery (`web/examples/index.html`) to `/examples/`, beside the
+//   Rust sources there; links to either are renamed to match, and their old
+//   addresses (`/web/`, `/web/examples/`) are left as redirects. On the dev
+//   server they stay where they are in the repository.
+// - **Docs and search.** `docs/*.md` become pages under `/docs/`
+//   (web/scripts/site-docs.mjs). Every demo page gets a description, a
+//   canonical address and a social card from its gallery card, and a short
+//   address that forwards to it (`/examples/jelly/`); the landing page gets
+//   its contributors from GitHub's API (`GITHUB_TOKEN` when set;
+//   `CONTRIBUTORS=0` skips it); and `sitemap.xml`, `robots.txt` and a 404
+//   page are written (web/scripts/site-seo.mjs). Absolute URLs use `SITE_URL`
+//   (default `https://threers.dev` plus `BASE`).
 // - **The parity compare** (`tests/parity/`, the files git tracks there) and
 //   the Rust sources the code panels show (`/examples/*.rs`), which live
 //   outside `web/` but are linked from it.
@@ -53,6 +66,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { buildDocs } from './site-docs.mjs';
+import {
+  DEFAULT_IMAGE, fillContributors, readGallery, sitePage, tagPages, writeAliases, writeSitemap,
+} from './site-seo.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const web = path.join(repo, 'web');
@@ -64,6 +81,8 @@ const maxFileMb = Number(process.env.MAX_FILE_MB || 25);
 const strict = process.env.STRICT === '1';
 // '' or '/threers': one leading slash, no trailing one.
 const base = (process.env.BASE || '').replace(/^\/*/, '/').replace(/\/+$/, '');
+// The site's address, base included, for canonical and social-card URLs.
+const siteUrl = (process.env.SITE_URL || `https://threers.dev${base}`).replace(/\/+$/, '');
 
 if (!fs.existsSync(path.join(web, 'pkg', 'threers_bg.wasm'))) {
   console.error('web/pkg/threers_bg.wasm is missing: run `VARIANT=mini ./web/build.sh` (or full) first.');
@@ -137,6 +156,80 @@ for (const f of walk(siteWeb).filter((f) => /\.(js|html)$/.test(f))) {
   }
 }
 
+// --- layout ----------------------------------------------------------------------
+
+// Relative, so it holds under any base path.
+const redirect = (to, title) =>
+  `<!doctype html><meta charset="utf-8"><title>${title}</title><meta name="robots" content="noindex">` +
+  `<meta http-equiv="refresh" content="0; url=${to}"><a href="${to}">${title}</a>\n`;
+fs.renameSync(path.join(siteWeb, 'index.html'), path.join(out, 'index.html'));
+fs.mkdirSync(path.join(out, 'examples'), { recursive: true });
+fs.renameSync(path.join(siteWeb, 'examples', 'index.html'), path.join(out, 'examples', 'index.html'));
+// `"/web/"` → `"/"` and `"/web/examples/"` → `"/examples/"`: the two pages
+// themselves, not anything inside their old directories.
+const movedUrl = /(["'`=])\/web\/(examples\/)?(?=["'`#?])/g;
+for (const f of walk(out).filter((f) => textExt.test(f))) {
+  const s = fs.readFileSync(f, 'utf8');
+  const t = s.replace(movedUrl, '$1/$2');
+  if (t !== s) fs.writeFileSync(f, t);
+}
+fs.writeFileSync(path.join(siteWeb, 'index.html'), redirect('../', 'threers'));
+fs.writeFileSync(path.join(siteWeb, 'examples', 'index.html'), redirect('../../examples/', 'threers examples'));
+
+// --- docs and search -------------------------------------------------------------
+
+// The pages name the site as https://threers.dev; a staging for elsewhere
+// (a project site, a preview) names its own address instead.
+if (siteUrl !== 'https://threers.dev') {
+  for (const f of walk(out).filter((f) => f.endsWith('.html'))) {
+    const s = fs.readFileSync(f, 'utf8');
+    const t = s.replaceAll('https://threers.dev', siteUrl);
+    if (t !== s) fs.writeFileSync(f, t);
+  }
+}
+const page = ({ path: pagePath, ...rest }) => sitePage({ siteUrl, pagePath, current: 'docs', ...rest });
+const docs = await buildDocs({ repo, out, page });
+// `/docs/materials.md` on the dev server (which serves the Markdown) is
+// `/docs/materials.html` here.
+const docLink = /(["'=])\/docs\/([\w-]+)\.md(?=[#"'])/g;
+for (const f of walk(out).filter((f) => /\.(html|m?js)$/.test(f))) {
+  const s = fs.readFileSync(f, 'utf8');
+  const t = s.replace(docLink, (m, q, name) =>
+    fs.existsSync(path.join(repo, 'docs', `${name}.md`)) ? `${q}/docs/${name}.html` : m);
+  if (t !== s) fs.writeFileSync(f, t);
+}
+// The landing page's social card.
+fs.mkdirSync(path.join(out, path.dirname(DEFAULT_IMAGE)), { recursive: true });
+fs.copyFileSync(path.join(repo, DEFAULT_IMAGE), path.join(out, DEFAULT_IMAGE));
+
+const cards = readGallery(fs.readFileSync(path.join(out, 'examples', 'index.html'), 'utf8'));
+const demos = tagPages({ out, siteUrl, cards, htmlFiles: walk(out).filter((f) => f.endsWith('.html')) });
+const aliases = writeAliases({ out, siteUrl, cards });
+const contributors = process.env.CONTRIBUTORS === '0'
+  ? { ok: false, reason: 'CONTRIBUTORS=0' }
+  : await fillContributors({
+    file: path.join(out, 'index.html'),
+    repoSlug: process.env.GITHUB_REPOSITORY || 'eugenehp/threers',
+    token: process.env.GITHUB_TOKEN,
+    exclude: ['eugenehp'], // shown as the author
+  });
+// GitHub Pages serves this for any missing path, at any depth, so its links
+// are root-absolute (and rebased below like every other page's).
+fs.writeFileSync(path.join(out, '404.html'), sitePage({
+  siteUrl, pagePath: '/404.html', title: 'Not found · threers', noindex: true,
+  body: `<div class="wrap not-found">
+    <h1>Nothing here</h1>
+    <p class="lead">That page doesn't exist, or it moved when the site did. The demos are now under
+      <a href="/examples/">/examples/</a>, and the guides under <a href="/docs/">/docs/</a>.</p>
+    <p><a class="button primary" href="/">Home</a> <a class="button" href="/examples/">Live demos</a>
+      <a class="button" href="/docs/">Docs</a></p>
+</div>`,
+}));
+writeSitemap({
+  out, siteUrl,
+  paths: ['/', '/examples/', ...docs.map((d) => d.path), ...demos, '/tests/parity/'],
+});
+
 // --- hashed wasm -------------------------------------------------------------
 
 const renames = []; // [old basename, new basename, site path]
@@ -197,20 +290,22 @@ if (main) {
 // A root-absolute URL into the site: after a quote, `(` (CSS `url(…)`) or `=`
 // (an unquoted attribute), so `./web/build.sh` in prose and `https://…/web/`
 // are left alone.
-const rootUrl = /(["'`(=])\/(web|tests|examples)\//g;
+const rootUrl = /(["'`(=])\/(web|tests|examples|docs)\//g;
 let rebased = 0;
 if (base) {
   for (const f of walk(out).filter((f) => textExt.test(f))) {
     const s = fs.readFileSync(f, 'utf8');
     const t = s.replace(rootUrl, `$1${base}/$2/`);
-    if (t !== s) { fs.writeFileSync(f, t); rebased++; }
+    // and the landing page's own link, `href="/"`.
+    const u = t.replace(/(href=["'])\/(?=["'#?])/g, `$1${base}/`);
+    if (u !== s) { fs.writeFileSync(f, u); rebased++; }
   }
 }
 
 // --- link check ------------------------------------------------------------------
 
 // Literal URLs only: a template's `${…}` part cannot be resolved here.
-const linkUrl = new RegExp(`["'\`(=]${base.replace(/\//g, '\\/')}\\/((?:web|tests|examples)\\/[^"'\`)\\s?#$]*)["'\`)?#]`, 'g');
+const linkUrl = new RegExp(`["'\`(=]${base.replace(/\//g, '\\/')}\\/((?:web|tests|examples|docs)\\/[^"'\`)\\s?#$]*)["'\`)?#]`, 'g');
 const missing = new Map(); // target → pages naming it
 for (const f of walk(out).filter((f) => /\.(html|m?js|css)$/.test(f))) {
   for (const m of fs.readFileSync(f, 'utf8').matchAll(linkUrl)) {
@@ -257,7 +352,6 @@ fs.writeFileSync(path.join(out, 'vercel.json'), JSON.stringify({
     ] },
     { source: '/(.*)', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] },
   ],
-  redirects: [{ source: '/', destination: '/web/examples/', permanent: false }],
 }, null, 2) + '\n');
 fs.writeFileSync(path.join(out, '_headers'), `# Netlify and Cloudflare Pages. Every wasm here is content-hashed.
 /*.wasm
@@ -270,18 +364,7 @@ fs.writeFileSync(path.join(out, '_headers'), `# Netlify and Cloudflare Pages. Ev
 /*
   X-Content-Type-Options: nosniff
 `);
-fs.writeFileSync(path.join(out, '_redirects'), '/  /web/examples/  302\n');
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
-// Relative, so it holds under any base path.
-fs.writeFileSync(path.join(out, 'index.html'),
-  '<!doctype html><meta charset="utf-8"><title>threers</title>' +
-  '<meta http-equiv="refresh" content="0; url=web/examples/">' +
-  '<a href="web/examples/">threers examples</a>\n');
-// GitHub Pages serves this for any missing path, at any depth, so its link is
-// absolute.
-fs.writeFileSync(path.join(out, '404.html'),
-  '<!doctype html><meta charset="utf-8"><title>threers · not found</title>' +
-  `<p>Not found. <a href="${base}/web/examples/">threers examples</a>\n`);
 
 // --- precompress -----------------------------------------------------------------
 
@@ -307,6 +390,8 @@ const brOf = (f) => zlib.brotliCompressSync(fs.readFileSync(path.join(out, f)), 
 console.log(`==> site staged in ${path.relative(repo, out) || out}`);
 console.log(`    ${renames.length} wasm hashed, ${minified} JS minified, ${preloaded} pages preloaded, ${all.length} files, ${mb(total)} MB`);
 if (base) console.log(`    base ${base}: ${rebased} files rebased`);
+console.log(`    ${siteUrl}: ${docs.length} docs pages, ${demos.length} demos tagged, ${aliases.length} short addresses, ` +
+  (contributors.ok ? `${contributors.count} contributors` : `contributors left as a link (${contributors.reason})`));
 for (const { f, n } of all.filter((x) => !/\.(br|gz|map)$/.test(x.f)).sort((a, b) => b.n - a.n).slice(0, 6)) {
   console.log(`    ${mb(n).padStart(7)} MB  ${f}  (≈${mb(brOf(f))} MB brotli)`);
 }
