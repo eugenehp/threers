@@ -1,12 +1,17 @@
-# Build & publish language packages (multi-arch)
-
-# npm ESM (wasm) — arch-independent
+# The whole release, from one `v*` tag push: every crate to crates.io, the
+# npm packages (wasm, and the native addon for five platforms), the PyPI
+# wheels for the same five, then the GitHub release with its changelog
+# section. Every registry publishes by trusted publishing (OIDC), so the
+# repository holds no registry token; each package names this workflow file,
+# which is why it keeps its old name. docs/releasing.md has the setup.
+#
+# Safe to rerun: what is already on a registry is skipped.
 name: release-language-packages
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish to registries (needs secrets on tag push anyway)'
+        description: 'Publish to the registries (a tag push always does)'
         required: false
         default: 'false'
         type: boolean
@@ -24,6 +29,35 @@ env:
   PUBLISH: ${{ startsWith(github.ref, 'refs/tags/') || inputs.publish }}
 
 jobs:
+  # crates.io, through scripts/release-all.sh: in dependency order, skipping
+  # what is up, and waiting out crates.io's limit on new crates. A crate's
+  # trusted publisher can only be set once it exists, so a crate's first
+  # version is published by hand (`TARGETS=crates PUBLISH=1
+  # ./scripts/release-all.sh publish`).
+  crates:
+    name: crates.io
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    runs-on: ubuntu-latest
+    # The rate limit on new crates can ask for a wait of an hour or more.
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      # cargo publish builds every crate from its tarball to check it.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crates-publish
+      # A short-lived token for this run, from the workflow's OIDC identity.
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish
+        run: TARGETS=crates PUBLISH=1 ./scripts/release-all.sh publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CRATES_UP_OK: '1'
+
   npm-esm:
     name: npm @threers/threers (wasm ESM)
     runs-on: ubuntu-latest
@@ -236,3 +270,39 @@ jobs:
         with:
           packages-dir: wheels/
           skip-existing: true
+
+  # The GitHub release, once every registry has the version: its notes are the
+  # version's section of CHANGELOG.md. Not for a manual run, which has no tag,
+  # and left alone if the release was already made by hand.
+  github-release:
+    name: GitHub release
+    needs: [crates, npm-esm, napi-publish, pypi-publish]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release notes from the changelog
+        run: |
+          python3 - "${GITHUB_REF_NAME#v}" > notes.md <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          text = open("CHANGELOG.md").read()
+          m = re.search(rf"(?ms)^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text)
+          if not m:
+              sys.exit(f"CHANGELOG.md has no section for {version}")
+          body = re.sub(r"(?m)^\[[^\]]+\]: http\S+$", "", m.group(1)).strip()
+          print(body)
+          print(f"\nThe full list is in the [changelog](https://threers.dev/changelog/{version}.html).")
+          PY
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists; leaving it"
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "threers ${GITHUB_REF_NAME#v}" --notes-file notes.md

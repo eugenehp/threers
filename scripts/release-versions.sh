@@ -297,9 +297,15 @@ for p in json.load(sys.stdin)["packages"]:
   done
   # Only fatal when this release publishes crates (release-all.sh sets
   # CHECK_CRATES); an npm- or PyPI-only release leaves the index alone.
+  # CRATES_UP_OK=1 (the release workflow, rerun after its crates went up, or
+  # with them published by hand): nothing to publish is then not a mistake.
   if (( checked && ! pending )); then
-    printf "  every crate is already on crates.io at its local version — bump first\n"
-    [[ "${CHECK_CRATES:-1}" == "1" ]] && drift=1
+    if [[ "${CRATES_UP_OK:-0}" == "1" ]]; then
+      printf "  every crate is already on crates.io at its local version — nothing to publish\n"
+    else
+      printf "  every crate is already on crates.io at its local version — bump first\n"
+      [[ "${CHECK_CRATES:-1}" == "1" ]] && drift=1
+    fi
   fi
 fi
 

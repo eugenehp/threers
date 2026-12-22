@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.5] — 2026-12-22
 
+### Changed
+
+- A release is one tag push: `.github/workflows/release-language-packages.yml` now publishes every crate to crates.io as well as the npm packages and PyPI wheels, then creates the GitHub release from the version's changelog section. Every registry publishes by trusted publishing (OIDC), with no registry token in the repository; `docs/releasing.md` has the setup. The PyPI Linux wheels are built through zig, so they carry a `manylinux` tag on any runner (on Ubuntu 26.04 the x86_64 one came out `linux_x86_64`, which PyPI refuses).
+
 ### Fixed
 
 - A `ShaderMaterial` the device refuses costs that one material, not the frame or the device (#14). naga validating the module does not mean the backend compiles it, nor that wgpu takes its pipeline (a binding the layout does not have, say), and the refusal used to land in whatever error scope the application drew the frame under, natively the uncaptured-error handler, which panics. The custom module and pipeline, and their shadow-pass twins, are now made under error scopes of their own (Validation and Internal), and a refusal is skipped and logged once as a compile error is. In a browser, which cannot wait on a scope, the refusal is kept out of the frame's scope and logged when it arrives.

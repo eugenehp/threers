@@ -257,25 +257,46 @@ when the `v*` tag is pushed, and its uploads skip whatever is already up.
 PUBLISH=1 TARGETS=npm-esm ./scripts/release-all.sh publish   # just wasm npm
 ```
 
-**Multi-arch** (`@threers/node-*`, PyPI arm64/x64 matrix): push a `v*` tag, or run
-`gh workflow run release-language-packages.yml -f publish=true` (without
-`-f publish=true` it only builds).
+## A release from CI
 
-Both registries publish by **trusted publishing** (OIDC), with no token in the
-repository: npm deprecates tokens that bypass 2FA for publishing (around
-January 2027), and recommends this for CI. Each package names this repository
-and the workflow file `release-language-packages.yml` as its trusted publisher
-(no environment):
+One tag push publishes everything, through
+`.github/workflows/release-language-packages.yml`:
 
-- **PyPI:** add a *pending* publisher for the project `threers` under
-  pypi.org → Publishing; it works before the project exists.
-- **npm:** a trusted publisher is set in a package's settings, so the package
-  has to exist first. Set it for `@threers/threers` now. For `threers-node` and
-  each `@threers/node-*`, publish the first version by hand, with 2FA: download
-  the `npm-node-packages` artifact of the tag's run (`gh run download <run> -n
-  npm-node-packages`) and `npm publish <tarball> --access public` each
-  platform package, then `threers-node`'s. Then set their trusted publishers;
-  later releases publish from CI.
+```bash
+./scripts/release-versions.sh bump X.Y.Z    # versions, lockfiles, docs, CHANGELOG
+git commit -am "threers X.Y.Z" && git push  # and let CI pass
+git tag -a vX.Y.Z -m "threers X.Y.Z" && git push origin vX.Y.Z
+```
+
+The tag's run publishes every crate to crates.io (`scripts/release-all.sh`,
+in dependency order, waiting out crates.io's limit on new crates), the npm
+packages (the wasm one, and `threers-node` with its five platform packages),
+and the PyPI wheels for the same five platforms. Once all of them succeed it
+creates the GitHub release, with the version's section of `CHANGELOG.md` as
+its notes. A rerun skips whatever is already up, and the release job leaves a
+release made by hand alone. `gh workflow run release-language-packages.yml -f
+publish=true` publishes from `main` without a tag, and without the GitHub
+release.
+
+Every registry publishes by **trusted publishing** (OIDC), so the repository
+holds no registry token: npm deprecates tokens that bypass 2FA for publishing
+(around January 2027) and recommends this for CI, as PyPI and crates.io do.
+Each package names this repository (`eugenehp/threers`) and the workflow file
+`release-language-packages.yml` as its trusted publisher, with no environment.
+The file keeps its name for that reason.
+
+- **crates.io:** each crate's Settings → Trusted Publishing → Add → GitHub.
+  It is set on a crate that exists, so a new crate's first version goes up by
+  hand (`TARGETS=crates PUBLISH=1 ./scripts/release-all.sh publish`), then
+  gets its publisher.
+- **PyPI:** the project `threers` under pypi.org → Manage → Publishing (a
+  *pending* publisher before the project exists).
+- **npm:** each package's settings on npmjs.com → Trusted Publisher → GitHub
+  Actions; the package has to exist first. For a new one, publish its first
+  version by hand, with 2FA: the tag's run uploads the native packages as the
+  `npm-node-packages` artifact (`gh run download <run> -n npm-node-packages`),
+  `npm publish <tarball> --access public` each platform package, then
+  `threers-node`'s.
 
 npm uploads go through `scripts/npm-publish-once.sh`, which skips a version
 already on the registry, so a release that stopped halfway is fixed by
