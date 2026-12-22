@@ -145,11 +145,14 @@ impl GpuDenoiser {
                 }
             }
         }
-        let weights = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-            label: Some("denoiser weights"),
-            contents: bytemuck::cast_slice(&flat),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let weights = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("denoiser weights"),
+                contents: bytemuck::cast_slice(&flat),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("denoiser"),
             source: wgpu::ShaderSource::Wgsl(include_str!("denoise_gpu.wgsl").into()),

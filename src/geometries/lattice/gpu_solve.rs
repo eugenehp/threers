@@ -190,22 +190,28 @@ impl GpuSolver {
         let params = [n as u32, per_node as u32, dofs as u32, total as u32];
         let storage = wgpu::BufferUsages::STORAGE;
         let buffer = |label: &str, data: &[f32], usage: wgpu::BufferUsages| {
-            crate::gpu::create_buffer_init(&self.device, &wgpu::util::BufferInitDescriptor {
+            crate::gpu::create_buffer_init(
+                &self.device,
+                &wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents: bytemuck::cast_slice(data),
                     usage,
-                })
+                },
+            )
         };
         let single = |v: &[f64]| -> Vec<f32> { v.iter().map(|&x| x as f32).collect() };
         let zeros = vec![0.0f32; total];
 
         GpuProblem {
             solver: self,
-            uniform: crate::gpu::create_buffer_init(&self.device, &wgpu::util::BufferInitDescriptor {
+            uniform: crate::gpu::create_buffer_init(
+                &self.device,
+                &wgpu::util::BufferInitDescriptor {
                     label: Some("cg params"),
                     contents: bytemuck::cast_slice(&params),
                     usage: wgpu::BufferUsages::UNIFORM,
-                }),
+                },
+            ),
             ke: buffer("cg ke", &single(ke), storage),
             stiff: buffer("cg stiff", &single(stiff), storage),
             diag: buffer("cg diag", &single(diag), storage),

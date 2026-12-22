@@ -26,7 +26,6 @@
 
 use std::sync::Arc;
 
-
 const NET_WGSL: &str = include_str!("net.wgsl");
 const NET_MANIFEST: &str = include_str!("net.json");
 const NET_WEIGHTS: &[u8] = include_bytes!("net.weights");
@@ -525,11 +524,14 @@ impl LearnedTaa {
                 })
             })
             .collect();
-        let weights = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-            label: Some("threers learned taa weights"),
-            contents: NET_WEIGHTS,
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let weights = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("threers learned taa weights"),
+                contents: NET_WEIGHTS,
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let arena = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("threers learned taa arena"),
             size: arena_bytes.max(16),
@@ -640,15 +642,18 @@ impl LearnedTaa {
             compose_layout,
             compose_module,
             compose: Vec::new(),
-            branch: crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-                label: Some("threers learned taa branch"),
-                contents: if NET_COMPOSE.len() > 12 {
-                    &NET_COMPOSE[12..]
-                } else {
-                    &[0; 16]
+            branch: crate::gpu::create_buffer_init(
+                &device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("threers learned taa branch"),
+                    contents: if NET_COMPOSE.len() > 12 {
+                        &NET_COMPOSE[12..]
+                    } else {
+                        &[0; 16]
+                    },
+                    usage: wgpu::BufferUsages::STORAGE,
                 },
-                usage: wgpu::BufferUsages::STORAGE,
-            }),
+            ),
             every: 1,
             frames: 0,
             last: (0, 0),

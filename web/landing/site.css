@@ -223,3 +223,53 @@ pre .f { color: var(--c-call); }
 .not-found h1 { margin: 0 0 12px; font-size: 40px; }
 .not-found .lead { color: var(--muted); max-width: 620px; }
 .not-found .button { margin-right: 8px; }
+
+/* Docs: the wider frame with "On this page", previous / next, search. */
+.wrap.wide { max-width: 1360px; }
+.docs-layout.has-toc { grid-template-columns: 230px minmax(0, 1fr) 210px; }
+.toc { position: sticky; top: 72px; align-self: start; max-height: calc(100vh - 88px); overflow: auto; font-size: 13px; }
+.toc h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; }
+.toc ul { margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--border); }
+.toc li a { display: block; padding: 3px 10px; color: var(--muted); }
+.toc li.d3 a { padding-left: 22px; }
+.toc li a:hover { color: var(--text); text-decoration: none; }
+@media (max-width: 1180px) {
+    .docs-layout.has-toc { grid-template-columns: 230px minmax(0, 1fr); }
+    .toc { display: none; }
+}
+@media (max-width: 860px) {
+    .docs-layout.has-toc { grid-template-columns: 1fr; }
+}
+
+.pager { display: flex; justify-content: space-between; gap: 16px; margin: 40px 0 0; }
+.pager a {
+    display: block; flex: 0 1 48%; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); font-weight: 600;
+}
+.pager a:hover { border-color: var(--accent); text-decoration: none; }
+.pager .next { text-align: right; margin-left: auto; }
+.pager small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+.docs-search { margin-bottom: 18px; }
+.docs-search.wide-search { max-width: 640px; margin: 16px 0 8px; }
+.docs-nav .docs-search { position: relative; z-index: 2; }
+/* Pagefind's UI, in the site's colours. */
+.docs-search {
+    --pagefind-ui-primary: var(--accent);
+    --pagefind-ui-text: var(--text);
+    --pagefind-ui-background: var(--panel);
+    --pagefind-ui-border: var(--border);
+    --pagefind-ui-tag: var(--panel-2);
+    --pagefind-ui-border-width: 1px;
+    --pagefind-ui-border-radius: 6px;
+    --pagefind-ui-font: inherit;
+    --pagefind-ui-scale: 0.8;
+}
+
+/* Video cards (web/landing/card-video.js): the clip over the picture. */
+.card { position: relative; }
+.card .card-clip {
+    position: absolute; left: 12px; top: 12px; width: calc(100% - 24px); aspect-ratio: 16 / 10;
+    object-fit: cover; border-radius: 5px; opacity: 0; transition: opacity 0.25s; pointer-events: none; background: transparent;
+}
+.card.clip-on .card-clip { opacity: 1; }

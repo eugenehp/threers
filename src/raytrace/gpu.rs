@@ -964,11 +964,14 @@ impl GpuBackend {
         self.caps.check_storage(accum_bytes, "film accum")?;
 
         let mk = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
-            crate::gpu::create_buffer_init(&self.device, &wgpu::util::BufferInitDescriptor {
+            crate::gpu::create_buffer_init(
+                &self.device,
+                &wgpu::util::BufferInitDescriptor {
                     label: Some(label),
                     contents,
                     usage,
-                })
+                },
+            )
         };
         // An empty storage buffer is invalid, so every array gets at least one
         // element; the kernel guards on the counts in the uniform anyway.
@@ -2999,15 +3002,18 @@ fn build_accel(
         .iter()
         .flat_map(|t| t.iter().flat_map(|p| [p.x, p.y, p.z]))
         .collect();
-    let vertices = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-        label: Some("pathtrace BLAS vertices"),
-        contents: bytemuck::cast_slice(if positions.is_empty() {
-            &[0.0f32; 9][..]
-        } else {
-            &positions[..]
-        }),
-        usage: wgpu::BufferUsages::BLAS_INPUT,
-    });
+    let vertices = crate::gpu::create_buffer_init(
+        &device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("pathtrace BLAS vertices"),
+            contents: bytemuck::cast_slice(if positions.is_empty() {
+                &[0.0f32; 9][..]
+            } else {
+                &positions[..]
+            }),
+            usage: wgpu::BufferUsages::BLAS_INPUT,
+        },
+    );
     // (first triangle, count) of each BLAS: world space, then each geometry.
     let mut ranges: Vec<(u32, u32)> = Vec::new();
     if scene.flat_count > 0 {

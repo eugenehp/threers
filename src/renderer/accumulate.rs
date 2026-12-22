@@ -28,7 +28,6 @@
 //! sRGB is convex and Jensen's inequality does the rest. So this decodes on the
 //! way in and re-encodes on the way out, and the two means compose exactly.
 
-
 /// One accumulation buffer and the two passes that fill and drain it.
 pub(crate) struct Accumulator {
     /// Held only to keep `view` alive.
@@ -194,11 +193,14 @@ impl Accumulator {
             None,
         );
         let weight_buf = |label| {
-            crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(&[1.0f32, 0.0, 0.0, 0.0]),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            })
+            crate::gpu::create_buffer_init(
+                &device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::cast_slice(&[1.0f32, 0.0, 0.0, 0.0]),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                },
+            )
         };
         let w_add = weight_buf("threers accumulate add weight");
         let w_res = weight_buf("threers accumulate resolve weight");

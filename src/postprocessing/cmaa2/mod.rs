@@ -188,19 +188,25 @@ impl Cmaa2 {
             edges_width,
             _pad: [0; 2],
         };
-        let params = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-            label: Some("threers cmaa2 params"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let params = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("threers cmaa2 params"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
         // Counters zero, list heads empty (0xFFFFFFFF), the rest anything.
         let mut init = vec![0u32; work_words as usize];
         init[heads_at as usize..].fill(u32::MAX);
-        let work = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-            label: Some("threers cmaa2 work"),
-            contents: bytemuck::cast_slice(&init),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let work = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("threers cmaa2 work"),
+                contents: bytemuck::cast_slice(&init),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),

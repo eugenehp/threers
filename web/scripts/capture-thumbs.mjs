@@ -12,8 +12,20 @@
 // viewport when there is none. Chrome itself crops and encodes the WebP, so
 // nothing but Puppeteer (the parity harness's) is needed. WebGPU wants a real
 // GPU: run it on a machine with one, not a headless CI runner.
+//
+// Clips for the video cards, as well or instead (they need ffmpeg on PATH):
+//
+//   CLIPS=1 node web/scripts/capture-thumbs.mjs          # thumbnails and clips
+//   CLIPS_ONLY=1 node web/scripts/capture-thumbs.mjs     # clips alone
+//
+// A clip is four seconds of the same region, 640×400 H.264 MP4 without sound,
+// in web/examples/clips/<name>.mp4. They are not committed (forty of them are
+// ~10 MB): web/scripts/site-media.sh packs them into the `site-media` release
+// that the Pages build fetches.
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +34,10 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const origin = (process.env.ORIGIN || 'https://threers.dev').replace(/\/$/, '');
 const outDir = path.join(repo, 'web/examples/thumbs');
 const W = 480, H = 300, QUALITY = 0.8;
+const clipsOnly = process.env.CLIPS_ONLY === '1';
+const clips = clipsOnly || process.env.CLIPS === '1';
+const clipDir = path.join(repo, 'web/examples/clips');
+const CLIP_MS = 4000, CLIP_W = 640, CLIP_H = 400;
 const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');
 
 // Pages that need longer than the default to have something worth showing,
@@ -96,6 +112,31 @@ for (const href of cards) {
         }
         return best;
       });
+    }
+    if (clips) {
+      // Screenshots as fast as they come (~20 a second here; headless Chrome's
+      // screencast sends a frame only when the compositor draws one, which a
+      // WebGPU canvas never asks for), played back at the rate they were
+      // taken, then cover-cropped and made H.264, which every browser plays.
+      fs.mkdirSync(clipDir, { recursive: true });
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `threers-clip-${name}-`));
+      const t0 = Date.now();
+      let frames = 0;
+      while (Date.now() - t0 < CLIP_MS) {
+        const jpg = await page.screenshot({ type: 'jpeg', quality: 90, ...(clip ? { clip } : {}) });
+        fs.writeFileSync(path.join(tmp, `${String(frames++).padStart(4, '0')}.jpg`), jpg);
+      }
+      const rate = (frames / ((Date.now() - t0) / 1000)).toFixed(2);
+      const mp4 = path.join(clipDir, `${name}.mp4`);
+      execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', rate, '-i', path.join(tmp, '%04d.jpg'),
+        '-vf', `scale=${CLIP_W}:${CLIP_H}:force_original_aspect_ratio=increase,crop=${CLIP_W}:${CLIP_H},fps=24`,
+        '-c:v', 'libx264', '-preset', 'slow', '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', mp4]);
+      fs.rmSync(tmp, { recursive: true, force: true });
+      console.log(`${(fs.statSync(mp4).size / 1024).toFixed(0).padStart(4)} KB  ${name}.mp4  (${frames} frames, ${rate}/s)`);
+      if (clipsOnly) {
+        await page.close();
+        continue;
+      }
     }
     const png = await page.screenshot(clip ? { clip, encoding: 'base64' } : { encoding: 'base64' });
     // Cover-crop to W×H and encode, in the browser.

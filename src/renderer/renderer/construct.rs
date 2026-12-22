@@ -3304,11 +3304,14 @@ impl Renderer {
         };
         let frame_buffer_for_bg = frame_buffer.clone();
         let probe_buffer = {
-            crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-                label: Some("threers probe volume"),
-                contents: bytemuck::cast_slice(&crate::probe_volume::ProbeVolume::pack_none()),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            })
+            crate::gpu::create_buffer_init(
+                &device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("threers probe volume"),
+                    contents: bytemuck::cast_slice(&crate::probe_volume::ProbeVolume::pack_none()),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                },
+            )
         };
         // Made once, at the default settings' size; only
         // `set_light_cluster_config` makes another. New, it is zeros, which

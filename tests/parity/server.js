@@ -114,6 +114,21 @@ function corsHeaders(extra = {}) {
     };
 }
 
+// The docs pages the site builds from docs/*.md (web/scripts/site-docs.mjs),
+// built again here when a guide or the builder is newer than the last build.
+const docsPreview = path.join(repoRoot, 'web', 'node_modules', '.cache', 'docs-preview');
+function freshDocsPreview() {
+    const stamp = path.join(docsPreview, 'docs', '.built');
+    const built = fs.existsSync(stamp) ? fs.statSync(stamp).mtimeMs : 0;
+    const sources = [
+        ...fs.readdirSync(path.join(repoRoot, 'docs')).filter((f) => f.endsWith('.md')).map((f) => path.join(repoRoot, 'docs', f)),
+        ...['site-docs.mjs', 'site-seo.mjs', 'preview-docs.mjs'].map((f) => path.join(repoRoot, 'web', 'scripts', f)),
+    ];
+    if (sources.some((f) => fs.statSync(f).mtimeMs > built)) {
+        execFileSync(process.execPath, [path.join(repoRoot, 'web', 'scripts', 'preview-docs.mjs')], { stdio: 'inherit' });
+    }
+}
+
 const handler = (req, res) => {
     if (req.method === 'OPTIONS') {
         res.writeHead(204, corsHeaders());
@@ -133,9 +148,22 @@ const handler = (req, res) => {
         res.end();
         return;
     }
+    // /docs/ and /docs/<guide>.html; /docs/<guide>.md and the pictures are the repo's.
+    const docsPage = (url === '/docs' || url === '/docs/' || /^\/docs\/[\w-]+\.html$/.test(url))
+        && !fs.existsSync(path.join(repoRoot, url));
+    if (docsPage) {
+        try {
+            freshDocsPreview();
+        } catch (e) {
+            res.writeHead(500, corsHeaders({ 'Content-Type': 'text/plain' }));
+            res.end(`building the docs pages failed: ${e.message}`);
+            return;
+        }
+        if (!url.endsWith('.html')) url = '/docs/index.html';
+    }
     const fromPkg = pkgDir && url.startsWith('/web/pkg/');
-    const root = fromPkg ? pkgDir : repoRoot;
-    const full = path.normalize(fromPkg ? path.join(pkgDir, url.slice('/web/pkg/'.length)) : path.join(repoRoot, url));
+    const root = fromPkg ? pkgDir : docsPage ? docsPreview : repoRoot;
+    const full = path.normalize(fromPkg ? path.join(pkgDir, url.slice('/web/pkg/'.length)) : path.join(root, url));
     if (!full.startsWith(root)) {
         res.writeHead(403, corsHeaders({ 'Content-Type': 'text/plain' }));
         res.end('forbidden');

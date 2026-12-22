@@ -17,7 +17,7 @@ export const DEFAULT_IMAGE = '/docs/images/dart_frog.jpg';
  * Social and search tags for a page at `pagePath` (no base), as HTML. `skip`
  * names tags the page has already: 'description', 'canonical'.
  */
-export function headTags({ siteUrl, pagePath, title, description, image = DEFAULT_IMAGE, type = 'website', skip = [] }) {
+export function headTags({ siteUrl, pagePath, title, description, image = DEFAULT_IMAGE, imageSize, video, type = 'website', skip = [] }) {
   const url = siteUrl + pagePath;
   const img = image && (/^https?:/.test(image) ? image : siteUrl + image);
   return [
@@ -29,6 +29,13 @@ export function headTags({ siteUrl, pagePath, title, description, image = DEFAUL
     description && `<meta property="og:description" content="${escape(description)}">`,
     `<meta property="og:url" content="${escape(url)}">`,
     img && `<meta property="og:image" content="${escape(img)}">`,
+    img && imageSize && `<meta property="og:image:width" content="${imageSize[0]}">`,
+    img && imageSize && `<meta property="og:image:height" content="${imageSize[1]}">`,
+    video && `<meta property="og:video" content="${escape(siteUrl + video)}">`,
+    video && `<meta property="og:video:secure_url" content="${escape(siteUrl + video)}">`,
+    video && '<meta property="og:video:type" content="video/mp4">',
+    video && '<meta property="og:video:width" content="640">',
+    video && '<meta property="og:video:height" content="400">',
     `<meta name="twitter:card" content="${img ? 'summary_large_image' : 'summary'}">`,
     `<meta name="twitter:title" content="${escape(title)}">`,
     description && `<meta name="twitter:description" content="${escape(description)}">`,
@@ -90,7 +97,11 @@ ${body}
 `;
 }
 
-/** The gallery's cards: href → { title, description, thumb }. */
+/**
+ * The gallery's cards: href → { title, description, thumb, gpu }. `gpu` is what
+ * the card's badges say the demo needs: 'webgl2' (runs without WebGPU), 'none'
+ * (no GPU, or three.js's own WebGL) or 'webgpu'.
+ */
 export function readGallery(html) {
   const cards = new Map();
   for (const m of html.matchAll(/<a class="card" href="([^"]+)">([\s\S]*?)<\/a>/g)) {
@@ -98,7 +109,10 @@ export function readGallery(html) {
     const title = text(inner.match(/<strong>([\s\S]*?)<\/strong>/)?.[1] || '');
     const description = text(inner.match(/<strong>[\s\S]*?<\/strong>\s*<span>([\s\S]*?)<\/span>/)?.[1] || '');
     const thumb = inner.match(/<img src="([^"]+)"/)?.[1];
-    cards.set(href, { title, description, thumb });
+    const badges = [...inner.matchAll(/<span class="badge">([^<]+)<\/span>/g)].map((b) => b[1].toLowerCase());
+    const gpu = badges.includes('webgl2') ? 'webgl2'
+      : badges.some((b) => b === 'no gpu' || b === 'three.js') ? 'none' : 'webgpu';
+    cards.set(href, { title, description, thumb, gpu });
   }
   return cards;
 }
@@ -111,10 +125,12 @@ export const sitePath = (out, file) => {
 
 /**
  * Give each demo page the description, canonical address and social card its
- * gallery card implies, where it has none of its own, and every page an icon.
+ * gallery card implies, where it has none of its own, and web/landing/
+ * demo-chrome.js (the way back to the gallery, and the WebGPU notice); and
+ * every page an icon.
  * Returns the demo pages found, for the sitemap.
  */
-export function tagPages({ out, siteUrl, cards, htmlFiles }) {
+export function tagPages({ out, siteUrl, cards, htmlFiles, previews = new Map(), previewSize, clips = new Map() }) {
   const demos = [];
   for (const f of htmlFiles) {
     let html = fs.readFileSync(f, 'utf8');
@@ -122,6 +138,7 @@ export function tagPages({ out, siteUrl, cards, htmlFiles }) {
     const at = sitePath(out, f);
     const card = cards.get(at);
     const add = [];
+    let changed = false;
     if (card && !/<meta[^>]+property=["']og:title["']/i.test(html)) {
       demos.push(at);
       const skip = [];
@@ -129,19 +146,48 @@ export function tagPages({ out, siteUrl, cards, htmlFiles }) {
       if (/<link[^>]+rel=["']canonical["']/i.test(html)) skip.push('canonical');
       add.push(headTags({
         siteUrl, pagePath: at, title: `${card.title} · threers demo`,
-        description: card.description, image: card.thumb, skip,
+        description: card.description, skip,
+        image: previews.get(at) || card.thumb,
+        imageSize: previews.has(at) ? previewSize : [480, 300],
+        video: clips.get(at),
       }));
     } else if (card) {
       demos.push(at);
     }
+    if (card && /<\/body>/i.test(html)) {
+      html = html.replace(/<\/body>(?![\s\S]*<\/body>)/i,
+        `<script type="module" src="/web/landing/demo-chrome.js" data-gpu="${card.gpu}"></script>\n</body>`);
+      changed = true;
+    }
     if (!/<link[^>]+rel=["'](shortcut )?icon["']/i.test(html)) {
       add.push('<link rel="icon" href="/web/landing/favicon.svg" type="image/svg+xml">');
     }
-    if (!add.length) continue;
-    html = html.replace(/<\/head>/i, `    ${add.join('\n    ')}\n</head>`);
+    if (!add.length && !changed) continue;
+    if (add.length) html = html.replace(/<\/head>/i, `    ${add.join('\n    ')}\n</head>`);
     fs.writeFileSync(f, html);
   }
   return demos;
+}
+
+/**
+ * The video cards: href → its clip's site path, for every card whose clip is
+ * in <out>/web/examples/clips/ (named as its thumbnail is); and `data-clip` on
+ * those cards wherever they appear in `pages` (the gallery, the landing page).
+ */
+export function markClips({ out, cards, pages }) {
+  const clips = new Map();
+  for (const [href, card] of cards) {
+    const name = card.thumb && path.basename(card.thumb).replace(/\.\w+$/, '');
+    const clip = name && `/web/examples/clips/${name}.mp4`;
+    if (clip && fs.existsSync(path.join(out, clip))) clips.set(href, clip);
+  }
+  for (const f of pages) {
+    const html = fs.readFileSync(f, 'utf8');
+    const marked = html.replace(/<a class="card" href="([^"]+)"/g, (m, href) =>
+      clips.has(href) ? `${m} data-clip="${clips.get(href)}"` : m);
+    if (marked !== html) fs.writeFileSync(f, marked);
+  }
+  return clips;
 }
 
 /** A demo's short name: /web/examples/jelly.html → jelly, /web/fem/ → fem. */

@@ -3,30 +3,53 @@
 // 3–4 MB over the wire, so it loads only once the page is idle and the hero
 // is on screen, and not at all for reduced motion, Save-Data or a slow
 // connection; the pictures stay then.
-// Once loaded it is in the cache for every demo, which use the same file.
+//
+// It draws with the mini build (core renderer, WebGPU only: ~1.6 MB over the
+// wire against ~3.6 MB for the demos' full one), which web/build-site.sh stages in
+// /web/hero/, with the wasm renamed threers_hero_bg.wasm so the staging's
+// content hashing tells it from the full build's. Without that directory (the
+// dev server, until built) it falls back to the full build in /web/pkg/.
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const conn = navigator.connection;
 const slow = conn && (conn.saveData || /(^|-)2g|3g/.test(conn.effectiveType || ''));
 
-export function startHero(box) {
-    if (!box || reduceMotion || slow) return;
+const BUILDS = [
+    { shim: ['/web/hero', 'threejs-shim.js'], wasm: '/web/hero/pkg/threers_hero_bg.wasm' },
+    { shim: ['/web', 'threejs-shim.js'], wasm: '/web/pkg/threers_bg.wasm' },
+];
+
+export function startHero(box, builds = BUILDS) {
+    // No WebGPU: the mini build has no WebGL2 backend, and the pictures will do.
+    if (!box || reduceMotion || slow || !navigator.gpu) return;
     const canvas = box.querySelector('canvas');
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
     const seen = new IntersectionObserver((entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         seen.disconnect();
-        idle(() => run(box, canvas).catch((e) => console.info('threers hero: staying on the pictures —', e)), { timeout: 4000 });
+        idle(() => run(box, canvas, builds).catch((e) => console.info('threers hero: staying on the pictures —', e)), { timeout: 4000 });
     });
     seen.observe(box);
 }
 
-async function run(box, canvas) {
-    // Built from a variable so the staging's preload hints, which look for
-    // the shim's name in a page, leave this page's first load alone.
-    const shim = ['/web', 'threejs-shim.js'].join('/');
-    const { default: THREE, initThreers } = await import(shim);
-    await initThreers({ module_or_path: '/web/pkg/threers_bg.wasm' });
+async function load(builds) {
+    let last;
+    for (const { shim, wasm } of builds) {
+        try {
+            // Joined at run time so the staging's preload hints, which look
+            // for the shim's name in a page, leave this page's first load alone.
+            const mod = await import(shim.join('/'));
+            await mod.initThreers({ module_or_path: wasm });
+            return mod.default;
+        } catch (e) {
+            last = e;
+        }
+    }
+    throw last;
+}
+
+async function run(box, canvas, builds) {
+    const THREE = await load(builds);
 
     const w = () => Math.max(1, box.clientWidth), h = () => Math.max(1, box.clientHeight);
     const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });

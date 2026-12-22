@@ -66,9 +66,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { CARD_H, CARD_W, renderCards } from './site-cards.mjs';
 import { buildDocs } from './site-docs.mjs';
 import {
-  DEFAULT_IMAGE, fillContributors, readGallery, sitePage, tagPages, writeAliases, writeSitemap,
+  DEFAULT_IMAGE, fillContributors, markClips, readGallery, shortName, sitePage, tagPages, writeAliases, writeSitemap,
 } from './site-seo.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -188,7 +189,7 @@ if (siteUrl !== 'https://threers.dev') {
   }
 }
 const page = ({ path: pagePath, ...rest }) => sitePage({ siteUrl, pagePath, current: 'docs', ...rest });
-const docs = await buildDocs({ repo, out, page });
+const { written: docs, broken: brokenAnchors } = await buildDocs({ repo, out, page });
 // `/docs/materials.md` on the dev server (which serves the Markdown) is
 // `/docs/materials.html` here.
 const docLink = /(["'=])\/docs\/([\w-]+)\.md(?=[#"'])/g;
@@ -203,7 +204,16 @@ fs.mkdirSync(path.join(out, path.dirname(DEFAULT_IMAGE)), { recursive: true });
 fs.copyFileSync(path.join(repo, DEFAULT_IMAGE), path.join(out, DEFAULT_IMAGE));
 
 const cards = readGallery(fs.readFileSync(path.join(out, 'examples', 'index.html'), 'utf8'));
-const demos = tagPages({ out, siteUrl, cards, htmlFiles: walk(out).filter((f) => f.endsWith('.html')) });
+// 1200×630 preview pictures (CARDS=0 skips; without Chrome the thumbnails stand in).
+const previews = process.env.CARDS === '0'
+  ? { made: new Map(), reason: 'CARDS=0' }
+  : await renderCards({ repo, out, cards, shortName });
+// Video cards, for the clips web/scripts/site-media.sh fetched (none: pictures).
+const clips = markClips({ out, cards, pages: [path.join(out, 'index.html'), path.join(out, 'examples', 'index.html')] });
+const demos = tagPages({
+  out, siteUrl, cards, htmlFiles: walk(out).filter((f) => f.endsWith('.html')),
+  previews: previews.made, previewSize: [CARD_W, CARD_H], clips,
+});
 const aliases = writeAliases({ out, siteUrl, cards });
 const contributors = process.env.CONTRIBUTORS === '0'
   ? { ok: false, reason: 'CONTRIBUTORS=0' }
@@ -290,7 +300,7 @@ if (main) {
 // A root-absolute URL into the site: after a quote, `(` (CSS `url(…)`) or `=`
 // (an unquoted attribute), so `./web/build.sh` in prose and `https://…/web/`
 // are left alone.
-const rootUrl = /(["'`(=])\/(web|tests|examples|docs)\//g;
+const rootUrl = /(["'`(=])\/(web|tests|examples|docs|pagefind)\//g;
 let rebased = 0;
 if (base) {
   for (const f of walk(out).filter((f) => textExt.test(f))) {
@@ -332,6 +342,22 @@ if (minify) {
     minified = files.length;
   } catch {
     console.warn('    (esbuild unavailable — JS left unminified; MINIFY=0 silences this)');
+  }
+}
+
+// --- search --------------------------------------------------------------------
+
+// Pagefind indexes the pages marked `data-pagefind-body` (the docs, the
+// gallery, the landing page) into /pagefind/, which web/landing/docs-search.js
+// loads. `SEARCH=0` skips it; without it the docs simply have no search box.
+let searchIndexed = false;
+if (process.env.SEARCH !== '0') {
+  try {
+    execFileSync('npx', ['--yes', 'pagefind@1.6.0', '--site', out, '--output-subdir', 'pagefind', '--silent'],
+      { stdio: 'inherit' });
+    searchIndexed = true;
+  } catch {
+    console.warn('    (pagefind unavailable — the docs have no search; SEARCH=0 silences this)');
   }
 }
 
@@ -390,6 +416,12 @@ const brOf = (f) => zlib.brotliCompressSync(fs.readFileSync(path.join(out, f)), 
 console.log(`==> site staged in ${path.relative(repo, out) || out}`);
 console.log(`    ${renames.length} wasm hashed, ${minified} JS minified, ${preloaded} pages preloaded, ${all.length} files, ${mb(total)} MB`);
 if (base) console.log(`    base ${base}: ${rebased} files rebased`);
+console.log(`    search index: ${searchIndexed ? 'built' : 'none'}; preview pictures: ${previews.made.size || `none (${previews.reason})`}; video cards: ${clips.size}`);
+if (brokenAnchors.length) {
+  const log = strict ? console.error : console.warn;
+  log(`    ${brokenAnchors.length} links to a heading no guide has${strict ? '' : ' (STRICT=1 fails on these)'}:`);
+  for (const { from, href } of brokenAnchors) log(`      ${from}: ${href}`);
+}
 console.log(`    ${siteUrl}: ${docs.length} docs pages, ${demos.length} demos tagged, ${aliases.length} short addresses, ` +
   (contributors.ok ? `${contributors.count} contributors` : `contributors left as a link (${contributors.reason})`));
 for (const { f, n } of all.filter((x) => !/\.(br|gz|map)$/.test(x.f)).sort((a, b) => b.n - a.n).slice(0, 6)) {
@@ -407,4 +439,4 @@ const over = all.filter(({ n }) => n > maxFileMb * 1048576);
 if (over.length) {
   for (const { f, n } of over) console.error(`    ${f}: ${mb(n)} MB, over the ${maxFileMb} MB per-file limit`);
 }
-if (over.length || (strict && missing.size)) process.exit(1);
+if (over.length || (strict && (missing.size || brokenAnchors.length))) process.exit(1);

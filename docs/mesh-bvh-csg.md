@@ -25,7 +25,7 @@ A BVH built for *querying* — raycast, closest-point — wants
 `split_degenerate`, which keeps a split plane that separates nothing from
 collapsing the whole subtree into a linear scan. It is off by default because
 `bvhcast` and the CSG evaluator read the tree's shape rather than merely
-querying it; see [Native (desktop)](#native-desktop), where baking the
+querying it; see [Native (desktop)](getting-started.md#native-desktop), where baking the
 procedural city is what turned this up, for why that matters.
 
 ```rust

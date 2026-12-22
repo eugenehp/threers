@@ -18,7 +18,7 @@ const GITHUB = 'https://github.com/eugenehp/threers';
 // The index's groups, in order; a guide not named here goes under "More".
 export const GROUPS = [
   ['Start here', 'Install, the shape of the engine, and how it measures up to three.js.',
-    ['getting-started', 'architecture', 'features', 'parity', 'examples', 'bindings']],
+    ['getting-started', 'vs-threejs', 'architecture', 'features', 'parity', 'examples', 'bindings']],
   ['Rendering', 'Materials, light, path tracing and the backends.',
     ['materials', 'path-tracing', 'splats', 'planets', 'fx', 'time-smear', 'texture-formats', 'webgl', 'headless-render']],
   ['Simulation', 'Particles, soft and rigid bodies, fluids and engineering analysis.',
@@ -35,7 +35,7 @@ export const GROUPS = [
     ['releasing', 'brep-nurbs-plan', 'brep-boolean-v2-plan', 'openscad-plan']],
 ];
 
-async function loadMarked(repo) {
+export async function loadMarked(repo) {
   const dir = path.join(repo, 'web', 'node_modules', '.cache', 'stage-site');
   const entry = path.join(dir, 'node_modules', 'marked', 'lib', 'marked.esm.js');
   const have = path.join(dir, 'node_modules', 'marked', 'package.json');
@@ -63,9 +63,10 @@ function slugger() {
 }
 
 /**
- * Write site/docs/. `page(opts)` wraps a body in the site's chrome (from
- * stage-site.mjs, so the header is the same as everywhere else).
- * Returns the pages written, as site paths, with their titles and descriptions.
+ * Write <out>/docs/. `page(opts)` wraps a body in the site's chrome (from
+ * site-seo.mjs, so the header is the same as everywhere else). Returns the
+ * pages written (site paths, titles, summaries) and the links to a heading
+ * that no page has (`broken`: { from, href }).
  */
 export async function buildDocs({ repo, out, page }) {
   const { Marked } = await loadMarked(repo);
@@ -101,11 +102,21 @@ export async function buildDocs({ repo, out, page }) {
     `<h3>${escape(title)}</h3><ul>${list.map((n) =>
       `<li><a href="${n}.html"${n === current ? ' aria-current="page"' : ''}>${escape(meta.get(n).title)}</a></li>`).join('')}</ul>`).join('\n');
 
+  // Reading order, for previous and next.
+  const order = grouped.flatMap(([, , l]) => l);
   const images = new Set();
   const written = [];
+  const ids = new Map(); // guide → its heading ids
+  const anchors = []; // { from, page, anchor, href }
   for (const name of names) {
     const md = fs.readFileSync(path.join(docsDir, `${name}.md`), 'utf8');
     const slug = slugger();
+    const headings = [];
+    ids.set(name, new Set());
+    const noteAnchor = (url) => {
+      const m = url.match(/^(?:([\w-]+)\.html)?#(.+)$/);
+      if (m) anchors.push({ from: name, page: m[1] || name, anchor: decodeURIComponent(m[2]), href: url });
+    };
     const marked = new Marked({ gfm: true });
     // Many guides have several `#` headings; the page has one title, so the
     // later ones become sections.
@@ -137,11 +148,14 @@ export async function buildDocs({ repo, out, page }) {
           }
           const html = this.parser.parseInline(tokens);
           const id = slug(stripTags(html));
+          ids.get(name).add(id);
+          headings.push({ depth, id, text: stripTags(html).trim() });
           return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true">#</a>${html}</h${depth}>\n`;
         },
         link({ href, title, tokens }) {
           const text = this.parser.parseInline(tokens);
           const url = resolve(href);
+          noteAnchor(url);
           const external = /^https?:/.test(url) && !url.startsWith(GITHUB);
           return `<a href="${escape(url)}"${title ? ` title="${escape(title)}"` : ''}${external ? ' rel="noopener"' : ''}>${text}</a>`;
         },
@@ -150,7 +164,13 @@ export async function buildDocs({ repo, out, page }) {
         },
         html({ text }) {
           // Raw HTML in a guide: its src and href resolved the same way.
-          return text.replace(/\b(src|href)="([^"]+)"/g, (m, attr, url) => `${attr}="${escape(resolve(url))}"`);
+          // Raw HTML can carry ids of its own (`<a id="…">`).
+          for (const m of text.matchAll(/\b(?:id|name)="([^"]+)"/g)) ids.get(name).add(m[1]);
+          return text.replace(/\b(src|href)="([^"]+)"/g, (m, attr, url) => {
+            const resolved = resolve(url);
+            if (attr === 'href') noteAnchor(resolved);
+            return `${attr}="${escape(resolved)}"`;
+          });
         },
       },
     });
@@ -158,18 +178,33 @@ export async function buildDocs({ repo, out, page }) {
     const body = marked.parse(md.replace(/^Part of the \[threers\]\([^)]*\) documentation\.\s*$/m, ''));
     const { title, summary } = meta.get(name);
     const firstImage = body.match(/<img src="(images\/[^"]+)"/)?.[1];
+    // "On this page", for a guide long enough to want one.
+    const sections = headings.filter((h) => h.depth === 2 || h.depth === 3);
+    const toc = headings.filter((h) => h.depth === 2).length >= 3
+      ? `<aside class="toc" aria-label="On this page"><h3>On this page</h3><ul>${sections.map((h) =>
+        `<li class="d${h.depth}"><a href="#${h.id}">${escape(h.text)}</a></li>`).join('')}</ul></aside>`
+      : '';
+    const at = order.indexOf(name);
+    const prev = at > 0 ? order[at - 1] : null;
+    const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
+    const pager = `<nav class="pager" aria-label="Previous and next">${
+      prev ? `<a class="prev" href="${prev}.html"><small>Previous</small>${escape(meta.get(prev).title)}</a>` : '<span></span>'}${
+      next ? `<a class="next" href="${next}.html"><small>Next</small>${escape(meta.get(next).title)}</a>` : ''}</nav>`;
     fs.writeFileSync(path.join(outDir, `${name}.html`), page({
       path: `/docs/${name}.html`,
       title: `${title} · threers docs`,
       description: summary || `${title}, from the threers documentation.`,
       image: firstImage ? `/docs/${firstImage}` : null,
-      body: `<div class="docs-layout wrap">
-    <nav class="docs-nav" aria-label="Guides">${sidebar(name)}</nav>
-    <article class="prose">
+      body: `<div class="docs-layout wrap wide${toc ? ' has-toc' : ''}">
+    <nav class="docs-nav" aria-label="Guides"><div class="docs-search" data-search></div>${sidebar(name)}</nav>
+    <article class="prose" data-pagefind-body>
 ${body}
+      ${pager}
       <p class="edit"><a href="${GITHUB}/blob/main/docs/${name}.md">Edit this page on GitHub</a></p>
     </article>
-</div>`,
+    ${toc}
+</div>
+<script type="module" src="/web/landing/docs-search.js"></script>`,
     }));
     written.push({ path: `/docs/${name}.html`, title, summary });
   }
@@ -189,8 +224,10 @@ ${body}
     <h1>Documentation</h1>
     <p class="lead">Every guide stands alone. New here? Start with <a href="getting-started.html">getting started</a>.
       The API reference is on <a href="https://docs.rs/threers">docs.rs</a>.</p>
+    <div class="docs-search wide-search" data-search></div>
     ${index}
-</div>`,
+</div>
+<script type="module" src="/web/landing/docs-search.js"></script>`,
   }));
   written.push({ path: '/docs/', title: 'Documentation', summary: '' });
 
@@ -200,5 +237,7 @@ ${body}
     fs.mkdirSync(path.join(out, path.dirname(img)), { recursive: true });
     fs.copyFileSync(src, path.join(out, img));
   }
-  return written;
+  const broken = anchors.filter(({ page, anchor }) => !ids.get(page)?.has(anchor))
+    .map(({ from, href }) => ({ from: `docs/${from}.md`, href }));
+  return { written, broken };
 }

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Playground · threers</title>
+    <meta name="description" content="Write three.js code and run it on threers, the Rust 3D engine, in your browser: an editor beside a live WebGPU preview, with examples and links you can share.">
+    <link rel="canonical" href="https://threers.dev/web/playground/">
+    <meta property="og:site_name" content="threers">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Playground · threers">
+    <meta property="og:description" content="Write three.js code and run it on threers in your browser.">
+    <meta property="og:url" content="https://threers.dev/web/playground/">
+    <meta property="og:image" content="https://threers.dev/docs/images/dart_frog.jpg">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="theme-color" content="#0e1116">
+    <link rel="icon" href="/web/landing/favicon.svg" type="image/svg+xml">
+    <script src="/web/landing/theme.js"></script>
+    <link rel="stylesheet" href="/web/landing/site.css">
+    <style>
+        html, body { height: 100%; }
+        body { display: flex; flex-direction: column; }
+        .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+        .bar h1 { margin: 0 12px 0 0; font-size: 16px; }
+        .bar select, .bar button {
+            padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel);
+            color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+        }
+        .bar button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+        .bar .hint { margin-left: auto; color: var(--muted); font-size: 13px; }
+        .split { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+        @media (max-width: 860px) { .split { grid-template-columns: 1fr; grid-template-rows: 55vh 45vh; } }
+        .editor-pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+        /* A textarea over a highlighted copy of its text. */
+        .editor { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--panel); }
+        .editor pre, .editor textarea {
+            position: absolute; inset: 0; margin: 0; padding: 14px 16px; border: 0; border-radius: 0;
+            font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2;
+            white-space: pre; overflow: auto; background: transparent;
+        }
+        .editor textarea { color: transparent; caret-color: var(--text); resize: none; outline: none; }
+        .editor textarea::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
+        .editor pre { pointer-events: none; }
+        .console {
+            max-height: 30%; min-height: 34px; overflow: auto; margin: 0; padding: 8px 16px; border-top: 1px solid var(--border);
+            font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap;
+        }
+        .console .err { color: #f85149; }
+        .preview { position: relative; background: #0b0e13; min-height: 0; }
+        .preview iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    </style>
+</head>
+<body>
+    <header class="site-header">
+        <div class="wrap wide">
+            <a class="brand" href="/web/"><img src="/web/landing/favicon.svg" alt="" width="22" height="22">threers</a>
+            <nav aria-label="Site">
+                <a href="/examples/">Examples</a>
+                <a href="/docs/">Docs</a>
+                <a href="/web/playground/" aria-current="page">Playground</a>
+                <a href="https://github.com/eugenehp/threers">GitHub</a>
+                <button class="theme-btn" id="theme-btn" type="button">◑ system</button>
+            </nav>
+        </div>
+    </header>
+    <div class="bar">
+        <h1>Playground</h1>
+        <select id="example" aria-label="Example">
+            <option value="cube">A lit cube</option>
+            <option value="materials">Physical materials</option>
+            <option value="orbit">Orbit controls</option>
+        </select>
+        <button class="primary" id="run" type="button" title="Ctrl/⌘ + Enter">▶ Run</button>
+        <button id="share" type="button">Copy link</button>
+        <span class="hint">three.js code, drawn by threers. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> runs it.</span>
+    </div>
+    <main class="split" id="main">
+        <div class="editor-pane">
+            <div class="editor">
+                <pre data-lang="js" aria-hidden="true"></pre>
+                <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Code"></textarea>
+            </div>
+            <pre class="console" id="console" aria-live="polite"></pre>
+        </div>
+        <div class="preview"><iframe id="frame" title="Preview" sandbox="allow-scripts"></iframe></div>
+    </main>
+    <script type="module" src="/web/playground/playground.js"></script>
+</body>
+</html>

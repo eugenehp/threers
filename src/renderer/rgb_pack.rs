@@ -335,22 +335,15 @@ impl RgbPack {
         ];
         let mut m = [0u8; 208];
         m[..16].copy_from_slice(bytemuck::cast_slice(&params));
-        m[16..32]
-            .copy_from_slice(bytemuck::cast_slice(&fparams));
-        m[32..96]
-            .copy_from_slice(bytemuck::cast_slice(&inv_vp));
-        m[96..160]
-            .copy_from_slice(bytemuck::cast_slice(&prev_vp));
-        m[160..168]
-            .copy_from_slice(bytemuck::cast_slice(&[ov_w, ov_h]));
-        m[168..176]
-            .copy_from_slice(bytemuck::cast_slice(&[film.vignette, film.grain]));
-        m[176..192]
-            .copy_from_slice(bytemuck::cast_slice(&[film.seed, 0.0f32, 0.0f32, 0.0f32]));
+        m[16..32].copy_from_slice(bytemuck::cast_slice(&fparams));
+        m[32..96].copy_from_slice(bytemuck::cast_slice(&inv_vp));
+        m[96..160].copy_from_slice(bytemuck::cast_slice(&prev_vp));
+        m[160..168].copy_from_slice(bytemuck::cast_slice(&[ov_w, ov_h]));
+        m[168..176].copy_from_slice(bytemuck::cast_slice(&[film.vignette, film.grain]));
+        m[176..192].copy_from_slice(bytemuck::cast_slice(&[film.seed, 0.0f32, 0.0f32, 0.0f32]));
         // Depth of field is set per frame, like the reprojection: focus
         // moves and the camera's clip range can too.
-        m[192..208]
-            .copy_from_slice(bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 0.0]));
+        m[192..208].copy_from_slice(bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 0.0]));
         let ubo = crate::gpu::create_buffer_init(
             &device,
             &wgpu::util::BufferInitDescriptor {

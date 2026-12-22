@@ -71,7 +71,7 @@
         </div>
     </header>
 
-    <main id="main" class="wrap">
+    <main id="main" class="wrap" data-pagefind-body>
         <div class="intro">
             <h1>Live demos</h1>
             <p>Every demo here is threers, a Rust 3D engine, compiled to WebAssembly and running in this
@@ -347,7 +347,7 @@
         <section class="group">
             <h2>More</h2>
             <p>See how close threers comes to three.js on the <a href="/tests/parity/">parity compare</a>, read
-                the <a href="/docs/">documentation</a>, or <a href="/docs/web.md">run these demos locally</a>.</p>
+                the <a href="/docs/">documentation</a>, or <a href="/docs/web.html">run these demos locally</a>.</p>
         </section>
     </main>
 
@@ -365,7 +365,9 @@
 
     <script type="module">
         import { showGpuNote } from '/web/landing/webgpu.js';
+        import { startCardVideos } from '/web/landing/card-video.js';
         showGpuNote();
+        startCardVideos();
 
         // Filter by any word in a card's title, text or badges; a section
         // with nothing left hides, and `?q=` keeps the filter in the link.

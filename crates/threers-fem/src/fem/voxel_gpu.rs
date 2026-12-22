@@ -229,11 +229,14 @@ pub(super) fn displacements(
     let device = &gpu.device;
     let storage = wgpu::BufferUsages::STORAGE;
     let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
-        threers::gpu::create_buffer_init(device, &wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents,
-            usage,
-        })
+        threers::gpu::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            },
+        )
     };
     let zeros = bytes_f32(&vec![0.0f32; total]);
     let params = init(
@@ -677,11 +680,14 @@ impl DeviceCycle {
             } else {
                 contents
             };
-            threers::gpu::create_buffer_init(device, &wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
+            threers::gpu::create_buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents,
+                    usage,
+                },
+            )
         };
         let ke = init(
             "ke",

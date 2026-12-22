@@ -81,7 +81,7 @@ ScadRender::new(1280, 720)
   model. `--features parallel` additionally parallelises the CSG inside a frame.
 - **Output**: `render_frames` (RGBA), `render_png`, `export_png_sequence`, and
   `export_video` / `export_video_with` — the latter takes a `VideoOptions`, so
-  [subtitles](#subtitles-and-captions) and codec settings come along.
+  [subtitles](captions.md) and codec settings come along.
 
 **Colors.** A `ScadPalette` is a background plus a cycle of part colors; eight
 ship built in (`studio`, `cornfield`, `metallic`, `sunset`, `midnight`,

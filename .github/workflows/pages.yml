@@ -61,6 +61,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y zsh
       - id: pages
         uses: actions/configure-pages@v5
+      # The video cards' clips, from the site-media release when there is one.
+      - name: Fetch the clips
+        run: bash web/scripts/site-media.sh fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Build and stage every demo
         run: web/build-site.sh
         env:

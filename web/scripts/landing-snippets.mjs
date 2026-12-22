@@ -7,6 +7,9 @@
 //   crates/threers-node/examples/landing_cube.cjs  test/landing.test.mjs
 //   crates/threers-js/examples/landing_cube.mjs  parsed here
 //
+// The playground's first example (web/playground/examples/cube.mjs) is the
+// browser snippet too, without its leading comment.
+//
 //   node web/scripts/landing-snippets.mjs           # check
 //   node web/scripts/landing-snippets.mjs --write   # copy the files into the page
 //
@@ -57,6 +60,15 @@ html = html.replace(pre, (all, open, file, body, close) => {
   }
   return all;
 });
+const copies = [['web/playground/examples/cube.mjs', 'crates/threers-js/examples/landing_cube.mjs']];
+for (const [copy, of] of copies) {
+  const want = code(of);
+  if (write) fs.writeFileSync(path.join(repo, copy), `${want}\n`);
+  else if (code(copy) !== want) {
+    failures++;
+    console.error(`${copy} differs from ${of}`);
+  }
+}
 if (!count) {
   console.error('web/index.html has no <pre data-snippet> blocks');
   process.exit(1);

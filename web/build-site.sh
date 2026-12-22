@@ -23,6 +23,9 @@ if [ "${SKIP_BUILD:-}" != "1" ]; then
     use_matching_wasm_bindgen "$ROOT"
 
     # Through their interpreters: not every one is checked in executable.
+    # The landing page's mini build first, into web/hero/: it goes through
+    # web/pkg, which the full build then takes over.
+    bash web/build-hero.sh
     VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
     bash web/build-probe.sh
     bash crates/threers-ocean/build.sh

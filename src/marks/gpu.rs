@@ -302,9 +302,7 @@ impl Gpu {
 
     pub fn create_buffer_init(&self, desc: &wgpu::util::BufferInitDescriptor) -> Buffer {
         match self {
-            Gpu::Wgpu { device, .. } => {
-                Buffer::Wgpu(crate::gpu::create_buffer_init(device, desc))
-            }
+            Gpu::Wgpu { device, .. } => Buffer::Wgpu(crate::gpu::create_buffer_init(device, desc)),
             #[cfg(metal_backend)]
             Gpu::Metal(g) => Buffer::Metal(g.create_buffer_init(desc.contents)),
         }

@@ -103,11 +103,14 @@ impl BufferPool {
             queue.write_buffer(&b, 0, contents);
             return b;
         }
-        crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents,
-            usage,
-        })
+        crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            },
+        )
     }
 }
 
@@ -409,11 +412,14 @@ impl GpuMesh {
         self.wire_indices.get_or_init(|| {
             let flat = geom.wireframe_indices();
             (!flat.is_empty()).then(|| {
-                let buffer = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-                    label: Some("threers wireframe index buffer"),
-                    contents: bytemuck::cast_slice(&flat),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
+                let buffer = crate::gpu::create_buffer_init(
+                    &device,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("threers wireframe index buffer"),
+                        contents: bytemuck::cast_slice(&flat),
+                        usage: wgpu::BufferUsages::INDEX,
+                    },
+                );
                 (buffer, flat.len() as u32)
             })
         });
@@ -450,11 +456,14 @@ impl GpuMesh {
         }
         let vertices = (out.len() / k) as u32;
         out.extend(std::iter::repeat_n(0.0, k));
-        let buffer = crate::gpu::create_buffer_init(&device, &wgpu::util::BufferInitDescriptor {
-            label: Some("threers wide line segments"),
-            contents: bytemuck::cast_slice(&out),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let buffer = crate::gpu::create_buffer_init(
+            &device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("threers wide line segments"),
+                contents: bytemuck::cast_slice(&out),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        );
         Some((buffer, vertices))
     }
 }
