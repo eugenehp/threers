@@ -186,11 +186,23 @@ impl Ord for Candidate {
 /// Simplify an indexed triangle mesh.
 ///
 /// Returns positions, recomputed normals when the input had normals, and the
-/// index; other attributes do not survive a collapse and are dropped. Vertices
+/// index; every other attribute (colours, UVs, any per-vertex data) is
+/// carried through, each surviving vertex keeping its own values. Vertices
 /// on an open boundary never move, so an open mesh keeps its outline.
 pub fn simplify(
     geom: &BufferGeometry,
     options: SimplifyOptions,
+) -> (BufferGeometry, SimplifyReport) {
+    simplify_locked(geom, options, None)
+}
+
+/// [`simplify`] with some vertices held where they are (`locked`, one flag
+/// per vertex), as boundary vertices are: they are never moved or merged
+/// away. [`simplify_parallel`] locks the vertices its pieces share.
+pub fn simplify_locked(
+    geom: &BufferGeometry,
+    options: SimplifyOptions,
+    locked: Option<&[bool]>,
 ) -> (BufferGeometry, SimplifyReport) {
     let (Some(index), Some(position)) = (geom.index.as_ref(), geom.get_attribute("position"))
     else {
@@ -239,6 +251,11 @@ pub fn simplify(
                 boundary[a as usize] = true;
                 boundary[b as usize] = true;
             }
+        }
+    }
+    if let Some(l) = locked {
+        for (b, &k) in boundary.iter_mut().zip(l) {
+            *b |= k;
         }
     }
     // Area-weighted face planes.
@@ -424,7 +441,14 @@ pub fn simplify(
         }
     }
 
-    // Compact what is left.
+    // Compact what is left; every other attribute comes along, each surviving
+    // vertex with its own values.
+    let carry: Vec<(&String, &BufferAttribute)> = geom
+        .attributes
+        .iter()
+        .filter(|(k, a)| k.as_str() != "position" && k.as_str() != "normal" && a.array.len() >= n * a.item_size)
+        .collect();
+    let mut out_attr: Vec<Vec<f32>> = carry.iter().map(|_| Vec::new()).collect();
     let mut remap = vec![u32::MAX; n];
     let mut out_pos = Vec::new();
     let mut out_index = Vec::with_capacity(live * 3);
@@ -437,6 +461,10 @@ pub fn simplify(
                 remap[v as usize] = (out_pos.len() / 3) as u32;
                 let p = pos[v as usize];
                 out_pos.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32]);
+                for (j, (_, a)) in carry.iter().enumerate() {
+                    let w = a.item_size;
+                    out_attr[j].extend_from_slice(&a.array[v as usize * w..(v as usize + 1) * w]);
+                }
             }
             out_index.push(remap[v as usize]);
         }
@@ -444,6 +472,134 @@ pub fn simplify(
     report.triangles_after = live;
     let mut out = BufferGeometry::new();
     out.set_attribute("position", BufferAttribute::new(out_pos, 3));
+    for ((name, a), data) in carry.iter().zip(out_attr) {
+        out.set_attribute(name.as_str(), BufferAttribute::new(data, a.item_size));
+    }
+    out.set_index(out_index);
+    if geom.get_attribute("normal").is_some() {
+        crate::utils::compute_vertex_normals(&mut out);
+    }
+    (out, report)
+}
+
+/// [`simplify`] in `pieces` slabs across the mesh's longest extent, each on
+/// its own thread. The vertices the slabs share are locked, so each piece
+/// leaves its seam exactly where it was and the pieces weld back by
+/// position. The result is the same kind of closed, untorn mesh; the seams
+/// keep their full resolution. With one piece (or on wasm, which has no
+/// threads here) it is [`simplify`].
+pub fn simplify_parallel(
+    geom: &BufferGeometry,
+    options: SimplifyOptions,
+    pieces: usize,
+) -> (BufferGeometry, SimplifyReport) {
+    let (Some(index), Some(position)) = (geom.index.as_ref(), geom.get_attribute("position"))
+    else {
+        return (geom.clone(), SimplifyReport::default());
+    };
+    let pieces = pieces.max(1);
+    let n = position.array.len() / 3;
+    let tris = index.len() / 3;
+    if pieces == 1 || tris < 4096 || cfg!(target_arch = "wasm32") {
+        return simplify(geom, options);
+    }
+    let p = |v: usize| [position.array[3 * v], position.array[3 * v + 1], position.array[3 * v + 2]];
+    // the longest axis, and each triangle's slab by its centroid's quantile
+    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for v in 0..n {
+        let q = p(v);
+        for j in 0..3 {
+            lo[j] = lo[j].min(q[j]);
+            hi[j] = hi[j].max(q[j]);
+        }
+    }
+    let axis = (0..3).max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b]))).unwrap_or(0);
+    let cen: Vec<f32> = (0..tris).map(|t| (0..3).map(|k| p(index[3 * t + k] as usize)[axis]).sum::<f32>() / 3.0).collect();
+    let mut sorted = cen.clone();
+    sorted.sort_by(f32::total_cmp);
+    let cuts: Vec<f32> = (1..pieces).map(|k| sorted[k * tris / pieces]).collect();
+    let slab = |c: f32| cuts.partition_point(|&x| x <= c);
+    let tslab: Vec<usize> = cen.iter().map(|&c| slab(c)).collect();
+    // vertices used by more than one slab are the seams: locked
+    let mut first = vec![usize::MAX; n];
+    let mut shared = vec![false; n];
+    for t in 0..tris {
+        for k in 0..3 {
+            let v = index[3 * t + k] as usize;
+            if first[v] == usize::MAX {
+                first[v] = tslab[t];
+            } else if first[v] != tslab[t] {
+                shared[v] = true;
+            }
+        }
+    }
+    // each slab as its own geometry (every attribute), with its locks
+    let names: Vec<(String, usize)> = geom.attributes.iter().filter(|(_, a)| a.array.len() >= n * a.item_size).map(|(k, a)| (k.clone(), a.item_size)).collect();
+    let parts: Vec<(BufferGeometry, Vec<bool>)> = (0..pieces)
+        .map(|s| {
+            let mut map = vec![u32::MAX; n];
+            let mut back: Vec<usize> = Vec::new();
+            let mut idx = Vec::new();
+            for t in (0..tris).filter(|&t| tslab[t] == s) {
+                for k in 0..3 {
+                    let v = index[3 * t + k] as usize;
+                    if map[v] == u32::MAX {
+                        map[v] = back.len() as u32;
+                        back.push(v);
+                    }
+                    idx.push(map[v]);
+                }
+            }
+            let mut g = BufferGeometry::new();
+            for (name, w) in &names {
+                let a = geom.get_attribute(name).unwrap();
+                g.set_attribute(name.as_str(), BufferAttribute::new(back.iter().flat_map(|&v| a.array[v * w..(v + 1) * w].iter().copied()).collect(), *w));
+            }
+            g.set_index(idx);
+            let lock = back.iter().map(|&v| shared[v]).collect();
+            (g, lock)
+        })
+        .collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let done: Vec<(BufferGeometry, SimplifyReport)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = parts.iter().map(|(g, l)| sc.spawn(move || simplify_locked(g, options, Some(l)))).collect();
+        hs.into_iter().map(|h| h.join().expect("simplify piece")).collect()
+    });
+    #[cfg(target_arch = "wasm32")]
+    let done: Vec<(BufferGeometry, SimplifyReport)> = parts.iter().map(|(g, l)| simplify_locked(g, options, Some(l))).collect();
+    // weld: the locked seam vertices did not move, so equal positions are
+    // the same vertex
+    let mut out_attrs: Vec<(String, usize, Vec<f32>)> = names.iter().filter(|(k, _)| k != "normal").map(|(k, w)| (k.clone(), *w, Vec::new())).collect();
+    let mut seen: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();
+    let mut out_index = Vec::new();
+    let mut nv = 0u32;
+    let mut report = SimplifyReport::default();
+    for (g, r) in &done {
+        report.triangles_before += r.triangles_before;
+        report.triangles_after += r.triangles_after;
+        report.collapses += r.collapses;
+        report.refused += r.refused;
+        let gp = &g.get_attribute("position").unwrap().array;
+        let m = gp.len() / 3;
+        let mut map = vec![0u32; m];
+        for v in 0..m {
+            let key = [gp[3 * v].to_bits(), gp[3 * v + 1].to_bits(), gp[3 * v + 2].to_bits()];
+            let id = *seen.entry(key).or_insert_with(|| {
+                for (name, w, data) in out_attrs.iter_mut() {
+                    let a = g.get_attribute(name).unwrap();
+                    data.extend_from_slice(&a.array[v * *w..(v + 1) * *w]);
+                }
+                nv += 1;
+                nv - 1
+            });
+            map[v] = id;
+        }
+        out_index.extend(g.index.as_ref().unwrap().iter().map(|&i| map[i as usize]));
+    }
+    let mut out = BufferGeometry::new();
+    for (name, w, data) in out_attrs {
+        out.set_attribute(name.as_str(), BufferAttribute::new(data, w));
+    }
     out.set_index(out_index);
     if geom.get_attribute("normal").is_some() {
         crate::utils::compute_vertex_normals(&mut out);
@@ -607,6 +763,33 @@ mod tests {
             let q = triangle_quality(&s);
             assert!(q.needle_fraction < 0.2, "{kind:?}: {q:?}");
         }
+    }
+
+    #[test]
+    fn attributes_come_along_and_the_parallel_pieces_weld_shut() {
+        // a closed lattice with a per-vertex colour
+        let mut g = subdivided_box(24);
+        let n = g.get_attribute("position").unwrap().array.len() / 3;
+        g.set_attribute("color", BufferAttribute::new((0..n).flat_map(|v| [v as f32, 0.5, 1.0]).collect(), 3));
+        let opts = SimplifyOptions { target_triangles: 0, max_error: 1e-4 };
+        let (one, r1) = simplify(&g, opts);
+        assert_eq!(one.get_attribute("color").unwrap().array.len() / 3, one.get_attribute("position").unwrap().array.len() / 3);
+        assert!(r1.triangles_after < r1.triangles_before);
+        let (par, rp) = simplify_parallel(&g, opts, 4);
+        assert!(rp.triangles_after < rp.triangles_before);
+        // closed: every edge in two triangles, so the seams welded
+        let idx = par.index.as_ref().unwrap();
+        let mut edges: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+        for t in idx.chunks(3) {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        assert!(edges.values().all(|&c| c == 2), "torn seams");
+        assert_eq!(par.get_attribute("color").unwrap().array.len() / 3, par.get_attribute("position").unwrap().array.len() / 3);
+        // the volume is kept
+        assert!((volume(&par) - volume(&g)).abs() < 1e-3 * volume(&g).abs().max(1.0));
     }
 
     #[test]

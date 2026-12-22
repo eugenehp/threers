@@ -6709,12 +6709,27 @@ export class InstancedMesh extends Mesh {
         _mirrorMeshContent(this, w, h, flags, m);
         if (flags & _D_DATA) {
             const n = shimInstanceDrawCount(this.count, this.instanceMatrix.count);
-            const matrices = this.instanceMatrix.array.subarray(0, n * 16);
-            w.setInstanceMatrices(h, Float32Array.from(matrices));
-            m.instances = Float32Array.from(matrices);
+            // one copy: it goes to the wasm side (which copies it in) and is
+            // kept for the raycast comparison
+            const matrices = this.instanceMatrix.array.slice(0, n * 16);
+            w.setInstanceMatrices(h, matrices);
+            m.instances = matrices;
             const c = this.instanceColor;
-            w.setInstanceColors(h, c ? Float32Array.from(c.array.subarray(0, n * 3)) : new Float32Array(0));
+            w.setInstanceColors(h, c ? c.array.slice(0, n * 3) : new Float32Array(0));
+            // the two per-instance custom columns a ShaderMaterial reads as
+            // `in.icustom0` / `in.icustom1` (`setCustom`)
+            if (this._custom) this._custom.forEach((col, slot) => {
+                if (col) w.setInstanceCustom(h, slot, col.components, col.array.slice(0, n * col.components));
+            });
         }
+    }
+    /// Per-instance custom column `slot` (0 or 1) for a `ShaderMaterial`:
+    /// `components` (1–4) floats an instance from `array`, read in WGSL as
+    /// `in.icustom0` / `in.icustom1`. threers' own; three.js has no such slot.
+    setCustom(slot, components, array) {
+        if (slot !== 0 && slot !== 1) throw new RangeError('InstancedMesh custom slots are 0 and 1');
+        (this._custom ??= [])[slot] = { components, array: array instanceof Float32Array ? array : Float32Array.from(array) };
+        this._dirty(_D_DATA);
     }
     /// Before a cast: matrices edited in place reach the node (three.js's
     /// raycast reads the array, flagged or not).

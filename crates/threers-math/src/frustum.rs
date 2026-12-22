@@ -22,34 +22,39 @@ impl Frustum {
     /// midpoint of the frustum, so culling discarded everything in the closer
     /// half — which was consistent with `Matrix4::perspective` while that was
     /// also OpenGL, and wrong for `orthographic`, which has always been 0..1.
+    ///
+    /// A plane can come out with no normal: with far / near above about 1e8
+    /// (or an infinite far plane) `far / (near - far)` is exactly -1 in f32
+    /// and `row3 - row2` loses its z. Normalised, it was NaN and culled every
+    /// object; it is kept as what it is, a bound on nothing (see [`bound`]).
     pub fn from_projection_matrix(m: &Matrix4) -> Self {
         let me = &m.elements;
         let p0 = Plane::new(
             Vector3::new(me[3] - me[0], me[7] - me[4], me[11] - me[8]),
             me[15] - me[12],
         )
-        .normalize();
+        .bound();
         let p1 = Plane::new(
             Vector3::new(me[3] + me[0], me[7] + me[4], me[11] + me[8]),
             me[15] + me[12],
         )
-        .normalize();
+        .bound();
         let p2 = Plane::new(
             Vector3::new(me[3] + me[1], me[7] + me[5], me[11] + me[9]),
             me[15] + me[13],
         )
-        .normalize();
+        .bound();
         let p3 = Plane::new(
             Vector3::new(me[3] - me[1], me[7] - me[5], me[11] - me[9]),
             me[15] - me[13],
         )
-        .normalize();
+        .bound();
         let p4 = Plane::new(
             Vector3::new(me[3] - me[2], me[7] - me[6], me[11] - me[10]),
             me[15] - me[14],
         )
-        .normalize();
-        let p5 = Plane::new(Vector3::new(me[2], me[6], me[10]), me[14]).normalize();
+        .bound();
+        let p5 = Plane::new(Vector3::new(me[2], me[6], me[10]), me[14]).bound();
         Self {
             planes: [p0, p1, p2, p3, p4, p5],
         }
@@ -93,6 +98,22 @@ impl Frustum {
     }
 }
 
+/// A frustum plane, normalised; one without a normal holds every point (a
+/// positive or zero constant) or none (a negative one).
+trait Bound {
+    fn bound(self) -> Plane;
+}
+impl Bound for Plane {
+    fn bound(self) -> Plane {
+        let len = self.normal.length();
+        if len > 1e-20 {
+            return self.normalize();
+        }
+        let constant = if self.constant >= 0.0 { f32::MAX } else { -f32::MAX };
+        Plane::new(Vector3::new(0.0, 0.0, 0.0), constant)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +126,21 @@ mod tests {
         assert!(f.contains_point(Vector3::new(0.0, 0.0, -5.0)));
         // A point behind the camera should be outside.
         assert!(!f.contains_point(Vector3::new(0.0, 0.0, 5.0)));
+    }
+
+    #[test]
+    fn a_far_plane_lost_to_precision_culls_nothing_in_front() {
+        // far / near = 1e9: far / (near - far) is -1 in f32, the far plane
+        // has no normal
+        let proj = Matrix4::perspective(0.6, 1.0, 0.01, 1e7);
+        assert_eq!(proj.elements[10], -1.0);
+        let f = Frustum::from_projection_matrix(&proj);
+        assert!(f.planes.iter().all(|p| p.normal.x.is_finite() && p.constant.is_finite()));
+        assert!(f.contains_point(Vector3::new(0.0, 0.0, -10.0)));
+        assert!(f.intersects_sphere(&Sphere::new(Vector3::new(0.0, 0.0, -10.0), 1.0)));
+        assert!(f.intersects_box(&Box3::new(Vector3::new(-1.0, -1.0, -11.0), Vector3::new(1.0, 1.0, -9.0))));
+        // still culls what is behind the eye or to the side
+        assert!(!f.contains_point(Vector3::new(0.0, 0.0, 10.0)));
+        assert!(!f.contains_point(Vector3::new(100.0, 0.0, -10.0)));
     }
 }

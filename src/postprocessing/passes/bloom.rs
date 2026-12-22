@@ -33,6 +33,12 @@ pub struct UnrealBloomPass {
     pub clear_color: Color,
     /// Five RGB tints, one per mip.
     pub tint_colors: [[f32; 3]; N_MIPS],
+    /// The share of the composer's size the bloom works at (1: full, three.js;
+    /// 0.5: half, a quarter of the fill for a blur that loses nothing
+    /// visible). Kept across the composer's `setSize`.
+    pub resolution_scale: f32,
+    /// The size the composer last gave, before the scale.
+    base: (u32, u32),
     width: u32,
     height: u32,
     bright: Option<Target>,
@@ -50,12 +56,21 @@ impl UnrealBloomPass {
             resolution: [width as f32, height as f32],
             clear_color: Color::BLACK,
             tint_colors: [[1.0; 3]; N_MIPS],
+            resolution_scale: 1.0,
+            base: (width.max(1), height.max(1)),
             width: width.max(1),
             height: height.max(1),
             bright: None,
             horizontal: Default::default(),
             vertical: Default::default(),
         }
+    }
+
+    /// The working size: the composer's size times `resolution_scale`.
+    fn apply_scale(&mut self) {
+        let s = if self.resolution_scale > 0.0 { self.resolution_scale.min(1.0) } else { 1.0 };
+        self.width = ((self.base.0 as f32 * s).round() as u32).max(1);
+        self.height = ((self.base.1 as f32 * s).round() as u32).max(1);
     }
 
     /// The mips' sizes: half the pass's size, then halving, each rounded as
@@ -79,8 +94,8 @@ impl Pass for UnrealBloomPass {
     pass_common!("UnrealBloomPass");
 
     fn set_size(&mut self, width: u32, height: u32) {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        self.base = (width.max(1), height.max(1));
+        self.apply_scale();
     }
 
     fn render(
@@ -198,6 +213,7 @@ impl Pass for UnrealBloomPass {
             ParamInfo::prop("radius", ParamKind::Float),
             ParamInfo::prop("threshold", ParamKind::Float),
             ParamInfo::prop("resolution", ParamKind::Vec2),
+            ParamInfo::prop("resolutionScale", ParamKind::Float),
             ParamInfo::prop("clearColor", ParamKind::Color),
             ParamInfo::prop("bloomTintColors", ParamKind::Floats),
         ]
@@ -209,6 +225,7 @@ impl Pass for UnrealBloomPass {
             "radius" => ParamValue::Float(self.radius),
             "threshold" => ParamValue::Float(self.threshold),
             "resolution" => ParamValue::Vec2(self.resolution),
+            "resolutionScale" => ParamValue::Float(self.resolution_scale),
             "clearColor" => {
                 ParamValue::Color([self.clear_color.r, self.clear_color.g, self.clear_color.b])
             }
@@ -225,6 +242,11 @@ impl Pass for UnrealBloomPass {
             "radius" => assign_f32(&mut self.radius, &value),
             "threshold" => assign_f32(&mut self.threshold, &value),
             "resolution" => assign_array(&mut self.resolution, &value),
+            "resolutionScale" => {
+                let ok = assign_f32(&mut self.resolution_scale, &value);
+                self.apply_scale();
+                ok
+            }
             "clearColor" => value
                 .as_array::<3>()
                 .map(|c| self.clear_color = Color::new(c[0], c[1], c[2]))

@@ -23,3 +23,5 @@ pub use buffer_geometry_utils::*;
 pub mod mesh_check;
 
 pub mod simplify;
+
+pub mod sdf_mesh;

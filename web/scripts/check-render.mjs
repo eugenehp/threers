@@ -8,7 +8,15 @@
 //   - blank: the scene (the largest canvas or svg, or the page) all one
 //     colour, which a WebGPU pipeline the device refused leaves behind;
 //   - a contact sheet beside the gallery's own thumbnail of each, for a person
-//     to look over: the thumbnails were taken from the hosted site.
+//     to look over: the thumbnails were taken from the hosted site;
+//   - speed: frames a second (the page's own count where it reports one to
+//     its `/__status` beacon, else its animation frames over three seconds),
+//     the time to the first frame where reported, and the backend it drew
+//     with. Under SLOW_FPS (20) is flagged, not failed: other work on the
+//     machine moves these numbers, so compare runs made side by side.
+//
+// NO_WEBGPU=1 hides `navigator.gpu` before any script runs, as a browser
+// without WebGPU has it: each page should fall back to WebGL2, or say why not.
 //
 //   node web/scripts/stage-site.mjs                    # after web/build-site.sh
 //   node web/scripts/check-render.mjs                  # serves site/ itself
@@ -30,6 +38,8 @@ const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');
 const { PNG } = createRequire(path.join(repo, 'tests/parity/'))('pngjs');
 
 const WAIT_MS = 7000;
+const SLOW_FPS = Number(process.env.SLOW_FPS || 20);
+const noWebGpu = process.env.NO_WEBGPU === '1';
 // As web/scripts/capture-thumbs.mjs has them: pages that need longer, the
 // whole page as their picture, or a button pressed first.
 const special = {
@@ -106,18 +116,36 @@ for (const href of hrefs) {
   await page.setViewport({ width: 1200, height: 750 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(`exception: ${e.message.split('\n')[0]}`));
+  // `/__status` is the demos' beacon to a dev server (tests/parity's), which
+  // a static host answers with 404: not an error of the page.
+  const beacon = (url) => url.startsWith(origin + '/__status');
+  // What the page tells its beacon: the last value of each field.
+  const reported = {};
+  page.on('request', (r) => {
+    if (beacon(r.url())) {
+      for (const [k, v] of new URL(r.url()).searchParams) reported[k] = v;
+    }
+  });
+  if (noWebGpu) {
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true });
+    });
+  }
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console: ${m.text().split('\n')[0]}`);
+    if (m.type() === 'error' && !beacon(m.location()?.url || '')) {
+      errors.push(`console: ${m.text().split('\n')[0]}`);
+    }
   });
   page.on('requestfailed', (r) => {
-    if (r.url().startsWith(origin)) errors.push(`request: ${r.url().slice(origin.length)} ${r.failure()?.errorText}`);
+    if (r.url().startsWith(origin) && !beacon(r.url())) errors.push(`request: ${r.url().slice(origin.length)} ${r.failure()?.errorText}`);
   });
   page.on('response', (r) => {
-    if (r.url().startsWith(origin) && r.status() >= 400 && !r.url().endsWith('favicon.ico')) {
+    if (r.url().startsWith(origin) && r.status() >= 400 && !beacon(r.url()) && !r.url().endsWith('favicon.ico')) {
       errors.push(`http ${r.status()}: ${r.url().slice(origin.length)}`);
     }
   });
   let shot = null, cover = 0;
+  const speed = {};
   try {
     await page.goto(origin + href, { waitUntil: 'load', timeout: 60000 });
     await new Promise((r) => setTimeout(r, opt.wait || WAIT_MS));
@@ -143,7 +171,21 @@ for (const href of hrefs) {
         return best;
       });
     }
-    shot = await page.screenshot(clip ? { clip } : {});
+    // A Uint8Array from Puppeteer 22 on; pngjs and fs want a Buffer.
+    // The page's own animation frames: a render loop that holds the main
+    // thread shows here even where the page reports nothing.
+    const raf = await page.evaluate(() => new Promise((done) => {
+      let n = 0;
+      const t0 = performance.now();
+      const tick = () => {
+        n++;
+        if (performance.now() - t0 < 3000) requestAnimationFrame(tick);
+        else done((n * 1000) / (performance.now() - t0));
+      };
+      requestAnimationFrame(tick);
+    }));
+    speed.raf = raf;
+    shot = Buffer.from(await page.screenshot(clip ? { clip } : {}));
     fs.writeFileSync(path.join(out, `${name}.png`), shot);
     cover = coverage(shot);
   } catch (e) {
@@ -152,10 +194,16 @@ for (const href of hrefs) {
   // Demos built without a feature say so on purpose; that is a message.
   const real = [...new Set(errors)].filter((e) => !/rebuild wasm|Rebuild with|disabled/i.test(e));
   const blank = shot !== null && cover < 0.01;
-  results.push({ name, href, errors: real, cover, blank, shot: !!shot });
-  const status = real.length ? 'ERROR' : blank ? 'BLANK' : 'ok';
+  const fps = reported.fps !== undefined ? Number(reported.fps) : speed.raf;
+  const slow = fps !== undefined && fps < SLOW_FPS;
+  const backend = reported.backend || '';
+  const first = reported.first !== undefined ? `${reported.first} ms` : '';
+  results.push({ name, href, errors: real, cover, blank, shot: !!shot, fps, slow, backend, first });
+  const status = real.length ? 'ERROR' : blank ? 'BLANK' : slow ? 'SLOW' : 'ok';
   console.log(`  ${status.padEnd(5)} ${name.padEnd(28)} drawn ${(cover * 100).toFixed(0).padStart(3)}%` +
-    (real.length ? `  ${real[0].slice(0, 110)}` : ''));
+    `  ${fps === undefined ? '   - ' : fps.toFixed(1).padStart(5)} fps${reported.fps !== undefined ? '' : '*'}` +
+    `  ${backend.padEnd(7)} ${first.padEnd(8)}` +
+    (real.length ? `  ${real[0].slice(0, 100)}` : ''));
   for (const e of real.slice(1, 4)) console.log(`        ${''.padEnd(28)}               ${e.slice(0, 110)}`);
   await page.close();
 }
@@ -194,5 +242,9 @@ await browser.close();
 server?.kill();
 
 const bad = results.filter((r) => r.errors.length || r.blank || !r.shot);
-console.log(`\n${results.length} pages, ${bad.length} with errors or nothing drawn; pictures and sheets in ${path.relative(repo, out)}`);
+const slow = results.filter((r) => r.slow);
+fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
+console.log(`\n${results.length} pages${noWebGpu ? ' (no WebGPU)' : ''}: ${bad.length} with errors or nothing drawn, ` +
+  `${slow.length} under ${SLOW_FPS} fps (* animation frames; the rest as the page counts them). ` +
+  `Pictures, sheets and results.json in ${path.relative(repo, out)}`);
 process.exit(bad.length ? 1 : 0);
