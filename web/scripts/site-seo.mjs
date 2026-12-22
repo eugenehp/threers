@@ -68,6 +68,7 @@ export function sitePage({ siteUrl, pagePath, title, description, image, body, n
             <nav aria-label="Site">
                 ${nav('/examples/', 'Examples', 'examples')}
                 ${nav('/docs/', 'Docs', 'docs')}
+                ${nav('/changelog/', 'Changelog', 'changelog')}
                 ${nav('/web/playground/', 'Playground', 'playground', 'wide')}
                 ${nav('https://docs.rs/threers', 'API', '', 'wide')}
                 ${nav('https://github.com/eugenehp/threers', 'GitHub', '')}
