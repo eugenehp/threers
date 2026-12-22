@@ -779,12 +779,10 @@ fn particle_shadow_record(r : i32, c : vec3<f32>, radius : f32, ax : vec3<f32>, 
 }
 
 fn particle_shadows(c : vec3<f32>, radius : f32, ax : vec3<f32>, ay : vec3<f32>) {
-    for (var r = 0u; r < 16u; r = r + 1u) {
-        shadow_cache[r] = 1.0;
-    }
+    clear_shadows();
     let count = min(frame.shadow_info.x, 16u);
     for (var r = 0u; r < count; r = r + 1u) {
-        shadow_cache[r] = particle_shadow_record(i32(r), c, radius, ax, ay);
+        set_shadow(r, particle_shadow_record(i32(r), c, radius, ax, ay));
     }
 }
 
@@ -908,9 +906,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
                 particle_shadows(in.uv12.xyz + sun * (in.proj_uv.z * 1.2), in.proj_uv.z, ax, ay);
             }
         } else {
-            for (var r = 0u; r < 16u; r = r + 1u) {
-                shadow_cache[r] = 1.0;
-            }
+            clear_shadows();
         }
         let RECIP_PI = 0.3183098861837907;
         // Skylight, less where the billow is dense.

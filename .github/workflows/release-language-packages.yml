@@ -7,14 +7,11 @@
 #
 # Safe to rerun: what is already on a registry is skipped.
 name: release-language-packages
+# Only a `v*` tag publishes. A manual run (Actions → Run workflow) builds
+# every package for every platform and publishes nothing: a release is
+# whatever a tag says it is, never the head of a branch.
 on:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish to the registries (a tag push always does)'
-        required: false
-        default: 'false'
-        type: boolean
   push:
     tags:
       - 'v*'
@@ -26,7 +23,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # A tag push publishes; so does a manual run with `publish` ticked.
-  PUBLISH: ${{ startsWith(github.ref, 'refs/tags/') || inputs.publish }}
+  PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   # crates.io, through scripts/release-all.sh: in dependency order, skipping
@@ -36,7 +33,7 @@ jobs:
   # ./scripts/release-all.sh publish`).
   crates:
     name: crates.io
-    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # The rate limit on new crates can ask for a wait of an hour or more.
     timeout-minutes: 240
@@ -145,7 +142,7 @@ jobs:
   napi-publish:
     name: Publish threers-node + platform packages
     needs: napi
-    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Trusted publishing, as npm-esm. A package's trusted publisher can only be
     # set once the package exists, so the first version of threers-node and of
@@ -257,7 +254,7 @@ jobs:
   pypi-publish:
     name: Publish PyPI wheels
     needs: pypi
-    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -277,7 +274,7 @@ jobs:
   github-release:
     name: GitHub release
     needs: [crates, npm-esm, napi-publish, pypi-publish]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

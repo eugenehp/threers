@@ -2521,7 +2521,46 @@ fn light_shadow_record(color_w : f32) -> i32 {
 // language inlines every call, and on WebGL2's software rasteriser eight
 // inlined copies of the PCSS search made the lit shaders take tens of
 // seconds to compile.
+//
+// Record 0 is a scalar of its own, and the array holds records 1 and up, only
+// as many as the frame has (`shadow_count`; private, so 0 in any fragment that
+// computed none). An array indexed at run time lives in the GPU thread's
+// memory on Metal, not in registers: filled and read at every lit fragment,
+// with the one shadow-casting light most scenes have, it cost a chart filling
+// a 4K canvas several milliseconds a frame (issue #11). Now that light never
+// touches the array, and a record past the count reads as lit without it.
+var<private> shadow_first : f32;
 var<private> shadow_cache : array<f32, 16>;
+var<private> shadow_count : u32;
+
+// Record `r`'s shadow, set by `compute_shadows` or by a shader that works out
+// its own (`particle_shadows`); call `clear_shadows` first.
+fn set_shadow(r : u32, s : f32) {
+    if (r == 0u) {
+        shadow_first = s;
+    } else {
+        shadow_cache[r] = s;
+    }
+    shadow_count = max(shadow_count, r + 1u);
+}
+
+// No record shadowed: every light reads as lit.
+fn clear_shadows() {
+    shadow_first = 1.0;
+    shadow_count = 0u;
+}
+
+// Record `r`'s shadow (1 lit, 0 shadowed); 1 for one this fragment did not
+// compute, without reading the array.
+fn shadow_cached(r : i32) -> f32 {
+    if (r < 0 || u32(r) >= shadow_count) {
+        return 1.0;
+    }
+    if (r == 0) {
+        return shadow_first;
+    }
+    return shadow_cache[r];
+}
 
 // False leaves the shadow filters out of the pipeline (`pipeline_state`'s
 // `SHADOWS_CONSTANT`): the renderer builds its own pipelines so until a frame
@@ -2530,25 +2569,19 @@ var<private> shadow_cache : array<f32, 16>;
 override THREERS_SHADOWS : bool = true;
 
 fn compute_shadows(world_pos : vec3<f32>, world_normal : vec3<f32>) {
-    for (var r = 0u; r < 16u; r = r + 1u) {
-        shadow_cache[r] = 1.0;
-    }
+    clear_shadows();
     if (!THREERS_SHADOWS) {
         return;
     }
     let count = min(frame.shadow_info.x, 16u);
     for (var r = 0u; r < count; r = r + 1u) {
-        shadow_cache[r] = shadow_at(i32(r), world_pos, world_normal);
+        set_shadow(r, shadow_at(i32(r), world_pos, world_normal));
     }
 }
 
 // The shadow of the light whose `color.w` is `color_w`, from the cache.
 fn light_shadow(color_w : f32) -> f32 {
-    let r = light_shadow_record(color_w);
-    if (r < 0 || r >= 16) {
-        return 1.0;
-    }
-    return shadow_cache[r];
+    return shadow_cached(light_shadow_record(color_w));
 }
 
 // Light `i` of each kind: 1 lit, 0 shadowed (after `compute_shadows`).
@@ -2560,6 +2593,16 @@ fn shadow_factor_spot(i : u32) -> f32 {
 }
 fn shadow_factor_point(i : u32) -> f32 {
     return light_shadow(frame.point_lights[i].color.w);
+}
+
+// Directional light `i`'s shadow on a mesh that does (`receive`) or does not
+// take shadows: 1 for one that does not, or a light past the frame's count,
+// before anything is read.
+fn lit_shadow_dir(i : u32, receive : bool) -> f32 {
+    if (!receive || i >= frame.light_counts.x) {
+        return 1.0;
+    }
+    return shadow_factor_dir(i);
 }
 
 // The first directional light's shadow at `world_pos` (1 lit, 0 shadowed), in
@@ -2751,8 +2794,8 @@ const SHADOW_TAPS : u32 = 12u;
 fn shadow_mask(world_pos : vec3<f32>, world_normal : vec3<f32>) -> f32 {
     compute_shadows(world_pos, world_normal);
     var m = 1.0;
-    for (var r = 0u; r < 16u; r = r + 1u) {
-        m = m * shadow_cache[r];
+    for (var r = 0u; r < shadow_count; r = r + 1u) {
+        m = m * shadow_cached(i32(r));
     }
     return m;
 }
@@ -4457,16 +4500,12 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
     var sheen_lit = vec3<f32>(0.0);
 
     let receive_shadow = (mesh.flags.z & FLAG_RECEIVE_SHADOW) != 0u;
-    // Each directional light's shadow once, for the direct loop and the
-    // clearcoat one. A point or spot light reads its own from the cache in
-    // its loop (`light_shadow`): there may be more of them than an array of
-    // eight holds.
-    var sf_dir : array<f32, 8>;
+    // Every light reads its shadow from the cache in its own loop
+    // (`lit_shadow_dir`, `light_shadow`). A per-fragment array of the
+    // directional ones, filled and read by index, was another array indexed at
+    // run time (issue #11).
     if (receive_shadow) {
         compute_shadows(in.world_pos, normalize(in.world_normal));
-    }
-    for (var i = 0u; i < MAX_LIGHTS_PER_KIND; i = i + 1u) {
-        sf_dir[i] = select(1.0, shadow_factor_dir(i), receive_shadow && i < frame.light_counts.x);
     }
     // The point and spot lights that reach this fragment.
     let ll = cl_lights_at(in.world_pos);
@@ -4486,7 +4525,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         let to_light = -normalize(l.direction.xyz);
         // The first directional light is the key, and the only one a cloud deck
         // is modelled as shadowing.
-        let attenuation = sf_dir[i] * select(1.0, cloud_att * eclipse_att, i == 0u);
+        let attenuation = lit_shadow_dir(i, receive_shadow) * select(1.0, cloud_att * eclipse_att, i == 0u);
         let dt = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
         lit = lit + l.color.rgb * (dt.diffuse * sss_keep * attenuation
             + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, 1.0, attenuation));
@@ -4648,7 +4687,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             if (i >= MAX_LIGHTS_PER_KIND) { break; }
             let l = frame.dir_lights[i];
             let to_light = -normalize(l.direction.xyz);
-            let att = sf_dir[i];
+            let att = lit_shadow_dir(i, receive_shadow);
             cc_lit = cc_lit + l.color.rgb * att
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
@@ -5135,7 +5174,7 @@ fn fs_glass_shadow(in : VsOut) -> @location(0) vec4<u32> {
     if ((mesh.flags.z & FLAG_RECEIVE_SHADOW) != 0u) {
         compute_shadows(in.world_pos, normalize(in.world_normal));
         for (var r = 0u; r < 16u; r = r + 1u) {
-            let q = u32(round((1.0 - clamp(shadow_cache[r], 0.0, 1.0)) * 31.0));
+            let q = u32(round((1.0 - clamp(shadow_cached(i32(r)), 0.0, 1.0)) * 31.0));
             w[r / 6u] = w[r / 6u] | (q << ((r % 6u) * 5u));
         }
     }

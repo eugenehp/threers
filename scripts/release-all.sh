@@ -39,8 +39,8 @@
 #   PUBLISH=1 ./scripts/release-all.sh publish
 #   ./scripts/release-all.sh publish --dry-run
 #
-# Multi-arch npm-node + PyPI wheels: push a v* tag (CI matrix) or use
-#   gh workflow run release-language-packages.yml -f publish=true
+# The whole release on CI, every registry and platform: push a v* tag
+# (.github/workflows/release-language-packages.yml; only a tag publishes).
 #
 set -euo pipefail
 

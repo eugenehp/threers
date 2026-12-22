@@ -358,9 +358,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     if ((mesh.flags.z & FLAG_RECEIVE_SHADOW) != 0u) {
         compute_shadows(in.world_pos, geo_n);
     } else {
-        for (var r = 0u; r < 16u; r = r + 1u) {
-            shadow_cache[r] = 1.0;
-        }
+        clear_shadows();
     }
     let RECIP_PI = 0.3183098861837907;
     // Skylight; stylized, the shadowed side takes the shadow colour.

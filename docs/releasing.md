@@ -274,9 +274,10 @@ packages (the wasm one, and `threers-node` with its five platform packages),
 and the PyPI wheels for the same five platforms. Once all of them succeed it
 creates the GitHub release, with the version's section of `CHANGELOG.md` as
 its notes. A rerun skips whatever is already up, and the release job leaves a
-release made by hand alone. `gh workflow run release-language-packages.yml -f
-publish=true` publishes from `main` without a tag, and without the GitHub
-release.
+release made by hand alone. Only a `v*` tag publishes: `gh workflow run
+release-language-packages.yml` builds every package for every platform from
+`main` and publishes nothing, which is how to check a release before tagging
+it.
 
 Every registry publishes by **trusted publishing** (OIDC), so the repository
 holds no registry token: npm deprecates tokens that bypass 2FA for publishing

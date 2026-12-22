@@ -1942,9 +1942,7 @@ fn fs_main(in : VsOut) -> ThreersFragOut {
     if ((mesh.flags.z & FLAG_RECEIVE_SHADOW) != 0u) {
         compute_shadows(in.world_pos, n);
     } else {
-        for (var r = 0u; r < 16u; r = r + 1u) {
-            shadow_cache[r] = 1.0;
-        }
+        clear_shadows();
     }
     let tint = mix(u_data.data[2].rgb, u_data.data[3].rgb, h) * in.vertex_color.rgb;
     let ao = mix(1.0 - u_data.data[2].w, 1.0, h);
