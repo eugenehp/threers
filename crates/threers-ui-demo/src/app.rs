@@ -1327,7 +1327,9 @@ impl App {
         if self.list_key(key, modifiers) {
             return true;
         }
-        let field_focused = self.input.focused() == Some(self.nodes.field_box);
+        // Typing into any text control: its letters, not the shortcuts.
+        let field_focused = self.input.focused() == Some(self.nodes.field_box)
+            || self.input.focused_text(&self.ui, &self.state).is_some();
         if !field_focused && !modifiers.control && !modifiers.meta {
             match key {
                 "f" | "F" => {

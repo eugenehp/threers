@@ -148,7 +148,7 @@ pub fn video_player<S: 'static>(
             .orientation(crate::a11y::Orientation::Horizontal),
     );
     let button = |ui: &mut Ui, glyph: &str, name: &str| {
-        let b = ui.add_box(bar, style! { padding: 4px 6px; border-radius: 6px; cursor: pointer; flex-shrink: 0; font-size: 15px; });
+        let b = ui.add_box(bar, style! { padding: 4px 6px; border-radius: 6px; cursor: pointer; flex-shrink: 0; font-size: 15px; min-width: 28px; min-height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; });
         ui.hover_style(b, "background: rgba(255,255,255,0.2)");
         ui.focus_visible_style(b, "box-shadow: 0 0 0 2px var(--focus)");
         ui.add_text(b, glyph);
@@ -355,17 +355,13 @@ pub fn video_player<S: 'static>(
         ui.set_text(time_text, said);
         ui.semantics_mut(scrubber).value =
             Some(format!("{} of {}", clock(p.position), clock(p.duration)));
-        ui.token_style(
-            captions,
-            &[(
-                "color",
-                if p.captions {
-                    Token::Accent
-                } else {
-                    Token::Text
-                },
-            )],
-        );
+        // On the dark bar: white, or the accent while captions are on.
+        if p.captions {
+            ui.token_style(captions, &[("color", Token::Accent)]);
+        } else {
+            ui.clear_token_style(captions, "color");
+            ui.update_style(captions, |st| st.color = [1.0; 4]);
+        }
         shown = Some((p, visible));
         true
     });

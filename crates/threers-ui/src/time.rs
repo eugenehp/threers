@@ -131,11 +131,11 @@ pub fn time_field<S: 'static>(
         ui.focus_style(p, "background: var(--accent); color: var(--on-accent)");
         p
     };
-    let hours = piece_box(ui, 20.0);
+    let hours = piece_box(ui, 24.0);
     let hours_text = ui.add_text(hours, "");
     let colon = ui.add_text(field, ":");
     let _ = colon;
-    let minutes = piece_box(ui, 20.0);
+    let minutes = piece_box(ui, 24.0);
     let minutes_text = ui.add_text(minutes, "");
     let period = (!h24).then(|| {
         ui.add_box(field, style! { width: 4px; });

@@ -3,7 +3,7 @@ name = "threers-ui-demo"
 version.workspace = true
 edition = "2024"
 authors = ["Eugene Hauptmann"]
-description = "threers-ui in the browser: grid layout, state styles, drag and drop, a virtual list, rich text, a modal, tooltips, animations and the inspector"
+description = "threers-ui in the browser: grid layout, state styles, drag and drop, virtual lists, tables, rich text, a modal, tooltips, a window's chrome, pickers, Svelte-style markup, media, animations and the inspector"
 license = "MIT"
 repository = "https://github.com/eugenehp/threers"
 # A demo, not a library. See docs/releasing.md.

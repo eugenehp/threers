@@ -578,9 +578,10 @@ fn chrome(ui: &mut Ui, input: &mut Input<State>, state: &State, page: NodeId) {
         style! { display: flex; gap: 6px; align-items: baseline; font-size: 13px; },
     );
     ui.add_text(line, "Written by");
+    // (24 pixels tall, a target a finger finds)
     let who = ui.add_box(
         line,
-        style! { cursor: pointer; text-decoration: underline; },
+        style! { cursor: pointer; text-decoration: underline; padding: 5px 0; },
     );
     ui.token_style(who, &[("color", Token::AccentText)]);
     ui.add_text(who, "Ada Lovelace");
@@ -856,9 +857,9 @@ const TEMPLATE: &str = r#"
   .todos form { flex-direction: row; gap: 8px; align-items: center }
   .todos footer { flex-direction: row; gap: 12px; align-items: center }
   li { align-items: center }
-  li.done .title { opacity: 0.5; text-decoration: line-through }
+  li.done .title { opacity: 0.8; text-decoration: line-through }
   li:hover .remove { opacity: 1 }
-  .remove { opacity: 0.4; padding: 2px 8px }
+  .remove { opacity: 0.85; padding: 2px 8px; min-height: 24px; min-width: 24px }
   li.empty { font-style: italic }
 </style>
 "#;
@@ -878,7 +879,7 @@ const CSS: &str = "
 .stack { position: relative; height: 70px }
 .stack .chip { position: absolute; width: 90px; height: 50px; border-radius: 8px; color: white; padding: 6px }
 .stack .a { left: 0; top: 0; background: #dc2626; z-index: 3 }
-.stack .b { left: 40px; top: 10px; background: #16a34a; z-index: 1 }
+.stack .b { left: 40px; top: 10px; background: #15803d; z-index: 1 }
 .stack .c { left: 80px; top: 20px; background: #9333ea; z-index: 2 }
 .figures { font-variant-numeric: tabular-nums }
 .dash { display: grid; grid-template-columns: 110px 1fr; grid-template-rows: 28px 70px 24px; gap: 4px;

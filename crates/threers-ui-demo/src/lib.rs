@@ -4,7 +4,11 @@
 //! a container query, a modal dialog, notifications, a command palette,
 //! menus, prompts, popovers, tabs, a split pane, the keymap, the
 //! frame-stats overlay and the inspector — painted on a 2D canvas, with the
-//! accessibility tree mirrored into the page.
+//! accessibility tree mirrored into the page. Its newer pages (see
+//! [`more`]) show tables with columns to resize, move and hide and cells to
+//! rename, a window's chrome (a menu bar, a toolbar that overflows, a split
+//! view, an inspector, a tab bar), pickers, a Svelte-style template with
+//! Markdown and a style sheet, and media.
 //!
 //! Build and serve with `web/ui-demo/build.sh`.
 
