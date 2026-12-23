@@ -148,8 +148,49 @@ impl Ui {
         );
         if self.node(id).runs.as_deref() != Some(runs.as_slice()) {
             self.touch(id);
+            if runs.iter().any(|r| r.link.is_some()) {
+                self.env.linked.insert(id);
+            }
             self.nodes[id.0].runs = Some(runs);
         }
+    }
+
+    /// The link under `(x, y)`, among the text with links as last laid out:
+    /// for a click or tap's handler, which has no text measure to call
+    /// [`link_at`](Self::link_at) with.
+    pub fn link_under(&self, x: f32, y: f32) -> Option<(NodeId, String)> {
+        self.env.link_boxes.iter().find_map(|(n, at, boxes)| {
+            // Where its text has moved since (scrolled), the boxes with it.
+            if !self.contains(*n) {
+                return None;
+            }
+            let now = self.rect(*n);
+            let (dx, dy) = (now.x - at.x, now.y - at.y);
+            boxes
+                .iter()
+                .find(|(r, _)| r.contains(x - dx, y - dy))
+                .map(|(_, t)| (*n, t.clone()))
+        })
+    }
+
+    /// After layout: where the links in text are.
+    pub(crate) fn place_links(&mut self, measure: &mut dyn crate::TextMeasure) {
+        if self.env.linked.is_empty() {
+            return;
+        }
+        let ids: Vec<NodeId> = self.env.linked.iter().copied().collect();
+        let mut boxes = vec![];
+        for id in ids {
+            if !self.contains(id) {
+                self.env.linked.remove(&id);
+                continue;
+            }
+            let rects = self.link_rects(id, measure);
+            if !rects.is_empty() {
+                boxes.push((id, self.rect(id), rects));
+            }
+        }
+        self.env.link_boxes = boxes;
     }
 
     /// Back to one style for the whole node.

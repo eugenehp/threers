@@ -12,7 +12,7 @@ use threers_ui::{style, NodeId, Role, Semantics, Ui};
 use crate::app::State;
 
 /// The pages, in the order the navigation lists them.
-pub const PAGES: [(&str, &str); 13] = [
+pub const PAGES: [(&str, &str); 18] = [
     ("Basics", "Drag and drop, buttons, notifications, prompts and a popover."),
     ("Lists", "Virtual lists of 100,000 rows, built as they show: pull to refresh, swipe to delete, arrow keys."),
     ("Text", "Rich text with links, a text field with touch selection and an edit menu, an image, a container query."),
@@ -24,6 +24,11 @@ pub const PAGES: [(&str, &str); 13] = [
     ("Progress", "Progress indicators: plain bars, rings and spinners; glowing ones drawn by signed distance fields, flat and in glass, with presets; motion for any box; any control flat or solid."),
     ("Toolkit", "Materials, rolling numbers, keyframes, scroll transitions, gradients, shapes, masks, blending, gauges, charts, search, undo and shortcuts."),
     ("Tailwind", "Tailwind's utility classes and shadcn/ui's components and theme: variants that stack, breakpoints, dark mode and cards in 3D, all from class strings."),
+    ("Tables", "Tables as desktops have them: several rows selected, columns resized, moved and hidden, cells renamed in place, and an outline."),
+    ("Chrome", "A window's chrome: a menu bar, a toolbar that overflows, a search bar with tokens, a split view, an inspector, a tab bar, hover cards, a peek and an ornament."),
+    ("Pickers", "Times in pieces and on wheels, a day and a time, a combo box with suggestions, tags offered, and a drop zone for files."),
+    ("Markup", "UI written as a Svelte-style template, Markdown, and CSS from a style sheet: selectors, hover transforms, filters, z-index, grid areas, container queries."),
+    ("Media", "A video player's controls, a Lottie animation, an animated image, and images that load behind a placeholder."),
     ("Accessibility", "Text size, reduced motion, right to left, an on-screen keyboard, and a live audit."),
     ("XR", "The whole demo on a panel in a headset (WebXR): Meta Quest, Apple Vision Pro, or a phone in AR."),
 ];
@@ -39,8 +44,13 @@ pub const SHADERS: usize = 7;
 pub const PROGRESS: usize = 8;
 pub const TOOLKIT: usize = 9;
 pub const TAILWIND: usize = 10;
-pub const ACCESSIBILITY: usize = 11;
-pub const XR: usize = 12;
+pub const TABLES: usize = 11;
+pub const CHROME: usize = 12;
+pub const PICKERS: usize = 13;
+pub const MARKUP: usize = 14;
+pub const MEDIA: usize = 15;
+pub const ACCESSIBILITY: usize = 16;
+pub const XR: usize = 17;
 
 /// The shell's nodes.
 pub struct Shell {

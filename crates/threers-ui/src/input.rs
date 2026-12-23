@@ -225,12 +225,63 @@ type AfterHook<S> = Box<dyn FnMut(&mut Input<S>, &mut Ui, &mut S) -> bool>;
 
 /// A file dropped onto the UI from outside it (the desktop, a file
 /// manager): what the platform says of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DroppedFile {
     pub name: String,
     pub size: u64,
     /// Its media type, as far as the platform knows (`image/png`), or empty.
     pub kind: String,
+    /// Where it is, where the platform has paths (a desktop's drop).
+    pub path: Option<std::path::PathBuf>,
+    /// The host's own id for it, to read it by where there is no path (a
+    /// browser's `File`, kept by the host).
+    pub handle: Option<u64>,
+}
+
+impl DroppedFile {
+    pub fn new(name: impl Into<String>, size: u64, kind: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            size,
+            kind: kind.into(),
+            path: None,
+            handle: None,
+        }
+    }
+
+    /// Whether `accept` takes it: an HTML `accept` list — extensions
+    /// (`.png`), media types (`image/png`) and families (`image/*`); an
+    /// empty list takes anything.
+    pub fn accepted_by(&self, accept: &[String]) -> bool {
+        if accept.is_empty() {
+            return true;
+        }
+        let name = self.name.to_lowercase();
+        let kind = self.kind.to_lowercase();
+        accept.iter().any(|a| {
+            let a = a.trim().to_lowercase();
+            if let Some(ext) = a.strip_prefix('.') {
+                name.ends_with(&format!(".{ext}"))
+            } else if let Some(family) = a.strip_suffix("/*") {
+                kind.split('/').next() == Some(family)
+            } else {
+                kind == a
+            }
+        })
+    }
+}
+
+/// A node asking for files to be picked (see [`Input::request_files`]):
+/// the host opens its file dialog and answers with
+/// [`Input::deliver_files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRequest {
+    /// The node the files go to (its [`Input::on_drop_files`] handler).
+    pub target: NodeId,
+    /// What it takes, as HTML's `accept` lists it.
+    pub accept: Vec<String>,
+    /// Whether it takes more than one.
+    pub multiple: bool,
 }
 
 /// How a node takes the pointer from what is under it.
@@ -256,7 +307,99 @@ struct Timer<S> {
     /// Stopped when this node is gone (see [`Input::after_for`]).
     owner: Option<NodeId>,
 }
-type DeleteHandler<S> = Box<dyn FnMut(&mut S, &mut Ui, NodeId)>;
+type SwipeHandler<S> = Box<dyn FnMut(&mut S, &mut Ui, NodeId, SwipeEdge)>;
+
+/// Which side of a swiped row its actions are on: where the row's lines
+/// start (the left, or the right where it reads right to left) or end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwipeEdge {
+    /// Uncovered by a swipe towards where lines end (rightwards): a mail
+    /// list's "Mark as read".
+    Leading,
+    /// Uncovered by a swipe towards where lines start (leftwards): "Delete".
+    Trailing,
+}
+
+/// What a list's rows uncover when swiped (see
+/// [`Input::on_swipe_actions`]): how wide the actions on each side are
+/// together (0 for none), and whether swiping a row all the way does the
+/// side's first action at once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwipeActions {
+    pub leading: f32,
+    pub trailing: f32,
+    pub full_leading: bool,
+    pub full_trailing: bool,
+}
+
+impl SwipeActions {
+    /// Actions `width` wide in all on the leading side.
+    pub fn leading(width: f32) -> Self {
+        Self {
+            leading: width,
+            trailing: 0.0,
+            full_leading: false,
+            full_trailing: false,
+        }
+    }
+
+    /// Actions `width` wide in all on the trailing side.
+    pub fn trailing(width: f32) -> Self {
+        Self {
+            leading: 0.0,
+            trailing: width,
+            full_leading: false,
+            full_trailing: false,
+        }
+    }
+
+    /// And actions `width` wide on the leading side too.
+    pub fn and_leading(mut self, width: f32) -> Self {
+        self.leading = width;
+        self
+    }
+
+    /// And actions `width` wide on the trailing side too.
+    pub fn and_trailing(mut self, width: f32) -> Self {
+        self.trailing = width;
+        self
+    }
+
+    /// A swipe all the way (past [`SWIPE_DELETE_SHARE`] of the row) does the
+    /// side's first action, on both sides that have actions.
+    pub fn full_swipe(mut self) -> Self {
+        self.full_leading = self.leading > 0.0;
+        self.full_trailing = self.trailing > 0.0;
+        self
+    }
+
+    /// The offset an open row rests at, on the side `offset` is towards.
+    pub(crate) fn open_at(&self, offset: f32) -> f32 {
+        if offset < 0.0 {
+            -self.trailing
+        } else {
+            self.leading
+        }
+    }
+
+    /// How far a row can be slid, `width` wide: to its edge on a side
+    /// swiped all the way, a little past its actions on another.
+    pub(crate) fn reach(&self, width: f32) -> (f32, f32) {
+        let side = |w: f32, full: bool| {
+            if w <= 0.0 {
+                0.0
+            } else if full {
+                width
+            } else {
+                (w * 1.25).min(width)
+            }
+        };
+        (
+            -side(self.trailing, self.full_trailing),
+            side(self.leading, self.full_leading),
+        )
+    }
+}
 type AccessActionFn<S> = Box<dyn FnMut(&mut S, &mut Ui, &str)>;
 type TextGet<S> = Box<dyn Fn(&S) -> (String, usize, usize)>;
 type TextSet<S> = Box<dyn FnMut(&mut S, &mut Ui, String, usize, usize)>;
@@ -266,16 +409,17 @@ type TextSet<S> = Box<dyn FnMut(&mut S, &mut Ui, String, usize, usize)>;
 pub enum SwipePhase {
     /// Under the finger.
     Dragging,
-    /// Let go part way: held open on its action, [`SWIPE_ACTION_WIDTH`]
-    /// to the left, until a tap.
+    /// Let go part way: held open on its actions (for a row that deletes,
+    /// [`SWIPE_ACTION_WIDTH`] to the left), until a tap.
     Open,
     /// Springing back closed.
     Closing,
 }
 
-/// A row slid sideways in a swipeable list: which row, how far (negative,
-/// towards where its lines start, in pixels: the left, or the right where
-/// it reads right to left), and what it is doing. The app moves the row's
+/// A row slid sideways in a swipeable list: which row, how far (in pixels;
+/// negative towards where its lines start — the left, or the right where it
+/// reads right to left — uncovering its trailing actions, positive the
+/// other way, uncovering its leading ones), and what it is doing. The app moves the row's
 /// content by `offset` (as its `left`, which is from its start) and shows the action in the space it leaves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Swipe {
@@ -615,6 +759,10 @@ pub struct Input<S = ()> {
     drag_move_handlers: HashMap<NodeId, Vec<(TypeId, DragMoveHandler<S>)>>,
     /// Handlers for files dropped onto a node.
     files: HashMap<NodeId, FilesHandler<S>>,
+    /// Files being dragged over the UI from outside: where, as the host
+    /// last said.
+    files_over: Option<(f32, f32)>,
+    file_requests: Vec<FileRequest>,
     timers: Vec<Timer<S>>,
     next_timer: u64,
     /// Run after each dispatch and tick, with the input itself (see
@@ -624,7 +772,7 @@ pub struct Input<S = ()> {
     refresh: std::collections::HashMap<NodeId, RefreshHandler<S>>,
     pull: Option<Pull>,
     /// Lists whose rows a finger swipes left to delete.
-    swipe_delete: std::collections::HashMap<NodeId, DeleteHandler<S>>,
+    swipe_lists: std::collections::HashMap<NodeId, (SwipeActions, SwipeHandler<S>)>,
     swipe: Option<Swipe>,
     /// Flicks in a row, each while the last one's glide was still fast.
     streak: u32,
@@ -731,12 +879,14 @@ impl<S> Input<S> {
             hit_behavior: HashMap::new(),
             drag_move_handlers: HashMap::new(),
             files: HashMap::new(),
+            files_over: None,
+            file_requests: vec![],
             timers: vec![],
             next_timer: 0,
             after_hooks: vec![],
             refresh: Default::default(),
             pull: None,
-            swipe_delete: Default::default(),
+            swipe_lists: Default::default(),
             swipe: None,
             streak: 0,
             smooth_wheel: true,
@@ -1038,6 +1188,20 @@ impl<S> Input<S> {
     }
 
     /// Whether `node` is being pressed (CSS `:active`).
+    /// Whether `node` is still moving by itself: a smooth wheel scroll
+    /// easing to where it was turned to, or a flick gliding.
+    pub fn scrolling(&self, node: NodeId) -> bool {
+        self.wheel_targets.contains_key(&node)
+            || self.fling.is_some_and(|(n, _)| n == node)
+            || self.fling_x.is_some_and(|(n, _)| n == node)
+    }
+
+    /// The node holding the pointer (a slider being dragged), while one
+    /// does.
+    pub fn pointer_captured(&self) -> Option<NodeId> {
+        self.captured
+    }
+
     pub fn is_pressed(&self, ui: &Ui, node: NodeId) -> bool {
         self.pressed
             .is_some_and(|(p, _)| ui.contains(p) && ui.ancestors(p).any(|a| a == node))
@@ -1173,6 +1337,58 @@ impl<S> Input<S> {
         Some(target)
     }
 
+    /// Files from outside are dragged over the UI at `at` (`None`: they
+    /// left, or were dropped): the node that would take them shows it (see
+    /// [`files_over`](Self::files_over)).
+    pub fn set_files_over(&mut self, at: Option<(f32, f32)>) {
+        self.files_over = at;
+    }
+
+    /// The node files dragged over the UI would go to, while some are.
+    pub fn files_over(&self, ui: &Ui) -> Option<NodeId> {
+        let (x, y) = self.files_over?;
+        self.files_target(ui, x, y)
+    }
+
+    /// Asks the host to let the user pick files for `target` (a "Browse…"
+    /// button's drop zone): the host takes the request
+    /// ([`take_file_requests`](Self::take_file_requests)), opens its
+    /// dialog, and answers with [`deliver_files`](Self::deliver_files).
+    pub fn request_files(&mut self, target: NodeId, accept: Vec<String>, multiple: bool) {
+        self.file_requests.push(FileRequest {
+            target,
+            accept,
+            multiple,
+        });
+    }
+
+    /// The file dialogs asked for since last taken, for the host to open.
+    pub fn take_file_requests(&mut self) -> Vec<FileRequest> {
+        std::mem::take(&mut self.file_requests)
+    }
+
+    /// Files picked in the dialog opened for `target`: handed to it, as if
+    /// dropped on its middle. Returns whether it takes files.
+    pub fn deliver_files(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut S,
+        target: NodeId,
+        files: &[DroppedFile],
+    ) -> bool {
+        if !ui.contains(target) {
+            return false;
+        }
+        let Some(mut f) = self.files.remove(&target) else {
+            return false;
+        };
+        let r = ui.rect(target);
+        f(state, ui, files, r.x + r.width / 2.0, r.y + r.height / 2.0);
+        self.files.entry(target).or_insert(f);
+        self.run_after_hooks(ui, state);
+        true
+    }
+
     /// Calls `f` when a context menu is wanted on `node` (a secondary
     /// click, or a finger held still), with where; a held finger is then no
     /// long press.
@@ -1219,6 +1435,10 @@ impl<S> Input<S> {
                 "pagedown" => "PageDown".to_owned(),
                 "minus" => "-".to_owned(),
                 k if stroke.modifiers.shift && k.chars().count() == 1 => k.to_uppercase(),
+                // F-keys as the DOM writes them: "F2".
+                k if k.len() > 1 && k.starts_with('f') && k[1..].parse::<u8>().is_ok() => {
+                    k.to_uppercase()
+                }
                 k => k.to_owned(),
             };
             self.dispatch(
@@ -1780,6 +2000,16 @@ impl<S> Input<S> {
                 return;
             };
             let n = build(state, ui, root);
+            // Read as the owner's description (`aria-describedby`).
+            if ui.semantics(n).is_none() {
+                ui.set_semantics(n, crate::Semantics::new(crate::Role::Tooltip));
+            }
+            if let Some(s) = ui.semantics(tip.owner).cloned()
+                && s.described_by.is_none_or(|d| !ui.contains(d))
+                && s.description.is_none()
+            {
+                ui.semantics_mut(tip.owner).described_by = Some(n);
+            }
             use super::layers::{Anchor, AnchorTo, Corner, Fit};
             ui.defer(n, i32::MAX - 1);
             ui.anchor(
@@ -1869,7 +2099,10 @@ impl<S> Input<S> {
         });
         let swipe_moving = self.swipe.is_some_and(|s| match s.phase {
             SwipePhase::Closing => true,
-            SwipePhase::Open => (s.offset + SWIPE_ACTION_WIDTH).abs() > 0.5,
+            SwipePhase::Open => self
+                .swipe_lists
+                .get(&s.container)
+                .is_some_and(|(a, _)| (s.offset - a.open_at(s.offset)).abs() > 0.5),
             SwipePhase::Dragging => false,
         });
         tip_pending

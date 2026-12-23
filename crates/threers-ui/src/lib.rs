@@ -85,6 +85,7 @@ pub mod a11y_core;
 pub mod a11y_dom;
 pub mod anchors;
 pub mod anim;
+pub mod animated;
 pub mod animation;
 pub mod bidi;
 pub mod binding;
@@ -94,6 +95,7 @@ pub mod candle;
 #[cfg(target_arch = "wasm32")]
 pub mod canvas;
 pub mod charts;
+pub mod chrome;
 pub mod code;
 pub mod components;
 pub mod content_transition;
@@ -104,6 +106,7 @@ pub mod debug_overlay;
 pub mod depth;
 pub mod environment;
 pub mod fields;
+pub mod files;
 pub mod fill;
 pub mod fits;
 pub mod flicker;
@@ -121,10 +124,16 @@ pub mod keymap;
 pub mod layers;
 mod layout;
 pub mod legibility;
+#[cfg(feature = "json")]
+pub mod lottie;
 pub mod magnifier;
+pub mod markdown;
+pub mod markup;
 pub mod matched;
 pub mod material;
+pub mod media;
 pub mod menu;
+pub mod menu_bar;
 pub mod mistake;
 pub mod model;
 pub mod model3d;
@@ -139,6 +148,7 @@ pub mod page_range;
 mod paint;
 pub mod palette;
 pub mod patch;
+pub mod peek;
 pub mod pickers;
 pub mod preferences;
 pub mod prelude;
@@ -146,6 +156,7 @@ pub mod preview;
 pub mod prompt;
 pub mod range_drag;
 pub mod region;
+pub mod reorder;
 pub mod responsive;
 pub mod rich_text;
 pub mod rich_text_area;
@@ -167,6 +178,8 @@ pub mod state;
 pub mod states;
 pub mod storage;
 mod style;
+pub mod stylesheet;
+pub mod suggest;
 pub mod svg;
 pub mod table;
 pub mod tailwind;
@@ -181,6 +194,7 @@ pub mod text_shortcuts;
 #[cfg(feature = "text-touch")]
 pub mod text_touch;
 pub mod theme;
+pub mod time;
 pub mod transform;
 pub mod transitions;
 mod tree;
@@ -189,6 +203,8 @@ pub mod view;
 pub mod viewer;
 pub mod virtual_keyboard;
 pub mod virtual_list;
+#[cfg(target_arch = "wasm32")]
+pub mod web_files;
 pub mod window_drag;
 pub mod zoom;
 
@@ -197,6 +213,10 @@ pub use layout::{layout_unit, FixedWidthText, TextMeasure};
 pub use paint::{
     circle_path, parse_circle, underline_position, ArcShape, Painter, TextStyle, WAVE_AMPLITUDE,
     WAVE_PERIOD,
+};
+pub use style::{
+    apply_matrix, compose_matrix, ColorMatrix, Filter, Outline, TextExtras, TextShadow,
+    TextTransform, IDENTITY_MATRIX,
 };
 pub use style::{
     gradient_at, AlignContent, AlignItems, BlendMode, BoxShadow, BoxSizing, ClipShape, Cursor,

@@ -1862,6 +1862,31 @@ impl GridPlan {
 /// An item's tracks on one axis from its placement, against `explicit`
 /// lines' worth of template: a start (`None` to place automatically) and a
 /// span.
+/// Where the cells named `name` in `areas` (`grid-template-areas`) are:
+/// the first column and how many, the first row and how many.
+#[allow(clippy::type_complexity)]
+fn named_area(
+    areas: &[Vec<String>],
+    name: &str,
+) -> Option<((Option<usize>, usize), (Option<usize>, usize))> {
+    let mut cols = (usize::MAX, 0);
+    let mut rows = (usize::MAX, 0);
+    for (r, row) in areas.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if cell == name {
+                cols = (cols.0.min(c), cols.1.max(c + 1));
+                rows = (rows.0.min(r), rows.1.max(r + 1));
+            }
+        }
+    }
+    (cols.1 > 0).then(|| {
+        (
+            (Some(cols.0), cols.1 - cols.0),
+            (Some(rows.0), rows.1 - rows.0),
+        )
+    })
+}
+
 fn resolve_placement(p: GridPlacement, explicit: usize) -> (Option<usize>, usize) {
     let line = |n: i32| -> usize {
         if n > 0 {
@@ -1919,13 +1944,23 @@ impl Ctx<'_> {
             }
             _ => &style.grid_columns,
         };
-        let explicit_cols = columns.len();
-        let explicit_rows = style.grid_rows.len();
+        let explicit_cols = columns
+            .len()
+            .max(style.grid_areas.first().map_or(0, Vec::len));
+        let explicit_rows = style.grid_rows.len().max(style.grid_areas.len());
         // Placement: fixed items first, then the rest row by row.
         let wanted: Vec<_> = children
             .iter()
             .map(|&c| {
                 let cs = self.style(c);
+                // A named area of the grid's (`grid-area: main`).
+                if let Some((cols, rows)) = cs
+                    .grid_area
+                    .as_deref()
+                    .and_then(|n| named_area(&style.grid_areas, n))
+                {
+                    return (c, cols, rows);
+                }
                 (
                     c,
                     resolve_placement(cs.grid_column, explicit_cols),

@@ -314,7 +314,10 @@ pub fn tabs<S: 'static>(
     // phone).
     let list = ui.add_box(parent, style! { position: relative; display: flex; gap: 2px; border-bottom: 1px solid; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; });
     ui.token_style(list, &[("border-color", Token::Separator)]);
-    ui.set_semantics(list, Semantics::new(Role::TabList));
+    ui.set_semantics(
+        list,
+        Semantics::new(Role::TabList).orientation(crate::a11y::Orientation::Horizontal),
+    );
     let tab_nodes: Vec<NodeId> = labels
         .iter()
         .map(|l| {
@@ -356,7 +359,8 @@ pub fn tabs<S: 'static>(
                 Semantics::new(Role::Tab)
                     .label(labels[i].clone())
                     .selected(on)
-                    .tab_index(if on { 0 } else { -1 }),
+                    .tab_index(if on { 0 } else { -1 })
+                    .controls(p),
             );
             if on {
                 // The colour of the text around the tabs.

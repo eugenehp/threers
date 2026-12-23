@@ -1,0 +1,43 @@
+[package]
+name = "threers-pool"
+version.workspace = true
+edition = "2024"
+authors = ["Eugene Hauptmann"]
+description = "The threers pool example (eight-ball, with ball physics after Dr. Dave's technical proofs) in the browser"
+license = "MIT"
+repository = "https://github.com/eugenehp/threers"
+# A demo, not a library. See docs/releasing.md.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The renderer and the overlay's text, and `webgl` so a browser without
+# WebGPU still gets the table, through WebGL2.
+threers = { path = "../..", default-features = false, features = ["render", "captions", "webgl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3"
+features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "Performance",
+    "EventTarget",
+    "Event",
+    "MouseEvent",
+    "PointerEvent",
+    "WheelEvent",
+    "KeyboardEvent",
+    "AddEventListenerOptions",
+    "Response",
+    "MediaQueryList",
+]

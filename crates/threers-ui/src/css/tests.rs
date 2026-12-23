@@ -61,7 +61,12 @@ fn inset_side_borders_equal_radii_outline_none_visibility() {
     assert!(try_apply(&mut s, "border-radius", "3px"));
     assert_eq!((s.border_radius, s.corner_radii), (Length::Px(3.0), None));
     assert!(try_apply(&mut s, "outline", "none"));
-    assert!(!try_apply(&mut s, "outline", "2px solid red"));
+    assert_eq!(s.outline, None);
+    assert!(try_apply(&mut s, "outline", "2px solid red"));
+    assert_eq!(
+        s.outline.map(|o| (o.width, o.color)),
+        Some((2.0, [1.0, 0.0, 0.0, 1.0]))
+    );
     s.opacity = 0.5;
     assert!(try_apply(&mut s, "visibility", "visible"));
     assert_eq!(s.opacity, 0.5);

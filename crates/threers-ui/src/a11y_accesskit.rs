@@ -26,7 +26,7 @@
 
 pub use accesskit::{Action, ActionRequest};
 
-use super::a11y::Role;
+use super::a11y::{Orientation, Popup, Role};
 use super::tree::{NodeId, Ui};
 
 /// The AccessKit id of a node: its slot and generation, so an id never
@@ -85,6 +85,26 @@ fn role(r: Role) -> accesskit::Role {
         Role::ColumnHeader => A::ColumnHeader,
         Role::Tree => A::Tree,
         Role::TreeItem(_) => A::TreeItem,
+        Role::Grid => A::Grid,
+        Role::GridCell => A::GridCell,
+        Role::TreeGrid => A::TreeGrid,
+        Role::RowHeader => A::RowHeader,
+        Role::MenuBar => A::MenuBar,
+        Role::MenuItemCheckbox => A::MenuItemCheckBox,
+        Role::MenuItemRadio => A::MenuItemRadio,
+        Role::Tooltip => A::Tooltip,
+        Role::Meter => A::Meter,
+        Role::ScrollBar => A::ScrollBar,
+        Role::Article => A::Article,
+        Role::Figure => A::Figure,
+        Role::Log => A::Log,
+        Role::Timer => A::Timer,
+        Role::Main => A::Main,
+        Role::Banner => A::Banner,
+        Role::Complementary => A::Complementary,
+        Role::ContentInfo => A::ContentInfo,
+        Role::Form => A::Form,
+        Role::Search => A::Search,
     }
 }
 
@@ -111,6 +131,8 @@ pub fn tree_update(ui: &Ui, focus: Option<NodeId>) -> accesskit::TreeUpdate {
         }
         if let Role::Heading(level) | Role::TreeItem(level) = a.role {
             n.set_level(level as usize);
+        } else if let Some(level) = a.level {
+            n.set_level(level as usize);
         }
         if let Some(r) = a.range {
             n.set_numeric_value(r.now as f64);
@@ -120,7 +142,9 @@ pub fn tree_update(ui: &Ui, focus: Option<NodeId>) -> accesskit::TreeUpdate {
             n.add_action(Action::Decrement);
         }
         if let Some(c) = a.checked {
-            n.set_toggled(if c {
+            n.set_toggled(if a.mixed {
+                accesskit::Toggled::Mixed
+            } else if c {
                 accesskit::Toggled::True
             } else {
                 accesskit::Toggled::False
@@ -136,7 +160,7 @@ pub fn tree_update(ui: &Ui, focus: Option<NodeId>) -> accesskit::TreeUpdate {
             n.set_disabled();
         }
         if a.live {
-            n.set_live(if a.role == Role::Alert {
+            n.set_live(if a.assertive || a.role == Role::Alert {
                 accesskit::Live::Assertive
             } else {
                 accesskit::Live::Polite
@@ -161,8 +185,51 @@ pub fn tree_update(ui: &Ui, focus: Option<NodeId>) -> accesskit::TreeUpdate {
         if a.modal {
             n.set_modal();
         }
+        if let Some(o) = a.orientation {
+            n.set_orientation(match o {
+                Orientation::Horizontal => accesskit::Orientation::Horizontal,
+                Orientation::Vertical => accesskit::Orientation::Vertical,
+            });
+        }
+        if let Some(p) = a.has_popup {
+            n.set_has_popup(match p {
+                Popup::Menu => accesskit::HasPopup::Menu,
+                Popup::ListBox => accesskit::HasPopup::Listbox,
+                Popup::Tree => accesskit::HasPopup::Tree,
+                Popup::Grid => accesskit::HasPopup::Grid,
+                Popup::Dialog => accesskit::HasPopup::Dialog,
+            });
+        }
+        if a.required {
+            n.set_required();
+        }
+        if a.readonly {
+            n.set_read_only();
+        }
+        if a.multiselectable {
+            n.set_multiselectable();
+        }
+        if !a.controls.is_empty() {
+            n.set_controls(a.controls.iter().map(|&c| node_id(c)).collect::<Vec<_>>());
+        }
+        if !a.owns.is_empty() {
+            n.set_owns(a.owns.iter().map(|&c| node_id(c)).collect::<Vec<_>>());
+        }
+        if let Some(p) = &a.placeholder {
+            n.set_placeholder(p.clone());
+        }
+        if let Some(d) = a.active_descendant {
+            n.set_active_descendant(node_id(d));
+        }
+        match (a.role, a.col_index) {
+            (Role::Table | Role::Grid | Role::TreeGrid, Some((_, count))) => {
+                n.set_column_count(count)
+            }
+            (_, Some((i, _))) => n.set_column_index(i.saturating_sub(1)),
+            _ => {}
+        }
         match (a.role, a.row_index) {
-            (Role::Table, Some((_, count))) => n.set_row_count(count),
+            (Role::Table | Role::Grid | Role::TreeGrid, Some((_, count))) => n.set_row_count(count),
             (_, Some((i, _))) => n.set_row_index(i.saturating_sub(1)),
             _ => {}
         }

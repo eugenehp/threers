@@ -86,6 +86,11 @@ CI checks it. If `cargo fmt --all` changes files you didn't touch, your
 rustfmt differs from CI's: leave those changes out of your pull request and
 say so.
 
+`git config core.hooksPath .githooks` turns on a pre-commit hook that
+formats the Rust files you commit, and only those (`.githooks/pre-commit`).
+A file with changes you have not staged is checked instead, and the commit
+stops until you format and stage it.
+
 Some changes need more:
 
 - **A public type, enum variant or feature:** `cargo check --all-features`,

@@ -153,7 +153,7 @@ pub enum MenuAt {
     Beside(NodeId),
 }
 
-type Pick<S> = Rc<RefCell<dyn FnMut(&mut S, &mut Ui, &str)>>;
+pub(crate) type Pick<S> = Rc<RefCell<dyn FnMut(&mut S, &mut Ui, &str)>>;
 
 struct Open {
     root: NodeId,
@@ -171,6 +171,9 @@ struct Open {
     picked: bool,
     submenu_wanted: Option<usize>,
     submenu_focus: bool,
+    /// Opened from a menu bar: Left or Right at its top asks for the menu
+    /// beside it (-1 or 1), closing this one.
+    bar: Option<Rc<std::cell::Cell<i8>>>,
 }
 
 /// An open menu.
@@ -238,7 +241,36 @@ pub fn open_menu<S: 'static>(
     on_pick: impl FnMut(&mut S, &mut Ui, &str) + 'static,
 ) -> MenuHandle {
     let pick: Pick<S> = Rc::new(RefCell::new(on_pick));
-    let open = build(ui, input, at, items, pick, input.focused(), None);
+    let open = build(ui, input, at, items, pick, input.focused(), None, None);
+    let root = open.borrow().root;
+    input.set_focus(ui, state, Some(root));
+    MenuHandle { open }
+}
+
+/// Opens a menu of a menu bar below `title`: as [`open_menu`], and Left or
+/// Right at its top sets `edge` to -1 or 1 as it closes, for the bar to
+/// open the menu beside it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_bar_menu<S: 'static>(
+    ui: &mut Ui,
+    input: &mut Input<S>,
+    state: &mut S,
+    title: NodeId,
+    items: Vec<MenuItem>,
+    pick: Pick<S>,
+    edge: Rc<std::cell::Cell<i8>>,
+    focus_before: Option<NodeId>,
+) -> MenuHandle {
+    let open = build(
+        ui,
+        input,
+        MenuAt::Below(title),
+        items,
+        pick,
+        focus_before,
+        Some(title),
+        Some(edge),
+    );
     let root = open.borrow().root;
     input.set_focus(ui, state, Some(root));
     MenuHandle { open }
@@ -292,6 +324,7 @@ pub fn popover_menu<S: 'static>(
             }
             return false;
         }
+        say_popup(ui, trigger, &shown);
         // Kept for as long as the button is there.
         let Some(items) = wanted.borrow_mut().take() else {
             return ui.contains(trigger);
@@ -305,14 +338,38 @@ pub fn popover_menu<S: 'static>(
             p,
             input.focused(),
             Some(trigger),
+            None,
         );
         let root = open.borrow().root;
         input.set_focus(ui, state, Some(root));
         *shown.borrow_mut() = Some(MenuHandle { open });
+        say_popup(ui, trigger, &shown);
         ui.contains(trigger)
     });
 }
 
+/// Tells assistive technology what `trigger` opens, whether it is open,
+/// and that the menu laid over the page is its (`aria-owns`).
+fn say_popup(ui: &mut Ui, trigger: NodeId, shown: &RefCell<Option<MenuHandle>>) {
+    let open = shown
+        .borrow()
+        .as_ref()
+        .filter(|m| m.is_open(ui))
+        .map(|m| m.root());
+    let Some(s) = ui.semantics(trigger) else {
+        return;
+    };
+    let owns: Vec<NodeId> = open.into_iter().collect();
+    if s.has_popup.is_some() && s.expanded == Some(open.is_some()) && s.owns == owns {
+        return;
+    }
+    let s = ui.semantics_mut(trigger);
+    s.has_popup.get_or_insert(crate::a11y::Popup::Menu);
+    s.expanded = Some(open.is_some());
+    s.owns = owns;
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build<S: 'static>(
     ui: &mut Ui,
     input: &mut Input<S>,
@@ -321,6 +378,7 @@ fn build<S: 'static>(
     pick: Pick<S>,
     focus_before: Option<NodeId>,
     owner: Option<NodeId>,
+    bar: Option<Rc<std::cell::Cell<i8>>>,
 ) -> Rc<RefCell<Open>> {
     let parent = ui.root();
     let touch = owner
@@ -459,6 +517,7 @@ fn build<S: 'static>(
         picked: false,
         submenu_wanted: None,
         submenu_focus: false,
+        bar,
     }));
     // The pointer: over an item, it is highlighted (and a submenu opens);
     // a click picks it.
@@ -515,14 +574,27 @@ fn build<S: 'static>(
                         key != "ArrowRight" || matches!(b.items[i], MenuItem::Submenu { .. })
                     })
                 };
+                let bar = o.borrow().bar.clone();
                 if let Some(i) = target {
                     activate(state, ui, &o, &p, i);
+                } else if key == "ArrowRight"
+                    && let Some(bar) = bar
+                {
+                    // To the next menu of the bar.
+                    bar.set(1);
+                    o.borrow_mut().closing = true;
                 } else if key != "ArrowRight" {
                     return false;
                 }
             }
             "Escape" | "ArrowLeft" => {
                 // Closed by the frame (it needs `Input`): asked for here.
+                let bar = o.borrow().bar.clone();
+                if key == "ArrowLeft"
+                    && let Some(bar) = bar
+                {
+                    bar.set(-1);
+                }
                 o.borrow_mut().closing = true;
             }
             _ => return false,
@@ -615,6 +687,7 @@ fn service<S: 'static>(
                     items,
                     pick.clone(),
                     Some(root),
+                    None,
                     None,
                 );
                 open.borrow_mut().child = Some((i, child));

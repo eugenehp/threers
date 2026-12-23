@@ -887,7 +887,10 @@ pub fn date_picker<S: 'static>(
     let t = ui.add_text(t, "");
     ui.set_semantics(
         b,
-        Semantics::new(Role::ComboBox).label(label).expanded(false),
+        Semantics::new(Role::ComboBox)
+            .label(label)
+            .expanded(false)
+            .has_popup(crate::a11y::Popup::Dialog),
     );
 
     /// What is open: the panel, its view, what it last showed, and the day

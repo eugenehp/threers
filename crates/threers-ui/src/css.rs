@@ -601,6 +601,244 @@ fn edge(e: &mut Edges, side: &str, v: f32) -> bool {
     true
 }
 
+/// An outline's defaults: a medium line in the text's colour.
+const DEFAULT_OUTLINE: crate::style::Outline = crate::style::Outline {
+    width: 3.0,
+    color: [1.0, 1.0, 1.0, 1.0],
+    offset: 0.0,
+};
+
+/// `thin`, `medium`, `thick` or a length.
+fn border_width(v: &str) -> Option<f32> {
+    match v {
+        "thin" => Some(1.0),
+        "medium" => Some(3.0),
+        "thick" => Some(5.0),
+        _ => px(v),
+    }
+}
+
+/// `outline`: a width, a style and a colour, in any order; `none`.
+fn outline(v: &str) -> Option<Option<crate::style::Outline>> {
+    if matches!(v, "none" | "0" | "0px") {
+        return Some(None);
+    }
+    let mut o = DEFAULT_OUTLINE;
+    for w in words(v) {
+        match w {
+            "none" | "hidden" => return Some(None),
+            "solid" | "dashed" | "dotted" | "double" | "auto" | "groove" | "ridge" | "inset"
+            | "outset" => {}
+            _ => match border_width(w) {
+                Some(px) => o.width = px,
+                None => o.color = color(w)?,
+            },
+        }
+    }
+    Some(Some(o))
+}
+
+/// An angle in radians: `45deg`, `0.5turn`, `1rad`, `100grad`.
+fn angle(v: &str) -> Option<f32> {
+    let v = v.trim();
+    let num = |t: &str| t.trim().parse::<f32>().ok();
+    if let Some(d) = v.strip_suffix("deg") {
+        Some(num(d)?.to_radians())
+    } else if let Some(t) = v.strip_suffix("turn") {
+        Some(num(t)? * std::f32::consts::TAU)
+    } else if let Some(g) = v.strip_suffix("grad") {
+        Some(num(g)? * std::f32::consts::PI / 200.0)
+    } else if let Some(r) = v.strip_suffix("rad") {
+        num(r)
+    } else if v == "0" {
+        Some(0.0)
+    } else {
+        None
+    }
+}
+
+/// `transform`: its functions, as one turn, scale and move (see
+/// [`Transform3d`](crate::depth::Transform3d)); keeps `transform-origin`.
+/// A scale that differs across its axes is not one it can draw.
+fn transform(
+    v: &str,
+    was: Option<crate::depth::Transform3d>,
+) -> Option<Option<crate::depth::Transform3d>> {
+    let origin = was.map(|t| t.origin);
+    if v == "none" {
+        return Some(origin.map(|o| crate::depth::Transform3d {
+            origin: o,
+            ..Default::default()
+        }));
+    }
+    let mut t = crate::depth::Transform3d::default();
+    if let Some(o) = origin {
+        t.origin = o;
+    }
+    for f in v.split(')').map(str::trim).filter(|f| !f.is_empty()) {
+        let (name, args) = f.split_once('(')?;
+        let a: Vec<&str> = args
+            .split(',')
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .collect();
+        let n = |i: usize| a.get(i).and_then(|x| x.parse::<f32>().ok());
+        match name.trim() {
+            "translate" => {
+                t.translate_x += px(a.first()?)?;
+                t.translate_y += a.get(1).map_or(Some(0.0), |y| px(y))?;
+            }
+            "translateX" | "translatex" => t.translate_x += px(a.first()?)?,
+            "translateY" | "translatey" => t.translate_y += px(a.first()?)?,
+            "translateZ" | "translatez" => t.depth += px(a.first()?)?,
+            "scale" => {
+                let x = n(0)?;
+                let y = n(1).unwrap_or(x);
+                if (x - y).abs() > 1e-6 {
+                    return None;
+                }
+                t.scale *= x;
+            }
+            "rotate" | "rotateZ" | "rotatez" => t.rotate_z += angle(a.first()?)?,
+            "rotateX" | "rotatex" => t.rotate_x += angle(a.first()?)?,
+            "rotateY" | "rotatey" => t.rotate_y += angle(a.first()?)?,
+            "perspective" => t.perspective = px(a.first()?)?.max(1.0),
+            _ => return None,
+        }
+    }
+    Some(Some(t))
+}
+
+/// `transform-origin`: keywords or percentages, as fractions of the box.
+fn origin(v: &str) -> Option<(f32, f32)> {
+    let frac = |w: &str, horizontal: bool| -> Option<f32> {
+        Some(match w {
+            "left" if horizontal => 0.0,
+            "right" if horizontal => 1.0,
+            "top" if !horizontal => 0.0,
+            "bottom" if !horizontal => 1.0,
+            "center" => 0.5,
+            _ => w.strip_suffix('%')?.trim().parse::<f32>().ok()? / 100.0,
+        })
+    };
+    let ws = words(v);
+    match ws[..] {
+        [one] => {
+            // A single keyword names its own axis.
+            match one {
+                "top" | "bottom" => Some((0.5, frac(one, false)?)),
+                _ => Some((frac(one, true)?, 0.5)),
+            }
+        }
+        [a, b, ..] => {
+            // Vertical keywords may come first.
+            if matches!(a, "top" | "bottom") || matches!(b, "left" | "right") {
+                Some((frac(b, true)?, frac(a, false)?))
+            } else {
+                Some((frac(a, true)?, frac(b, false)?))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `transition`: how long the longest of its changes takes, with its delay.
+fn transition(v: &str) -> Option<f32> {
+    if v == "none" {
+        return Some(0.0);
+    }
+    let mut longest: f32 = 0.0;
+    for part in v.split(',') {
+        let times: Vec<f32> = words(part.trim())
+            .iter()
+            .filter_map(|w| seconds(w))
+            .collect();
+        let total = times.first().copied().unwrap_or(0.0) + times.get(1).copied().unwrap_or(0.0);
+        longest = longest.max(total);
+    }
+    Some(longest)
+}
+
+/// `filter`: its blur, and its colour functions in order.
+fn filters(v: &str) -> Option<(f32, Vec<crate::style::Filter>)> {
+    use crate::style::Filter;
+    if v == "none" {
+        return Some((0.0, vec![]));
+    }
+    let (mut blur, mut out) = (0.0, vec![]);
+    let amount = |a: &str| -> Option<f32> {
+        let a = a.trim();
+        match a.strip_suffix('%') {
+            Some(p) => Some(p.trim().parse::<f32>().ok()? / 100.0),
+            None => a.parse().ok(),
+        }
+    };
+    // `drop-shadow(...)` holds parentheses of its own (`rgba(...)`).
+    let mut rest = v;
+    while !rest.trim().is_empty() {
+        let r = rest.trim_start();
+        let open = r.find('(')?;
+        let name = r[..open].trim();
+        let mut depth = 0;
+        let mut close = None;
+        for (i, c) in r[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close?;
+        let arg = &r[open + 1..close];
+        rest = &r[close + 1..];
+        match name {
+            "blur" => blur = px(arg.trim())?.max(0.0),
+            "brightness" => out.push(Filter::Brightness(amount(arg)?)),
+            "contrast" => out.push(Filter::Contrast(amount(arg)?)),
+            "grayscale" => out.push(Filter::Grayscale(amount(arg)?)),
+            "saturate" => out.push(Filter::Saturate(amount(arg)?)),
+            "sepia" => out.push(Filter::Sepia(amount(arg)?)),
+            "invert" => out.push(Filter::Invert(amount(arg)?)),
+            "opacity" => out.push(Filter::Opacity(amount(arg)?)),
+            "hue-rotate" => out.push(Filter::HueRotate(angle(arg)?)),
+            "drop-shadow" => {
+                let b = box_shadows(arg.trim())?.into_iter().next()?;
+                out.push(Filter::DropShadow {
+                    x: b.x,
+                    y: b.y,
+                    blur: b.blur,
+                    color: b.color,
+                });
+            }
+            _ => return None,
+        }
+    }
+    Some((blur, out))
+}
+
+/// `grid-template-areas`: quoted rows of names.
+fn grid_areas(v: &str) -> Option<Vec<Vec<String>>> {
+    let rows: Vec<Vec<String>> = v
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|row| {
+            row.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|r| !r.is_empty())
+        .collect();
+    let width = rows.first()?.len();
+    rows.iter().all(|r| r.len() == width).then_some(rows)
+}
+
 fn align(v: &str) -> Option<AlignItems> {
     Some(match v {
         "stretch" => AlignItems::Stretch,
@@ -955,8 +1193,110 @@ pub fn try_apply(s: &mut Style, name: &str, value: &str) -> bool {
                 };
                 (s.top, s.right, s.bottom, s.left) = (t, r, b, l);
             }
-            // no outline is drawn: none is what there is
-            "outline" | "outline-style" if v == "none" || v == "0" => {}
+            "outline" => s.outline = outline(v)?,
+            "outline-style" => {
+                if matches!(v, "none" | "hidden") {
+                    s.outline = None;
+                } else {
+                    s.outline.get_or_insert(DEFAULT_OUTLINE);
+                }
+            }
+            "outline-width" => s.outline.get_or_insert(DEFAULT_OUTLINE).width = border_width(v)?,
+            "outline-color" => s.outline.get_or_insert(DEFAULT_OUTLINE).color = color(v)?,
+            "outline-offset" => s.outline.get_or_insert(DEFAULT_OUTLINE).offset = px(v)?,
+            "z-index" => s.z_index = if v == "auto" { 0 } else { v.parse().ok()? },
+            "transform" => s.transform = transform(v, s.transform)?,
+            "transform-origin" => {
+                let t = s.transform.get_or_insert_with(Default::default);
+                t.origin = origin(v)?;
+            }
+            "transition" => s.transition = transition(v)?,
+            "container-type" => {
+                s.query_container = match v {
+                    "normal" => false,
+                    "inline-size" | "size" => true,
+                    _ => return None,
+                }
+            }
+            "container-name" => s.container_name = (v != "none").then(|| v.to_owned()),
+            "container" => {
+                // `name / inline-size`, or a name alone
+                let (name, kind) = match v.split_once('/') {
+                    Some((n, k)) => (n.trim(), k.trim()),
+                    None => (v, "inline-size"),
+                };
+                s.container_name = (name != "none").then(|| name.to_owned());
+                s.query_container = matches!(kind, "inline-size" | "size");
+            }
+            "text-transform" => {
+                use crate::style::TextTransform;
+                s.text_extras.transform = match v {
+                    "none" => TextTransform::None,
+                    "uppercase" => TextTransform::Uppercase,
+                    "lowercase" => TextTransform::Lowercase,
+                    "capitalize" => TextTransform::Capitalize,
+                    _ => return None,
+                };
+                s.text_extras_set = true;
+            }
+            "text-shadow" => {
+                s.text_extras.shadow = box_shadows(v)?
+                    .into_iter()
+                    .map(|b| crate::style::TextShadow {
+                        x: b.x,
+                        y: b.y,
+                        blur: b.blur,
+                        color: b.color,
+                    })
+                    .collect();
+                s.text_extras_set = true;
+            }
+            "font-variant-numeric" => {
+                s.text_extras.tabular_nums = match v {
+                    "normal" | "proportional-nums" => false,
+                    _ if v.split(' ').any(|w| w == "tabular-nums") => true,
+                    _ if v.split(' ').all(|w| {
+                        matches!(
+                            w,
+                            "lining-nums"
+                                | "oldstyle-nums"
+                                | "slashed-zero"
+                                | "ordinal"
+                                | "diagonal-fractions"
+                                | "stacked-fractions"
+                                | "proportional-nums"
+                        )
+                    }) =>
+                    {
+                        false
+                    }
+                    _ => return None,
+                };
+                s.text_extras_set = true;
+            }
+            "grid-template-areas" => {
+                s.grid_areas = if v == "none" { vec![] } else { grid_areas(v)? };
+            }
+            "grid-area" => {
+                if v.contains('/') || v.parse::<i32>().is_ok() {
+                    // `row-start / column-start / row-end / column-end`
+                    let parts: Vec<&str> = v.split('/').map(str::trim).collect();
+                    let line = |p: Option<&&str>| -> Option<Option<i32>> {
+                        match p {
+                            None => Some(None),
+                            Some(&"auto") => Some(None),
+                            Some(n) => Some(Some(n.parse().ok()?)),
+                        }
+                    };
+                    s.grid_row.start = line(parts.first())?;
+                    s.grid_column.start = line(parts.get(1))?;
+                    s.grid_row.end = line(parts.get(2))?;
+                    s.grid_column.end = line(parts.get(3))?;
+                    s.grid_area = None;
+                } else {
+                    s.grid_area = (v != "auto").then(|| v.to_owned());
+                }
+            }
             // hidden: not seen, nor hit (its box still laid out, as CSS's)
             "visibility" => match v {
                 "visible" => s.pointer_events = true,
@@ -1085,7 +1425,7 @@ pub fn try_apply(s: &mut Style, name: &str, value: &str) -> bool {
             "text-decoration-style" => s.decoration_wavy = v == "wavy",
             "text-decoration-color" => s.decoration_color = Some(color(v)?),
             "box-shadow" => s.box_shadow = box_shadows(v)?,
-            "filter" => s.blur = px(v.strip_prefix("blur(")?.strip_suffix(')')?)?,
+            "filter" => (s.blur, s.filters) = filters(v)?,
             "mix-blend-mode" => {
                 use crate::style::BlendMode;
                 s.mix_blend_mode = match v {
@@ -1301,6 +1641,10 @@ pub fn set(s: &mut Style, name: &str, value: Value) {
                 s.blur = n;
                 true
             }
+            "z-index" => {
+                s.z_index = n as i32;
+                true
+            }
             "scroll-top" => {
                 s.scroll_top = n;
                 true
@@ -1400,6 +1744,9 @@ pub const KNOWN_PROPERTIES: &[&str] = &[
     "clip-path",
     "color",
     "column-gap",
+    "container",
+    "container-name",
+    "container-type",
     "cursor",
     "direction",
     "display",
@@ -1414,10 +1761,13 @@ pub const KNOWN_PROPERTIES: &[&str] = &[
     "font-family",
     "font-size",
     "font-style",
+    "font-variant-numeric",
     "font-weight",
     "gap",
+    "grid-area",
     "grid-column",
     "grid-row",
+    "grid-template-areas",
     "grid-template-columns",
     "grid-template-rows",
     "height",
@@ -1449,7 +1799,10 @@ pub const KNOWN_PROPERTIES: &[&str] = &[
     "opacity",
     "order",
     "outline",
+    "outline-color",
+    "outline-offset",
     "outline-style",
+    "outline-width",
     "overflow",
     "overflow-wrap",
     "overflow-x",
@@ -1478,13 +1831,19 @@ pub const KNOWN_PROPERTIES: &[&str] = &[
     "text-decoration-line",
     "text-decoration-style",
     "text-overflow",
+    "text-shadow",
+    "text-transform",
     "top",
+    "transform",
+    "transform-origin",
+    "transition",
     "user-select",
     "visibility",
     "white-space",
     "width",
     "word-wrap",
     "writing-mode",
+    "z-index",
 ];
 
 /// Whether `name` (one `-` at its end allowed) is a property

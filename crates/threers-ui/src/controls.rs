@@ -217,7 +217,10 @@ pub fn select(
     );
     ui.set_semantics(
         node,
-        Semantics::new(Role::ComboBox).value(value).expanded(false),
+        Semantics::new(Role::ComboBox)
+            .value(value)
+            .expanded(false)
+            .has_popup(crate::a11y::Popup::ListBox),
     );
     // The choice is its value; the text showing it is not read again.
     hide_text(ui, node);

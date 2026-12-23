@@ -337,6 +337,9 @@ impl Tokens {
     }
 }
 
+/// A text node, where it was laid out, and its links' boxes then.
+pub(crate) type LinkBoxes = (NodeId, crate::Rect, Vec<(crate::Rect, String)>);
+
 /// The environment's state in a [`Ui`].
 #[derive(Clone, Default)]
 pub(crate) struct Env {
@@ -376,6 +379,27 @@ pub(crate) struct Env {
     pub direction: LayoutDirection,
     /// Boxes turned and lifted in 3D (see [`depth`](crate::depth)).
     pub transforms3d: HashMap<NodeId, crate::depth::Transform3d>,
+    /// Style sheets, each over the subtree of its node (see
+    /// [`stylesheet`](crate::stylesheet)).
+    pub sheets: Vec<(NodeId, std::rc::Rc<crate::stylesheet::Stylesheet>)>,
+    /// Every node to restyle by the sheets at the next layout.
+    pub sheets_dirty: bool,
+    /// Nodes added since, to style (with their siblings, for `:last-child`).
+    pub sheets_fresh: Vec<NodeId>,
+    /// Text nodes whose runs link somewhere, and their links' boxes as last
+    /// laid out (see [`Ui::link_under`]).
+    pub linked: std::collections::HashSet<NodeId>,
+    pub link_boxes: Vec<LinkBoxes>,
+    /// Lottie animations playing (see [`lottie`](crate::lottie)).
+    #[cfg(feature = "json")]
+    pub lotties: HashMap<NodeId, crate::lottie::Playing>,
+    /// Animated images playing (see [`animated`](crate::animated)).
+    pub animated: HashMap<NodeId, crate::animated::Playing>,
+    /// Of those, the ones their style's `transform` gave them.
+    pub css_transforms: std::collections::HashSet<NodeId>,
+    /// While painting: the colour filters of the boxes round the one
+    /// painted, as one matrix (see [`Style::filters`](crate::Style::filters)).
+    pub paint_filter: std::cell::Cell<Option<crate::ColorMatrix>>,
     /// Boxes moving on their own, and their transforms without the motion
     /// (see [`motion`](crate::motion)).
     pub motions: HashMap<NodeId, (crate::motion::MotionSpec, Option<crate::depth::Transform3d>)>,

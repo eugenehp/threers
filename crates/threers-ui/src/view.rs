@@ -90,6 +90,8 @@ pub struct El<S> {
     tints: Vec<(Token, crate::fill::Fill)>,
     /// Its text's colours, across each line of it.
     text_gradient: Option<crate::fill::Gradient>,
+    /// What style sheets know it by: its tag, its id, its classes.
+    ident: (Option<String>, Option<String>, String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +122,27 @@ impl<S: 'static> El<S> {
             wide: vec![],
             tints: vec![],
             text_gradient: None,
+            ident: (None, None, String::new()),
         }
+    }
+
+    /// Names its kind for style sheets' type selectors (see
+    /// [`Ui::set_tag`]).
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.ident.0 = Some(tag.into());
+        self
+    }
+
+    /// Its id, for `#id` selectors and [`Ui::find_element`].
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.ident.1 = Some(id.into());
+        self
+    }
+
+    /// Its classes, a list by spaces (see [`Ui::set_classes`]).
+    pub fn class(mut self, classes: impl Into<String>) -> Self {
+        self.ident.2 = classes.into();
+        self
     }
 
     /// A row: in a card ([`inset_group`]) there is
@@ -281,6 +303,7 @@ struct Built {
     queried: Option<Queried>,
     clickable: bool,
     keyed: bool,
+    ident: (Option<String>, Option<String>, String),
     children: Vec<Built>,
 }
 
@@ -532,6 +555,7 @@ impl<S: 'static> View<S> {
             queried: None,
             clickable: false,
             keyed: false,
+            ident: (None, None, String::new()),
             children: vec![],
         };
         self.apply(ui, input, &mut b, &el, true);
@@ -630,6 +654,18 @@ impl<S: 'static> View<S> {
 
     /// Semantics, hover, tokens and the click handler, where they differ.
     fn apply(&mut self, ui: &mut Ui, input: &mut Input<S>, b: &mut Built, el: &El<S>, new: bool) {
+        if b.ident != el.ident {
+            if let Some(t) = &el.ident.0 {
+                ui.set_tag(b.node, t);
+            }
+            if let Some(id) = &el.ident.1 {
+                ui.set_element_id(b.node, id);
+            }
+            if b.ident.2 != el.ident.2 {
+                ui.set_classes(b.node, &el.ident.2);
+            }
+            b.ident = el.ident.clone();
+        }
         match &el.help {
             Some(text) => {
                 let had = self

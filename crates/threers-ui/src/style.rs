@@ -567,6 +567,225 @@ pub enum FontWeight {
     Weight(u16),
 }
 
+/// CSS `text-transform`: the case text is shown in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextTransform {
+    #[default]
+    None,
+    Uppercase,
+    Lowercase,
+    /// Each word's first letter in capitals.
+    Capitalize,
+}
+
+impl TextTransform {
+    /// `text` as shown.
+    pub fn apply<'a>(self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        match self {
+            TextTransform::None => std::borrow::Cow::Borrowed(text),
+            TextTransform::Uppercase => text.to_uppercase().into(),
+            TextTransform::Lowercase => text.to_lowercase().into(),
+            TextTransform::Capitalize => {
+                let mut out = String::with_capacity(text.len());
+                let mut start = true;
+                for c in text.chars() {
+                    if start && c.is_alphabetic() {
+                        out.extend(c.to_uppercase());
+                    } else {
+                        out.push(c);
+                    }
+                    start = c.is_whitespace() || c == '-' || c == '/';
+                }
+                out.into()
+            }
+        }
+    }
+}
+
+/// One of CSS `text-shadow`'s shadows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextShadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub color: Rgba,
+}
+
+/// How text is shown beyond its font, inherited as CSS inherits these:
+/// `text-transform`, `text-shadow`, `font-variant-numeric: tabular-nums`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextExtras {
+    pub transform: TextTransform,
+    /// The first listed on top.
+    pub shadow: Vec<TextShadow>,
+    /// Every digit as wide as every other, so columns of figures line up.
+    pub tabular_nums: bool,
+}
+
+impl TextExtras {
+    /// Nothing beyond the font.
+    pub fn is_plain(&self) -> bool {
+        self.transform == TextTransform::None && self.shadow.is_empty() && !self.tabular_nums
+    }
+}
+
+/// CSS `outline`: a line round a box, outside its border, that takes no
+/// room.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Outline {
+    pub width: f32,
+    pub color: Rgba,
+    /// How far outside the border it is drawn (`outline-offset`).
+    pub offset: f32,
+}
+
+/// One of CSS `filter`'s functions beyond `blur`, done to the colours a box
+/// and what is inside it paint (see [`Style::filters`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Filter {
+    Brightness(f32),
+    Contrast(f32),
+    Grayscale(f32),
+    Saturate(f32),
+    Sepia(f32),
+    Invert(f32),
+    /// In radians.
+    HueRotate(f32),
+    Opacity(f32),
+    /// `drop-shadow(x y blur color)`: drawn as the box's own shadow.
+    DropShadow {
+        x: f32,
+        y: f32,
+        blur: f32,
+        color: Rgba,
+    },
+}
+
+/// A colour transform: `out = m · (r, g, b, a, 1)`, four rows of five.
+pub type ColorMatrix = [f32; 20];
+
+/// The matrix that leaves colours as they are.
+pub const IDENTITY_MATRIX: ColorMatrix = [
+    1.0, 0.0, 0.0, 0.0, 0.0, //
+    0.0, 1.0, 0.0, 0.0, 0.0, //
+    0.0, 0.0, 1.0, 0.0, 0.0, //
+    0.0, 0.0, 0.0, 1.0, 0.0,
+];
+
+impl Filter {
+    /// The colour matrix it is (as the Filter Effects spec defines each),
+    /// or `None` for a drop shadow.
+    pub fn matrix(self) -> Option<ColorMatrix> {
+        let m = |rgb: [f32; 9], off: f32, a: f32| -> ColorMatrix {
+            [
+                rgb[0], rgb[1], rgb[2], 0.0, off, //
+                rgb[3], rgb[4], rgb[5], 0.0, off, //
+                rgb[6], rgb[7], rgb[8], 0.0, off, //
+                0.0, 0.0, 0.0, a, 0.0,
+            ]
+        };
+        let saturate = |v: f32| {
+            [
+                0.213 + 0.787 * v,
+                0.715 - 0.715 * v,
+                0.072 - 0.072 * v,
+                0.213 - 0.213 * v,
+                0.715 + 0.285 * v,
+                0.072 - 0.072 * v,
+                0.213 - 0.213 * v,
+                0.715 - 0.715 * v,
+                0.072 + 0.928 * v,
+            ]
+        };
+        Some(match self {
+            Filter::Brightness(v) => m([v, 0.0, 0.0, 0.0, v, 0.0, 0.0, 0.0, v], 0.0, 1.0),
+            Filter::Contrast(v) => {
+                let o = 0.5 - 0.5 * v;
+                m([v, 0.0, 0.0, 0.0, v, 0.0, 0.0, 0.0, v], o, 1.0)
+            }
+            Filter::Grayscale(v) => m(saturate(1.0 - v.clamp(0.0, 1.0)), 0.0, 1.0),
+            Filter::Saturate(v) => m(saturate(v.max(0.0)), 0.0, 1.0),
+            Filter::Sepia(v) => {
+                let v = v.clamp(0.0, 1.0);
+                let k = 1.0 - v;
+                m(
+                    [
+                        0.393 + 0.607 * k,
+                        0.769 - 0.769 * k,
+                        0.189 - 0.189 * k,
+                        0.349 - 0.349 * k,
+                        0.686 + 0.314 * k,
+                        0.168 - 0.168 * k,
+                        0.272 - 0.272 * k,
+                        0.534 - 0.534 * k,
+                        0.131 + 0.869 * k,
+                    ],
+                    0.0,
+                    1.0,
+                )
+            }
+            Filter::Invert(v) => {
+                let v = v.clamp(0.0, 1.0);
+                let d = 1.0 - 2.0 * v;
+                m([d, 0.0, 0.0, 0.0, d, 0.0, 0.0, 0.0, d], v, 1.0)
+            }
+            Filter::HueRotate(a) => {
+                let (s, c) = a.sin_cos();
+                m(
+                    [
+                        0.213 + c * 0.787 - s * 0.213,
+                        0.715 - c * 0.715 - s * 0.715,
+                        0.072 - c * 0.072 + s * 0.928,
+                        0.213 - c * 0.213 + s * 0.143,
+                        0.715 + c * 0.285 + s * 0.140,
+                        0.072 - c * 0.072 - s * 0.283,
+                        0.213 - c * 0.213 - s * 0.787,
+                        0.715 - c * 0.715 + s * 0.715,
+                        0.072 + c * 0.928 + s * 0.072,
+                    ],
+                    0.0,
+                    1.0,
+                )
+            }
+            Filter::Opacity(v) => m(
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                0.0,
+                v.clamp(0.0, 1.0),
+            ),
+            Filter::DropShadow { .. } => return None,
+        })
+    }
+}
+
+/// `a` after `b`: the matrix doing `b` and then `a`.
+pub fn compose_matrix(a: &ColorMatrix, b: &ColorMatrix) -> ColorMatrix {
+    let mut out = [0.0; 20];
+    for r in 0..4 {
+        for c in 0..5 {
+            let mut v = if c == 4 { a[r * 5 + 4] } else { 0.0 };
+            for k in 0..4 {
+                v += a[r * 5 + k] * b[k * 5 + c];
+            }
+            out[r * 5 + c] = v;
+        }
+    }
+    out
+}
+
+/// `c` through `m`, kept within 0 to 1.
+pub fn apply_matrix(m: &ColorMatrix, c: Rgba) -> Rgba {
+    let mut out = [0.0; 4];
+    for (r, o) in out.iter_mut().enumerate() {
+        *o = (m[r * 5] * c[0]
+            + m[r * 5 + 1] * c[1]
+            + m[r * 5 + 2] * c[2]
+            + m[r * 5 + 3] * c[3]
+            + m[r * 5 + 4])
+            .clamp(0.0, 1.0);
+    }
+    out
+}
+
 /// One box's style.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
@@ -782,6 +1001,33 @@ pub struct Style {
     pub decoration_wavy: bool,
     /// `text-decoration-color`; the text's colour when `None`.
     pub decoration_color: Option<Rgba>,
+    /// Its place among its siblings when painted and pressed (`z-index`):
+    /// higher over lower, the same in the order they come.
+    pub z_index: i32,
+    /// Turned, moved and scaled as it is painted (`transform`,
+    /// `transform-origin`); hit where it is drawn.
+    pub transform: Option<crate::depth::Transform3d>,
+    /// Changes of its colours, opacity and pixel sizes move there over
+    /// this many seconds (`transition`).
+    pub transition: f32,
+    /// `text-transform`, `text-shadow`, `font-variant-numeric`.
+    pub text_extras: TextExtras,
+    /// Given in CSS: not inherited.
+    pub text_extras_set: bool,
+    pub outline: Option<Outline>,
+    /// The colour functions of `filter`, in order (its `blur` is
+    /// [`blur`](Self::blur)).
+    pub filters: Vec<Filter>,
+    /// Its grid's named areas, a row of names a row
+    /// (`grid-template-areas`; `.` for a cell in none).
+    pub grid_areas: Vec<Vec<String>>,
+    /// The named area of its grid it fills (`grid-area: name`).
+    pub grid_area: Option<String>,
+    /// `@container` rules inside it ask about its width
+    /// (`container-type: inline-size`).
+    pub query_container: bool,
+    /// What `@container name (…)` rules call it (`container-name`).
+    pub container_name: Option<String>,
 }
 
 impl Default for Style {
@@ -884,6 +1130,17 @@ impl Default for Style {
             underline: false,
             decoration_wavy: false,
             decoration_color: None,
+            z_index: 0,
+            transform: None,
+            transition: 0.0,
+            text_extras: TextExtras::default(),
+            text_extras_set: false,
+            outline: None,
+            filters: vec![],
+            grid_areas: vec![],
+            grid_area: None,
+            query_container: false,
+            container_name: None,
         }
     }
 }
@@ -928,6 +1185,10 @@ impl Style {
         o.underline = self.underline;
         o.decoration_wavy = self.decoration_wavy;
         o.decoration_color = self.decoration_color;
+        o.transition = self.transition;
+        o.outline = self.outline;
+        o.filters.clone_from(&self.filters);
+        o.text_extras.shadow.clone_from(&self.text_extras.shadow);
         *self == o
     }
 }

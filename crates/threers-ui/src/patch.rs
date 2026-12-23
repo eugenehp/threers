@@ -685,6 +685,15 @@ impl Ui {
             entry.1.push(name.to_owned());
         }
         self.restyle_classes(node);
+        self.sheets_see(node);
+    }
+
+    /// Style sheets' rules follow a node's classes (on it and what is in it).
+    fn sheets_see(&mut self, node: NodeId) {
+        if !self.env.sheets.is_empty() {
+            self.env.sheets_fresh.push(node);
+            self.touch(node);
+        }
     }
 
     /// Takes the class `name` off `node`: its own style back, with the
@@ -694,6 +703,7 @@ impl Ui {
         if let Some(entry) = self.env.classes.nodes.get_mut(&node) {
             entry.1.retain(|c| c != name);
             self.restyle_classes(node);
+            self.sheets_see(node);
         }
     }
 

@@ -3857,6 +3857,7 @@ impl Renderer {
             frustum_culling: true,
             cull_stats: (0, 0),
             index_swaps: 0,
+            vertex_swaps: 0,
             #[cfg(feature = "occlusion")]
             occlusion: None,
             #[cfg(feature = "occlusion")]

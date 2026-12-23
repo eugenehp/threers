@@ -156,7 +156,9 @@ impl<S> Input<S> {
                             self.pressed = None;
                             self.fling = None;
                             let way = if ui.nodes[row.0].rtl { -1.0 } else { 1.0 };
-                            let offset = (base + (x - start.0) * way).min(0.0);
+                            let width = ui.rect(row).width.max(1.0);
+                            let (lo, hi) = self.swipe_reach(container, width);
+                            let offset = (base + (x - start.0) * way).clamp(lo, hi);
                             self.swipe = Some(Swipe {
                                 container,
                                 row,
@@ -210,7 +212,11 @@ impl<S> Input<S> {
                         if let Some(s) = &mut self.swipe {
                             let width = ui.rect(s.row).width.max(1.0);
                             let way = if ui.nodes[s.row.0].rtl { -1.0 } else { 1.0 };
-                            s.offset = (base + (x - start.0) * way).clamp(-width, 0.0);
+                            let (lo, hi) = self
+                                .swipe_lists
+                                .get(&s.container)
+                                .map_or((-width, 0.0), |(a, _)| a.reach(width));
+                            s.offset = (base + (x - start.0) * way).clamp(lo, hi);
                         }
                     }
                     Some(TouchMode::Pinch { start }) if self.touches.down.len() >= 2 => {

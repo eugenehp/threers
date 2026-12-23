@@ -13,6 +13,7 @@ members = [
     "crates/threers-swipe",
     "crates/threers-swipe-web",
     "crates/threers-whiteboard-web",
+    "crates/threers-pool",
     "crates/threers-spell",
     "crates/threers-ui-demo",
     "crates/threers-ui-demo-visionos",
@@ -187,6 +188,12 @@ opt-level = 3
 # The splat sort, run every frame the view turns: at `z` its loops stay scalar
 # and un-inlined, and with `SIMD=1` the key loop becomes simd128.
 [profile.release-wasm.package.threers-splat-sort]
+opt-level = 3
+
+# The pool game's physics: 2000 steps a second of every pair of balls and
+# every cushion, float arithmetic `z` would leave scalar and un-inlined. The
+# crate is the game alone; the renderer under it stays at `z`.
+[profile.release-wasm.package.threers-pool]
 opt-level = 3
 
 [features]
@@ -710,6 +717,13 @@ required-features = ["sketch"]
 name = "controls_orbit"
 path = "examples/controls_orbit.rs"
 required-features = ["sketch"]
+
+[[example]]
+name = "pool"
+path = "examples/pool.rs"
+required-features = ["sketch", "captions"]
+# The physics' tests, against the numbers in Dr. Dave's technical proofs.
+test = true
 
 [[example]]
 name = "lathe"

@@ -59,6 +59,12 @@ impl Renderer {
         self.index_swaps
     }
 
+    /// How many times a geometry's vertices were uploaded without its index
+    /// (an attribute replaced, the index not), since the renderer was made.
+    pub fn vertex_swaps(&self) -> u64 {
+        self.vertex_swaps
+    }
+
     /// Hand `geom`'s GPU buffers to the buffer pool: it has been replaced (a
     /// three.js layer rebuilding a geometry whose arrays changed), and the next
     /// upload of about its size will write into them instead of allocating.
@@ -223,6 +229,7 @@ impl Renderer {
                 CachedGpuMesh {
                     version: ver,
                     vertex_version: geom.vertex_version,
+                    index_version: geom.index_version,
                     last_frame: now,
                     mesh,
                     sphere: local_bounding_sphere(geom),
@@ -235,6 +242,40 @@ impl Renderer {
                 recycle_mesh(old.mesh, &self.shared.pool);
             }
         } else if stale {
+            // Only the vertices are new: they go up alone, beside the index
+            // buffer the mesh has (`BufferGeometry::index_version`).
+            let vertices_only = self
+                .geom_cache
+                .get(&key)
+                .filter(|e| {
+                    e.index_version == geom.index_version
+                        && e.vertex_version != geom.vertex_version
+                        && e.mesh.index_buffer.is_some()
+                })
+                .and_then(|e| {
+                    e.mesh
+                        .with_vertices(&self.device, &self.queue, &self.shared.pool, geom)
+                });
+            if let Some(mesh) = vertices_only {
+                let mesh = self.shared.publish_mesh(geom, std::sync::Arc::new(mesh));
+                let sphere = local_bounding_sphere(geom);
+                let bounds = local_bounding_box(geom);
+                if let Some(e) = self.geom_cache.get_mut(&key) {
+                    let old = std::mem::replace(&mut e.mesh, mesh);
+                    e.version = ver;
+                    e.vertex_version = geom.vertex_version;
+                    e.sphere = sphere;
+                    e.bounds = bounds;
+                    #[cfg(feature = "occlusion")]
+                    {
+                        e.occlusion = None;
+                    }
+                    // Its vertex buffer to the pool; the index stays with
+                    // the new mesh.
+                    recycle_mesh(old, &self.shared.pool);
+                }
+                self.vertex_swaps += 1;
+            } else
             // Only the index is new: the vertices on the GPU are still right.
             if let Some(e) = self.geom_cache.get_mut(&key)
                 && e.vertex_version == geom.vertex_version
@@ -247,6 +288,7 @@ impl Renderer {
                 mesh.replace_index(&self.device, &self.queue, &self.shared.pool, geom);
                 e.mesh = self.shared.publish_mesh(geom, e.mesh.clone());
                 e.version = ver;
+                e.index_version = geom.index_version;
                 #[cfg(feature = "occlusion")]
                 {
                     e.occlusion = None;
@@ -272,6 +314,7 @@ impl Renderer {
                     CachedGpuMesh {
                         version: ver,
                         vertex_version: geom.vertex_version,
+                        index_version: geom.index_version,
                         last_frame: now,
                         mesh,
                         sphere,

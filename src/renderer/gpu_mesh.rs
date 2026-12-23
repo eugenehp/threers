@@ -359,6 +359,50 @@ impl GpuMesh {
         }
     }
 
+    /// This mesh with `geom`'s vertices and its own index buffer, for a
+    /// geometry whose vertices changed and whose index did not
+    /// (`BufferGeometry::index_version`): only the vertices are uploaded.
+    /// `None` when the layout or the vertex count changed, which a whole
+    /// upload is for. A new mesh rather than this one written over, as a
+    /// renderer that has not drawn the change yet still draws this one.
+    pub fn with_vertices(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pool: &Mutex<BufferPool>,
+        geom: &BufferGeometry,
+    ) -> Option<Self> {
+        let compact = geom.compact_vertices && !geom.gpu_writable;
+        let count = geom.get_attribute("position")?.count();
+        if compact != self.compact
+            || count != self.vertex_count as usize
+            || geom.gpu_writable != self.vertex_usage.contains(wgpu::BufferUsages::STORAGE)
+        {
+            return None;
+        }
+        let bytes: Vec<u8> = if compact {
+            Self::build_compact(geom)
+        } else {
+            bytemuck::cast_slice(&Self::build_interleaved(geom)).to_vec()
+        };
+        let vertex_buffer = BufferPool::buffer(
+            pool,
+            device,
+            Some(queue),
+            "threers vertex buffer",
+            &bytes,
+            self.vertex_usage,
+        );
+        Some(Self {
+            vertex_buffer: Arc::new(vertex_buffer),
+            has_vertex_colors: geom.get_attribute("color").is_some(),
+            // Wide lines' segments carry the vertices; the wire indices are
+            // the index's.
+            segments: OnceLock::new(),
+            ..self.clone()
+        })
+    }
+
     /// Replace the index alone, for a geometry whose vertices are still the
     /// ones uploaded.
     pub fn replace_index(

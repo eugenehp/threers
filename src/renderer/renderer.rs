@@ -920,6 +920,9 @@ struct CachedGpuMesh {
     version: u32,
     /// The version its vertices were uploaded at (`BufferGeometry::swap_index`).
     vertex_version: u32,
+    /// The version its index was uploaded at: when only the vertices are
+    /// newer, they are uploaded alone (`BufferGeometry::index_version`).
+    index_version: u32,
     /// The render that last drew it (`instance_frame`). An entry nothing has
     /// drawn for `cache_retention` renders is dropped, with its GPU buffers —
     /// a removed mesh's, typically, which otherwise sat on them for the life
@@ -1471,6 +1474,8 @@ pub struct Renderer {
     cull_stats: (usize, usize),
     /// Uploads of an index alone, so far.
     index_swaps: u64,
+    /// Uploads of vertices alone, so far.
+    vertex_swaps: u64,
     /// The occluders' depth, while `set_occlusion_culling` is on.
     #[cfg(feature = "occlusion")]
     occlusion: Option<threers_cull::OcclusionBuffer>,

@@ -35,6 +35,13 @@ set -euo pipefail
 #                   SIMD instruction fails to load on engines without it (Safari
 #                   before 16.4), and there is no in-module feature detection.
 #
+#   SPLIT=1       — splits the wasm into a main module and chunks a page loads
+#                   only when it calls into them (OpenSCAD, the node editor,
+#                   the codecs, the WebGL2 fallback, …): see
+#                   web/scripts/split-wasm.mjs. web/build-site.sh sets it; the
+#                   npm package and a local build stay one file. Needs
+#                   binaryen's wasm-split (WASM_SPLIT_BIN, or on PATH).
+#
 # Output always lands in web/pkg/ (and regenerated features.js). The npm package
 # stages mini + full under crates/threers-js/dist/{mini,full}/.
 
@@ -223,12 +230,20 @@ $CARGO_CMD build --target wasm32-unknown-unknown --lib $PROFILE_FLAG $NO_DEFAULT
 echo "==> Generating JS bindings into web/pkg..."
 # The profile strips debug info only, so wasm-bindgen can still read the
 # `target_features` section; the symbol names and producers go here instead.
+# A split build keeps the names until it is split: they say what goes where.
+KEEP_NAMES="--remove-name-section"
+WASM_OPT_NAMES=""
+if [ "${SPLIT:-}" = "1" ]; then
+    KEEP_NAMES=""
+    WASM_OPT_NAMES="--debuginfo"
+fi
+# shellcheck disable=SC2086
 wasm-bindgen \
     "$TARGET_DIR/threers.wasm" \
     --target web \
     --out-dir web/pkg \
     --no-typescript \
-    --remove-name-section \
+    $KEEP_NAMES \
     --remove-producers-section
 
 # Bind the `Math.*` imports to the functions themselves (see the script).
@@ -282,7 +297,7 @@ if [ "${WASM_OPT:-1}" != "0" ]; then
         $WASM_OPT_BIN \
             --enable-bulk-memory --enable-bulk-memory-opt --enable-reference-types \
             --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
-            --enable-multivalue $WASM_OPT_SIMD $WASM_OPT_THREADS -Oz \
+            --enable-multivalue $WASM_OPT_SIMD $WASM_OPT_THREADS -Oz $WASM_OPT_NAMES \
             -o web/pkg/threers_bg.wasm.opt web/pkg/threers_bg.wasm
         mv web/pkg/threers_bg.wasm.opt web/pkg/threers_bg.wasm
         after=$(wc -c < web/pkg/threers_bg.wasm | tr -d ' ')
@@ -294,19 +309,31 @@ else
     echo "==> wasm-opt skipped (WASM_OPT=0)"
 fi
 
+# --- split -------------------------------------------------------------------
+if [ "${SPLIT:-}" = "1" ]; then
+    echo "==> Splitting the wasm into chunks..."
+    WASM_OPT_BIN="${WASM_OPT_BIN:-wasm-opt}" WASM_SPLIT_BIN="${WASM_SPLIT_BIN:-wasm-split}" \
+        node "$WEB/scripts/split-wasm.mjs" web/pkg
+else
+    rm -f web/pkg/threers_chunks.js web/pkg/threers_chunk_*_bg.wasm*
+fi
+
 # Pre-compressed copies, so a static host can serve them with
 # `Content-Encoding` instead of compressing per request. Brotli is what to serve:
 # measured against gzip -9 and zstd -22 on this artifact, brotli -q 11 wins
 # (0.785 MiB against 1.001 and 0.830). A larger brotli window buys nothing here —
 # the file is under 16 MiB, so the default already spans it.
-if command -v brotli >/dev/null 2>&1; then
-    brotli -q 11 -f -o web/pkg/threers_bg.wasm.br web/pkg/threers_bg.wasm
-    echo "==> wrote threers_bg.wasm.br ($(wc -c < web/pkg/threers_bg.wasm.br | tr -d ' ') bytes)"
-fi
-if command -v gzip >/dev/null 2>&1; then
-    gzip -9 -c web/pkg/threers_bg.wasm > web/pkg/threers_bg.wasm.gz
-    echo "==> wrote threers_bg.wasm.gz ($(wc -c < web/pkg/threers_bg.wasm.gz | tr -d ' ') bytes)"
-fi
+for w in web/pkg/threers_bg.wasm web/pkg/threers_chunk_*_bg.wasm; do
+    [ -f "$w" ] || continue
+    if command -v brotli >/dev/null 2>&1; then
+        brotli -q 11 -f -o "$w.br" "$w"
+        echo "==> wrote $(basename "$w").br ($(wc -c < "$w.br" | tr -d ' ') bytes)"
+    fi
+    if command -v gzip >/dev/null 2>&1; then
+        gzip -9 -c "$w" > "$w.gz"
+        echo "==> wrote $(basename "$w").gz ($(wc -c < "$w.gz" | tr -d ' ') bytes)"
+    fi
+done
 
 echo "==> Web JS deps (optional three peer for typecheck)..."
 if [ -f "$WEB/package.json" ]; then

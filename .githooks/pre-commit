@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Format the Rust files being committed, as CI's `cargo fmt --check` wants.
+#
+#   git config core.hooksPath .githooks     # once per clone
+#
+# Each staged .rs file is formatted on its own: rustfmt reads it from stdin,
+# so it does not follow `mod` declarations into files you have not staged
+# (another change in progress there stays as it is). A file staged whole is
+# formatted and staged again. A file with changes staged and changes not is
+# only checked: formatting it would stage the rest too, so the commit stops
+# and says which file to format. `git commit --no-verify` skips the hook.
+set -euo pipefail
+
+command -v rustfmt >/dev/null 2>&1 || { echo "pre-commit: no rustfmt; skipping the format"; exit 0; }
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+# rustfmt.toml from the root, and the crates' edition.
+fmt() { rustfmt --edition 2024 --config-path "$root/rustfmt.toml" --emit stdout; }
+
+status=0
+formatted=()
+while IFS= read -r -d '' file; do
+    staged="$(git show ":$file")"
+    if ! pretty="$(printf '%s\n' "$staged" | fmt 2>/dev/null)"; then
+        echo "pre-commit: rustfmt could not parse $file (left as it is)"
+        continue
+    fi
+    [ "$pretty" = "$staged" ] && continue
+    if git diff --quiet -- "$file"; then
+        printf '%s\n' "$pretty" > "$file"
+        git add -- "$file"
+        formatted+=("$file")
+    else
+        echo "pre-commit: $file needs formatting, and has changes not staged;"
+        echo "            run: rustfmt --edition 2024 $file  (then stage it)"
+        status=1
+    fi
+done < <(git diff --cached --name-only -z --diff-filter=ACMR -- '*.rs')
+
+if [ ${#formatted[@]} -gt 0 ]; then
+    echo "pre-commit: formatted ${formatted[*]}"
+fi
+exit $status

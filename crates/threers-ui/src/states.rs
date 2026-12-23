@@ -91,6 +91,12 @@ pub(crate) struct StateStyles {
     /// Whether a rule asks about the window's width, so a new width
     /// restyles the node.
     pub width_rules: bool,
+    /// Declarations from style sheets (see [`stylesheet`](crate::stylesheet)),
+    /// under their conditions, in the order they cascade: over its base
+    /// style, under everything else given in code.
+    pub sheet: Vec<(When, Declarations)>,
+    /// Whether a sheet's rule asks about a container's width.
+    pub container_rules: bool,
     /// The 3D transform out of every state, for nodes whose declarations
     /// turn, lift or scale them (`rotate-y: 12deg`); `None` leaves the
     /// node's transform alone.
@@ -132,6 +138,10 @@ pub struct When {
     pub min_width: Option<f32>,
     /// The window is narrower than this.
     pub max_width: Option<f32>,
+    /// This box's content is at least this wide (`@container`).
+    pub container_min: Option<(NodeId, f32)>,
+    /// This box's content is narrower than this.
+    pub container_max: Option<(NodeId, f32)>,
 }
 
 /// What a group is doing, for [`When::group`].
@@ -225,6 +235,12 @@ impl When {
             && self.appearance.is_none_or(|a| ui.appearance_of(id) == a)
             && self.min_width.is_none_or(|w| ui.viewport.0 >= w)
             && self.max_width.is_none_or(|w| ui.viewport.0 < w)
+            && self
+                .container_min
+                .is_none_or(|(c, w)| ui.contains(c) && ui.content_width(c) >= w)
+            && self
+                .container_max
+                .is_none_or(|(c, w)| ui.contains(c) && ui.content_width(c) < w)
             && self.group.as_ref().is_none_or(|(name, state)| {
                 ui.ancestors(id).any(|a| {
                     ui.nodes[a.0].group.as_deref() == Some(name.as_str()) && in_state(a, *state)
@@ -234,6 +250,11 @@ impl When {
 
     fn asks_width(&self) -> bool {
         self.min_width.is_some() || self.max_width.is_some()
+    }
+
+    /// Whether it asks about a container's width (restyled after layout).
+    pub(crate) fn asks_container(&self) -> bool {
+        self.container_min.is_some() || self.container_max.is_some()
     }
 }
 
@@ -467,6 +488,12 @@ impl Ui {
                 }
             }
         };
+        // Style sheets' rules first: what is given in code goes over them.
+        for (when, d) in &states.sheet {
+            if when.holds(self, id) {
+                apply(&mut style, d);
+            }
+        }
         // The appearance first (its own part's: see `theme`): states go
         // over it.
         for (a, d) in &states.appearance {
@@ -587,7 +614,9 @@ impl Ui {
         let transition = self.nodes[id.0]
             .states
             .as_ref()
-            .map_or(0.0, |s| s.transition);
+            .map_or(0.0, |s| s.transition)
+            .max(want.transition);
+        let moved_from = super::tree::Moving::of(self.style(id));
         // Colours and opacity, from where they are now.
         const MOVING: [Property; 4] = [
             Property::Opacity,
@@ -603,6 +632,8 @@ impl Ui {
         }
         self.nodes[id.0].style = want;
         self.inherit_text_style(id);
+        // Its sizes and transform move by its transition; its colours, here.
+        self.style_moved(id, moved_from, false);
         if transition > 0.0 {
             for (p, from) in MOVING.into_iter().zip(from) {
                 let to = self.read(id, p);

@@ -22,7 +22,7 @@ export const GROUPS = [
   ['Rendering', 'Materials, light, path tracing and the backends.',
     ['materials', 'path-tracing', 'splats', 'planets', 'fx', 'time-smear', 'texture-formats', 'webgl', 'headless-render']],
   ['Simulation', 'Particles, soft and rigid bodies, fluids and engineering analysis.',
-    ['particles', 'softbody', 'fluid', 'physics', 'fem']],
+    ['particles', 'softbody', 'fluid', 'physics', 'pool', 'fem']],
   ['Geometry and CAD', 'Procedural geometry, distance fields, booleans and fabrication.',
     ['geometry_nodes', 'sdf', 'mesh-bvh-csg', 'openscad', 'lattices', 'kirigami']],
   ['Media and data', 'Video and audio codecs, interchange formats, colour and maps.',

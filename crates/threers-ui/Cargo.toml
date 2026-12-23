@@ -86,6 +86,10 @@ features = [
     "Worker",
     "WorkerOptions",
     "WorkerType",
+    # `web_files`: the page's file dialog.
+    "HtmlInputElement",
+    "File",
+    "FileList",
 ]
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

@@ -15,7 +15,7 @@ fn mistakes_are_reported_and_skipped() {
 
     // CSS it doesn't take: the rest of the style still applies
     let mut s = Style::default();
-    css::apply(&mut s, "z-index", "10");
+    css::apply(&mut s, "float", "left");
     css::apply(&mut s, "opacity", "0.5");
     assert_eq!(s.opacity, 0.5);
 
@@ -34,7 +34,7 @@ fn mistakes_are_reported_and_skipped() {
 
     let seen = seen.lock().unwrap();
     assert!(
-        seen.iter().any(|m| m.contains("unsupported `z-index")),
+        seen.iter().any(|m| m.contains("unsupported `float")),
         "{seen:?}"
     );
     assert!(

@@ -12,6 +12,7 @@ pub mod app;
 #[cfg(target_arch = "wasm32")]
 mod gpu;
 pub mod lists;
+pub mod more;
 pub mod pages;
 pub mod progress;
 pub mod shaders;
@@ -77,6 +78,10 @@ mod web {
         xr_opening: Rc<RefCell<Option<Result<View, String>>>>,
         headset: Option<(Headset, Rc<Cell<bool>>)>,
         xr_support: Rc<Cell<Option<(bool, bool)>>>,
+        /// The page's `File`s dropped or picked, and those picked in a file
+        /// dialog, waiting for the next frame to hand them over.
+        files: threers_ui::web_files::FileStore,
+        picked: Rc<RefCell<Vec<(threers_ui::NodeId, Vec<threers_ui::input::DroppedFile>)>>>,
     }
 
     /// What draws the demo: the 2D canvas, or the GPU (WebGPU or WebGL2).
@@ -154,6 +159,8 @@ mod web {
                 xr_opening: Default::default(),
                 headset: None,
                 xr_support: Default::default(),
+                files: Default::default(),
+                picked: Rc::default(),
             })
         }
 
@@ -187,6 +194,8 @@ mod web {
                 xr_opening: Default::default(),
                 headset: None,
                 xr_support,
+                files: Default::default(),
+                picked: Rc::default(),
             })
         }
 
@@ -450,6 +459,13 @@ mod web {
                 return phone;
             }
             self.app.ui.set_pixel_ratio(dpr as f32);
+            // Files picked in a dialog since: to the drop zone that asked.
+            let picked = std::mem::take(&mut *self.picked.borrow_mut());
+            for (target, files) in picked {
+                self.app
+                    .input
+                    .deliver_files(&mut self.app.ui, &mut self.app.state, target, &files);
+            }
             for a in self
                 .mirror
                 .as_mut()
@@ -502,6 +518,13 @@ mod web {
                     .frame_timed(time / 1000.0, width, height, &mut measure, &clock);
             }
             self.text_cache.finish_frame();
+            // A Browse button pressed: the page's file dialog.
+            for request in self.app.input.take_file_requests() {
+                let (picked, target) = (self.picked.clone(), request.target);
+                threers_ui::web_files::pick_files(&request, &self.files, move |files| {
+                    picked.borrow_mut().push((target, files));
+                });
+            }
             let t1 = clock();
             let (w, h) = (
                 (width as f64 * dpr).round() as u32,
@@ -743,6 +766,28 @@ mod web {
         /// Text the edit menu's Share… chose, for the page's share sheet.
         pub fn take_share(&mut self) -> Option<String> {
             self.app.state.share_out.take()
+        }
+
+        /// Files from the desktop dragged over the canvas at `(x, y)` (CSS
+        /// pixels): the drop zone under them lights.
+        pub fn files_over(&mut self, x: f32, y: f32) {
+            self.app.input.set_files_over(Some((x, y)));
+        }
+
+        /// The files dragged over the canvas left it.
+        pub fn files_left(&mut self) {
+            self.app.input.set_files_over(None);
+        }
+
+        /// Files dropped on the canvas at `(x, y)`: to the drop zone there.
+        /// Returns whether one took them.
+        pub fn drop_files(&mut self, x: f32, y: f32, list: web_sys::FileList) -> bool {
+            self.app.input.set_files_over(None);
+            let files = self.files.keep_list(&list);
+            self.app
+                .input
+                .drop_files(&mut self.app.ui, &mut self.app.state, x, y, &files)
+                .is_some()
         }
 
         /// A link followed, for the page to open.

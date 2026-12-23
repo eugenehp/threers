@@ -519,6 +519,21 @@ canvas.addEventListener("touchstart", onTouch("start"), { passive: false });
 canvas.addEventListener("touchmove", onTouch("move"), { passive: false });
 canvas.addEventListener("touchend", onTouch("end"), { passive: false });
 canvas.addEventListener("touchcancel", onTouch("cancel"), { passive: false });
+// Files from the desktop: the Pickers page's drop zone lights while they
+// are over it and takes them where they are dropped.
+canvas.addEventListener("dragover", (e) => {
+  if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
+  e.preventDefault();
+  demo.files_over(...local(e));
+  kick();
+});
+canvas.addEventListener("dragleave", () => { demo.files_left(); kick(); });
+canvas.addEventListener("drop", (e) => {
+  if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  demo.drop_files(...local(e), e.dataTransfer.files);
+  kick();
+});
 canvas.addEventListener("wheel", (e) => {
   const [x, y] = local(e);
   // Lines and pages in pixels, as the page would scroll them.

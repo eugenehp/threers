@@ -143,6 +143,8 @@ pub struct State {
     /// The appearance asked for (System by default), as the Accessibility
     /// page's picker shows it; the menu and the palette change it too.
     pub theme: Theme,
+    /// The Tables, Chrome, Pickers, Markup and Media pages.
+    pub more: crate::more::MoreState,
 }
 
 /// The app-wide settings: a global, changed from listeners that have only
@@ -235,6 +237,7 @@ pub struct App {
     progress: crate::progress::Progress,
     /// The Toolkit page, kept up from the state.
     toolkit: crate::toolkit::Toolkit,
+    more: crate::more::More,
     tailwind: crate::tailwind::TailwindPage,
 }
 
@@ -592,6 +595,18 @@ impl App {
         let toolkit = crate::toolkit::build(&mut ui, &mut input, &state, pg(crate::pages::TOOLKIT));
         let tailwind =
             crate::tailwind::build(&mut ui, &mut input, &state, pg(crate::pages::TAILWIND));
+        let more = crate::more::build(
+            &mut ui,
+            &mut input,
+            &state,
+            &crate::more::Pages {
+                tables: pg(crate::pages::TABLES),
+                chrome: pg(crate::pages::CHROME),
+                pickers: pg(crate::pages::PICKERS),
+                markup: pg(crate::pages::MARKUP),
+                media: pg(crate::pages::MEDIA),
+            },
+        );
         let tasks_view = threers_ui::view::View::new(
             &mut ui,
             showcase.tasks,
@@ -889,6 +904,7 @@ impl App {
             shaders,
             progress,
             toolkit,
+            more,
             tailwind,
             storage: None,
             stored_theme: None,
@@ -1030,6 +1046,7 @@ impl App {
         self.progress.update(&mut self.ui, &self.state);
         self.toolkit.update(&mut self.ui, &self.input, &self.state);
         self.tailwind.update(&mut self.ui, &self.state);
+        self.more.update(&mut self.ui, &mut self.state, dt);
         self.shell.apply(&mut self.ui, &self.state);
         self.apply_access(time);
         let tasks = crate::showcase::tasks(&self.state);

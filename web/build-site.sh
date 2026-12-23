@@ -7,7 +7,8 @@
 #   python3 -m http.server --directory site 8080
 #
 # One wasm for all the threers pages: `full` plus WebGL2 (browsers without
-# WebGPU), splats, WebXR and the node editor. The demos with a wasm of their
+# WebGPU), splats, WebXR and the node editor, split into a main module and
+# chunks each page loads as it needs them. The demos with a wasm of their
 # own are built by their own scripts, unchanged. Needs zsh for the three that
 # are zsh scripts, and node for the post-build and the staging.
 #
@@ -23,7 +24,9 @@ if [ "${SKIP_BUILD:-}" != "1" ]; then
     use_matching_wasm_bindgen "$ROOT"
 
     # Through their interpreters: not every one is checked in executable.
-    VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
+    # Split into chunks a page loads only when it uses them
+    # (web/scripts/split-wasm.mjs).
+    SPLIT=1 VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
     bash web/build-probe.sh
     bash crates/threers-ocean/build.sh
     bash crates/threers-fem/build-web.sh
@@ -32,6 +35,7 @@ if [ "${SKIP_BUILD:-}" != "1" ]; then
     zsh web/swipe-demo/build.sh
     zsh web/ui-demo/build.sh
     zsh web/whiteboard/build.sh
+    zsh web/pool/build.sh
 fi
 
 node web/scripts/stage-site.mjs

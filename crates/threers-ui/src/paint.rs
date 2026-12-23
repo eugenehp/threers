@@ -705,7 +705,32 @@ impl Ui {
             painter.set_subpixel(true);
         }
         let subpixel = subpixel || s.subpixel;
-        let fade = |c: Rgba| [c[0], c[1], c[2], c[3] * opacity];
+        // Its colour filters (`filter: grayscale(1)`…) on top of those round
+        // it, for everything it and what is inside it paint; put back after.
+        let filter_was = self.env.paint_filter.get();
+        let _restore = RestoreFilter(&self.env.paint_filter, filter_was);
+        if !s.filters.is_empty() {
+            let own = s
+                .filters
+                .iter()
+                .filter_map(|f| f.matrix())
+                .fold(crate::style::IDENTITY_MATRIX, |acc, m| {
+                    crate::style::compose_matrix(&m, &acc)
+                });
+            let all = match filter_was {
+                Some(outer) => crate::style::compose_matrix(&outer, &own),
+                None => own,
+            };
+            self.env.paint_filter.set(Some(all));
+        }
+        let filter = self.env.paint_filter.get();
+        let fade = |c: Rgba| {
+            let c = [c[0], c[1], c[2], c[3] * opacity];
+            match &filter {
+                Some(m) => crate::style::apply_matrix(m, c),
+                None => c,
+            }
+        };
         let r = node.rect;
         // Shadows under everything, the first listed on top.
         for sh in s.box_shadow.iter().rev() {
@@ -735,6 +760,21 @@ impl Ui {
                 );
                 let hole = rx.min(ry).min(r.width.min(r.height) / 2.0);
                 painter.shadow_around(rect, radius, sh.blur, color, r, hole);
+            }
+        }
+        // `filter: drop-shadow(…)`: the shape it casts is its box's.
+        for f in s.filters.iter().rev() {
+            if let crate::style::Filter::DropShadow { x, y, blur, color } = *f {
+                let rect = Rect {
+                    x: r.x + x,
+                    y: r.y + y,
+                    ..r
+                };
+                let radius = s
+                    .border_radius
+                    .resolve(Some(r.width.min(r.height)))
+                    .unwrap_or(0.0);
+                painter.shadow(rect, radius, blur, fade(color));
             }
         }
         // `background-clip: content-box`.
@@ -1059,8 +1099,8 @@ impl Ui {
                         };
                         let line = line.trim_end_matches([' ', '\u{200b}']);
                         match both {
-                            true => painter.text(r, &as_read(line), &style),
-                            false => painter.text(r, line, &style),
+                            true => text_with_extras(painter, r, &as_read(line), &style, s, &fade),
+                            false => text_with_extras(painter, r, line, &style, s, &fade),
                         }
                         decorate(painter, r, i);
                     }
@@ -1076,8 +1116,8 @@ impl Ui {
                         ..content
                     };
                     match both {
-                        true => painter.text(r, &as_read(line), &style),
-                        false => painter.text(r, line, &style),
+                        true => text_with_extras(painter, r, &as_read(line), &style, s, &fade),
+                        false => text_with_extras(painter, r, line, &style, s, &fade),
                     }
                     decorate(painter, r, 0);
                 } else {
@@ -1093,8 +1133,8 @@ impl Ui {
                         ..content
                     };
                     match both {
-                        true => painter.text(r, &as_read(t), &style),
-                        false => painter.text(r, t, &style),
+                        true => text_with_extras(painter, r, &as_read(t), &style, s, &fade),
+                        false => text_with_extras(painter, r, t, &style, s, &fade),
                     }
                     decorate(painter, r, 0);
                 }
@@ -1266,6 +1306,22 @@ impl Ui {
         if s.clip {
             painter.pop_clip();
         }
+        // `outline`: round its border box, over what is inside it, taking no
+        // room.
+        if let Some(o) = s.outline.filter(|o| o.width > 0.0 && o.color[3] > 0.0) {
+            let grow = o.offset + o.width;
+            let ring = Rect {
+                x: r.x - grow,
+                y: r.y - grow,
+                width: r.width + 2.0 * grow,
+                height: r.height + 2.0 * grow,
+            };
+            let radius = s
+                .border_radius
+                .resolve(Some(r.width.min(r.height)))
+                .map_or(0.0, |v| if v > 0.0 { v + grow } else { 0.0 });
+            rounded_ring(painter, ring, radius, o.width, fade(o.color));
+        }
         if let Some(bar) = self
             .scrollbar(id)
             .filter(|_| self.scrollbar_opacity(id) > 0.0)
@@ -1298,6 +1354,127 @@ impl Ui {
         if enter {
             painter.set_subpixel(false);
         }
+    }
+}
+
+/// Puts the colour filter painting had before a box back once the box is
+/// painted.
+struct RestoreFilter<'a>(
+    &'a std::cell::Cell<Option<crate::style::ColorMatrix>>,
+    Option<crate::style::ColorMatrix>,
+);
+
+impl Drop for RestoreFilter<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.1);
+    }
+}
+
+/// A line of text as its style shows it beyond the font: in the case
+/// `text-transform` puts it in, over its `text-shadow`s, and with tabular
+/// figures (each digit centred in the width of a `0`).
+fn text_with_extras(
+    painter: &mut dyn Painter,
+    r: Rect,
+    text: &str,
+    style: &TextStyle,
+    s: &Style,
+    fade: &dyn Fn(Rgba) -> Rgba,
+) {
+    let e = &s.text_extras;
+    if e.is_plain() {
+        return painter.text(r, text, style);
+    }
+    let shown = e.transform.apply(text);
+    for sh in e.shadow.iter().rev() {
+        let mut st = style.clone();
+        st.color = fade(sh.color);
+        let at = Rect {
+            x: r.x + sh.x,
+            y: r.y + sh.y,
+            ..r
+        };
+        if sh.blur > 0.0 {
+            painter.push_blur(sh.blur / 2.0);
+        }
+        draw_figures(painter, at, &shown, &st, s);
+        if sh.blur > 0.0 {
+            painter.pop_blur();
+        }
+    }
+    draw_figures(painter, r, &shown, style, s);
+}
+
+/// `text`, with tabular figures if its style asks for them.
+fn draw_figures(painter: &mut dyn Painter, r: Rect, text: &str, style: &TextStyle, s: &Style) {
+    if !s.text_extras.tabular_nums || style.vertical || !text.chars().any(|c| c.is_ascii_digit()) {
+        return painter.text(r, text, style);
+    }
+    let cell = painter.measure("0", s).0;
+    let mut x = r.x;
+    let mut run = String::new();
+    let flush = |painter: &mut dyn Painter, run: &mut String, x: &mut f32| {
+        if !run.is_empty() {
+            let w = painter.measure(run, s).0;
+            painter.text(
+                Rect {
+                    x: *x,
+                    width: (r.x + r.width - *x).max(0.0),
+                    ..r
+                },
+                run,
+                style,
+            );
+            *x += w;
+            run.clear();
+        }
+    };
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            flush(painter, &mut run, &mut x);
+            let d = c.to_string();
+            let w = painter.measure(&d, s).0;
+            let at = x + (cell - w) / 2.0;
+            painter.text(
+                Rect {
+                    x: at,
+                    width: (r.x + r.width - at).max(0.0),
+                    ..r
+                },
+                &d,
+                style,
+            );
+            x += cell;
+        } else {
+            run.push(c);
+        }
+    }
+    flush(painter, &mut run, &mut x);
+}
+
+/// Measures text as its style shows it: in the case `text-transform` puts
+/// it in, and with tabular figures as wide as each other.
+pub(crate) struct ExtrasMeasure<'a>(pub &'a mut dyn TextMeasure);
+
+impl TextMeasure for ExtrasMeasure<'_> {
+    fn measure(&mut self, text: &str, style: &Style) -> (f32, f32) {
+        let e = &style.text_extras;
+        if e.transform == crate::style::TextTransform::None && !e.tabular_nums {
+            return self.0.measure(text, style);
+        }
+        let shown = e.transform.apply(text);
+        if !e.tabular_nums || !shown.chars().any(|c| c.is_ascii_digit()) {
+            return self.0.measure(&shown, style);
+        }
+        let cell = self.0.measure("0", style).0;
+        let digits = shown.chars().filter(|c| c.is_ascii_digit()).count();
+        let rest: String = shown.chars().filter(|c| !c.is_ascii_digit()).collect();
+        let (w, h) = if rest.is_empty() {
+            (0.0, self.0.measure("0", style).1)
+        } else {
+            self.0.measure(&rest, style)
+        };
+        (w + digits as f32 * cell, h)
     }
 }
 

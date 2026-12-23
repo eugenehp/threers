@@ -177,23 +177,7 @@ impl Ui {
         let mut last_heading: Option<u8> = None;
         let min = self.min_target();
         for n in &tree {
-            let control = matches!(
-                n.role,
-                Role::Button
-                    | Role::Link
-                    | Role::Checkbox
-                    | Role::Radio
-                    | Role::Switch
-                    | Role::Slider
-                    | Role::TextBox
-                    | Role::TextArea
-                    | Role::ComboBox
-                    | Role::SearchBox
-                    | Role::SpinButton
-                    | Role::Tab
-                    | Role::MenuItem
-                    | Role::Option
-            );
+            let control = crate::spatial::is_control(n.role);
             let what = format!("{:?} {:?}", n.role, n.name);
             if control && n.name.trim().is_empty() {
                 out.push(AuditIssue {

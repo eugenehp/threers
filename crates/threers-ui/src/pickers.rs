@@ -876,7 +876,12 @@ pub fn search_field<S: 'static>(
     let b = ui.add_box(parent, style! { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; cursor: text; });
     ui.token_style(b, &[("background", Token::Separator)]);
     ui.focus_style(b, "box-shadow: 0 0 0 2px var(--accent)");
-    ui.set_semantics(b, Semantics::new(Role::SearchBox).label(placeholder));
+    ui.set_semantics(
+        b,
+        Semantics::new(Role::SearchBox)
+            .label(placeholder)
+            .placeholder(placeholder),
+    );
     // A magnifier, drawn (not every face has a glyph for one).
     let icon = ui.add_path(
         b,

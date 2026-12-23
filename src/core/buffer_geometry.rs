@@ -23,6 +23,13 @@ pub struct BufferGeometry {
     /// last changed: [`swap_index`](Self::swap_index) moves the one and not the
     /// other, and the renderer then uploads the index alone.
     pub(crate) vertex_version: u32,
+    /// [`geometry_version`](Self::geometry_version) when the index (or
+    /// anything else but an attribute) last changed: a
+    /// [`set_attribute`](Self::set_attribute) moves the others and not this,
+    /// and the renderer then uploads the vertices alone and keeps the index
+    /// it has — a mesh deformed on the CPU every frame (fur's shadow
+    /// casters, hair) re-sent its unchanged triangles with them.
+    pub(crate) index_version: u32,
     /// Give this geometry's GPU vertex buffer `STORAGE` usage, so a compute pass
     /// can write it directly.
     ///
@@ -181,6 +188,7 @@ impl BufferGeometry {
         Self {
             geometry_version: version,
             vertex_version: version,
+            index_version: version,
             ..Self::default()
         }
     }
@@ -199,6 +207,7 @@ impl BufferGeometry {
     pub fn bump_version(&mut self) -> &mut Self {
         self.geometry_version = next_geometry_version();
         self.vertex_version = self.geometry_version;
+        self.index_version = self.geometry_version;
         self
     }
 
@@ -213,7 +222,10 @@ impl BufferGeometry {
         // Invalidate cached bounds — they depend on positions.
         self.bounding_box = None;
         self.bounding_sphere = None;
+        // Vertices only: the index stays as uploaded.
+        let index = self.index_version;
         self.bump_version();
+        self.index_version = index;
         #[cfg(feature = "mesh-bvh")]
         {
             self.bounds_tree = None;

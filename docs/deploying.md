@@ -37,7 +37,15 @@ What the staging does to its copy (`web/` is not changed):
   and every reference to it is rewritten — the default URL in the
   wasm-bindgen glue and explicit ones such as
   `initThreers('/web/pkg/threers_bg.wasm')`. A new build is a new file name,
-  so the wasm can be cached for a year and never goes stale.
+  so the wasm can be cached for a year and never goes stale. The chunks of a
+  split build (`threers_chunk_<name>_bg.wasm`, below) are hashed the same way.
+- **Chunks**, when the wasm was built with `SPLIT=1` (`web/build-site.sh`
+  does): the main module holds what every page needs, and the OpenSCAD
+  evaluator, the node editor, the codecs, the WebGL2 backend and the rest
+  are files of their own that a page loads when it first calls into them
+  (`web/scripts/split-wasm.mjs` says what goes where and why). Serve them as
+  the main module: `application/wasm`, cached for a year. Without WebGPU, a
+  page fetches the WebGL2 chunks beside the main module.
 - **Preload hints** in every page that loads the shim: `modulepreload` for the
   shim and the glue, and `<link rel="preload" as="fetch" type="application/wasm"
   crossorigin>` for the wasm. The wasm download starts with the HTML instead of

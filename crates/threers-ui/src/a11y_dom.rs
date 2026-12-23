@@ -38,7 +38,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlCanvasElement, HtmlElement};
 
-use super::a11y::{AccessNode, Role};
+use super::a11y::{AccessNode, Orientation, Role};
 use super::tree::{NodeId, Ui};
 
 /// What assistive technology (or the keyboard, through the mirror) asked
@@ -81,8 +81,21 @@ pub struct DomAccessibility {
     announced: u64,
 }
 
-/// The attributes a node's element carries, sorted by name.
-fn attributes(n: &AccessNode, parent: Option<&AccessNode>) -> Vec<(String, String)> {
+/// The `id` a node's element has, for the relations (`aria-controls`) that
+/// point at it: its anchor's name, if a link reaches it by one.
+fn element_id(n: &AccessNode) -> String {
+    n.anchor
+        .clone()
+        .unwrap_or_else(|| format!("threers-{}-{}", n.id.0, n.id.1))
+}
+
+/// The attributes a node's element carries, sorted by name. `ids` are the
+/// elements' ids, by node.
+fn attributes(
+    n: &AccessNode,
+    parent: Option<&AccessNode>,
+    ids: &HashMap<NodeId, String>,
+) -> Vec<(String, String)> {
     let mut a: Vec<(String, String)> = Vec::new();
     let mut put = |k: &str, v: String| a.push((k.to_owned(), v));
     let (dx, dy) = parent.map_or((0.0, 0.0), |p| (p.bounds.x, p.bounds.y));
@@ -114,7 +127,12 @@ fn attributes(n: &AccessNode, parent: Option<&AccessNode>) -> Vec<(String, Strin
             put("role", "textbox".into());
             put("aria-multiline", "true".into());
         }
-        r => put("role", r.aria().into()),
+        r => {
+            put("role", r.aria().into());
+            if let Some(level) = n.level {
+                put("aria-level", level.max(1).to_string());
+            }
+        }
     }
     if !n.name.is_empty() && n.role != Role::StaticText {
         put("aria-label", n.name.clone());
@@ -122,7 +140,9 @@ fn attributes(n: &AccessNode, parent: Option<&AccessNode>) -> Vec<(String, Strin
     if let (Some(d), None) = (&n.description, &n.invalid) {
         put("aria-description", d.clone());
     }
-    if let Some(c) = n.checked {
+    if n.mixed {
+        put("aria-checked", "mixed".into());
+    } else if let Some(c) = n.checked {
         put("aria-checked", c.to_string());
     }
     if let Some(s) = n.selected {
@@ -144,16 +164,14 @@ fn attributes(n: &AccessNode, parent: Option<&AccessNode>) -> Vec<(String, Strin
     }
     // A link's target: reached by `#name`, and able to take focus when
     // the link moves it there (not by Tab).
-    if let Some(a) = &n.anchor {
-        put("id", a.clone());
-        if !n.focusable {
-            put("tabindex", "-1".into());
-        }
+    put("id", element_id(n));
+    if n.anchor.is_some() && !n.focusable {
+        put("tabindex", "-1".into());
     }
     if n.live {
         put(
             "aria-live",
-            if n.role == Role::Alert {
+            if n.assertive || n.role == Role::Alert {
                 "assertive"
             } else {
                 "polite"
@@ -193,10 +211,51 @@ fn attributes(n: &AccessNode, parent: Option<&AccessNode>) -> Vec<(String, Strin
         put("aria-modal", "true".into());
     }
     // A row says where it is; the table, how many rows it has.
-    match (n.role, n.row_index) {
-        (Role::Table, Some((_, count))) => put("aria-rowcount", count.to_string()),
-        (_, Some((i, _))) => put("aria-rowindex", i.to_string()),
+    let whole = matches!(n.role, Role::Table | Role::Grid | Role::TreeGrid);
+    match (whole, n.row_index) {
+        (true, Some((_, count))) => put("aria-rowcount", count.to_string()),
+        (false, Some((i, _))) => put("aria-rowindex", i.to_string()),
         _ => {}
+    }
+    match (whole, n.col_index) {
+        (true, Some((_, count))) => put("aria-colcount", count.to_string()),
+        (false, Some((i, _))) => put("aria-colindex", i.to_string()),
+        _ => {}
+    }
+    if let Some(o) = n.orientation {
+        let o = match o {
+            Orientation::Horizontal => "horizontal",
+            Orientation::Vertical => "vertical",
+        };
+        put("aria-orientation", o.into());
+    }
+    if let Some(p) = n.has_popup {
+        put("aria-haspopup", p.aria().into());
+    }
+    if n.required {
+        put("aria-required", "true".into());
+    }
+    if n.multiselectable {
+        put("aria-multiselectable", "true".into());
+    }
+    if let Some(p) = &n.placeholder {
+        put("aria-placeholder", p.clone());
+    }
+    let refs = |nodes: &[NodeId]| {
+        nodes
+            .iter()
+            .filter_map(|n| ids.get(n).cloned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for (name, nodes) in [("aria-controls", &n.controls), ("aria-owns", &n.owns)] {
+        let r = refs(nodes);
+        if !r.is_empty() {
+            put(name, r);
+        }
+    }
+    if let Some(d) = n.active_descendant.and_then(|d| ids.get(&d)) {
+        put("aria-activedescendant", d.clone());
     }
     if let Some(up) = n.sort {
         put(
@@ -204,7 +263,7 @@ fn attributes(n: &AccessNode, parent: Option<&AccessNode>) -> Vec<(String, Strin
             if up { "ascending" } else { "descending" }.into(),
         );
     }
-    if matches!(n.role, Role::TextBox | Role::TextArea) && !n.focusable {
+    if n.readonly || (matches!(n.role, Role::TextBox | Role::TextArea) && !n.focusable) {
         put("aria-readonly", "true".into());
     }
     a.sort();
@@ -387,9 +446,10 @@ impl DomAccessibility {
                 parent_of[c] = Some(i);
             }
         }
+        let ids: HashMap<NodeId, String> = tree.iter().map(|n| (n.id, element_id(n))).collect();
         for (i, n) in tree.iter().enumerate().skip(1) {
             let parent = parent_of[i].filter(|&p| p != 0).map(|p| &tree[p]);
-            let attrs = attributes(n, parent);
+            let attrs = attributes(n, parent, &ids);
             let text = content(n);
             seen.insert(n.id);
             let container = match parent {

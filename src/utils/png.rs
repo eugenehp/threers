@@ -1389,6 +1389,118 @@ fn unfilter(src: &[u8], stride: usize, rows: usize, bpp: usize) -> Result<Vec<u8
 
 #[cfg(test)]
 mod tests {
+    /// An APNG of `frames` on a `w`×`h` canvas: each a rectangle
+    /// (x, y, w, h), its RGBA, dispose and blend; the first is the default
+    /// image when `default_is_first`.
+    fn apng(
+        w: u32,
+        h: u32,
+        frames: &[((u32, u32, u32, u32), Vec<u8>, u8, u8)],
+        default_is_first: bool,
+    ) -> Vec<u8> {
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut ihdr = vec![];
+        ihdr.extend_from_slice(&w.to_be_bytes());
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &ihdr);
+        let mut actl = (frames.len() as u32).to_be_bytes().to_vec();
+        actl.extend_from_slice(&2u32.to_be_bytes());
+        chunk(&mut out, b"acTL", &actl);
+        let mut seq = 0u32;
+        let raw = |fw: u32, rgba: &[u8]| -> Vec<u8> {
+            let mut r = vec![];
+            for row in rgba.chunks(fw as usize * 4) {
+                r.push(0);
+                r.extend_from_slice(row);
+            }
+            zlib(&r)
+        };
+        if !default_is_first {
+            chunk(&mut out, b"IDAT", &raw(w, &vec![9u8; (w * h * 4) as usize]));
+        }
+        for (k, ((x, y, fw, fh), rgba, dispose, blend)) in frames.iter().enumerate() {
+            let mut fc = seq.to_be_bytes().to_vec();
+            seq += 1;
+            for v in [*fw, *fh, *x, *y] {
+                fc.extend_from_slice(&v.to_be_bytes());
+            }
+            fc.extend_from_slice(&[0, 10, 0, 100, *dispose, *blend]);
+            chunk(&mut out, b"fcTL", &fc);
+            if k == 0 && default_is_first {
+                chunk(&mut out, b"IDAT", &raw(*fw, rgba));
+            } else {
+                let mut fd = seq.to_be_bytes().to_vec();
+                seq += 1;
+                fd.extend_from_slice(&raw(*fw, rgba));
+                chunk(&mut out, b"fdAT", &fd);
+            }
+        }
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    fn solid(w: u32, h: u32, px: [u8; 4]) -> Vec<u8> {
+        px.repeat((w * h) as usize)
+    }
+
+    #[test]
+    fn apng_frames_blend_and_dispose_as_specified() {
+        let red = [255, 0, 0, 255];
+        let half_blue = [0, 0, 255, 128];
+        let green = [0, 255, 0, 255];
+        let a = apng(
+            4,
+            2,
+            &[
+                // the whole canvas red, then left alone
+                ((0, 0, 4, 2), solid(4, 2, red), 0, 0),
+                // half-see-through blue over its left half, then put back
+                ((0, 0, 2, 2), solid(2, 2, half_blue), 2, 1),
+                // green on the right half, then cleared
+                ((2, 0, 2, 2), solid(2, 2, green), 1, 0),
+                // nothing new: what the last left
+                ((0, 0, 1, 1), solid(1, 1, [0, 0, 0, 0]), 0, 1),
+            ],
+            true,
+        );
+        let d = decode_apng(&a).unwrap();
+        assert_eq!((d.width, d.height, d.plays, d.frames.len()), (4, 2, 2, 4));
+        assert!((d.frames[0].delay - 0.1).abs() < 1e-9);
+        let px = |f: usize, x: usize, y: usize| -> [u8; 4] {
+            d.frames[f].rgba[(y * 4 + x) * 4..][..4].try_into().unwrap()
+        };
+        assert_eq!(px(0, 3, 1), red);
+        // blue over red, half and half
+        assert_eq!(px(1, 0, 0), [127, 0, 128, 255]);
+        assert_eq!(px(1, 3, 0), red);
+        // the blue put back to red; green on the right
+        assert_eq!(px(2, 0, 0), red);
+        assert_eq!(px(2, 3, 0), green);
+        // the green cleared to transparent
+        assert_eq!(px(3, 3, 0), [0, 0, 0, 0]);
+        assert_eq!(px(3, 1, 1), red);
+    }
+
+    #[test]
+    fn an_apng_default_image_outside_the_animation_is_left_out() {
+        let a = apng(
+            2,
+            2,
+            &[((0, 0, 2, 2), solid(2, 2, [1, 2, 3, 255]), 0, 0)],
+            false,
+        );
+        let d = decode_apng(&a).unwrap();
+        assert_eq!(d.frames.len(), 1);
+        assert_eq!(&d.frames[0].rgba[..4], &[1, 2, 3, 255]);
+        // A still PNG is one frame.
+        let still = encode_png(3, 1, &solid(3, 1, [5, 6, 7, 255]));
+        let d = decode_apng(&still).unwrap();
+        assert_eq!((d.frames.len(), d.plays), (1, 1));
+        assert_eq!(&d.frames[0].rgba[..4], &[5, 6, 7, 255]);
+        assert!(decode_apng(b"GIF89a").is_err());
+    }
+
     use super::*;
 
     /// The filters undone byte by byte, as the specification states them.
@@ -1821,5 +1933,216 @@ mod tests {
     #[test]
     fn rejects_non_png() {
         assert!(decode_png(b"not a png at all").is_err());
+    }
+}
+
+/// One frame of an animated PNG: the whole canvas as it shows then, and how
+/// long it shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApngFrame {
+    /// `width * height * 4` bytes, straight alpha.
+    pub rgba: Vec<u8>,
+    /// Seconds it shows (a delay of 0 is 0: players show such a frame
+    /// briefly, as for a GIF).
+    pub delay: f64,
+}
+
+/// An animated PNG, decoded: its frames composited onto the canvas, as the
+/// specification has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Apng {
+    pub width: u32,
+    pub height: u32,
+    /// Times it plays through (0: for ever).
+    pub plays: u32,
+    pub frames: Vec<ApngFrame>,
+}
+
+/// Decodes an animated PNG (APNG): each frame's image (every colour type
+/// and depth a PNG has) put at its place with its blend (source, or over)
+/// and the dispose of the frame before (none, background, previous). A
+/// still PNG is one frame. A default image that is not part of the
+/// animation (no `fcTL` before its `IDAT`) is left out, as players leave it.
+pub fn decode_apng(bytes: &[u8]) -> Result<Apng, String> {
+    if bytes.len() < 8 || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Err("not a PNG".into());
+    }
+    struct Fc {
+        w: u32,
+        h: u32,
+        x: u32,
+        y: u32,
+        delay: f64,
+        dispose: u8,
+        blend: u8,
+        data: Vec<u8>,
+    }
+    let (mut w, mut h, mut depth, mut colour, mut interlace) = (0u32, 0u32, 0u8, 0u8, 0u8);
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut plays = 0u32;
+    let mut animated = false;
+    let mut frames: Vec<Fc> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+    let mut seen_idat = false;
+    let be = |d: &[u8], at: usize| u32::from_be_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]);
+    let mut p = 8usize;
+    while p + 8 <= bytes.len() {
+        let len = be(bytes, p) as usize;
+        let kind = &bytes[p + 4..p + 8];
+        let data = bytes
+            .get(p + 8..p + 8 + len)
+            .ok_or("PNG: truncated chunk")?;
+        match kind {
+            b"IHDR" if data.len() >= 13 => {
+                w = be(data, 0);
+                h = be(data, 4);
+                depth = data[8];
+                colour = data[9];
+                interlace = data[12];
+            }
+            b"PLTE" => {
+                palette = data
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|c| [c[0], c[1], c[2]])
+                    .collect()
+            }
+            b"tRNS" => trns = data.to_vec(),
+            b"acTL" if data.len() >= 8 => {
+                animated = true;
+                plays = be(data, 4);
+            }
+            b"fcTL" if data.len() >= 26 => {
+                let num = u16::from_be_bytes([data[20], data[21]]) as f64;
+                let den = match u16::from_be_bytes([data[22], data[23]]) {
+                    0 => 100.0,
+                    d => d as f64,
+                };
+                frames.push(Fc {
+                    w: be(data, 4),
+                    h: be(data, 8),
+                    x: be(data, 12),
+                    y: be(data, 16),
+                    delay: num / den,
+                    dispose: data[24],
+                    blend: data[25],
+                    data: Vec::new(),
+                });
+            }
+            b"IDAT" => {
+                seen_idat = true;
+                idat.extend_from_slice(data);
+                // The default image is the first frame when an fcTL came
+                // before it.
+                if frames.len() == 1 {
+                    frames[0].data.extend_from_slice(data);
+                }
+            }
+            b"fdAT" if data.len() >= 4 => {
+                if let Some(f) = frames.last_mut() {
+                    f.data.extend_from_slice(&data[4..]);
+                }
+            }
+            b"IEND" => break,
+            _ => {}
+        }
+        p += 12 + len;
+    }
+    if w == 0 || h == 0 {
+        return Err("PNG: no header".into());
+    }
+    if !animated || frames.is_empty() {
+        if !seen_idat {
+            return Err("PNG: no image data".into());
+        }
+        let img = decode_chunks16(w, h, depth, colour, interlace, idat, palette, trns)?;
+        return Ok(Apng {
+            width: w,
+            height: h,
+            plays: 1,
+            frames: vec![ApngFrame {
+                rgba: img.rgba.iter().map(|&v| (v >> 8) as u8).collect(),
+                delay: 0.0,
+            }],
+        });
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let mut canvas = vec![0u8; wu * hu * 4];
+    let mut out = Vec::with_capacity(frames.len());
+    for (k, f) in frames.into_iter().enumerate() {
+        if f.w == 0 || f.h == 0 || f.x + f.w > w || f.y + f.h > h {
+            return Err(format!("APNG: frame {k} is outside the canvas"));
+        }
+        let img = decode_chunks16(
+            f.w,
+            f.h,
+            depth,
+            colour,
+            interlace,
+            f.data,
+            palette.clone(),
+            trns.clone(),
+        )?;
+        // What `dispose previous` puts back.
+        let before = (f.dispose == 2).then(|| canvas.clone());
+        for y in 0..f.h as usize {
+            for x in 0..f.w as usize {
+                let s = &img.rgba[(y * f.w as usize + x) * 4..][..4];
+                let src = [
+                    (s[0] >> 8) as u8,
+                    (s[1] >> 8) as u8,
+                    (s[2] >> 8) as u8,
+                    (s[3] >> 8) as u8,
+                ];
+                let o = ((f.y as usize + y) * wu + f.x as usize + x) * 4;
+                let dst = &mut canvas[o..o + 4];
+                if f.blend == 0 || src[3] == 255 {
+                    dst.copy_from_slice(&src);
+                } else if src[3] > 0 {
+                    // Over, in straight alpha.
+                    let sa = src[3] as f32 / 255.0;
+                    let da = dst[3] as f32 / 255.0;
+                    let a = sa + da * (1.0 - sa);
+                    for c in 0..3 {
+                        let v = (src[c] as f32 * sa + dst[c] as f32 * da * (1.0 - sa)) / a;
+                        dst[c] = v.round().clamp(0.0, 255.0) as u8;
+                    }
+                    dst[3] = (a * 255.0).round() as u8;
+                }
+            }
+        }
+        out.push(ApngFrame {
+            rgba: canvas.clone(),
+            delay: f.delay,
+        });
+        match f.dispose {
+            // to transparent black (the first frame's `previous` too)
+            1 => clear(&mut canvas, wu, (f.x, f.y, f.w, f.h)),
+            2 => match before {
+                Some(b) if k > 0 => {
+                    for y in f.y as usize..(f.y + f.h) as usize {
+                        let r = (y * wu + f.x as usize) * 4..(y * wu + (f.x + f.w) as usize) * 4;
+                        canvas[r.clone()].copy_from_slice(&b[r]);
+                    }
+                }
+                _ => clear(&mut canvas, wu, (f.x, f.y, f.w, f.h)),
+            },
+            _ => {}
+        }
+    }
+    Ok(Apng {
+        width: w,
+        height: h,
+        plays,
+        frames: out,
+    })
+}
+
+/// A rectangle of an RGBA canvas `wu` wide made transparent black.
+fn clear(canvas: &mut [u8], wu: usize, (x, y, w, h): (u32, u32, u32, u32)) {
+    for row in y as usize..(y + h) as usize {
+        canvas[(row * wu + x as usize) * 4..(row * wu + (x + w) as usize) * 4].fill(0);
     }
 }

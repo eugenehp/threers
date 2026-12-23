@@ -31,6 +31,44 @@
 
 pub use threers_ui::*;
 
+/// Decodes an animated image — an animated PNG, or (with the `gif` feature)
+/// a GIF — into the frames a [`Ui`] plays (see
+/// [`animated`](threers_ui::animated) and [`Ui::add_animated_image`]). A
+/// still image is one frame.
+pub fn decode_animated_image(bytes: &[u8]) -> Result<threers_ui::animated::AnimatedImage, String> {
+    use threers_ui::animated::AnimatedImage;
+    use threers_ui::image::Image;
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        let a = crate::decode_apng(bytes)?;
+        let frames = a
+            .frames
+            .into_iter()
+            .map(|f| Ok((Image::new(a.width, a.height, f.rgba)?, f.delay as f32)))
+            .collect::<Result<Vec<_>, String>>()?;
+        return AnimatedImage::new(frames, a.plays);
+    }
+    #[cfg(feature = "gif")]
+    if bytes.starts_with(b"GIF8") {
+        let (info, frames) = crate::decode_gif(bytes).map_err(|e| e.to_string())?;
+        let frames = frames
+            .into_iter()
+            .map(|f| {
+                let secs = f.delay_num as f32 / f.delay_den.max(1) as f32;
+                Ok((Image::new(info.width, info.height, f.rgba)?, secs))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        // The Netscape loop count is repeats after the first time; none at
+        // all is once through.
+        let plays = match info.loop_count {
+            None => 1,
+            Some(0) => 0,
+            Some(n) => n as u32 + 1,
+        };
+        return AnimatedImage::new(frames, plays);
+    }
+    Err("not an animated PNG or a GIF".into())
+}
+
 // It draws with the headless GPU renderer, which wasm lacks.
 #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
 pub mod model_view;

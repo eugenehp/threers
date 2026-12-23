@@ -22,8 +22,9 @@
 // UNCAPPED=1 lifts the 60 fps vsync cap, so frame rates compare past it.
 //
 // Each page's cost is reported too: the bytes it fetched, the time until its
-// last request ended, and the main thread's milliseconds a frame (script,
-// layout and paint; GPU time is not in it), which a capped rate hides.
+// last request ended, the main thread's milliseconds a frame (script, layout
+// and paint; GPU time is not in it), which a capped rate hides, and the wasm
+// chunks it loaded, in brackets (web/scripts/split-wasm.mjs).
 //
 //   node web/scripts/stage-site.mjs                    # after web/build-site.sh
 //   node web/scripts/check-render.mjs                  # serves site/ itself
@@ -230,6 +231,8 @@ for (const href of hrefs) {
     }));
     speed.raf = raf;
     speed.cpu = (await busy() - busy0) / Math.max(1, raf * 3);
+    // The wasm chunks it loaded (web/scripts/split-wasm.mjs).
+    speed.chunks = await page.evaluate(() => globalThis.__threersChunksLoaded || []);
     shot = Buffer.from(await page.screenshot(clip ? { clip } : {}));
     fs.writeFileSync(path.join(out, `${name}.png`), shot);
     cover = coverage(shot);
@@ -247,13 +250,14 @@ for (const href of hrefs) {
   const loaded = lastDone ? (lastDone - t0) / 1000 : undefined;
   const mb = bytes / 1e6;
   results.push({ name, href, errors: real, cover, blank, shot: !!shot, fps, slow, backend, first,
-    raf: speed.raf, cpuMs: speed.cpu, mb, loaded });
+    raf: speed.raf, cpuMs: speed.cpu, mb, loaded, chunks: speed.chunks || [] });
   const status = real.length ? 'ERROR' : blank ? 'BLANK' : slow ? 'SLOW' : 'ok';
   console.log(`  ${status.padEnd(5)} ${name.padEnd(28)} drawn ${(cover * 100).toFixed(0).padStart(3)}%` +
     `  ${fps === undefined ? '   - ' : fps.toFixed(1).padStart(5)} fps${reported.fps !== undefined ? '' : '*'}` +
     `  ${backend.padEnd(7)} ${first.padEnd(8)}` +
     ` ${speed.cpu === undefined ? '' : speed.cpu.toFixed(1).padStart(5) + ' ms/f'}` +
     ` ${mb.toFixed(1).padStart(5)} MB ${loaded === undefined ? '' : loaded.toFixed(1).padStart(4) + ' s'}` +
+    (speed.chunks?.length ? ` [${speed.chunks.join(' ')}]` : '') +
     (real.length ? `  ${real[0].slice(0, 100)}` : ''));
   for (const e of real.slice(1, 4)) console.log(`        ${''.padEnd(28)}               ${e.slice(0, 110)}`);
   await page.close();

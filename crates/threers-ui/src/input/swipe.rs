@@ -78,9 +78,40 @@ impl<S> Input<S> {
     pub fn on_swipe_delete(
         &mut self,
         container: NodeId,
-        f: impl FnMut(&mut S, &mut Ui, NodeId) + 'static,
+        mut f: impl FnMut(&mut S, &mut Ui, NodeId) + 'static,
     ) {
-        self.swipe_delete.insert(container, Box::new(f));
+        self.on_swipe_actions(
+            container,
+            SwipeActions::trailing(SWIPE_ACTION_WIDTH).full_swipe(),
+            move |s, ui, row, _| f(s, ui, row),
+        );
+    }
+
+    /// Makes the rows of `container` (its children) swipe sideways to
+    /// uncover actions on either side, as a phone's mail list does: a row
+    /// slid towards where its lines end uncovers `actions.leading` pixels of
+    /// actions at its start, towards where they start, `actions.trailing`
+    /// at its end. Let go past half a side's actions, the row stays open on
+    /// them (a tap on one is the app's click to handle); short of that, it
+    /// closes. On a side swiped all the way ([`SwipeActions::full_swipe`]),
+    /// letting go past [`SWIPE_DELETE_SHARE`] of the row calls `f` with the
+    /// row and the side: the side's first action, done at once.
+    /// [`swipe`](Self::swipe) says where the row is — positive offsets
+    /// uncover the leading side — for the app to draw it.
+    pub fn on_swipe_actions(
+        &mut self,
+        container: NodeId,
+        actions: SwipeActions,
+        f: impl FnMut(&mut S, &mut Ui, NodeId, SwipeEdge) + 'static,
+    ) {
+        self.swipe_lists.insert(container, (actions, Box::new(f)));
+    }
+
+    /// How far a row of `container`, `width` wide, can slide each way.
+    pub(super) fn swipe_reach(&self, container: NodeId, width: f32) -> (f32, f32) {
+        self.swipe_lists
+            .get(&container)
+            .map_or((0.0, 0.0), |(a, _)| a.reach(width))
     }
 
     /// The row slid sideways in `container`, while one is.
@@ -100,7 +131,7 @@ impl<S> Input<S> {
         let t = self.touches.target.filter(|&t| ui.contains(t))?;
         let mut child = t;
         for n in ui.ancestors(t) {
-            if self.swipe_delete.contains_key(&n) {
+            if self.swipe_lists.contains_key(&n) {
                 return (n != t).then_some((n, child));
             }
             child = n;
@@ -121,8 +152,14 @@ impl<S> Input<S> {
             } else {
                 x - r.x
             };
-            let on_action =
-                y >= r.y && y < r.y + r.height && along >= r.width + s.offset && along < r.width;
+            // The actions are in the space the row slid out of.
+            let on_action = y >= r.y
+                && y < r.y + r.height
+                && if s.offset < 0.0 {
+                    along >= r.width + s.offset && along < r.width
+                } else {
+                    along >= 0.0 && along < s.offset
+                };
             if on_action {
                 return false;
             }
@@ -131,25 +168,35 @@ impl<S> Input<S> {
         true
     }
 
-    /// The finger let go of a swiped row: deleted, held open, or closed.
+    /// The finger let go of a swiped row: its first action done (swiped
+    /// all the way), held open, or closed.
     pub(super) fn release_swipe(&mut self, ui: &mut Ui, state: &mut S, cancel: bool) {
         let Some(s) = &mut self.swipe else { return };
         let width = ui.rect(s.row).width.max(1.0);
-        if !cancel && -s.offset >= width * SWIPE_DELETE_SHARE {
+        let Some(&(a, _)) = self.swipe_lists.get(&s.container) else {
+            self.swipe = None;
+            return;
+        };
+        let (edge, along, side, full) = if s.offset < 0.0 {
+            (SwipeEdge::Trailing, -s.offset, a.trailing, a.full_trailing)
+        } else {
+            (SwipeEdge::Leading, s.offset, a.leading, a.full_leading)
+        };
+        if !cancel && full && along >= width * SWIPE_DELETE_SHARE {
             let (c, row) = (s.container, s.row);
             self.swipe = None;
-            if let Some(mut f) = self.swipe_delete.remove(&c) {
-                f(state, ui, row);
-                self.swipe_delete.entry(c).or_insert(f);
+            if let Some((a, mut f)) = self.swipe_lists.remove(&c) {
+                f(state, ui, row, edge);
+                self.swipe_lists.entry(c).or_insert((a, f));
             }
-        } else if !cancel && -s.offset >= SWIPE_ACTION_WIDTH / 2.0 {
+        } else if !cancel && side > 0.0 && along >= side / 2.0 {
             s.phase = SwipePhase::Open;
         } else {
             s.phase = SwipePhase::Closing;
         }
     }
 
-    /// Moves a released row toward where it rests: open on its action, or
+    /// Moves a released row toward where it rests: open on its actions, or
     /// closed.
     pub(super) fn settle_swipe(&mut self, ui: &Ui, dt: f32) {
         let Some(s) = &mut self.swipe else { return };
@@ -158,7 +205,10 @@ impl<S> Input<S> {
             return;
         }
         let to = match s.phase {
-            SwipePhase::Open => -SWIPE_ACTION_WIDTH,
+            SwipePhase::Open => self
+                .swipe_lists
+                .get(&s.container)
+                .map_or(0.0, |(a, _)| a.open_at(s.offset)),
             SwipePhase::Closing => 0.0,
             SwipePhase::Dragging => return,
         };

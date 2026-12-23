@@ -86,6 +86,83 @@ pub enum Role {
     Tree,
     /// A row of a tree (`treeitem`), and how deep: 1 for the outermost.
     TreeItem(u8),
+    /// Rows and columns worked cell by cell with the arrow keys (`grid`): a
+    /// spreadsheet, a table whose cells are edited or picked.
+    Grid,
+    /// A cell of a grid (`gridcell`): it can be focused, picked or edited.
+    GridCell,
+    /// A tree with columns (`treegrid`): an outline view.
+    TreeGrid,
+    /// A row's heading (`rowheader`): the cell that names the row.
+    RowHeader,
+    /// A row of menus along the top of a window (`menubar`).
+    MenuBar,
+    /// A menu item that is on or off (`menuitemcheckbox`).
+    MenuItemCheckbox,
+    /// A menu item that is one choice of several (`menuitemradio`).
+    MenuItemRadio,
+    /// A short description shown beside a control (`tooltip`).
+    Tooltip,
+    /// A measurement within a known range (`meter`): a disk's fill, a
+    /// password's strength; not progress towards something.
+    Meter,
+    /// A scroll bar (`scrollbar`), its value how far the content is
+    /// scrolled.
+    ScrollBar,
+    /// A piece that makes sense on its own (`article`): a post, a message.
+    Article,
+    /// A figure (`figure`): a picture or a chart, and its caption.
+    Figure,
+    /// Messages added as they come, the newest last (`log`): a chat, a
+    /// console. Read politely as they arrive.
+    Log,
+    /// A clock counting (`timer`): not announced as it changes.
+    Timer,
+    /// The page's main content (`main`): a landmark.
+    Main,
+    /// What heads the page (`banner`): a landmark.
+    Banner,
+    /// Beside the main content and still meaningful apart from it
+    /// (`complementary`, `<aside>`): a landmark.
+    Complementary,
+    /// What ends the page (`contentinfo`, a page's `<footer>`): a landmark.
+    ContentInfo,
+    /// A form (`form`): a landmark when it is named.
+    Form,
+    /// Where a search is made (`search`): a landmark.
+    Search,
+}
+
+/// Which way a control lays out or moves (`aria-orientation`): a slider,
+/// a scroll bar, a toolbar, a tab list, a separator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Orientation {
+    Horizontal,
+    Vertical,
+}
+
+/// What a control opens (`aria-haspopup`): a combo box's list, a button's
+/// menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Popup {
+    Menu,
+    ListBox,
+    Tree,
+    Grid,
+    Dialog,
+}
+
+impl Popup {
+    /// The ARIA value.
+    pub fn aria(self) -> &'static str {
+        match self {
+            Popup::Menu => "menu",
+            Popup::ListBox => "listbox",
+            Popup::Tree => "tree",
+            Popup::Grid => "grid",
+            Popup::Dialog => "dialog",
+        }
+    }
 }
 
 impl Role {
@@ -133,6 +210,26 @@ impl Role {
             Role::ColumnHeader => "columnheader",
             Role::Tree => "tree",
             Role::TreeItem(_) => "treeitem",
+            Role::Grid => "grid",
+            Role::GridCell => "gridcell",
+            Role::TreeGrid => "treegrid",
+            Role::RowHeader => "rowheader",
+            Role::MenuBar => "menubar",
+            Role::MenuItemCheckbox => "menuitemcheckbox",
+            Role::MenuItemRadio => "menuitemradio",
+            Role::Tooltip => "tooltip",
+            Role::Meter => "meter",
+            Role::ScrollBar => "scrollbar",
+            Role::Article => "article",
+            Role::Figure => "figure",
+            Role::Log => "log",
+            Role::Timer => "timer",
+            Role::Main => "main",
+            Role::Banner => "banner",
+            Role::Complementary => "complementary",
+            Role::ContentInfo => "contentinfo",
+            Role::Form => "form",
+            Role::Search => "search",
         }
     }
 
@@ -151,9 +248,14 @@ impl Role {
                 | Role::ListItem
                 | Role::TreeItem(_)
                 | Role::Cell
+                | Role::GridCell
                 | Role::ColumnHeader
+                | Role::RowHeader
                 | Role::Tab
                 | Role::MenuItem
+                | Role::MenuItemCheckbox
+                | Role::MenuItemRadio
+                | Role::Tooltip
                 | Role::StaticText
         )
     }
@@ -173,8 +275,26 @@ impl Role {
                 | Role::TextArea
                 | Role::Tab
                 | Role::MenuItem
+                | Role::MenuItemCheckbox
+                | Role::MenuItemRadio
                 | Role::SpinButton
                 | Role::SearchBox
+        )
+    }
+
+    /// Whether it is a landmark: a region a screen reader lists and jumps
+    /// between (`main`, `navigation`, `search`, a named `region`…).
+    pub fn is_landmark(self) -> bool {
+        matches!(
+            self,
+            Role::Main
+                | Role::Banner
+                | Role::Complementary
+                | Role::ContentInfo
+                | Role::Form
+                | Role::Search
+                | Role::Navigation
+                | Role::Region
         )
     }
 }
@@ -254,6 +374,43 @@ pub struct Semantics {
     /// makes its own input a secure one, and an on-screen keyboard does not
     /// suggest, correct or learn what is typed.
     pub secret: bool,
+    /// Partly checked (`aria-checked="mixed"`): a checkbox over others,
+    /// some on and some off. Wins over [`checked`](Self::checked).
+    pub mixed: bool,
+    /// Announced at once, interrupting (`aria-live="assertive"`), rather
+    /// than when the reader is next quiet; makes it [`live`](Self::live).
+    pub assertive: bool,
+    /// Which way it lays out or moves (`aria-orientation`).
+    pub orientation: Option<Orientation>,
+    /// What it opens (`aria-haspopup`).
+    pub has_popup: Option<Popup>,
+    /// It must be filled in before a form is sent (`aria-required`).
+    pub required: bool,
+    /// Its value can be read and selected but not changed
+    /// (`aria-readonly`).
+    pub readonly: bool,
+    /// More than one of what is inside can be selected at once
+    /// (`aria-multiselectable`): a list box, a grid, a tree.
+    pub multiselectable: bool,
+    /// The nodes it controls (`aria-controls`): a tab's panel, a combo
+    /// box's list, a disclosure's content.
+    pub controls: Vec<NodeId>,
+    /// Nodes that belong to it though they are placed elsewhere in the
+    /// tree (`aria-owns`): a menu laid over the page, owned by its button.
+    pub owns: Vec<NodeId>,
+    /// The hint an empty text box shows (`aria-placeholder`).
+    pub placeholder: Option<String>,
+    /// A cell's column among all the table's columns, from 1, and how many
+    /// there are (`aria-colindex`; on the table or grid, the count is its
+    /// `aria-colcount`).
+    pub col_index: Option<(usize, usize)>,
+    /// The one inside it that has the keyboard's attention while focus
+    /// stays on it (`aria-activedescendant`): a combo box's highlighted
+    /// option, a grid's current cell.
+    pub active_descendant: Option<NodeId>,
+    /// How deep it is in a hierarchy, 1 for the outermost (`aria-level`):
+    /// a tree grid's row. Headings and tree items carry theirs in the role.
+    pub level: Option<u8>,
 }
 
 impl Semantics {
@@ -285,7 +442,77 @@ impl Semantics {
             row_index: None,
             sort: None,
             secret: false,
+            mixed: false,
+            assertive: false,
+            orientation: None,
+            has_popup: None,
+            required: false,
+            readonly: false,
+            multiselectable: false,
+            controls: vec![],
+            owns: vec![],
+            placeholder: None,
+            col_index: None,
+            active_descendant: None,
+            level: None,
         }
+    }
+
+    /// Partly checked (see [`mixed`](Self::mixed)).
+    pub fn mixed(mut self) -> Self {
+        self.mixed = true;
+        self.checked.get_or_insert(false);
+        self
+    }
+
+    /// Announced at once when it changes (see
+    /// [`assertive`](Self::assertive)).
+    pub fn assertive(mut self) -> Self {
+        self.live = true;
+        self.assertive = true;
+        self
+    }
+
+    pub fn orientation(mut self, orientation: Orientation) -> Self {
+        self.orientation = Some(orientation);
+        self
+    }
+
+    pub fn has_popup(mut self, popup: Popup) -> Self {
+        self.has_popup = Some(popup);
+        self
+    }
+
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+
+    pub fn readonly(mut self) -> Self {
+        self.readonly = true;
+        self
+    }
+
+    pub fn multiselectable(mut self) -> Self {
+        self.multiselectable = true;
+        self
+    }
+
+    /// Says it controls `node` (see [`controls`](Self::controls)).
+    pub fn controls(mut self, node: NodeId) -> Self {
+        self.controls.push(node);
+        self
+    }
+
+    /// Says it owns `node` (see [`owns`](Self::owns)).
+    pub fn owns(mut self, node: NodeId) -> Self {
+        self.owns.push(node);
+        self
+    }
+
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = Some(text.into());
+        self
     }
 
     /// Says it holds a secret (see [`secret`](Self::secret)).
@@ -399,6 +626,26 @@ pub struct AccessNode {
     pub sort: Option<bool>,
     /// See [`Semantics::secret`].
     pub secret: bool,
+    /// See [`Semantics::mixed`].
+    pub mixed: bool,
+    /// See [`Semantics::assertive`].
+    pub assertive: bool,
+    pub orientation: Option<Orientation>,
+    pub has_popup: Option<Popup>,
+    pub required: bool,
+    pub readonly: bool,
+    pub multiselectable: bool,
+    /// See [`Semantics::controls`]; only nodes in the tree.
+    pub controls: Vec<NodeId>,
+    /// See [`Semantics::owns`]; only nodes in the tree.
+    pub owns: Vec<NodeId>,
+    pub placeholder: Option<String>,
+    /// See [`Semantics::col_index`].
+    pub col_index: Option<(usize, usize)>,
+    /// See [`Semantics::active_descendant`].
+    pub active_descendant: Option<NodeId>,
+    /// See [`Semantics::level`].
+    pub level: Option<u8>,
     /// The name a link reaches it by (see [`anchors`](crate::anchors)).
     pub anchor: Option<String>,
     /// Its border box, as last laid out.
@@ -511,6 +758,19 @@ impl Ui {
             row_index: None,
             sort: None,
             secret: false,
+            mixed: false,
+            assertive: false,
+            orientation: None,
+            has_popup: None,
+            required: false,
+            readonly: false,
+            multiselectable: false,
+            controls: vec![],
+            owns: vec![],
+            placeholder: None,
+            col_index: None,
+            active_descendant: None,
+            level: None,
             anchor: None,
             bounds: self.rect(self.root()),
             children: vec![],
@@ -573,7 +833,7 @@ impl Ui {
             expanded: s.expanded,
             disabled: s.disabled,
             focusable: s.is_focusable(),
-            live: s.live,
+            live: s.live || s.assertive,
             actions: s.actions.clone(),
             position: s.position,
             busy,
@@ -584,6 +844,29 @@ impl Ui {
             row_index: s.row_index,
             sort: s.sort,
             secret: s.secret,
+            mixed: s.mixed,
+            assertive: s.assertive,
+            orientation: s.orientation,
+            has_popup: s.has_popup,
+            required: s.required,
+            readonly: s.readonly,
+            multiselectable: s.multiselectable,
+            controls: s
+                .controls
+                .iter()
+                .copied()
+                .filter(|&n| self.contains(n))
+                .collect(),
+            owns: s
+                .owns
+                .iter()
+                .copied()
+                .filter(|&n| self.contains(n))
+                .collect(),
+            placeholder: s.placeholder.clone(),
+            col_index: s.col_index,
+            active_descendant: s.active_descendant.filter(|&n| self.contains(n)),
+            level: s.level,
             anchor: self.anchor_name(id),
             bounds: node.rect,
             children: vec![],

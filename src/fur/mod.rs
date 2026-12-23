@@ -632,6 +632,9 @@ impl Caster {
         g.set_attribute("position", BufferAttribute::new(self.position, 3));
         g.set_attribute("normal", BufferAttribute::new(self.normal, 3));
         g.set_index(self.index);
+        // Drawn only into shadow maps, and uploaded again whenever the fur
+        // moves: 36 bytes a vertex rather than 64.
+        g.compact_vertices = true;
         g
     }
 }

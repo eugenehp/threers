@@ -127,11 +127,7 @@ fn files_dropped_from_outside_go_to_the_node_that_takes_them() {
     input.on_drop_files(zone, |log, _, files, _, _| {
         log.extend(files.iter().map(|f| format!("{} {}", f.name, f.size)))
     });
-    let files = [DroppedFile {
-        name: "a.png".into(),
-        size: 12,
-        kind: "image/png".into(),
-    }];
+    let files = [DroppedFile::new("a.png", 12, "image/png")];
     let mut log = vec![];
     assert_eq!(
         input.files_target(&ui, 5.0, 5.0),

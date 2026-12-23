@@ -157,6 +157,8 @@ pub(crate) fn is_control(role: Role) -> bool {
             | Role::SpinButton
             | Role::Tab
             | Role::MenuItem
+            | Role::MenuItemCheckbox
+            | Role::MenuItemRadio
             | Role::Option
     )
 }

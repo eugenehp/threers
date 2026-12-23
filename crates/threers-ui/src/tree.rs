@@ -115,6 +115,10 @@ pub(crate) struct Node {
     pub states: Option<Box<super::states::StateStyles>>,
     /// A group name, for group-hover styles.
     pub group: Option<String>,
+    /// What style sheets know it by: its tag, id, classes, and the
+    /// declarations of its own that go over theirs (see
+    /// [`stylesheet`](crate::stylesheet)).
+    pub ident: Option<Box<crate::stylesheet::Ident>>,
     /// A text node's colour is its parent's, as CSS inherits `color`, until
     /// it is given its own (see [`Ui::color_of`]).
     pub inherit_color: bool,
@@ -178,6 +182,7 @@ impl Node {
             query: None,
             states: None,
             group: None,
+            ident: None,
             inherit_color: false,
             inherit_font: false,
             inherits: 0,
@@ -659,6 +664,13 @@ impl Ui {
         self.nodes[parent.0].children.push(id);
         self.nodes[id.0].inherits = inherits;
         self.touch(parent);
+        // Style sheets style it at the next layout.
+        if !self.env.sheets.is_empty() {
+            self.env.sheets_fresh.push(id);
+        }
+        if self.nodes[id.0].style.transform.is_some() {
+            self.sync_css_transform(id);
+        }
         id
     }
 
@@ -689,6 +701,7 @@ impl Ui {
             underline: p.underline,
             decoration_wavy: p.decoration_wavy,
             decoration_color: p.decoration_color,
+            text_extras: p.text_extras.clone(),
             ..Style::default()
         };
         let id = self.add(parent, style, NodeKind::Text(text.into()));
@@ -890,6 +903,7 @@ impl Ui {
             return;
         }
         let font_before = inherited_of(&self.node(id).style);
+        let before = Moving::of(&self.node(id).style);
         if let Some(base) = self
             .node_mut(id)
             .states
@@ -897,6 +911,8 @@ impl Ui {
             .and_then(|s| s.base.as_mut())
         {
             f(base);
+            // (`restyle` moves what transitions)
+            let _ = before;
             self.restyle(id);
         } else {
             let was = self.node(id).style.clone();
@@ -910,6 +926,7 @@ impl Ui {
             } else {
                 self.touch(id);
             }
+            self.style_moved(id, before, true);
         }
         // A new font: on to what inherits it.
         if inherited_of(&self.nodes[id.0].style) != font_before
@@ -927,6 +944,7 @@ impl Ui {
         // A box without a font family of its own takes its parent's (before
         // comparing, or every restyle would look like a change).
         let font_before = inherited_of(&self.nodes[id.0].style);
+        let before = Moving::of(&self.nodes[id.0].style);
         if matches!(self.nodes[id.0].kind, NodeKind::Box) {
             let inherits = inheritable(&style);
             self.nodes[id.0].inherits = inherits;
@@ -961,6 +979,7 @@ impl Ui {
             }
             let weight = style.font_weight;
             self.nodes[id.0].style = style;
+            self.style_moved(id, before, true);
             if text {
                 self.rescale_text_after_set(id);
                 self.reembolden_text(id, weight);
@@ -1022,6 +1041,7 @@ impl Ui {
                 && s.italic == p.italic
                 && s.wrap == p.wrap
                 && s.keep_newlines == p.keep_newlines
+                && s.text_extras == p.text_extras
                 && self
                     .env
                     .unscaled
@@ -1041,6 +1061,7 @@ impl Ui {
             s.text_align = p.text_align;
             s.font_size = p.font_size;
             s.line_height = p.line_height;
+            s.text_extras.clone_from(&p.text_extras);
             if self.text_scale() != 1.0 {
                 self.env.unscaled.insert(c, (p.font_size, p.line_height));
                 self.scale_text(c);
@@ -1114,6 +1135,9 @@ impl Ui {
     /// through the tree's methods count; a [`TextMeasure`] that starts
     /// measuring differently does not — call [`Ui::invalidate_layout`].
     pub fn layout(&mut self, width: f32, height: f32, text: &mut dyn TextMeasure) {
+        // Text measured as it is shown: its case, its figures.
+        let mut shown = super::paint::ExtrasMeasure(text);
+        let text: &mut dyn TextMeasure = &mut shown;
         // Beams follow their styles: put on, changed or fading out.
         if self.env.beams_stale || self.env.beams_still != self.env.reduce_motion {
             self.env.beams_stale = false;
@@ -1140,13 +1164,15 @@ impl Ui {
         if new_width {
             self.restyle_for_width();
         }
+        // Style sheets' rules, on what changed since they were last applied.
+        self.apply_stylesheets();
         self.resolve_directions();
         super::layout::layout(self, width, height, text);
         // Container queries restyle by what layout found, and a restyle can
         // move what they read: lay out again until they settle (in two
         // more at most, given containment).
         for _ in 0..2 {
-            let queries = self.apply_container_queries();
+            let queries = self.apply_container_queries() | self.restyle_for_containers();
             let ratios = self.apply_aspect_ratios();
             if !(self.apply_fits(text) | queries | ratios) {
                 break;
@@ -1165,6 +1191,7 @@ impl Ui {
         }
         self.place_sticky();
         self.place_anchored();
+        self.place_links(text);
         self.invalidate_hits();
         // What asked to be shown (a field's caret), where this layout put
         // it: laid out again if that scrolled its line (once: the second
@@ -1264,8 +1291,32 @@ impl Ui {
     /// [`Ui::paint_order`] without collecting it.
     pub(crate) fn paint_order_iter(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         let children = &self.node(id).children;
-        let in_flow = children.iter().copied().filter(|&c| !self.is_positioned(c));
-        in_flow.chain(children.iter().copied().filter(|&c| self.is_positioned(c)))
+        let stacked = children.iter().any(|&c| self.nodes[c.0].style.z_index != 0);
+        // With a `z-index` among them: below zero first, then in-flow boxes,
+        // the positioned ones, and those above zero; each in tree order.
+        let sorted = stacked.then(|| {
+            let layer = |c: NodeId| {
+                let z = self.nodes[c.0].style.z_index;
+                (z.signum(), z, self.is_positioned(c) as u8)
+            };
+            let mut v: Vec<NodeId> = children.clone();
+            v.sort_by_key(|&c| {
+                let (sign, z, positioned) = layer(c);
+                match sign {
+                    0 => (1, 0, positioned),
+                    _ => (if sign < 0 { 0 } else { 2 }, z, 0),
+                }
+            });
+            v
+        });
+        let plain = (!stacked).then(|| {
+            let in_flow = children.iter().copied().filter(|&c| !self.is_positioned(c));
+            in_flow.chain(children.iter().copied().filter(|&c| self.is_positioned(c)))
+        });
+        sorted
+            .into_iter()
+            .flatten()
+            .chain(plain.into_iter().flatten())
     }
 
     /// A scrolling box's content height and the height it shows (its
@@ -1312,10 +1363,9 @@ impl Ui {
     }
 }
 
-/// What a box inherits, for telling whether it changed.
-fn inherited_of(
-    s: &Style,
-) -> (
+/// What a box inherits: family, size, weight, line height, alignment,
+/// white space, letter spacing and the text's extras.
+type Inherited = (
     String,
     u32,
     crate::FontWeight,
@@ -1323,7 +1373,11 @@ fn inherited_of(
     crate::style::TextAlign,
     (bool, bool),
     u32,
-) {
+    crate::style::TextExtras,
+);
+
+/// What a box inherits, for telling whether it changed.
+fn inherited_of(s: &Style) -> Inherited {
     (
         s.font_family.clone(),
         s.font_size.to_bits(),
@@ -1332,6 +1386,7 @@ fn inherited_of(
         s.text_align,
         (s.wrap, s.keep_newlines),
         s.letter_spacing.to_bits(),
+        s.text_extras.clone(),
     )
 }
 
@@ -1343,6 +1398,8 @@ const ALIGN: u8 = 16;
 /// `white-space`: `wrap` and `keep_newlines` together.
 const WHITE_SPACE: u8 = 32;
 const LETTER_SPACING: u8 = 64;
+/// `text-transform`, `text-shadow` and `font-variant-numeric` together.
+const TEXT_EXTRAS: u8 = 128;
 
 /// Which parts of its font a box given `s` takes from its parent: those
 /// neither given in CSS (`*_set`) nor given another value than the default
@@ -1373,6 +1430,9 @@ pub(crate) fn inheritable(s: &Style) -> u8 {
     if !s.letter_spacing_set && s.letter_spacing == d.letter_spacing {
         m |= LETTER_SPACING;
     }
+    if !s.text_extras_set && s.text_extras == d.text_extras {
+        m |= TEXT_EXTRAS;
+    }
     m
 }
 
@@ -1399,6 +1459,141 @@ pub(crate) fn inherit_into(parent: &Style, s: &mut Style, inherits: u8) {
     }
     if inherits & LETTER_SPACING != 0 {
         s.letter_spacing = parent.letter_spacing;
+    }
+    if inherits & TEXT_EXTRAS != 0 {
+        s.text_extras.clone_from(&parent.text_extras);
+    }
+}
+
+/// What of a style moves when it changes and transitions (CSS
+/// `transition`), and its `transform`: kept from before a change.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Moving {
+    transition: f32,
+    transform: Option<crate::depth::Transform3d>,
+    colors: [crate::style::Rgba; 3],
+    background: Option<crate::style::Rgba>,
+    opacity: f32,
+    /// width, height, left, top, right, bottom
+    sizes: [super::Length; 6],
+}
+
+impl Moving {
+    pub(crate) fn of(s: &Style) -> Self {
+        Self {
+            transition: s.transition,
+            transform: s.transform,
+            colors: [s.color, s.border_color, [0.0; 4]],
+            background: s.background,
+            opacity: s.opacity,
+            sizes: [s.width, s.height, s.left, s.top, s.right, s.bottom],
+        }
+    }
+}
+
+impl Ui {
+    /// After `id`'s style changed from `before`: its `transform` put where
+    /// painting and hit testing find it, and with a `transition`, what
+    /// changed moving there from where it was (its colours and opacity
+    /// too, with `colors`: state styles move theirs themselves).
+    pub(crate) fn style_moved(&mut self, id: NodeId, before: Moving, colors: bool) {
+        use super::animation::{Animation, Property, Value};
+        let now = Moving::of(&self.nodes[id.0].style);
+        if now == before {
+            return;
+        }
+        if now.transform != before.transform {
+            self.sync_css_transform(id);
+        }
+        let seconds = now.transition.max(before.transition);
+        if seconds <= 0.0 {
+            return;
+        }
+        let mut moves: Vec<(Property, Value, Value)> = vec![];
+        if colors {
+            let c = [Property::Color, Property::BorderColor];
+            for (i, p) in c.into_iter().enumerate() {
+                if now.colors[i] != before.colors[i] {
+                    moves.push((
+                        p,
+                        Value::Color(before.colors[i]),
+                        Value::Color(now.colors[i]),
+                    ));
+                }
+            }
+            if now.background != before.background {
+                let (a, b) = (
+                    before.background.unwrap_or([0.0; 4]),
+                    now.background.unwrap_or([0.0; 4]),
+                );
+                moves.push((Property::Background, Value::Color(a), Value::Color(b)));
+            }
+            if now.opacity != before.opacity {
+                moves.push((
+                    Property::Opacity,
+                    Value::Number(before.opacity),
+                    Value::Number(now.opacity),
+                ));
+            }
+        }
+        let sizes = [
+            Property::Width,
+            Property::Height,
+            Property::Left,
+            Property::Top,
+            Property::Right,
+            Property::Bottom,
+        ];
+        for (i, p) in sizes.into_iter().enumerate() {
+            if let (super::Length::Px(a), super::Length::Px(b)) = (before.sizes[i], now.sizes[i])
+                && a != b
+            {
+                moves.push((p, Value::Number(a), Value::Number(b)));
+            }
+        }
+        if now.transform != before.transform {
+            let d = crate::depth::Transform3d::default();
+            let (a, b) = (before.transform.unwrap_or(d), now.transform.unwrap_or(d));
+            let parts = [
+                (Property::RotateZ, a.rotate_z, b.rotate_z),
+                (Property::RotateX, a.rotate_x, b.rotate_x),
+                (Property::RotateY, a.rotate_y, b.rotate_y),
+                (Property::Scale, a.scale, b.scale),
+                (Property::TranslateX, a.translate_x, b.translate_x),
+                (Property::TranslateY, a.translate_y, b.translate_y),
+                (Property::Depth, a.depth, b.depth),
+            ];
+            for (p, from, to) in parts {
+                if from != to {
+                    moves.push((p, Value::Number(from), Value::Number(to)));
+                }
+            }
+        }
+        for (p, from, to) in moves {
+            self.animate(id, Animation::new(p, from, to, seconds));
+        }
+    }
+
+    /// `id`'s style's `transform`, as the transform it is painted and hit
+    /// through (unless one was set on it in code since).
+    pub(crate) fn sync_css_transform(&mut self, id: NodeId) {
+        let t = self.nodes[id.0].style.transform;
+        let identity = t.is_none_or(|t| {
+            t == crate::depth::Transform3d {
+                origin: t.origin,
+                ..Default::default()
+            }
+        });
+        if identity {
+            if self.env.css_transforms.remove(&id) {
+                self.env.transforms3d.remove(&id);
+            }
+        } else if let Some(t) = t {
+            self.env.transforms3d.insert(id, t);
+            self.env.css_transforms.insert(id);
+        }
+        self.invalidate_hits();
+        self.touch_paint();
     }
 }
 

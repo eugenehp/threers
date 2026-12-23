@@ -98,6 +98,12 @@ pub fn split<S: 'static>(
             0.0
         };
         let mut sem = Semantics::new(Role::Separator).label("Resize").tab_index(0);
+        // ARIA's orientation is the line's: upright between side-by-side panes.
+        sem.orientation = Some(if horizontal {
+            crate::a11y::Orientation::Vertical
+        } else {
+            crate::a11y::Orientation::Horizontal
+        });
         sem.value = Some(format!("{share}%"));
         sem.range = Some(crate::a11y::RangeValue {
             min: 0.0,

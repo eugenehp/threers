@@ -110,6 +110,7 @@ self-contained subsystem; a Cargo feature it needs is in brackets.
 | [Soft bodies](docs/softbody.md) | Gummy creatures that tear and grow back: XPBD on tetrahedral lattices from SDF shapes, on the CPU or as WebGPU compute. `THREE.SoftBody` |
 | [Fluid](docs/fluid.md) (`fluid`, `metal-fluid`) | 2D and 3D fluids as render passes, so they run on WebGL2 too, and on Metal alone |
 | [Physics](docs/physics.md) | Rigid bodies in `threers-physics` |
+| [Pool](docs/pool.md) | Eight-ball with ball physics from Dr. Dave's technical proofs: squirt, throw, spin transfer, draw off the cushion, checked against the proofs' numbers; in a window or the browser, by mouse or touch |
 | [Finite and boundary elements](docs/fem.md) | `threers-fem`: tetrahedral meshing; stress, natural frequencies and heat by FEM; capacitance and acoustics by BEM; from Rust, the browser, Python and Node |
 
 ### Geometry and CAD
@@ -260,6 +261,7 @@ Every demo runs live on **[threers.dev](https://threers.dev/)**, built from `mai
 | [Gaussian splats](https://threers.dev/web/splats.html) | A splat viewer for PLY, compressed PLY, `.spz` and `.splat` |
 | [Finite elements](https://threers.dev/web/fem/) | `threers-fem` in the browser |
 | [Gesture typing](https://threers.dev/web/swipe-demo/) | Draw words across the on-screen keyboard ([`threers-swipe`](crates/threers-swipe)) |
+| [Pool](https://threers.dev/web/pool/) | Eight-ball with english, follow and draw, by mouse or touch, on WebGPU or WebGL2 ([physics](docs/pool.md)) |
 | [Whiteboard](https://threers.dev/web/whiteboard/) | Hand-drawn shapes, arrows and labels on a 2D canvas, no WebGPU needed; PNG, SVG and PDF exports that open again |
 
 The [gallery](https://threers.dev/examples/) has many more: materials,
@@ -443,6 +445,7 @@ open a window:
 cargo run --release --example map_demo --features captions
 cargo run --release --example marks_map
 cargo run --release --example venom_button
+cargo run --release --example pool
 cargo run --release --features ui,font --example whiteboard
 ```
 

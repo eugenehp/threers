@@ -57,8 +57,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      # Three of the demos build with zsh scripts.
+      # Four of the demos build with zsh scripts.
       - run: sudo apt-get update && sudo apt-get install -y zsh
+      # pyftsubset, which cuts the pool game's fonts to what it writes
+      # (web/pool/build.sh; 1.4 MB to 24 KB, copied whole without it).
+      - run: pip install fonttools
+      # binaryen's wasm-split, which splits the threers wasm into chunks
+      # (web/scripts/split-wasm.mjs), and wasm-opt beside it: npm's binaryen
+      # has no wasm-split. The version web/build.sh pins.
+      - name: Install binaryen
+        run: |
+          curl -sSL https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
       - id: pages
         uses: actions/configure-pages@v5
       # The video cards' clips, from the site-media release when there is one.

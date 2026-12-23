@@ -250,6 +250,9 @@ impl Ui {
     pub(crate) fn advance(&mut self, dt: f32) -> bool {
         self.clock += dt.max(0.0) as f64;
         crate::charts::step_glides(self, dt);
+        self.step_animated(dt);
+        #[cfg(feature = "json")]
+        self.step_lotties(dt);
         let mut running = std::mem::take(&mut self.animations);
         running.retain(|r| self.contains(r.node));
         let mut keep = Vec::with_capacity(running.len());
@@ -447,6 +450,8 @@ impl Ui {
             || self.jobs_pending()
             || !self.env.keyframes.is_empty()
             || !self.env.glides.is_empty()
+            || self.animated_playing()
+            || self.lotties_playing_any()
             || self.scrollbar_use.keys().any(|&n| {
                 self.contains(n) && self.fades_scrollbar(n) && self.scrollbar_opacity(n) > 0.0
             })

@@ -28,7 +28,9 @@ js-sys = "0.3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
 version = "0.3"
-features = ["HtmlCanvasElement", "CanvasRenderingContext2d", "console", "Window", "Performance", "Storage"]
+features = ["HtmlCanvasElement", "CanvasRenderingContext2d", "console", "Window", "Performance", "Storage",
+    # Files dropped on the canvas or picked (the Pickers page).
+    "File", "FileList"]
 
 # The native visionOS app (`threers-ui-demo-visionos`): the same headset
 # code, on visionOS's immersive space and wgpu's Metal backend.
