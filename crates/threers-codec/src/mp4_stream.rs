@@ -37,6 +37,7 @@
 //!     height: 2532,
 //!     timescale: 1_000_000, // microseconds; fine-grained enough for real PTS
 //!     avcc: avcc_bytes,     // from the stream's SPS/PPS
+//!     hvcc: None,           // or Some(hvcC) for HEVC
 //! };
 //! let mut w = Mp4StreamWriter::new(
 //!     File::create("capture.mp4")?,
@@ -56,7 +57,8 @@ use super::mp4::{bx, concat, fullbox, UNITY_MATRIX};
 /// Movie-level timescale. Track timescales are independent of this.
 const MOVIE_TIMESCALE: u32 = 1000;
 
-/// The video track of an [`Mp4StreamWriter`]: H.264 configured by an `avcC`.
+/// The video track of an [`Mp4StreamWriter`]: H.264 configured by an `avcC`,
+/// or HEVC by an `hvcC`.
 #[derive(Clone)]
 pub struct VideoConfig {
     /// Picture width in pixels.
@@ -69,6 +71,9 @@ pub struct VideoConfig {
     /// `avcC` box payload without its size/type header — see
     /// [`crate::h264::avcc::build_avcc`].
     pub avcc: Vec<u8>,
+    /// For HEVC instead: the `hvcC` payload (see
+    /// [`crate::hevc::build_hvcc`]); the track is `hvc1` and `avcc` unused.
+    pub hvcc: Option<Vec<u8>>,
 }
 
 /// How the audio samples are coded.
@@ -365,6 +370,11 @@ pub struct Mp4StreamWriter<W: Write + Seek> {
     payload_len: u64,
     last_kind: Option<Kind>,
     keyframes: u32,
+    /// A soft-subtitle track, written when the pictures' length is known.
+    captions: Option<crate::captions::CaptionTrack>,
+    /// Where the captions' samples went, once written: their offset in the
+    /// file and the samples.
+    text: Option<(u64, Vec<crate::mp4::TextSample>)>,
     /// Audio bytes that did not fill a whole frame, carried to the next write.
     pcm_remainder: Vec<u8>,
     finished: bool,
@@ -396,7 +406,12 @@ impl<W: Write + Seek> Mp4StreamWriter<W> {
                 let mut v = Vec::new();
                 v.extend_from_slice(b"isom");
                 v.extend_from_slice(&0u32.to_be_bytes());
-                for brand in [b"isom", b"iso2", b"avc1", b"mp41"] {
+                let codec = if video.hvcc.is_some() {
+                    b"hvc1"
+                } else {
+                    b"avc1"
+                };
+                for brand in [b"isom", b"iso2", codec, b"mp41"] {
                     v.extend_from_slice(brand);
                 }
                 v
@@ -425,8 +440,18 @@ impl<W: Write + Seek> Mp4StreamWriter<W> {
             last_kind: None,
             keyframes: 0,
             pcm_remainder: Vec::new(),
+            captions: None,
+            text: None,
             finished: false,
         })
+    }
+
+    /// Adds `track` as a soft-subtitle track (`tx3g`, which players can
+    /// switch on and off), written at [`finish`](Self::finish) to run as
+    /// long as the pictures.
+    pub fn with_captions(mut self, track: crate::captions::CaptionTrack) -> Self {
+        self.captions = Some(track);
+        self
     }
 
     /// Append one coded video frame.
@@ -566,6 +591,22 @@ impl<W: Write + Seek> Mp4StreamWriter<W> {
     pub fn finish_with_sink(mut self) -> io::Result<(Mp4StreamStats, W)> {
         self.finished = true;
 
+        // The captions' samples, at the end of `mdat`, as long as the pictures.
+        if let Some(track) = self.captions.take().filter(|t| !t.is_empty()) {
+            let samples = crate::mp4::build_text_samples(
+                &track,
+                self.video_cfg.timescale,
+                self.video.duration.min(u32::MAX as u64) as u32,
+            );
+            let at = self.payload_start + self.payload_len;
+            for s in &samples {
+                self.out.write_all(&s.data)?;
+                self.payload_len += s.data.len() as u64;
+            }
+            self.captions = Some(track);
+            self.text = Some((at, samples));
+        }
+
         // Patch the mdat largesize now that the payload is complete.
         let mdat_total = 16 + self.payload_len;
         self.out
@@ -610,7 +651,19 @@ impl<W: Write + Seek> Mp4StreamWriter<W> {
             .audio_cfg
             .as_ref()
             .map(|c| self.build_audio_trak(c, audio_movie_ticks));
-        let next_track_id = if audio_trak.is_some() { 3u32 } else { 2 };
+        let text_trak = self.text.as_ref().map(|(at, samples)| {
+            crate::mp4::text_track(
+                if audio_trak.is_some() { 3 } else { 2 },
+                self.video_cfg.width,
+                self.video_cfg.height,
+                self.captions.as_ref().map_or("", |c| c.language.as_str()),
+                samples,
+                self.video_cfg.timescale,
+                self.video.duration.min(u32::MAX as u64) as u32,
+                *at,
+            )
+        });
+        let next_track_id = 2 + audio_trak.is_some() as u32 + text_trak.is_some() as u32;
 
         let mvhd = fullbox(b"mvhd", 0, 0, &{
             let mut v = Vec::new();
@@ -630,13 +683,18 @@ impl<W: Write + Seek> Mp4StreamWriter<W> {
 
         let mut children = vec![mvhd, video_trak];
         children.extend(audio_trak);
+        children.extend(text_trak);
         bx(b"moov", &concat(&children))
     }
 
     fn build_video_trak(&self, movie_ticks: u32) -> Vec<u8> {
         let cfg = &self.video_cfg;
 
-        let avc1 = bx(b"avc1", &{
+        let (entry, config) = match &cfg.hvcc {
+            Some(hvcc) => (b"hvc1", bx(b"hvcC", hvcc)),
+            None => (b"avc1", bx(b"avcC", &cfg.avcc)),
+        };
+        let avc1 = bx(entry, &{
             let mut v = Vec::new();
             v.extend_from_slice(&[0u8; 6]); // reserved
             v.extend_from_slice(&1u16.to_be_bytes()); // data_reference_index
@@ -650,7 +708,7 @@ impl<W: Write + Seek> Mp4StreamWriter<W> {
             v.extend_from_slice(&[0u8; 32]); // compressorname
             v.extend_from_slice(&0x0018u16.to_be_bytes()); // depth 24
             v.extend_from_slice(&(-1i16).to_be_bytes()); // pre_defined
-            v.extend_from_slice(&bx(b"avcC", &cfg.avcc));
+            v.extend_from_slice(&config);
             v
         });
         let stsd = fullbox(b"stsd", 0, 0, &{
@@ -885,6 +943,7 @@ mod tests {
             height: 2436,
             timescale: 1_000_000,
             avcc: crate::h264::avcc::build_avcc(SPS, PPS),
+            hvcc: None,
         }
     }
 

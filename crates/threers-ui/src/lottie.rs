@@ -6,10 +6,11 @@
 //! fills and strokes; every transform (anchor, position — together or by
 //! axis — scale, rotation, opacity) of layers and groups, and layers
 //! parented to others; keyframes eased by their bezier handles, linear, or
-//! held; layers' in and out points. What it does not, it says in
-//! [`Lottie::warnings`] and leaves out: precomps, masks and mattes, trim
-//! paths, gradients (drawn in their first colour), text, images, effects,
-//! expressions.
+//! held; layers' in and out points; trim paths. What it does not, it says in
+//! [`Lottie::warnings`] and leaves out: precomps, masks and mattes,
+//! gradients (drawn in their first colour), text, images, effects,
+//! expressions. Trim paths are drawn (see [`trim`](crate::trim)), each
+//! shape on its own or the shapes as one line, as the file says.
 //!
 //! Where the system asks for reduced motion, an animation holds its first
 //! frame.
@@ -28,6 +29,8 @@
 //! let mut ui = Ui::new();
 //! let root = ui.root();
 //! let n = ui.add_lottie(root, style! { width: 100px; height: 100px; }, anim);
+//! // (it plays while it shows)
+//! ui.layout(200.0, 200.0, &mut FixedWidthText(7.0));
 //! ui.step(0.5);
 //! ui.layout(200.0, 200.0, &mut FixedWidthText(7.0));
 //! assert_eq!(ui.lottie_frame(n), Some(15.0));
@@ -249,6 +252,33 @@ enum Geo {
     Path(PathProp),
 }
 
+/// A trim paths item: the stretch drawn of the shapes before it, in
+/// percent of their length, moved by an offset in degrees (a turn is 360).
+#[derive(Debug)]
+struct TrimProp {
+    start: Prop,
+    end: Prop,
+    offset: Prop,
+    /// The shapes as one line in order ("individually"), not each on its
+    /// own ("simultaneously").
+    together: bool,
+}
+
+impl TrimProp {
+    fn at(&self, t: f32) -> crate::trim::Trim {
+        crate::trim::Trim {
+            start: self.start.one(t, 0.0) / 100.0,
+            end: self.end.one(t, 100.0) / 100.0,
+            offset: self.offset.one(t, 0.0) / 360.0,
+            together: self.together,
+        }
+    }
+}
+
+/// A shape, under the transforms of the groups it is in inside those round
+/// its paint, and the trims over it (innermost first).
+type Shape = (Geo, Vec<Rc<Xf>>, Vec<Rc<TrimProp>>);
+
 #[derive(Debug, Clone)]
 struct Paint {
     stroke: Option<Prop>,
@@ -264,8 +294,8 @@ struct Draw {
     /// The groups' transforms round the paint, outermost first.
     groups: Vec<Rc<Xf>>,
     /// Each shape, with the transforms of groups inside those round the
-    /// paint that it is in.
-    shapes: Vec<(Geo, Vec<Rc<Xf>>)>,
+    /// paint that it is in, and its trims.
+    shapes: Vec<Shape>,
     paint: Paint,
 }
 
@@ -485,6 +515,7 @@ impl Lottie {
                                 r: Prop::constant(&[0.0]),
                             },
                             vec![],
+                            vec![],
                         )],
                         paint: Paint {
                             stroke: None,
@@ -508,7 +539,7 @@ impl Lottie {
 
     /// The items of a group (or a shape layer's shapes), inside `groups`:
     /// a paint takes every shape before it here and in the groups here.
-    fn group(&mut self, items: &[J], layer: usize, groups: &[Rc<Xf>]) -> Vec<(Geo, Vec<Rc<Xf>>)> {
+    fn group(&mut self, items: &[J], layer: usize, groups: &[Rc<Xf>]) -> Vec<Shape> {
         // The group's own transform: its last item, `tr`.
         let own = items
             .iter()
@@ -518,7 +549,7 @@ impl Lottie {
         if let Some(t) = &own {
             chain.push(t.clone());
         }
-        let mut shapes: Vec<(Geo, Vec<Rc<Xf>>)> = vec![];
+        let mut shapes: Vec<Shape> = vec![];
         let mut paints = vec![];
         // A paint takes the shapes listed before it in the file.
         for item in items.iter() {
@@ -534,6 +565,7 @@ impl Lottie {
                         r: prop(item.get("r"), &[0.0]),
                     },
                     vec![],
+                    vec![],
                 )),
                 "el" => shapes.push((
                     Geo::Ellipse {
@@ -541,10 +573,11 @@ impl Lottie {
                         s: prop(item.get("s"), &[0.0, 0.0]),
                     },
                     vec![],
+                    vec![],
                 )),
                 "sh" => {
                     if let Some(p) = item.get("ks").and_then(path_prop) {
-                        shapes.push((Geo::Path(p), vec![]));
+                        shapes.push((Geo::Path(p), vec![], vec![]));
                     }
                 }
                 "gr" => {
@@ -558,11 +591,11 @@ impl Lottie {
                         .find(|i| i.get("ty").and_then(J::as_str) == Some("tr"))
                         .map(|t| Rc::new(xf(Some(t))));
                     // Its shapes come up to paints here, under its transform.
-                    for (g, mut c) in self.group(&inner, layer, &chain) {
+                    for (g, mut c, trims) in self.group(&inner, layer, &chain) {
                         if let Some(t) = &t {
                             c.insert(0, t.clone());
                         }
-                        shapes.push((g, c));
+                        shapes.push((g, c, trims));
                     }
                 }
                 "fl" | "st" | "gf" | "gs" => {
@@ -597,7 +630,19 @@ impl Lottie {
                     ));
                 }
                 "tr" => {}
-                "tm" => self.warnings.push("trim paths are not drawn".into()),
+                "tm" => {
+                    // It trims the shapes listed before it, those in the
+                    // groups before it too.
+                    let trim = Rc::new(TrimProp {
+                        start: prop(item.get("s"), &[0.0]),
+                        end: prop(item.get("e"), &[100.0]),
+                        offset: prop(item.get("o"), &[0.0]),
+                        together: item.get("m").and_then(num) == Some(2.0),
+                    });
+                    for shape in &mut shapes {
+                        shape.2.push(trim.clone());
+                    }
+                }
                 "rp" => self.warnings.push("repeaters are not drawn".into()),
                 other => self
                     .warnings
@@ -607,7 +652,7 @@ impl Lottie {
         // A paint above the shapes listed before it: the file's first paint
         // is on top, so drawn last.
         for (upto, paint) in paints.into_iter().rev() {
-            let s: Vec<(Geo, Vec<Rc<Xf>>)> = shapes[..upto].to_vec();
+            let s: Vec<Shape> = shapes[..upto].to_vec();
             if !s.is_empty() {
                 self.draws.push(Draw {
                     layer,
@@ -663,14 +708,21 @@ impl Lottie {
                     m = mul(&m, &g.matrix(lt));
                     opacity *= g.opacity(lt);
                 }
-                let mut path = String::new();
-                for (geo, inner) in &d.shapes {
-                    let mut gm = m;
-                    for g in inner {
-                        gm = mul(&gm, &g.matrix(lt));
-                    }
-                    path_of(geo, lt, &gm, &mut path);
-                }
+                let mut paths: Vec<String> = d
+                    .shapes
+                    .iter()
+                    .map(|(geo, inner, _)| {
+                        let mut gm = m;
+                        for g in inner {
+                            gm = mul(&gm, &g.matrix(lt));
+                        }
+                        let mut path = String::new();
+                        path_of(geo, lt, &gm, &mut path);
+                        path
+                    })
+                    .collect();
+                trim_shapes(&d.shapes, &mut paths, lt);
+                let path = paths.join(" ");
                 let c = d.paint.color.at(lt);
                 let g = |i: usize, dflt: f32| c.get(i).copied().unwrap_or(dflt);
                 let alpha =
@@ -683,6 +735,37 @@ impl Lottie {
                 Some((path, color, stroke))
             })
             .collect()
+    }
+}
+
+/// `paths` (one per shape of `shapes`) trimmed by the trims over them,
+/// innermost first, each at time `t`. A trim of shapes as one line takes
+/// all those it is over together.
+fn trim_shapes(shapes: &[Shape], paths: &mut [String], t: f32) {
+    let mut done: Vec<*const TrimProp> = vec![];
+    for (i, (_, _, trims)) in shapes.iter().enumerate() {
+        for trim in trims {
+            let key = Rc::as_ptr(trim);
+            if done.contains(&key) {
+                continue;
+            }
+            let at = trim.at(t);
+            if at.together {
+                done.push(key);
+                let over: Vec<usize> = (i..shapes.len())
+                    .filter(|&k| shapes[k].2.iter().any(|x| Rc::ptr_eq(x, trim)))
+                    .collect();
+                let d: Vec<String> = over.iter().map(|&k| paths[k].clone()).collect();
+                // Shapes left with nothing drawn come back empty.
+                let cut = crate::trim::trim_paths_keeping(&d, &at);
+                for (k, p) in over.into_iter().zip(cut) {
+                    paths[k] = p;
+                }
+            } else {
+                let cut = crate::trim::trim_paths_keeping(std::slice::from_ref(&paths[i]), &at);
+                paths[i] = cut.into_iter().next().unwrap_or_default();
+            }
+        }
     }
 }
 
@@ -965,5 +1048,58 @@ mod tests {
         // The null at x 50; the layer 10 on; the group 5 on, ×2: the
         // ellipse's middle at 50 + 10 + 10 = 70, its top at 50 − 10.
         assert!(fill.0.starts_with("M70.000 40.000"), "{}", fill.0);
+    }
+
+    /// Where a drawn path ends: its last two numbers.
+    fn last_point(d: &str) -> (f32, f32) {
+        let n: Vec<f32> = d
+            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .filter_map(|w| w.parse().ok())
+            .collect();
+        (n[n.len() - 2], n[n.len() - 1])
+    }
+
+    #[test]
+    fn trim_paths_draw_a_line_out() {
+        // A stroke from (0, 50) to (100, 50), its end trimmed from 0% to 100%
+        // over 10 frames; then two lines trimmed as one.
+        let line = |y: u32| {
+            format!(
+                r#"{{"ty":"sh","ks":{{"a":0,"k":{{"c":false,"v":[[0,{y}],[100,{y}]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}}}}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"fr":10,"ip":0,"op":20,"w":100,"h":100,"layers":[
+              {{"ty":4,"ind":1,"ip":0,"op":20,"st":0,"ks":{{}},"shapes":[
+                {},
+                {{"ty":"tm","s":{{"a":0,"k":0}},"e":{{"a":1,"k":[{{"t":0,"s":[0],"i":{{"x":[1],"y":[1]}},"o":{{"x":[0],"y":[0]}}}},{{"t":10,"s":[100]}}]}},"o":{{"a":0,"k":0}},"m":1}},
+                {{"ty":"st","c":{{"a":0,"k":[1,1,1,1]}},"o":{{"a":0,"k":100}},"w":{{"a":0,"k":2}}}}]}},
+              {{"ty":4,"ind":2,"ip":0,"op":20,"st":0,"ks":{{}},"shapes":[
+                {},{},
+                {{"ty":"tm","s":{{"a":0,"k":0}},"e":{{"a":0,"k":50}},"o":{{"a":0,"k":0}},"m":2}},
+                {{"ty":"st","c":{{"a":0,"k":[1,1,1,1]}},"o":{{"a":0,"k":100}},"w":{{"a":0,"k":2}}}}]}}]}}"#,
+            line(50),
+            line(10),
+            line(20)
+        );
+        let l = Lottie::parse(&json).unwrap();
+        assert!(
+            l.warnings.iter().all(|w| !w.contains("trim")),
+            "{:?}",
+            l.warnings
+        );
+        // (drawn bottom layer first: the file lists the top one first)
+        let drawn = |t: f32, k: usize| l.render(t)[k].clone().unwrap().0;
+        let (x, y) = last_point(&drawn(5.0, 1));
+        assert!((x - 50.0).abs() < 0.1 && y == 50.0, "half way: {x} {y}");
+        assert!(
+            (last_point(&drawn(10.0, 1)).0 - 100.0).abs() < 0.1,
+            "all of it"
+        );
+        // As one line, half of the two is all of the first and none of the
+        // second.
+        let both = drawn(0.0, 0);
+        assert_eq!(both.matches('M').count(), 1, "{both}");
+        assert_eq!(last_point(&both), (100.0, 10.0));
     }
 }

@@ -74,6 +74,16 @@ pub struct Transform3d {
     /// Moved down (up, negative) in 3D after it is turned, in pixels: a
     /// box hopping or bobbing (see [`motion`](crate::motion)).
     pub translate_y: f32,
+    /// Stretched across, in its own plane before it is turned, about
+    /// [`origin`](Self::origin) (CSS `scaleX`): a rule drawing itself out.
+    /// Multiplies [`scale`](Self::scale).
+    pub scale_x: f32,
+    /// Stretched down, in its own plane before it is turned (CSS `scaleY`).
+    pub scale_y: f32,
+    /// Seen through a shared camera rather than from in front of its own
+    /// middle (filled in for boxes inside a [`Ui::set_camera`] scope; see
+    /// [`layers3d`](crate::layers3d)).
+    pub view: Option<crate::layers3d::View>,
 }
 
 impl Default for Transform3d {
@@ -92,12 +102,15 @@ impl Default for Transform3d {
             shade: false,
             translate_x: 0.0,
             translate_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            view: None,
         }
     }
 }
 
 /// The declarations [`apply_property`] reads.
-const PROPERTIES: [&str; 13] = [
+const PROPERTIES: [&str; 15] = [
     "rotate-x",
     "rotate-y",
     "rotate",
@@ -105,6 +118,8 @@ const PROPERTIES: [&str; 13] = [
     "translate-y",
     "translate-z",
     "scale",
+    "scale-x",
+    "scale-y",
     "perspective",
     "backface-visibility",
     "transform-origin",
@@ -126,7 +141,8 @@ pub fn is_property(name: &str) -> bool {
 ///   `0.25turn`, `0.2rad`.
 /// - `translate-x`, `translate-y`: pixels. `translate-z`: pixels toward the
 ///   viewer (the lift, [`depth`](Transform3d::depth)).
-/// - `scale`: `1.05` or `105%`.
+/// - `scale`: `1.05` or `105%`; `scale-x`, `scale-y` the same, along one
+///   axis.
 /// - `perspective`: the viewer's distance in pixels, or `none` (flat).
 /// - `backface-visibility`: `hidden` or `visible`.
 /// - `transform-origin`: keywords (`top left`, `center`, `right`) or two
@@ -180,10 +196,15 @@ pub fn apply_property(t: &mut Transform3d, name: &str, value: &str) -> bool {
             "translate-x" => t.translate_x = pixels()?,
             "translate-y" => t.translate_y = pixels()?,
             "translate-z" => t.depth = pixels()?,
-            "scale" => {
-                t.scale = match v.strip_suffix('%') {
+            "scale" | "scale-x" | "scale-y" => {
+                let k = match v.strip_suffix('%') {
                     Some(p) => p.trim().parse::<f32>().ok()? / 100.0,
                     None => v.parse().ok()?,
+                };
+                match name {
+                    "scale" => t.scale = k,
+                    "scale-x" => t.scale_x = k,
+                    _ => t.scale_y = k,
                 }
             }
             "perspective" => {
@@ -244,8 +265,8 @@ impl Transform3d {
             rect.y + rect.height * self.origin.1,
         );
         let p = self.perspective.max(1.0);
-        let (x, y) = (x - px, y - py);
-        // In its plane, then about its horizontal axis, then its vertical.
+        let (x, y) = ((x - px) * self.scale_x, (y - py) * self.scale_y);
+        // Stretched in its plane, then turned in it, then about its horizontal axis, then its vertical.
         let (sz, cz) = self.rotate_z.sin_cos();
         let (x, y) = (x * cz - y * sz, x * sz + y * cz);
         let (sx, cxr) = self.rotate_x.sin_cos();
@@ -260,6 +281,14 @@ impl Transform3d {
         let x2 = x2 + self.translate_x;
         let y1 = y1 + self.translate_y;
         let z = z2 + self.depth;
+        if let Some(v) = self.view {
+            // Through the camera: the point in the scene, moved and turned
+            // as the camera sees it, then in perspective about its eye.
+            let (x, y, z) = v.see(px + x2, py + y1, z);
+            let p = v.perspective.max(1.0);
+            let f = p / (p - z).max(1.0) * self.scale;
+            return (v.eye.0 + (x - v.eye.0) * f, v.eye.1 + (y - v.eye.1) * f);
+        }
         let f = p / (p - z).max(1.0) * self.scale;
         (px + cx + (x2 - cx) * f, py + cy + (y1 - cy) * f)
     }
@@ -368,9 +397,13 @@ impl Ui {
             (r.x, r.y + r.height),
         ]
         .map(|(x, y)| t.project(r, x, y));
+        // A mirrored box (stretched by a negative amount along one axis) is
+        // wound the other way and still faces the viewer.
+        let mirrored = (t.scale_x < 0.0) != (t.scale_y < 0.0);
         let area: f32 = (0..4)
             .map(|i| p[i].0 * p[(i + 1) % 4].1 - p[(i + 1) % 4].0 * p[i].1)
-            .sum();
+            .sum::<f32>()
+            * if mirrored { -1.0 } else { 1.0 };
         // Facing: wound as the box itself is, by more than a sliver; or the
         // other way, when the boxes around it have turned it over.
         let sliver = 1e-3 * (r.width * r.height).max(1.0);
@@ -395,7 +428,7 @@ impl Ui {
         // unturned (rolled, moved and scaled still).
         let solid = self.env.solids.contains_key(&node);
         let own = self
-            .transform3d(node)
+            .scene_transform(node)
             .map(|t| {
                 if solid {
                     Transform3d {
@@ -518,15 +551,17 @@ impl Ui {
         // is above).
         let p = t.perspective.max(1.0);
         let k = t.scale * p / (p - t.depth).max(1.0) * 0.96;
+        let (kx, ky) = (k * t.scale_x.abs(), k * t.scale_y.abs());
         let l = self.env.light;
         // Offset and softened by the lift, gently: a shadow far below a box
         // reads as a smudge rather than a shadow.
         let drop = lift.sqrt() * 2.2;
         let rect = Rect {
-            x: r.x + r.width * (1.0 - k) / 2.0 - t.rotate_y.sin() * lift - l.x * drop,
-            y: r.y + r.height * (1.0 - k) / 2.0 + drop + t.rotate_x.sin() * lift - l.y * drop * 0.5,
-            width: r.width * k,
-            height: r.height * k,
+            x: r.x + r.width * (1.0 - kx) / 2.0 - t.rotate_y.sin() * lift - l.x * drop,
+            y: r.y + r.height * (1.0 - ky) / 2.0 + drop + t.rotate_x.sin() * lift
+                - l.y * drop * 0.5,
+            width: r.width * kx,
+            height: r.height * ky,
         };
         let alpha = if t.depth > 0.0 {
             (0.16 + lift * 0.002).min(0.3)

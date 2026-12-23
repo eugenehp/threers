@@ -67,6 +67,37 @@ pub enum Property {
     TranslateX,
     /// How far below where it is laid out, in pixels.
     TranslateY,
+    /// A box's width as drawn, 1 as laid out, stretched about its origin
+    /// before it is turned (CSS `scaleX`): a rule drawing itself out.
+    ScaleX,
+    /// Its height as drawn (CSS `scaleY`).
+    ScaleY,
+    /// Where a path node's drawn stretch starts, 0 to 1 of its outline (see
+    /// [`trim`](crate::trim)).
+    TrimStart,
+    /// Where it ends: 0 to 1 draws the line out.
+    TrimEnd,
+    /// How far round the stretch is moved, in turns.
+    TrimOffset,
+    /// An argument of the box's [effect](crate::shader): its slot and the
+    /// component (0 to 3), as [`effects::arg`](crate::effects::arg) finds
+    /// them by name: a wipe's progress, a glow's intensity.
+    EffectArg(u8, u8),
+    /// A path node's [shape tool](crate::path_ops::PathOp) setting: which
+    /// op (its index), which of its values.
+    PathOp(u8, u8),
+    /// A path node's [repeater](crate::path_ops::Repeater) setting, by
+    /// [`Repeater::get`](crate::path_ops::Repeater::get)'s index.
+    Repeater(u8),
+    /// Whether the node is drawn: 1 shown, 0 not (see
+    /// [`Timeline::span`](crate::timeline::Timeline::span)).
+    Shown,
+    /// A scope's [camera](crate::layers3d::Camera) setting, by
+    /// [`Camera::get`](crate::layers3d::Camera::get)'s index.
+    Camera(u8),
+    /// How far along its path a riding box is (see
+    /// [`Ride`](crate::layers3d::Ride)).
+    RideAt,
 }
 
 impl Property {
@@ -87,6 +118,17 @@ impl Property {
                 | Property::RotateZ
                 | Property::TranslateX
                 | Property::TranslateY
+                | Property::ScaleX
+                | Property::ScaleY
+                | Property::TrimStart
+                | Property::TrimEnd
+                | Property::TrimOffset
+                | Property::EffectArg(..)
+                | Property::PathOp(..)
+                | Property::Repeater(_)
+                | Property::Shown
+                | Property::Camera(_)
+                | Property::RideAt
         )
     }
 }
@@ -329,6 +371,34 @@ impl Ui {
             Property::TranslateY => {
                 Value::Number(self.transform3d(id).map_or(0.0, |t| t.translate_y))
             }
+            Property::ScaleX => Value::Number(self.transform3d(id).map_or(1.0, |t| t.scale_x)),
+            Property::ScaleY => Value::Number(self.transform3d(id).map_or(1.0, |t| t.scale_y)),
+            Property::TrimStart => Value::Number(self.path_trim(id).start),
+            Property::TrimEnd => Value::Number(self.path_trim(id).end),
+            Property::TrimOffset => Value::Number(self.path_trim(id).offset),
+            Property::PathOp(op, k) => Value::Number(
+                self.path_ops(id)
+                    .get(op as usize)
+                    .map_or(0.0, |o| o.values[k as usize % 4]),
+            ),
+            Property::Camera(k) => {
+                Value::Number(self.camera(id).map_or(0.0, |c| c.get(k as usize)))
+            }
+            Property::RideAt => Value::Number(self.ride(id).map_or(0.0, |r| r.at)),
+            Property::Shown => Value::Number(if self.env.hidden.contains(&id) {
+                0.0
+            } else {
+                1.0
+            }),
+            Property::Repeater(k) => {
+                Value::Number(self.repeater(id).map_or(0.0, |r| r.get(k as usize)))
+            }
+            Property::EffectArg(slot, c) => Value::Number(
+                self.env
+                    .effects
+                    .get(&id)
+                    .map_or(0.0, |e| e.values()[slot as usize % 8][c as usize % 4]),
+            ),
         }
     }
 
@@ -361,6 +431,17 @@ impl Ui {
                 | Property::RotateZ
                 | Property::TranslateX
                 | Property::TranslateY
+                | Property::ScaleX
+                | Property::ScaleY
+                | Property::TrimStart
+                | Property::TrimEnd
+                | Property::TrimOffset
+                | Property::EffectArg(..)
+                | Property::PathOp(..)
+                | Property::Repeater(_)
+                | Property::Shown
+                | Property::Camera(_)
+                | Property::RideAt
         ) && let Some(base) = self.nodes[id.0]
             .states
             .as_mut()
@@ -382,6 +463,60 @@ impl Ui {
             (Property::Bottom, Value::Number(v)) => s.bottom = Length::Px(v),
             (Property::ScrollTop, Value::Number(v)) => s.scroll_top = v,
             (Property::ScrollLeft, Value::Number(v)) => s.scroll_left = v,
+            (Property::PathOp(op, k), Value::Number(v)) => {
+                if let Some(o) = self
+                    .env
+                    .path_ops
+                    .get_mut(&id)
+                    .and_then(|o| o.get_mut(op as usize))
+                {
+                    o.values[k as usize % 4] = v;
+                    self.touch_paint();
+                }
+            }
+            (Property::Camera(k), Value::Number(v)) => {
+                if let Some(c) = self.env.cameras.get_mut(&id) {
+                    c.set(k as usize, v);
+                    self.touch_paint();
+                }
+            }
+            (Property::RideAt, Value::Number(v)) => {
+                if let Some(r) = self.env.rides.get_mut(&id) {
+                    r.at = v;
+                    self.touch_paint();
+                }
+            }
+            (Property::Shown, Value::Number(v)) => {
+                let changed = if v >= 0.5 {
+                    self.env.hidden.remove(&id)
+                } else {
+                    self.env.hidden.insert(id)
+                };
+                if changed {
+                    self.touch_paint();
+                }
+            }
+            (Property::Repeater(k), Value::Number(v)) => {
+                if let Some(r) = self.env.repeaters.get_mut(&id) {
+                    r.set(k as usize, v);
+                    self.touch_paint();
+                }
+            }
+            (Property::EffectArg(slot, c), Value::Number(v)) => {
+                if let Some(e) = self.env.effects.get_mut(&id) {
+                    e.set_component(slot as usize, c as usize, v);
+                    self.touch_paint();
+                }
+            }
+            (Property::TrimStart | Property::TrimEnd | Property::TrimOffset, Value::Number(v)) => {
+                let mut t = self.path_trim(id);
+                match property {
+                    Property::TrimStart => t.start = v,
+                    Property::TrimEnd => t.end = v,
+                    _ => t.offset = v,
+                }
+                self.set_path_trim(id, t);
+            }
             (Property::Rotate, Value::Number(v)) => {
                 let t = crate::transform::Transformation {
                     rotate: v,
@@ -396,7 +531,9 @@ impl Ui {
                 | Property::Scale
                 | Property::RotateZ
                 | Property::TranslateX
-                | Property::TranslateY,
+                | Property::TranslateY
+                | Property::ScaleX
+                | Property::ScaleY,
                 Value::Number(v),
             ) => {
                 let t = self.env.transforms3d.entry(id).or_default();
@@ -407,6 +544,8 @@ impl Ui {
                     Property::RotateZ => t.rotate_z = v,
                     Property::TranslateX => t.translate_x = v,
                     Property::TranslateY => t.translate_y = v,
+                    Property::ScaleX => t.scale_x = v,
+                    Property::ScaleY => t.scale_y = v,
                     _ => t.depth = v,
                 }
             }

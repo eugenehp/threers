@@ -1,4 +1,4 @@
-//! Headless cube → VP9 WebM (ffmpeg `libvpx-vp9`, opaque).
+//! Headless cube → VP9 WebM (threers' own encoder, opaque).
 //!
 //! ```text
 //! cargo run --release --example export_vp9 --features video

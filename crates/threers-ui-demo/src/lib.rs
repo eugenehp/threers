@@ -64,6 +64,14 @@ mod web {
         }
     }
 
+    /// A panic's message on the console: without it, wasm says only
+    /// `unreachable`.
+    fn say_panics() {
+        std::panic::set_hook(Box::new(|info| {
+            web_sys::console::error_1(&format!("threers-ui-demo: {info}").into());
+        }));
+    }
+
     /// The demo, driven by the page: it forwards events and calls `frame`.
     #[wasm_bindgen]
     pub struct Demo {
@@ -144,6 +152,7 @@ mod web {
     impl Demo {
         #[wasm_bindgen(constructor)]
         pub fn new(canvas: HtmlCanvasElement) -> Result<Demo, JsValue> {
+            say_panics();
             let ctx: CanvasRenderingContext2d = canvas
                 .get_context("2d")?
                 .ok_or("no 2D context")?
@@ -172,6 +181,7 @@ mod web {
         /// WebGL2 (only WebGL2 without `webgpu`). Fails (and leaves the canvas unusable for 2D: use a
         /// fresh one then) when there is neither.
         pub async fn new_gpu(canvas: HtmlCanvasElement, webgpu: bool) -> Result<Demo, JsValue> {
+            say_panics();
             let gpu = crate::gpu::Gpu::open(canvas.clone(), webgpu)
                 .await
                 .map_err(|e| JsValue::from_str(&e))?;

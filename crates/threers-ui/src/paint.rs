@@ -458,6 +458,19 @@ pub trait Painter: TextMeasure {
 
     fn pop_effect(&mut self) {}
 
+    /// Whether it draws [`matte`](crate::matte)s: one that does not is not
+    /// given them, and draws the matted box whole.
+    fn supports_mattes(&self) -> bool {
+        false
+    }
+
+    /// Inside the layer the last [`push_effect`](Self::push_effect) opened:
+    /// what follows, until [`pop_matte`](Self::pop_matte), is its matte,
+    /// read by `mode`, not drawn but deciding how much of the layer shows.
+    fn push_matte(&mut self, _mode: crate::matte::MatteMode) {}
+
+    fn pop_matte(&mut self) {}
+
     /// Inside (`true`) or out of a [`Style::subpixel`] subtree: boxes there
     /// keep their fractional edges. Painters that always snap may ignore it.
     fn set_subpixel(&mut self, _on: bool) {}
@@ -665,6 +678,14 @@ impl Ui {
             s
         };
         if s.display == Display::None {
+            return;
+        }
+        // Out of its span on a timeline: not drawn.
+        if self.env.hidden.contains(&id) {
+            return;
+        }
+        // A matte is drawn only into the layer of the box it is the matte of.
+        if self.env.drawing_matte.get() != Some(id) && self.is_matte(id) {
             return;
         }
         // A magnifier does not show itself, nor another magnifier.
@@ -1056,6 +1077,7 @@ impl Ui {
                 }
             }
             NodeKind::Text(t) => {
+                let figures = self.env.figures.get(&id);
                 let mut style = TextStyle::of(s);
                 style.color = fade(style.color);
                 // A line reads as its paragraph does, not as it starts.
@@ -1099,8 +1121,16 @@ impl Ui {
                         };
                         let line = line.trim_end_matches([' ', '\u{200b}']);
                         match both {
-                            true => text_with_extras(painter, r, &as_read(line), &style, s, &fade),
-                            false => text_with_extras(painter, r, line, &style, s, &fade),
+                            true => text_with_extras(
+                                painter,
+                                r,
+                                &as_read(line),
+                                &style,
+                                s,
+                                &fade,
+                                figures,
+                            ),
+                            false => text_with_extras(painter, r, line, &style, s, &fade, figures),
                         }
                         decorate(painter, r, i);
                     }
@@ -1116,8 +1146,10 @@ impl Ui {
                         ..content
                     };
                     match both {
-                        true => text_with_extras(painter, r, &as_read(line), &style, s, &fade),
-                        false => text_with_extras(painter, r, line, &style, s, &fade),
+                        true => {
+                            text_with_extras(painter, r, &as_read(line), &style, s, &fade, figures)
+                        }
+                        false => text_with_extras(painter, r, line, &style, s, &fade, figures),
                     }
                     decorate(painter, r, 0);
                 } else {
@@ -1133,8 +1165,10 @@ impl Ui {
                         ..content
                     };
                     match both {
-                        true => text_with_extras(painter, r, &as_read(t), &style, s, &fade),
-                        false => text_with_extras(painter, r, t, &style, s, &fade),
+                        true => {
+                            text_with_extras(painter, r, &as_read(t), &style, s, &fade, figures)
+                        }
+                        false => text_with_extras(painter, r, t, &style, s, &fade, figures),
                     }
                     decorate(painter, r, 0);
                 }
@@ -1144,19 +1178,55 @@ impl Ui {
                 view_box,
                 stroke,
                 fill,
-            } => match turned(node) {
-                Some(t) => {
+            } => match (turned(node), node.trim.filter(|t| !t.is_whole())) {
+                (t, trim)
+                    if t.is_some()
+                        || trim.is_some()
+                        || self.env.path_ops.contains_key(&id)
+                        || self.env.repeaters.contains_key(&id) =>
+                {
                     let centre = (
                         view_box[0] + view_box[2] / 2.0,
                         view_box[1] + view_box[3] / 2.0,
                     );
-                    let moved: Vec<String> = d
-                        .iter()
-                        .map(|p| crate::transform::transform_path(p, &t, centre))
-                        .collect();
-                    painter.path(content, &moved, *view_box, *stroke, *fill, fade(s.color))
+                    let moved: Vec<String> = match t {
+                        Some(t) => d
+                            .iter()
+                            .map(|p| crate::transform::transform_path(p, &t, centre))
+                            .collect(),
+                        None => d.clone(),
+                    };
+                    // Trimmed after it is moved: the stretch is of what is drawn.
+                    let shown = match trim {
+                        Some(trim) => crate::trim::trim_paths(&moved, &trim),
+                        None => moved,
+                    };
+                    // Shape tools, then copies.
+                    let (shown, stroke, fill) = match self.env.path_ops.get(&id) {
+                        Some(ops) => crate::path_ops::apply(&shown, ops, *stroke, *fill),
+                        None => (shown, *stroke, *fill),
+                    };
+                    if !shown.is_empty() {
+                        match self.env.repeaters.get(&id) {
+                            Some(r) => {
+                                for (copy, alpha) in r.copies(&shown, centre) {
+                                    let mut c = s.color;
+                                    c[3] *= alpha.clamp(0.0, 1.0);
+                                    painter.path(content, &copy, *view_box, stroke, fill, fade(c));
+                                }
+                            }
+                            None => painter.path(
+                                content,
+                                &shown,
+                                *view_box,
+                                stroke,
+                                fill,
+                                fade(s.color),
+                            ),
+                        }
+                    }
                 }
-                None => {
+                _ => {
                     // Circular arcs, stroked: from their distance field.
                     let (sx, sy) = (
                         content.width / view_box[2].max(1e-6),
@@ -1339,6 +1409,17 @@ impl Ui {
         if shape.is_some() {
             painter.pop_clip();
         }
+        // Its matte, into its layer, deciding how much of it shows.
+        if let Some((matte, mode)) = self
+            .matte(id)
+            .filter(|_| effect && painter.supports_mattes())
+        {
+            painter.push_matte(mode);
+            let was = self.env.drawing_matte.replace(Some(matte));
+            self.paint_node(matte, painter, 1.0, subpixel, EVERYWHERE);
+            self.env.drawing_matte.set(was);
+            painter.pop_matte();
+        }
         if effect {
             painter.pop_effect();
         }
@@ -1380,12 +1461,17 @@ fn text_with_extras(
     style: &TextStyle,
     s: &Style,
     fade: &dyn Fn(Rgba) -> Rgba,
+    figures: Option<&std::collections::HashMap<String, Vec<(String, f32)>>>,
 ) {
     let e = &s.text_extras;
     if e.is_plain() {
         return painter.text(r, text, style);
     }
     let shown = e.transform.apply(text);
+    let pieces = figures
+        .filter(|_| e.tabular_nums)
+        .and_then(|f| f.get(shown.as_ref()))
+        .map(Vec::as_slice);
     for sh in e.shadow.iter().rev() {
         let mut st = style.clone();
         st.color = fade(sh.color);
@@ -1397,59 +1483,80 @@ fn text_with_extras(
         if sh.blur > 0.0 {
             painter.push_blur(sh.blur / 2.0);
         }
-        draw_figures(painter, at, &shown, &st, s);
+        draw_figures(painter, at, &shown, &st, pieces);
         if sh.blur > 0.0 {
             painter.pop_blur();
         }
     }
-    draw_figures(painter, r, &shown, style, s);
+    draw_figures(painter, r, &shown, style, pieces);
 }
 
-/// `text`, with tabular figures if its style asks for them.
-fn draw_figures(painter: &mut dyn Painter, r: Rect, text: &str, style: &TextStyle, s: &Style) {
-    if !s.text_extras.tabular_nums || style.vertical || !text.chars().any(|c| c.is_ascii_digit()) {
+/// `text`, with tabular figures where layout placed them (painting does
+/// not measure: a recorded scene cannot).
+fn draw_figures(
+    painter: &mut dyn Painter,
+    r: Rect,
+    text: &str,
+    style: &TextStyle,
+    pieces: Option<&[(String, f32)]>,
+) {
+    let Some(pieces) = pieces.filter(|_| !style.vertical) else {
         return painter.text(r, text, style);
-    }
-    let cell = painter.measure("0", s).0;
-    let mut x = r.x;
-    let mut run = String::new();
-    let flush = |painter: &mut dyn Painter, run: &mut String, x: &mut f32| {
-        if !run.is_empty() {
-            let w = painter.measure(run, s).0;
-            painter.text(
-                Rect {
-                    x: *x,
-                    width: (r.x + r.width - *x).max(0.0),
-                    ..r
-                },
-                run,
-                style,
-            );
-            *x += w;
-            run.clear();
-        }
     };
-    for c in text.chars() {
+    for (piece, dx) in pieces {
+        let x = r.x + dx;
+        painter.text(
+            Rect {
+                x,
+                width: (r.x + r.width - x).max(0.0),
+                ..r
+            },
+            piece,
+            style,
+        );
+    }
+}
+
+/// A line of text in tabular figures: its pieces (each run of other
+/// characters, and each digit) and where each starts, every digit centred
+/// in the width of a `0`. Made at layout, where text is measured.
+pub(crate) fn figure_pieces(
+    line: &str,
+    s: &Style,
+    measure: &mut dyn TextMeasure,
+) -> Vec<(String, f32)> {
+    // The font's own widths: not tabular again.
+    let mut plain = s.clone();
+    plain.text_extras.tabular_nums = false;
+    let cell = measure.measure("0", &plain).0;
+    let (mut out, mut x, mut run) = (vec![], 0.0f32, String::new());
+    // A run of other characters ends: placed, and measured to go on.
+    fn flush(
+        run: &mut String,
+        x: &mut f32,
+        out: &mut Vec<(String, f32)>,
+        measure: &mut dyn TextMeasure,
+        plain: &Style,
+    ) {
+        if !run.is_empty() {
+            let w = measure.measure(run, plain).0;
+            out.push((std::mem::take(run), *x));
+            *x += w;
+        }
+    }
+    for c in line.chars() {
         if c.is_ascii_digit() {
-            flush(painter, &mut run, &mut x);
+            flush(&mut run, &mut x, &mut out, measure, &plain);
             let d = c.to_string();
-            let w = painter.measure(&d, s).0;
-            let at = x + (cell - w) / 2.0;
-            painter.text(
-                Rect {
-                    x: at,
-                    width: (r.x + r.width - at).max(0.0),
-                    ..r
-                },
-                &d,
-                style,
-            );
+            let w = measure.measure(&d, &plain).0;
+            out.push((d, x + (cell - w) / 2.0));
             x += cell;
         } else {
             run.push(c);
         }
     }
-    flush(painter, &mut run, &mut x);
+    flush(&mut run, &mut x, &mut out, measure, &plain);
+    out
 }
 
 /// Measures text as its style shows it: in the case `text-transform` puts

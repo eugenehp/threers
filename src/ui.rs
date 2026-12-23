@@ -90,6 +90,9 @@ pub mod redraw;
 pub mod system_clipboard;
 // A UI recorded as a drawing: SVG, PDF and PNG with no GPU.
 pub mod vector;
+// Video clips as layers, decoded in-process.
+#[cfg(feature = "native-decode")]
+pub mod media;
 
 use crate::math::Color;
 use crate::overlay::Overlay;
@@ -887,22 +890,7 @@ impl Painter for OverlayPainter<'_> {
         if r.width <= 0.0 || r.height <= 0.0 {
             return;
         }
-        let at = |t: f32| -> Rgba {
-            let (first, last) = (stops[0], stops[stops.len() - 1]);
-            if t <= first.0 {
-                return first.1;
-            }
-            if t >= last.0 {
-                return last.1;
-            }
-            let i = stops
-                .windows(2)
-                .position(|w| t >= w[0].0 && t < w[1].0)
-                .unwrap_or(0);
-            let ((t0, c0), (t1, c1)) = (stops[i], stops[i + 1]);
-            let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-            std::array::from_fn(|c| c0[c] + (c1[c] - c0[c]) * f)
-        };
+        let at = |t: f32| crate::ui::gradient_at(stops, t);
         let (mut x0, mut y0, mut x1, mut y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
         if let Some(c) = self.clips.last() {
             x0 = x0.max(c.x);
@@ -2201,6 +2189,44 @@ mod tests {
         assert!(at(11, 40)[0] > 200, "the left edge, away from a corner");
     }
 
+    /// A colour fading to `transparent` stays that colour as it fades (CSS
+    /// mixes stops premultiplied), across and in rings alike.
+    #[test]
+    fn a_fade_to_transparent_keeps_its_colour() {
+        for background in [
+            "linear-gradient(90deg, #ff0000, transparent)",
+            "radial-gradient(circle, #ff0000, transparent)",
+        ] {
+            let mut ui = Ui::new();
+            let root = ui.root();
+            ui.set_style(root, crate::style! { background: #ffffff; });
+            let mut st = threers_ui::Style::default();
+            for (n, v) in [
+                ("width", "100px"),
+                ("height", "100px"),
+                ("background", background),
+            ] {
+                assert!(threers_ui::css::try_apply(&mut st, n, v), "{n}");
+            }
+            ui.add_box(root, st);
+            ui.layout(100.0, 100.0, &mut threers_ui::FixedWidthText(7.0));
+            let rgba = paint_to_rgba(&ui, 1.0, 100, 100);
+            // Half way: as red as red, over white, half as much of it. Mixed
+            // straight it would be half-transparent dark red, a pink-grey.
+            let x = if background.starts_with("linear") {
+                50
+            } else {
+                70
+            };
+            let px = &rgba[((50 * 100 + x) * 4) as usize..][..3];
+            assert!(px[0] >= 250, "{background}: {px:?}");
+            assert!(
+                px[1] > 40 && px[1] < 230 && px[1] == px[2],
+                "{background}: {px:?}"
+            );
+        }
+    }
+
     /// Letter-spacing widens a run by that much between its characters.
     #[test]
     fn letter_spacing_widens_a_run() {
@@ -2502,6 +2528,10 @@ mod tests {
             (
                 "radial",
                 Box::new(gradient("radial-gradient(#ffffff, #102040)")),
+            ),
+            (
+                "radial fade",
+                Box::new(gradient("radial-gradient(#ff8000, transparent 80%)")),
             ),
             (
                 "conic",

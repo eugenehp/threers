@@ -132,6 +132,9 @@ pub(crate) struct Node {
     /// A path node's shape turned, scaled or moved (see
     /// [`Ui::set_path_transform`]).
     pub transform: Option<super::transform::Transformation>,
+    /// A path node drawn along a stretch of its outline (see
+    /// [`Ui::set_path_trim`]).
+    pub trim: Option<super::trim::Trim>,
     /// Styles by a container's width (see [`Ui::container_query`]).
     pub query: Option<Box<super::responsive::ContainerQuery>>,
 }
@@ -187,6 +190,7 @@ impl Node {
             inherit_font: false,
             inherits: 0,
             transform: None,
+            trim: None,
         }
     }
 }
@@ -702,6 +706,7 @@ impl Ui {
             decoration_wavy: p.decoration_wavy,
             decoration_color: p.decoration_color,
             text_extras: p.text_extras.clone(),
+            letter_spacing: p.letter_spacing,
             ..Style::default()
         };
         let id = self.add(parent, style, NodeKind::Text(text.into()));
@@ -1041,7 +1046,19 @@ impl Ui {
                 && s.italic == p.italic
                 && s.wrap == p.wrap
                 && s.keep_newlines == p.keep_newlines
+                && s.letter_spacing == p.letter_spacing
                 && s.text_extras == p.text_extras
+                && (
+                    s.line_through,
+                    s.underline,
+                    s.decoration_wavy,
+                    s.decoration_color,
+                ) == (
+                    p.line_through,
+                    p.underline,
+                    p.decoration_wavy,
+                    p.decoration_color,
+                )
                 && self
                     .env
                     .unscaled
@@ -1061,7 +1078,14 @@ impl Ui {
             s.text_align = p.text_align;
             s.font_size = p.font_size;
             s.line_height = p.line_height;
+            s.letter_spacing = p.letter_spacing;
             s.text_extras.clone_from(&p.text_extras);
+            // Its box's decoration, given later (a class, a state): drawn
+            // through its text, as CSS draws it.
+            s.line_through = p.line_through;
+            s.underline = p.underline;
+            s.decoration_wavy = p.decoration_wavy;
+            s.decoration_color = p.decoration_color;
             if self.text_scale() != 1.0 {
                 self.env.unscaled.insert(c, (p.font_size, p.line_height));
                 self.scale_text(c);
@@ -1192,6 +1216,7 @@ impl Ui {
         self.place_sticky();
         self.place_anchored();
         self.place_links(text);
+        self.place_figures(text);
         self.invalidate_hits();
         // What asked to be shown (a field's caret), where this layout put
         // it: laid out again if that scrolled its line (once: the second
@@ -1561,6 +1586,8 @@ impl Ui {
                 (Property::Scale, a.scale, b.scale),
                 (Property::TranslateX, a.translate_x, b.translate_x),
                 (Property::TranslateY, a.translate_y, b.translate_y),
+                (Property::ScaleX, a.scale_x, b.scale_x),
+                (Property::ScaleY, a.scale_y, b.scale_y),
                 (Property::Depth, a.depth, b.depth),
             ];
             for (p, from, to) in parts {

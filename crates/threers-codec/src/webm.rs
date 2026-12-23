@@ -69,6 +69,33 @@ const ID_BLOCK_ADDITIONAL: u32 = 0xA5;
 
 /// Track number of the optional WebVTT subtitle track (video is track 1).
 const SUBTITLE_TRACK: u64 = 2;
+/// The sound's track number (after the captions', which may be missing).
+const AUDIO_TRACK: u64 = 3;
+
+const ID_AUDIO: u32 = 0xE1;
+const ID_SAMPLING_FREQUENCY: u32 = 0xB5;
+const ID_CHANNELS: u32 = 0x9F;
+const ID_CODEC_DELAY: u32 = 0x56AA;
+const ID_SEEK_PRE_ROLL: u32 = 0x56BB;
+const ID_DISCARD_PADDING: u32 = 0x75A2;
+
+/// A sound track to mux with the pictures: Opus packets of 20 ms (as
+/// [`crate::opus::encoder::Encoder`] makes them), their `OpusHead`, and how
+/// many samples of the last packet are padding.
+#[derive(Debug, Clone, Copy)]
+pub struct WebmAudio<'a> {
+    /// The `OpusHead` (Matroska's `CodecPrivate` for `A_OPUS`).
+    pub head: &'a [u8],
+    pub channels: u8,
+    /// Samples (at 48 kHz) the decoder puts out before the sound starts:
+    /// the head's pre-skip.
+    pub pre_skip: u32,
+    /// The packets, each 960 samples (20 ms), in order.
+    pub packets: &'a [Vec<u8>],
+    /// Samples at the end of the last packet past the sound's end, trimmed
+    /// on playback (`DiscardPadding`).
+    pub padding: u32,
+}
 
 /// The video codec carried by the track (selects the Matroska `CodecID`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,7 +287,7 @@ pub fn encode_webm(frames_yuv: &[&crate::hevc::Yuv420Frame], fps: u32) -> Vec<u8
 
 /// Mux the frames into a single-track `.webm` byte stream.
 pub fn mux_webm(p: &WebmParams) -> Vec<u8> {
-    mux(p, None)
+    mux(p, None, None)
 }
 
 /// Mux the frames plus a WebVTT soft-subtitle track.
@@ -285,10 +312,22 @@ pub fn mux_webm(p: &WebmParams) -> Vec<u8> {
 /// assert!(bytes.windows(18).any(|w| w == b"D_WEBVTT/SUBTITLES"));
 /// ```
 pub fn mux_webm_with_captions(p: &WebmParams, captions: &CaptionTrack) -> Vec<u8> {
-    mux(p, Some(captions))
+    mux(p, Some(captions), None)
 }
 
-fn mux(p: &WebmParams, captions: Option<&CaptionTrack>) -> Vec<u8> {
+/// Mux the frames with a sound track (`A_OPUS`) and, if given, captions.
+/// The sound's blocks sit between the pictures' by time, its codec delay
+/// and seek pre-roll are declared, and its last block says how much of it
+/// is padding.
+pub fn mux_webm_av(
+    p: &WebmParams,
+    audio: Option<&WebmAudio>,
+    captions: Option<&CaptionTrack>,
+) -> Vec<u8> {
+    mux(p, captions, audio)
+}
+
+fn mux(p: &WebmParams, captions: Option<&CaptionTrack>, audio: Option<&WebmAudio>) -> Vec<u8> {
     let scale = if p.timecode_scale_ns == 0 {
         1_000_000
     } else {
@@ -297,6 +336,25 @@ fn mux(p: &WebmParams, captions: Option<&CaptionTrack>) -> Vec<u8> {
     let alpha_mode = p.frames.iter().any(|f| f.alpha.is_some());
     let caption_blocks = captions
         .map(|t| caption_blocks(t, scale))
+        .unwrap_or_default();
+    // Each sound packet's time: 20 ms apart, in `TimecodeScale` ticks.
+    let audio_blocks: Vec<AudioBlock> = audio
+        .map(|a| {
+            let last = a.packets.len().saturating_sub(1);
+            a.packets
+                .iter()
+                .enumerate()
+                .map(|(i, data)| AudioBlock {
+                    timecode: (i as u64 * 20_000_000) / scale as u64,
+                    data,
+                    discard_ns: if i == last && a.padding > 0 {
+                        a.padding as u64 * 1_000_000_000 / 48_000
+                    } else {
+                        0
+                    },
+                })
+                .collect()
+        })
         .unwrap_or_default();
 
     // ---- EBML header (DocType = "webm") ----
@@ -320,7 +378,14 @@ fn mux(p: &WebmParams, captions: Option<&CaptionTrack>) -> Vec<u8> {
         .last()
         .map(|c| c.timecode + c.duration)
         .unwrap_or(0);
-    let duration = video_end.max(caption_end) as f64;
+    let audio_end = audio
+        .map(|a| {
+            let samples =
+                (a.packets.len() as u64 * 960).saturating_sub(a.pre_skip as u64 + a.padding as u64);
+            samples * 1_000_000_000 / 48_000 / scale as u64
+        })
+        .unwrap_or(0);
+    let duration = video_end.max(caption_end).max(audio_end) as f64;
     let info = elem(
         ID_INFO,
         &concat(&[
@@ -370,6 +435,33 @@ fn mux(p: &WebmParams, captions: Option<&CaptionTrack>) -> Vec<u8> {
         }
         track_entries.push(elem(ID_TRACK_ENTRY, &concat(&parts)));
     }
+    if let Some(a) = audio.filter(|a| !a.packets.is_empty()) {
+        let sound = elem(
+            ID_AUDIO,
+            &concat(&[
+                elem(ID_SAMPLING_FREQUENCY, &48_000f64.to_bits().to_be_bytes()),
+                elem(ID_CHANNELS, &uint(a.channels as u64)),
+            ]),
+        );
+        track_entries.push(elem(
+            ID_TRACK_ENTRY,
+            &concat(&[
+                elem(ID_TRACK_NUMBER, &uint(AUDIO_TRACK)),
+                elem(ID_TRACK_UID, &uint(AUDIO_TRACK)),
+                elem(ID_TRACK_TYPE, &uint(2)), // 2 = audio
+                elem(ID_FLAG_LACING, &uint(0)),
+                elem(ID_CODEC_ID, b"A_OPUS"),
+                elem(ID_CODEC_PRIVATE, a.head),
+                elem(
+                    ID_CODEC_DELAY,
+                    &uint(a.pre_skip as u64 * 1_000_000_000 / 48_000),
+                ),
+                // Opus wants 80 ms decoded before a seek point to settle.
+                elem(ID_SEEK_PRE_ROLL, &uint(80_000_000)),
+                sound,
+            ]),
+        ));
+    }
     let tracks = elem(ID_TRACKS, &concat(&track_entries));
 
     // ---- Segment > Cluster(s) ----
@@ -377,6 +469,7 @@ fn mux(p: &WebmParams, captions: Option<&CaptionTrack>) -> Vec<u8> {
     // first so a Cluster still opens on a video block.
     let mut items: Vec<Item> = p.frames.iter().map(Item::Frame).collect();
     items.extend(caption_blocks.iter().map(Item::Caption));
+    items.extend(audio_blocks.iter().map(Item::Audio));
     items.sort_by_key(|it| (it.timecode(), it.order()));
 
     // A Block timecode is a signed 16-bit offset from its Cluster's Timecode,
@@ -394,6 +487,7 @@ fn mux(p: &WebmParams, captions: Option<&CaptionTrack>) -> Vec<u8> {
             blocks.push(match &items[i] {
                 Item::Frame(f) => cluster_frame(f, rel as i16),
                 Item::Caption(c) => caption_block_group(c, rel as i16),
+                Item::Audio(a) => audio_block(a, rel as i16),
             });
             i += 1;
         }
@@ -419,6 +513,38 @@ struct CaptionBlock {
 enum Item<'a> {
     Frame(&'a WebmFrame<'a>),
     Caption(&'a CaptionBlock),
+    Audio(&'a AudioBlock<'a>),
+}
+
+/// One sound packet on the segment timeline.
+struct AudioBlock<'a> {
+    timecode: u64,
+    data: &'a [u8],
+    /// Nanoseconds of it to drop at its end (the last packet's padding).
+    discard_ns: u64,
+}
+
+/// A sound packet: a `SimpleBlock`, or with padding to discard, a
+/// `BlockGroup` saying how much.
+fn audio_block(a: &AudioBlock, rel_timecode: i16) -> Vec<u8> {
+    let mut payload = vint(AUDIO_TRACK);
+    payload.extend_from_slice(&rel_timecode.to_be_bytes());
+    if a.discard_ns == 0 {
+        payload.push(0x80); // keyframe: every Opus packet decodes on its own
+        payload.extend_from_slice(a.data);
+        return elem(ID_SIMPLE_BLOCK, &payload);
+    }
+    payload.push(0x00);
+    payload.extend_from_slice(a.data);
+    // A signed integer: a leading zero byte keeps it positive.
+    let mut discard = uint(a.discard_ns);
+    if discard[0] & 0x80 != 0 {
+        discard.insert(0, 0);
+    }
+    elem(
+        ID_BLOCK_GROUP,
+        &concat(&[elem(ID_BLOCK, &payload), elem(ID_DISCARD_PADDING, &discard)]),
+    )
 }
 
 impl Item<'_> {
@@ -426,6 +552,7 @@ impl Item<'_> {
         match self {
             Item::Frame(f) => f.timecode,
             Item::Caption(c) => c.timecode,
+            Item::Audio(a) => a.timecode,
         }
     }
 
@@ -433,7 +560,8 @@ impl Item<'_> {
     fn order(&self) -> u8 {
         match self {
             Item::Frame(_) => 0,
-            Item::Caption(_) => 1,
+            Item::Audio(_) => 1,
+            Item::Caption(_) => 2,
         }
     }
 }

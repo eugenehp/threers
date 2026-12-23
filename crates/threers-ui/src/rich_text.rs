@@ -173,6 +173,39 @@ impl Ui {
         })
     }
 
+    /// After layout: where each digit of text in tabular figures goes.
+    pub(crate) fn place_figures(&mut self, measure: &mut dyn crate::TextMeasure) {
+        let mut all = std::collections::HashMap::new();
+        for i in 0..self.nodes.len() {
+            let n = &self.nodes[i];
+            if n.removed || !n.style.text_extras.tabular_nums {
+                continue;
+            }
+            let NodeKind::Text(t) = &n.kind else { continue };
+            let lines: Vec<String> = if n.lines.is_empty() {
+                vec![t.clone()]
+            } else {
+                n.lines.clone()
+            };
+            let style = n.style.clone();
+            let mut by_line = std::collections::HashMap::new();
+            for line in lines {
+                // As painting shows it: trimmed, in its case.
+                for l in [line.as_str(), line.trim_end_matches([' ', '\u{200b}'])] {
+                    let shown = style.text_extras.transform.apply(l).into_owned();
+                    if shown.chars().any(|c| c.is_ascii_digit()) && !by_line.contains_key(&shown) {
+                        let pieces = crate::paint::figure_pieces(&shown, &style, measure);
+                        by_line.insert(shown, pieces);
+                    }
+                }
+            }
+            if !by_line.is_empty() {
+                all.insert(self.id_at(i), by_line);
+            }
+        }
+        self.env.figures = all;
+    }
+
     /// After layout: where the links in text are.
     pub(crate) fn place_links(&mut self, measure: &mut dyn crate::TextMeasure) {
         if self.env.linked.is_empty() {

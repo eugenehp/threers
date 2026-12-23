@@ -441,7 +441,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         cover = coverage(p, in.rect, 0.0);
     } else if (in.params.z > 7.5) {
         // A stretch of a linear gradient, from `color` at its left to
-        // `sprite` at its right, mixed as encoded (as CSS mixes). A pixel
+        // `sprite` at its right, mixed as encoded and, where their
+        // opacities differ, premultiplied (as CSS mixes). A pixel
         // is in the stretch its centre falls in, so stretches meet without
         // a seam; only the top and bottom are antialiased.
         let x = p.x;
@@ -449,8 +450,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let d = max(in.rect.y - p.y, p.y - (in.rect.y + in.rect.w));
         cover = select(0.0, clamp(0.5 - d, 0.0, 1.0), inside);
         let t = clamp((x - in.rect.x) / max(in.rect.z, 1e-6), 0.0, 1.0);
-        rgb = decode_srgb(mix(encode_srgb(in.color.rgb), encode_srgb(in.sprite.rgb), t));
+        let e0 = encode_srgb(in.color.rgb);
+        let e1 = encode_srgb(in.sprite.rgb);
         alpha = mix(in.color.a, in.sprite.a, t);
+        let premultiplied = mix(e0 * in.color.a, e1 * in.sprite.a, t) / max(alpha, 1e-6);
+        let fades = in.color.a != in.sprite.a && alpha > 0.0;
+        rgb = decode_srgb(select(mix(e0, e1, t), premultiplied, fades));
     } else if (in.params.z > 6.5) {
         // A path's stroke: sprite is (first edge, edges, half width).
         cover = stroke_coverage(p, u32(in.sprite.x), u32(in.sprite.y), in.sprite.z);
@@ -528,6 +533,8 @@ struct ThreersEffect {
     scale: f32,
     time: f32,
     unused: vec2<f32>,
+    // x: 1 to mix in what is behind (`threers_under`), by the mode in y.
+    under: vec4<f32>,
     args: array<vec4<f32>, 8>,
 };
 
@@ -535,6 +542,11 @@ struct ThreersEffect {
 @group(1) @binding(0) var<uniform> threers_effect: ThreersEffect;
 @group(1) @binding(1) var threers_layer: texture_2d<f32>;
 @group(1) @binding(2) var threers_sampler: sampler;
+// A copy of the target as it was before this layer, for the blend modes
+// that read it.
+@group(1) @binding(3) var threers_under: texture_2d<f32>;
+// The layer's matte, drawn in the same place (see `threers_matte`).
+@group(1) @binding(4) var threers_matte_layer: texture_2d<f32>;
 
 struct ThreersIn {
     @location(0) rect: vec4<f32>,
@@ -598,6 +610,107 @@ fn threers_coverage(p: vec2<f32>, rect: vec4<f32>, r: f32) -> f32 {
     return clamp(0.5 - d / max(w, 1e-6), 0.0, 1.0);
 }
 
+// For effect shaders: a colour from the target's working terms to the
+// values shown (sRGB), and back; on a target that is encoded by hand the
+// two are the same.
+fn ui_display(c: vec3<f32>) -> vec3<f32> {
+    if (threers_globals.encode > 0.5) { return c; }
+    return threers_encode(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+fn ui_working(c: vec3<f32>) -> vec3<f32> {
+    if (threers_globals.encode > 0.5) { return c; }
+    return threers_decode(c);
+}
+
+fn threers_encode(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+fn threers_decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+// One channel of a separable blend mode (W3C Compositing 1): `b` behind,
+// `s` the layer, both straight and encoded.
+fn threers_mode(mode: f32, b: f32, s: f32) -> f32 {
+    if (mode < 0.5) { // overlay: hard light the other way round
+        return select(1.0 - 2.0 * (1.0 - s) * (1.0 - b), 2.0 * s * b, b <= 0.5);
+    } else if (mode < 1.5) { // color-dodge
+        if (b <= 0.0) { return 0.0; }
+        if (s >= 1.0) { return 1.0; }
+        return min(1.0, b / (1.0 - s));
+    } else if (mode < 2.5) { // color-burn
+        if (b >= 1.0) { return 1.0; }
+        if (s <= 0.0) { return 0.0; }
+        return 1.0 - min(1.0, (1.0 - b) / s);
+    } else if (mode < 3.5) { // hard-light
+        return select(1.0 - 2.0 * (1.0 - s) * (1.0 - b), 2.0 * s * b, s <= 0.5);
+    } else if (mode < 4.5) { // soft-light
+        if (s <= 0.5) {
+            return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+        }
+        let d = select(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, b <= 0.25);
+        return b + (2.0 * s - 1.0) * (d - b);
+    } else if (mode < 5.5) { // difference
+        return abs(b - s);
+    }
+    return b + s - 2.0 * b * s; // exclusion
+}
+
+// The layer `c` (premultiplied) at framebuffer position `at`, mixed with
+// what is behind by the effect's mode, as it is then put over it:
+// cs·(1 − αb) + αs·αb·B(Cb, Cs), with the layer's alpha.
+fn threers_blend(c: vec4<f32>, at: vec2<f32>) -> vec4<f32> {
+    if (threers_effect.under.x < 0.5 || c.a <= 0.0) {
+        return c;
+    }
+    let under = textureLoad(threers_under, vec2<i32>(at), 0);
+    if (under.a <= 0.0) {
+        return c;
+    }
+    // Straight and, where the target encodes in hardware, encoded: modes
+    // mix encoded values, as CSS's do.
+    var b = under.rgb / under.a;
+    var s = c.rgb / c.a;
+    if (threers_globals.encode < 0.5) {
+        b = threers_encode(clamp(b, vec3<f32>(0.0), vec3<f32>(1.0)));
+        s = threers_encode(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)));
+    }
+    let m = threers_effect.under.y;
+    var mixed = vec3<f32>(threers_mode(m, b.r, s.r), threers_mode(m, b.g, s.g), threers_mode(m, b.b, s.b));
+    if (threers_globals.encode < 0.5) {
+        mixed = threers_decode(mixed);
+    }
+    return vec4<f32>(c.rgb * (1.0 - under.a) + c.a * under.a * mixed, c.a);
+}
+
+// How much of the layer shows at `q` through its matte, by the mode in
+// `under.z`: 1 its alpha, 2 the alpha inverted, 3 its brightness, 4 that
+// inverted; 0 all of it.
+fn threers_matte(q: vec2<f32>) -> f32 {
+    let mode = threers_effect.under.z;
+    if (mode < 0.5) {
+        return 1.0;
+    }
+    let d = (q + threers_effect.box_origin) * threers_effect.scale - threers_effect.origin;
+    let inside = all(d >= vec2<f32>(0.0)) && all(d <= threers_effect.extent);
+    let texel = select(
+        vec4<f32>(0.0),
+        textureSampleLevel(threers_matte_layer, threers_sampler, d / vec2<f32>(textureDimensions(threers_matte_layer)), 0.0),
+        inside,
+    );
+    if (mode < 2.5) {
+        return select(texel.a, 1.0 - texel.a, mode > 1.5);
+    }
+    // Brightness as it looks (encoded), over black.
+    var rgb = texel.rgb;
+    if (threers_globals.encode < 0.5) {
+        rgb = threers_encode(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
+    }
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return select(luma, 1.0 - luma, mode > 3.5);
+}
+
 // What the box drew at `q` (UI pixels from its top left), premultiplied;
 // nothing outside the layer.
 fn layer(q: vec2<f32>) -> vec4<f32> {
@@ -630,7 +743,7 @@ fn effect_module(shader: &Shader) -> String {
 @fragment
 fn threers_fs(in: ThreersOut) -> @location(0) vec4<f32> {{
     let p = in.local / threers_effect.scale - threers_effect.box_origin;
-    let c = clamp({}({}), vec4<f32>(0.0), vec4<f32>(1.0));
+    let c = threers_blend(clamp({}({}), vec4<f32>(0.0), vec4<f32>(1.0)) * threers_matte(p), in.position.xy);
     var cover = 1.0;
     if (in.params.w > 0.5) {{
         cover = threers_coverage(in.position.xy, in.clip, in.params.y);
@@ -665,6 +778,8 @@ struct EffectUniform {
     scale: f32,
     time: f32,
     unused: [f32; 2],
+    /// x: 1 to mix in what is behind, by the mode in y.
+    under: [f32; 4],
     args: [[f32; 4]; 8],
 }
 
@@ -717,6 +832,8 @@ struct EffectDraw {
     blend: crate::ui::BlendMode,
     uniform: EffectUniform,
     target: usize,
+    /// The layer holding its matte, if it has one.
+    matte: Option<usize>,
 }
 
 /// A layer being drawn: what to put back when it closes.
@@ -905,6 +1022,14 @@ pub struct UiPass {
     /// Copies a retained picture to a target, by format.
     blits: HashMap<wgpu::TextureFormat, (wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
     backdrops: Backdrops,
+    /// Copies of targets for the blend modes that read what is behind a
+    /// layer, by size and format.
+    unders: Vec<(
+        wgpu::Texture,
+        wgpu::TextureView,
+        (u32, u32),
+        wgpu::TextureFormat,
+    )>,
 }
 
 /// A separable Gaussian: one direction, reading `picture` at `ratio`
@@ -1150,6 +1275,26 @@ impl UiPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let edges = Self::edge_texture(device, 1);
@@ -1188,6 +1333,7 @@ impl UiPass {
             retained: None,
             blits: HashMap::new(),
             backdrops: Backdrops::default(),
+            unders: Vec::new(),
         }
     }
 
@@ -1292,6 +1438,52 @@ impl UiPass {
                 depth_or_array_layers: 1,
             },
         );
+    }
+
+    /// Draws and measures text in `font` from now on, instead of the UI face
+    /// ([`CaptionFont::ui`](crate::captions::CaptionFont::ui)), as
+    /// [`Overlay::set_font`] does for the CPU painter. Text already drawn is
+    /// drawn again in it.
+    pub fn set_font(&mut self, font: crate::captions::CaptionFont) {
+        self.measure.set_font(font);
+        // Sprites are kept by their text, not their face.
+        self.atlas.reset();
+        self.images.reset();
+        self.invalidate();
+    }
+
+    /// A texture to copy a target of `size` into, for a blend mode to read
+    /// what is behind a layer: its index in `unders`.
+    fn under(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> usize {
+        if let Some(i) = self
+            .unders
+            .iter()
+            .position(|u| u.2 == size && u.3 == format)
+        {
+            return i;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("threers ui under"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.unders.push((texture, view, size, format));
+        self.unders.len() - 1
     }
 
     /// Measures text as this pass draws it at `scale` (device pixels per UI
@@ -1871,7 +2063,7 @@ impl UiPass {
             mut instances,
             surfaces,
             targets,
-            effects,
+            mut effects,
             done,
         } = frame;
         // Materials: each backdrop's region within the target it is read
@@ -1967,6 +2159,29 @@ impl UiPass {
         }
         // The effects: their pipelines (a broken one's box is put back as
         // it is), uniform blocks and bind groups.
+        // The blend modes that read what is behind a layer: a copy of the
+        // target it is put back into, made just before (a target that cannot
+        // be copied draws it normally).
+        let mut effect_under: Vec<Option<usize>> = vec![None; effects.len()];
+        for (t, tg) in targets.iter().enumerate() {
+            for &op in &tg.ops {
+                let Op::Effect(_, e) = op else { continue };
+                let mode = effects[e].blend;
+                if !mode.reads_backdrop() {
+                    continue;
+                }
+                let source = if t == 0 {
+                    target_texture
+                } else {
+                    layer_views[t].map(|i| &self.layers[i].0)
+                };
+                let Some(size) = source.map(|s| (s.width(), s.height())) else {
+                    continue;
+                };
+                effect_under[e] = Some(self.under(device, size, format));
+                effects[e].uniform.under = [1.0, under_mode(mode), 0.0, 0.0];
+            }
+        }
         let mut effect_groups = Vec::with_capacity(effects.len());
         if !effects.is_empty() {
             let need = UNIFORM_STRIDE * effects.len() as u64;
@@ -1992,8 +2207,18 @@ impl UiPass {
             }
             let (buffer, _) = self.effect_uniforms.as_ref().expect("just made");
             queue.write_buffer(buffer, 0, &blocks);
-            for e in &effects {
+            for (i, e) in effects.iter().enumerate() {
                 let layer = layer_views[e.target].expect("a layer");
+                // (a mode that reads nothing behind is given its own layer)
+                let under = match effect_under[i] {
+                    Some(u) => &self.unders[u].1,
+                    None => &self.layers[layer].1,
+                };
+                // (one without a matte is given its own layer, unread)
+                let matte = match e.matte.and_then(|m| layer_views[m]) {
+                    Some(m) => &self.layers[m].1,
+                    None => &self.layers[layer].1,
+                };
                 effect_groups.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("threers ui effect"),
                     layout: &self.effect_layout,
@@ -2015,6 +2240,14 @@ impl UiPass {
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(under),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::TextureView(matte),
                         },
                     ],
                 }));
@@ -2177,6 +2410,24 @@ impl UiPass {
                             pass.draw(0..6, at..at + 1);
                         }
                         Op::Effect(at, e) => {
+                            // What is behind, copied for the mode to read.
+                            if let (Some(u), Some(src)) = (effect_under[e], source) {
+                                drop(pass);
+                                let under = &self.unders[u].0;
+                                encoder.copy_texture_to_texture(
+                                    src.as_image_copy(),
+                                    under.as_image_copy(),
+                                    wgpu::Extent3d {
+                                        width: src.width().min(under.width()),
+                                        height: src.height().min(under.height()),
+                                        depth_or_array_layers: 1,
+                                    },
+                                );
+                                pass = begin!(wgpu::LoadOp::Load);
+                                if let Some([x, y, w, h]) = region {
+                                    pass.set_scissor_rect(x, y, w, h);
+                                }
+                            }
                             pass.set_pipeline(effect_pipelines[e]);
                             pass.set_bind_group(
                                 1,
@@ -2642,6 +2893,20 @@ impl UiPass {
     }
 }
 
+/// A blend mode that reads what is behind, as `threers_mode` numbers it.
+fn under_mode(mode: crate::ui::BlendMode) -> f32 {
+    use crate::ui::BlendMode;
+    match mode {
+        BlendMode::Overlay => 0.0,
+        BlendMode::ColorDodge => 1.0,
+        BlendMode::ColorBurn => 2.0,
+        BlendMode::HardLight => 3.0,
+        BlendMode::SoftLight => 4.0,
+        BlendMode::Difference => 5.0,
+        _ => 6.0,
+    }
+}
+
 /// How a premultiplied layer is put over what is behind it in each mode.
 fn blend_state(mode: crate::ui::BlendMode) -> wgpu::BlendState {
     use crate::ui::BlendMode;
@@ -2680,6 +2945,15 @@ fn blend_state(mode: crate::ui::BlendMode) -> wgpu::BlendState {
             dst_factor: F::One,
             operation: O::Max,
         },
+        // The shader mixes in what is behind (see `threers_blend`): what it
+        // makes goes over it.
+        BlendMode::Overlay
+        | BlendMode::ColorDodge
+        | BlendMode::ColorBurn
+        | BlendMode::HardLight
+        | BlendMode::SoftLight
+        | BlendMode::Difference
+        | BlendMode::Exclusion => over,
     };
     wgpu::BlendState { color, alpha: over }
 }
@@ -2789,6 +3063,10 @@ struct Builder<'a> {
     encoded: bool,
     /// Effects opened and not yet closed; `None` for one left out.
     open: Vec<Option<OpenLayer>>,
+    /// Mattes being drawn: their target, the one drawn into before, and
+    /// whether a layer reads it (one under a layer that was not made is
+    /// drawn and thrown away).
+    mattes: Vec<(usize, usize, bool)>,
     effects: Vec<EffectDraw>,
     /// Layers in the order they closed: each is drawn before any it is in.
     done: Vec<usize>,
@@ -2826,6 +3104,7 @@ impl<'a> Builder<'a> {
             targets: vec![Target::default()],
             current: 0,
             open: vec![],
+            mattes: vec![],
             effects: vec![],
             done: vec![],
         }
@@ -3212,22 +3491,7 @@ impl Painter for Builder<'_> {
             return;
         }
         // The colour at `t` across the box, mixed as encoded.
-        let at = |t: f32| -> Rgba {
-            let (first, last) = (stops[0], stops[stops.len() - 1]);
-            if t <= first.0 {
-                return first.1;
-            }
-            if t >= last.0 {
-                return last.1;
-            }
-            let i = stops
-                .windows(2)
-                .position(|w| t >= w[0].0 && t < w[1].0)
-                .unwrap_or(0);
-            let ((t0, c0), (t1, c1)) = (stops[i], stops[i + 1]);
-            let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-            std::array::from_fn(|c| c0[c] + (c1[c] - c0[c]) * f)
-        };
+        let at = |t: f32| crate::ui::gradient_at(stops, t);
         let (mut x0, mut y0, mut x1, mut y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
         let square = matches!(self.clips.last(), Some((_, radius, None)) if *radius <= 0.0);
         if let Some((clip, _, _)) = self.clips.last().copied().filter(|_| square) {
@@ -3874,6 +4138,7 @@ impl Painter for Builder<'_> {
             scale: k,
             time,
             unused: [0.0; 2],
+            under: [0.0; 4],
             args: *effect.values(),
         };
         let clips = std::mem::take(&mut self.clips);
@@ -3891,10 +4156,53 @@ impl Painter for Builder<'_> {
                 blend: effect.blend,
                 uniform,
                 target,
+                matte: None,
             },
         }));
         // Each pass knows the one it is drawn into by the stack of open ones.
         self.current = target;
+    }
+
+    fn supports_mattes(&self) -> bool {
+        true
+    }
+
+    /// A layer of the open one's size and place, drawn into until
+    /// `pop_matte`, which the open one reads as its matte.
+    fn push_matte(&mut self, mode: crate::ui::matte::MatteMode) {
+        let room = self.targets.len() <= MAX_LAYERS;
+        let open = self
+            .open
+            .last_mut()
+            .and_then(|o| o.as_mut())
+            .filter(|_| room);
+        let size = open
+            .as_ref()
+            .map_or((1, 1), |o| self.targets[o.target].size);
+        let matte = self.targets.len();
+        self.targets.push(Target { size, ops: vec![] });
+        if let Some(o) = open {
+            o.effect.matte = Some(matte);
+            o.effect.uniform.under[2] = mode.code();
+        }
+        let real = self
+            .open
+            .last()
+            .and_then(|o| o.as_ref())
+            .is_some_and(|o| o.effect.matte == Some(matte));
+        self.mattes.push((matte, self.current, real));
+        self.current = matte;
+    }
+
+    fn pop_matte(&mut self) {
+        let Some((matte, was, real)) = self.mattes.pop() else {
+            return;
+        };
+        // Drawn before the layer that reads it.
+        if real {
+            self.done.push(matte);
+        }
+        self.current = was;
     }
 
     /// Closes the layer and puts it back, through its effect, where it was.

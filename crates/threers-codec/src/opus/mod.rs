@@ -9,6 +9,7 @@
 //! trimmed off the end, and the decoder drained at EOF.
 
 pub mod celt;
+pub mod encoder;
 pub mod mdct15;
 pub mod rc;
 pub mod silk;

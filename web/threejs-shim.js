@@ -18892,20 +18892,26 @@ export class CSS3DObject extends Object3D { constructor(element) { super(); this
 export class CSS3DSprite extends CSS3DObject { constructor(el) { super(el); this._isCSS3DSprite = true; } }
 export class CSS3DRenderer extends CSS2DRenderer {}
 
-// MeshoptDecoder — loads meshoptimizer WASM decoder on first use.
+// MeshoptDecoder — loads meshoptimizer WASM decoder on first use: the first
+// `await MeshoptDecoder.ready`, not every page that loads the shim (it was a
+// fetch and a wasm instance on each, for the few that decode meshopt data).
 let _meshoptImpl = null;
+let _meshoptReady = null;
 export const MeshoptDecoder = {
-    ready: (async () => {
-        try {
-            const mod = await import('./deps/meshopt_decoder.module.js');
-            await mod.default.ready;
-            _meshoptImpl = mod.default;
-            MeshoptDecoder.supported = true;
-        } catch (_) {
-            MeshoptDecoder.supported = false;
-        }
-        return MeshoptDecoder;
-    })(),
+    get ready() {
+        _meshoptReady ??= (async () => {
+            try {
+                const mod = await import('./deps/meshopt_decoder.module.js');
+                await mod.default.ready;
+                _meshoptImpl = mod.default;
+                MeshoptDecoder.supported = true;
+            } catch (_) {
+                MeshoptDecoder.supported = false;
+            }
+            return MeshoptDecoder;
+        })();
+        return _meshoptReady;
+    },
     supported: true,
     decodeGltfBuffer(target, count, stride, source, mode, filter) {
         if (!_meshoptImpl) throw new Error('MeshoptDecoder not ready — await MeshoptDecoder.ready');

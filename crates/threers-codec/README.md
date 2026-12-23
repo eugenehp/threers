@@ -64,10 +64,10 @@ for s in &track.samples {
 |------|---------|
 | Video encoders | H.264 (CAVLC and CABAC, intra and inter), HEVC (intra, with alpha), VP9 (intra and inter, with alpha) |
 | Video decoders | H.264, HEVC, VP9, AV1 |
-| Audio encoders | AAC-LC (raw, ADTS, `.m4a`), MP3 (MPEG-1 Layer III, with a gapless `Info` frame) |
+| Audio encoders | AAC-LC (raw, ADTS, `.m4a`), MP3 (MPEG-1 Layer III, with a gapless `Info` frame), Opus (CELT, fullband, mono and stereo; Ogg `.opus` and WebM) |
 | Audio decoders | AAC (LC, HE-AAC with SBR and PS), MP3, Opus (SILK, CELT, hybrid), Vorbis, FLAC, WAV/RF64, AIFF |
 | Animated images | GIF (encode and decode), APNG |
-| Containers | MP4 (mux, streaming mux, demux), WebM (mux), Matroska/WebM and IVF (demux), Ogg (demux) |
+| Containers | MP4 (mux, streaming mux with AAC sound and captions, demux), WebM (mux, with Opus sound), Matroska/WebM and IVF (demux), Ogg (demux; Ogg Opus mux) |
 | Hardware | VideoToolbox HEVC encode, H.264/HEVC decode (macOS); NVENC HEVC encode, NVDEC H.264/HEVC/VP9/AV1 decode (NVIDIA on Linux and Windows); VAAPI HEVC encode, H.264/HEVC/VP9/AV1 decode (AMD, Intel on Linux) |
 | Other | Bitrate and quantizer rate control, swresample-compatible resampling, swscale-compatible YUV→RGB, SRT/WebVTT captions muxed as soft subtitles |
 

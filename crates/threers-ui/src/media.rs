@@ -79,6 +79,14 @@ pub fn clock(seconds: f64) -> String {
     }
 }
 
+// The bar's icons, on a 24 × 24 grid.
+const PLAY: &str = r#"<path d="M8 5l11 7-11 7z"/>"#;
+const PAUSE: &str = r#"<path d="M8 5v14M16 5v14"/>"#;
+const SOUND: &str = r#"<path d="M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>"#;
+const MUTED: &str = r#"<path d="M4 9h4l5-4v14l-5-4H4zM16 9l6 6M22 9l-6 6"/>"#;
+const ENTER_FULL: &str = r#"<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>"#;
+const EXIT_FULL: &str = r#"<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>"#;
+
 /// A player's nodes.
 #[derive(Debug, Clone, Copy)]
 pub struct VideoPlayer {
@@ -147,15 +155,31 @@ pub fn video_player<S: 'static>(
             .label("Playback")
             .orientation(crate::a11y::Orientation::Horizontal),
     );
-    let button = |ui: &mut Ui, glyph: &str, name: &str| {
-        let b = ui.add_box(bar, style! { padding: 4px 6px; border-radius: 6px; cursor: pointer; flex-shrink: 0; font-size: 15px; min-width: 28px; min-height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; });
+    // A button of the bar, with an icon for each of its two states (drawn,
+    // not a font's glyph: a painter's own font may not have ⏸ or 🔇).
+    let button = |ui: &mut Ui, icons: [&str; 2], name: &str| {
+        let b = ui.add_box(bar, style! { padding: 4px 6px; border-radius: 6px; cursor: pointer; flex-shrink: 0; min-width: 28px; min-height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; });
         ui.hover_style(b, "background: rgba(255,255,255,0.2)");
         ui.focus_visible_style(b, "box-shadow: 0 0 0 2px var(--focus)");
-        ui.add_text(b, glyph);
+        for (k, icon) in icons.iter().enumerate() {
+            let i = crate::svg::add_icon(ui, b, style! { width: 18px; height: 18px; }, icon, 2.0);
+            if k == 1 {
+                ui.update_style(i, |s| s.display = Display::None);
+            }
+        }
         ui.set_semantics(b, Semantics::new(Role::Button).label(name));
         b
     };
-    let play = button(ui, "▶", "Play");
+    // Which of a button's two icons shows.
+    let show_icon = |ui: &mut Ui, b: NodeId, second: bool| {
+        for (k, &i) in ui.children(b).to_vec().iter().enumerate() {
+            let on = (k == 1) == second;
+            ui.update_style(i, |s| {
+                s.display = if on { Display::Block } else { Display::None }
+            });
+        }
+    };
+    let play = button(ui, [PLAY, PAUSE], "Play");
     let time = ui.add_box(
         bar,
         style! { flex-shrink: 0; font-variant-numeric: tabular-nums; },
@@ -194,7 +218,7 @@ pub fn video_player<S: 'static>(
         0.0..=1.0,
         0.001,
     );
-    let mute = button(ui, "🔊", "Mute");
+    let mute = button(ui, [SOUND, MUTED], "Mute");
     let vol_box = ui.add_box(
         bar,
         style! { width: 70px; flex-shrink: 0; display: flex; flex-direction: column; },
@@ -215,8 +239,12 @@ pub fn video_player<S: 'static>(
         )
     };
     let volume = crate::pickers::slider(ui, input, state, vol_box, "Volume", vol, 0.0..=1.0, 0.05);
-    let captions = button(ui, "CC", "Captions");
-    let fullscreen = button(ui, "⤢", "Full screen");
+    let captions = ui.add_box(bar, style! { padding: 4px 6px; border-radius: 6px; cursor: pointer; flex-shrink: 0; font-size: 13px; font-weight: bold; min-width: 28px; min-height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; });
+    ui.hover_style(captions, "background: rgba(255,255,255,0.2)");
+    ui.focus_visible_style(captions, "box-shadow: 0 0 0 2px var(--focus)");
+    ui.add_text(captions, "CC");
+    ui.set_semantics(captions, Semantics::new(Role::Button).label("Captions"));
+    let fullscreen = button(ui, [ENTER_FULL, EXIT_FULL], "Full screen");
     // What each does.
     let toggle = |f: fn(&mut Playback)| {
         let pb = playback.clone();
@@ -322,35 +350,21 @@ pub fn video_player<S: 'static>(
                 Display::Flex
             }
         });
-        let (glyph, name) = if p.playing {
-            ("❚❚", "Pause")
-        } else {
-            ("▶", "Play")
-        };
-        if let Some(&t) = ui.children(play).first() {
-            ui.set_text(t, glyph);
-        }
+        show_icon(ui, play, p.playing);
+        let name = if p.playing { "Pause" } else { "Play" };
         ui.semantics_mut(play).label = Some(name.into());
-        let (g, n) = if p.muted || p.volume == 0.0 {
-            ("🔇", "Unmute")
-        } else {
-            ("🔊", "Mute")
-        };
-        if let Some(&t) = ui.children(mute).first() {
-            ui.set_text(t, g);
-        }
-        ui.semantics_mut(mute).label = Some(n.into());
+        let silent = p.muted || p.volume == 0.0;
+        show_icon(ui, mute, silent);
+        ui.semantics_mut(mute).label = Some(if silent { "Unmute" } else { "Mute" }.into());
         ui.semantics_mut(captions).checked = Some(p.captions);
         ui.semantics_mut(captions).role = Role::Switch;
-        let (g, n) = if p.fullscreen {
-            ("⤡", "Exit full screen")
+        show_icon(ui, fullscreen, p.fullscreen);
+        let name = if p.fullscreen {
+            "Exit full screen"
         } else {
-            ("⤢", "Full screen")
+            "Full screen"
         };
-        if let Some(&t) = ui.children(fullscreen).first() {
-            ui.set_text(t, g);
-        }
-        ui.semantics_mut(fullscreen).label = Some(n.into());
+        ui.semantics_mut(fullscreen).label = Some(name.into());
         let said = format!("{} / {}", clock(p.position), clock(p.duration));
         ui.set_text(time_text, said);
         ui.semantics_mut(scrubber).value =

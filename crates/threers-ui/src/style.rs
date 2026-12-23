@@ -96,6 +96,15 @@ impl GradientShape {
 
 /// The colour of `stops` (positions ascending) at `t`, mixed as encoded,
 /// the ends carried out.
+///
+/// Stops of different opacity mix premultiplied, as CSS mixes them: red
+/// fading to `transparent` stays red as it fades, rather than passing
+/// through a dark half-transparent red on the way to transparent black.
+///
+/// ```
+/// let red_to_clear = [(0.0, [1.0, 0.0, 0.0, 1.0]), (1.0, [0.0; 4])];
+/// assert_eq!(threers_ui::gradient_at(&red_to_clear, 0.5), [1.0, 0.0, 0.0, 0.5]);
+/// ```
 pub fn gradient_at(stops: &[(f32, Rgba)], t: f32) -> Rgba {
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
         return [0.0; 4];
@@ -112,7 +121,24 @@ pub fn gradient_at(stops: &[(f32, Rgba)], t: f32) -> Rgba {
         .unwrap_or(0);
     let ((t0, c0), (t1, c1)) = (stops[i], stops[i + 1]);
     let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-    std::array::from_fn(|c| c0[c] + (c1[c] - c0[c]) * f)
+    mix_stops(c0, c1, f)
+}
+
+/// `c0` mixed `f` of the way to `c1`: premultiplied where their opacities
+/// differ (see [`gradient_at`]).
+pub(crate) fn mix_stops(c0: Rgba, c1: Rgba, f: f32) -> Rgba {
+    let straight: Rgba = std::array::from_fn(|c| c0[c] + (c1[c] - c0[c]) * f);
+    let a = straight[3];
+    if c0[3] == c1[3] || a <= 0.0 {
+        return straight;
+    }
+    let (w0, w1) = (c0[3] * (1.0 - f), c1[3] * f);
+    [
+        (c0[0] * w0 + c1[0] * w1) / a,
+        (c0[1] * w0 + c1[1] * w1) / a,
+        (c0[2] * w0 + c1[2] * w1) / a,
+        a,
+    ]
 }
 
 /// How a box's drawing is put over what is behind it (`mix-blend-mode`).
@@ -132,6 +158,38 @@ pub enum BlendMode {
     Darken,
     /// The lighter of the two.
     Lighten,
+    /// Multiplied where what is behind is dark, screened where it is light:
+    /// more contrast, keeping its highlights and shadows.
+    Overlay,
+    /// What is behind brightened to show it (`color-dodge`).
+    ColorDodge,
+    /// What is behind darkened to show it (`color-burn`).
+    ColorBurn,
+    /// Multiplied where it is dark, screened where it is light: overlay
+    /// the other way round (`hard-light`).
+    HardLight,
+    /// A gentle overlay: darker or lighter as it is (`soft-light`).
+    SoftLight,
+    /// The difference of the two, the darker taken from the lighter.
+    Difference,
+    /// As difference, with less contrast.
+    Exclusion,
+}
+
+impl BlendMode {
+    /// Whether it reads what is behind (the modes past the first six):
+    /// a painter that cannot draws it as [`Normal`](Self::Normal).
+    pub fn reads_backdrop(self) -> bool {
+        !matches!(
+            self,
+            BlendMode::Normal
+                | BlendMode::Multiply
+                | BlendMode::Screen
+                | BlendMode::Plus
+                | BlendMode::Darken
+                | BlendMode::Lighten
+        )
+    }
 }
 
 /// A shape to cut a box to (`clip-path`).

@@ -205,14 +205,14 @@ fn fmt(v: f32) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Tok {
+pub(crate) enum Tok {
     Cmd(char),
     Num(f32),
 }
 
 /// Path data as commands and numbers (`1.5.5` is two numbers, `-` starts
 /// one, as SVG reads them).
-fn tokens(d: &str) -> Vec<Tok> {
+pub(crate) fn tokens(d: &str) -> Vec<Tok> {
     let mut out = vec![];
     let b = d.as_bytes();
     let mut i = 0;

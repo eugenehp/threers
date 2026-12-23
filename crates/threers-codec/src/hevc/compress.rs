@@ -206,6 +206,46 @@ impl CompressedEncoder {
         self
     }
 
+    /// The `hvcC` decoder configuration for this stream (its VPS, SPS and
+    /// PPS), as an MP4 muxer wants it.
+    pub fn hvcc(&self) -> Vec<u8> {
+        let (vps, sps, pps) = self.parameter_sets();
+        let (vps, sps, pps) = (vec![vps], vec![sps], vec![pps]);
+        build_hvcc(
+            &HvccProfile::main_420(self.config().level_idc),
+            &[
+                HvccArray {
+                    nal_type: 32,
+                    complete: true,
+                    nals: &vps,
+                },
+                HvccArray {
+                    nal_type: 33,
+                    complete: true,
+                    nals: &sps,
+                },
+                HvccArray {
+                    nal_type: 34,
+                    complete: true,
+                    nals: &pps,
+                },
+            ],
+        )
+    }
+
+    /// One frame as an MP4 sample at quantizer `qp`: its slice NALs, each
+    /// prefixed by its 4-byte length (parameter sets go in
+    /// [`hvcc`](Self::hvcc)).
+    pub fn encode_sample_at(&self, frame: &Yuv420Frame, qp: i32) -> Vec<u8> {
+        let au = self.encode_slice_au_at(frame, qp);
+        let mut sample = Vec::new();
+        for nal in split_annexb(&au) {
+            sample.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            sample.extend_from_slice(&nal);
+        }
+        sample
+    }
+
     /// The parameter sets, as they go into `hvcC`.
     pub fn parameter_sets(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         (

@@ -59,7 +59,9 @@ fn animated_images_play_their_times_and_hold_for_reduced_motion() {
     let root = ui.root();
     let twice =
         AnimatedImage::new(vec![(frame(1), 0.1), (frame(2), 0.1), (frame(3), 0.1)], 2).unwrap();
-    let n = ui.add_animated_image(root, style! {}, twice);
+    let n = ui.add_animated_image(root, style! { width: 10px; height: 10px; }, twice);
+    // (it plays while it shows: laid out on the screen)
+    layout(&mut ui);
     assert!(ui.needs_frame());
     ui.step(0.25);
     assert_eq!(ui.animation_frame(n), Some(2));
@@ -72,7 +74,8 @@ fn animated_images_play_their_times_and_hold_for_reduced_motion() {
     assert!(!ui.animation_playing(n));
     // Reduced motion: the first frame, held.
     let forever = AnimatedImage::new(vec![(frame(1), 0.1), (frame(2), 0.1)], 0).unwrap();
-    let m = ui.add_animated_image(root, style! {}, forever);
+    let m = ui.add_animated_image(root, style! { width: 10px; height: 10px; }, forever);
+    layout(&mut ui);
     ui.set_reduce_motion(true);
     ui.step(0.15);
     assert_eq!(ui.animation_frame(m), Some(0));

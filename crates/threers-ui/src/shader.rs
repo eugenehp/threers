@@ -214,6 +214,11 @@ impl Shader {
 
     /// The argument slot of the parameter `name`.
     fn slot(&self, name: &str) -> Option<usize> {
+        self.slot_of(name)
+    }
+
+    /// The argument slot (0 to 7) of the parameter `name`, if it has one.
+    pub fn slot_of(&self, name: &str) -> Option<usize> {
         self.0.params.iter().find_map(|p| match p.kind {
             ParamKind::Arg { slot, .. } if p.name == name => Some(slot as usize),
             _ => None,
@@ -430,6 +435,14 @@ impl Effect {
     /// The arguments by slot, each padded to four.
     pub fn values(&self) -> &[[f32; 4]; MAX_ARGS] {
         &self.values
+    }
+
+    /// Sets component `component` of the argument in `slot` (out of range:
+    /// nothing).
+    pub fn set_component(&mut self, slot: usize, component: usize, value: f32) {
+        if slot < MAX_ARGS && component < 4 {
+            self.values[slot][component] = value;
+        }
     }
 }
 
@@ -690,7 +703,12 @@ impl Ui {
         let mut effect = match (custom, &s.mask) {
             (Some(e), _) => e.clone(),
             (None, Some((shape, stops))) => mask_effect(rect, *shape, stops),
-            (None, None) if s.mix_blend_mode != crate::BlendMode::Normal => PLAIN.with(Effect::new),
+            (None, None)
+                if s.mix_blend_mode != crate::BlendMode::Normal
+                    || (painter.supports_mattes() && self.matte(node).is_some()) =>
+            {
+                PLAIN.with(Effect::new)
+            }
             _ => return false,
         };
         effect.blend = s.mix_blend_mode;

@@ -97,7 +97,7 @@ CHANGELOG.md         Release history
 - **Post-fx**: A single WGSL module (`src/renderer/shader.rs`) switches on `effect_kind` (copy, FXAA, glitch, bloom, …). The JS `EffectComposer` mirrors three.js pass order. A `Pass` is normally a *description* — a name and a fragment shader the composer compiles and runs — and `DrawPass` is the escape hatch for something that owns GPU state and draws itself, which is how a simulation joins the chain rather than wrapping it.
 - **Shared GPU utilities**: `gpu::GpuContext` opens a device with the limits the renderer needs (two binding counts the downlevel defaults set too low); `renderer::fullscreen` is the targets, ping-pong pairs, vertex stage and draw call that every screen-space effect was writing for itself; `renderer::readback` is the one half-float decoder and the one row-padding fix; `renderer::colorspace` is the sRGB curve as a WGSL prelude. New effects should reach for these rather than growing a ninth copy.
 - **CSG**: Rust `CsgEvaluator` for native/tests; browser parity scenes use the JS port under `web/csg/` with wasm BVH for splits.
-- **Codecs**: `native-codec` encodes/decodes in-process (no ffmpeg); `video` shells out to ffmpeg except for GIF/APNG/WebM/H.264 when both features are enabled.
+- **Codecs**: `native-codec` encodes/decodes in-process; `threers-video` exports every codec in-process too (H.264, HEVC, VP9, GIF, APNG, AAC sound), with no ffmpeg anywhere at run time. ffmpeg appears only in tests, as a reference decoder.
 
 ## Development
 

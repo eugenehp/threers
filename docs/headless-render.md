@@ -4,7 +4,7 @@ Part of the [threers](../README.md) documentation.
 
 # Headless render & video export
 
-Native-only. `HeadlessRenderer` owns the wgpu device and an offscreen target; `export_video` pipes RGBA frames to ffmpeg (or in-process GIF/APNG when `native-codec` is enabled).
+Native-only. `HeadlessRenderer` owns the wgpu device and an offscreen target; `export_video` encodes RGBA frames in-process, every codec threers' own (or the platform's hardware HEVC), with sound and captions; nothing is spawned.
 
 ## Antialiasing
 
@@ -411,12 +411,12 @@ Per-format examples (optional `--out PATH`):
 
 | Example | Run with | Output |
 |---------|----------|--------|
-| `export_h264` | `-p threers-video` | `.mp4` (native H.264; ffmpeg `libx264` where asked) |
-| `export_hevc` | `-p threers-video` | `.mp4` (libx265) |
-| `export_hevc_vt` | `-p threers-video` | `.mp4` (hevc_videotoolbox) |
+| `export_h264` | `-p threers-video` | `.mp4` (native H.264) |
+| `export_hevc` | `-p threers-video` | `.mp4` (native HEVC) |
+| `export_hevc_vt` | `-p threers-video` | `.mp4` (hardware HEVC where there is one) |
 | `export_vp9` | `-p threers-video` | `.webm` opaque |
 | `export_vp9_alpha` | `-p threers-video` | `.webm` + alpha |
-| `export_gif` | `-p threers-video` | `.gif` (no ffmpeg) |
+| `export_gif` | `-p threers-video` | `.gif` |
 | `export_apng` | `-p threers-video` | animated PNG |
 | `export_webm_native` | `--features native-codec` | `.webm` pure-Rust VP9, from `threers` alone |
 
@@ -435,7 +435,7 @@ let opts = VideoOptions::new("out.mp4").fps(30).codec(VideoCodec::H264);
 // export_video(w, h, frame_count, &opts, |i| { /* advance scene */; hr.render_to_rgba(...) })
 ```
 
-GIF / APNG without spawning ffmpeg:
+GIF / APNG:
 
 ```rust
 // threers-video, as above

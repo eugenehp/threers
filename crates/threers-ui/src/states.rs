@@ -574,6 +574,8 @@ impl Ui {
             (Property::Scale, now.scale, want.scale),
             (Property::TranslateX, now.translate_x, want.translate_x),
             (Property::TranslateY, now.translate_y, want.translate_y),
+            (Property::ScaleX, now.scale_x, want.scale_x),
+            (Property::ScaleY, now.scale_y, want.scale_y),
         ];
         self.set_transform3d(
             id,
@@ -585,6 +587,8 @@ impl Ui {
                 scale: now.scale,
                 translate_x: now.translate_x,
                 translate_y: now.translate_y,
+                scale_x: now.scale_x,
+                scale_y: now.scale_y,
                 ..want
             },
         );

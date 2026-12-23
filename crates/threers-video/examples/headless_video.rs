@@ -1,4 +1,4 @@
-//! Headless render → video via `HeadlessRenderer` + `export_video` (H.264 / ffmpeg).
+//! Headless render → video via `HeadlessRenderer` + `export_video` (H.264, in-process).
 //!
 //! For every container format see the `export_*` examples:
 //! `export_h264`, `export_hevc`, `export_hevc_vt`, `export_vp9`,

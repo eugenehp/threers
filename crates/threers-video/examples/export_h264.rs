@@ -1,4 +1,4 @@
-//! Headless cube → H.264 MP4 (ffmpeg `libx264`).
+//! Headless cube → H.264 MP4 (threers' own encoder, P-frames).
 //!
 //! ```text
 //! cargo run --release --example export_h264 --features video

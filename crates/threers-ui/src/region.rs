@@ -186,6 +186,18 @@ impl Painter for Culled<'_> {
         self.inner.pop_effect();
     }
 
+    fn supports_mattes(&self) -> bool {
+        self.inner.supports_mattes()
+    }
+
+    fn push_matte(&mut self, mode: crate::matte::MatteMode) {
+        self.inner.push_matte(mode);
+    }
+
+    fn pop_matte(&mut self) {
+        self.inner.pop_matte();
+    }
+
     fn set_subpixel(&mut self, on: bool) {
         self.inner.set_subpixel(on);
     }

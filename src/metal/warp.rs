@@ -150,7 +150,13 @@ kernel void fill_pixels(
             for (uint i = 0; i + 1 < p.n; i++) {
                 const float t0 = data[i * 2].x, t1 = data[i * 2 + 2].x;
                 if (t >= t0 && t < t1) {
-                    s = mix(data[i * 2 + 1], data[i * 2 + 3], (t - t0) / (t1 - t0));
+                    const float4 c0 = data[i * 2 + 1], c1 = data[i * 2 + 3];
+                    const float f = (t - t0) / (t1 - t0);
+                    s = mix(c0, c1, f);
+                    // Stops of different opacity mix premultiplied, as CSS does.
+                    if (c0.a != c1.a && s.a > 0.0f) {
+                        s.rgb = mix(c0.rgb * c0.a, c1.rgb * c1.a, f) / s.a;
+                    }
                     break;
                 }
             }

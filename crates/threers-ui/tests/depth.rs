@@ -11,6 +11,72 @@ fn layout(ui: &mut Ui) {
 }
 
 #[test]
+fn a_stretch_keeps_its_origin_and_turns_with_the_box() {
+    let mut ui = Ui::new();
+    let root = ui.root();
+    let rule = ui.add_box(
+        root,
+        style! { width: 200px; height: 100px; background: #ff0000; },
+    );
+    layout(&mut ui);
+    let at = |m: [f32; 6], x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+    // About its middle: half as wide, as tall, the middle where it was.
+    ui.set_transform3d(
+        rule,
+        Transform3d {
+            scale_x: 0.5,
+            perspective: 1e6,
+            ..Transform3d::default()
+        },
+    );
+    let m = ui.affine_of(rule).unwrap();
+    assert!(near(at(m, 0.0, 0.0), (50.0, 0.0)), "{m:?}");
+    assert!(near(at(m, 200.0, 100.0), (150.0, 100.0)), "{m:?}");
+    // About its left edge, drawing itself out to the right.
+    ui.set_transform3d(
+        rule,
+        Transform3d {
+            scale_x: 0.25,
+            origin: (0.0, 0.5),
+            perspective: 1e6,
+            ..Transform3d::default()
+        },
+    );
+    let m = ui.affine_of(rule).unwrap();
+    assert!(near(at(m, 0.0, 0.0), (0.0, 0.0)), "{m:?}");
+    assert!(near(at(m, 200.0, 0.0), (50.0, 0.0)), "{m:?}");
+    // Stretched in its own plane, then turned: a quarter turn makes its
+    // width (stretched to 2x) run down the screen.
+    ui.set_transform3d(
+        rule,
+        Transform3d {
+            scale_x: 2.0,
+            rotate_z: std::f32::consts::FRAC_PI_2,
+            perspective: 1e6,
+            ..Transform3d::default()
+        },
+    );
+    let m = ui.affine_of(rule).unwrap();
+    assert!(near(at(m, 200.0, 50.0), (100.0, 250.0)), "{m:?}");
+    // Mirrored, a box whose back is hidden still shows its front.
+    ui.set_transform3d(
+        rule,
+        Transform3d {
+            scale_x: -1.0,
+            hide_backface: true,
+            ..Transform3d::default()
+        },
+    );
+    let red = ui
+        .scene()
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::Rect { color, .. } if *color == [1.0, 0.0, 0.0, 1.0]));
+    assert!(red, "a mirrored box is drawn");
+}
+
+#[test]
 fn a_turn_narrows_a_lift_grows_and_the_middle_stays() {
     let mut ui = Ui::new();
     let root = ui.root();

@@ -102,6 +102,10 @@ pub enum Item {
         time: f32,
     },
     PopEffect,
+    /// What follows is the open layer's matte until [`Item::PopMatte`] (see
+    /// [`Painter::push_matte`]).
+    PushMatte(crate::matte::MatteMode),
+    PopMatte,
     /// Into or out of a [`Style::subpixel`] subtree.
     Subpixel(bool),
     /// A box shadow (see [`Painter::shadow`]).
@@ -152,8 +156,32 @@ pub struct Scene {
 impl Scene {
     /// Makes the calls this scene records on `painter`, in order.
     pub fn replay(&self, painter: &mut dyn Painter) {
+        // A painter without mattes draws none: what is inside one is left out.
+        let mattes = painter.supports_mattes();
+        let mut in_matte = 0usize;
         for item in &self.items {
             match item {
+                Item::PushMatte(mode) => {
+                    if mattes {
+                        painter.push_matte(*mode);
+                    } else {
+                        in_matte += 1;
+                    }
+                    continue;
+                }
+                Item::PopMatte => {
+                    if mattes {
+                        painter.pop_matte();
+                    } else {
+                        in_matte = in_matte.saturating_sub(1);
+                    }
+                    continue;
+                }
+                _ if in_matte > 0 => continue,
+                _ => {}
+            }
+            match item {
+                Item::PushMatte(_) | Item::PopMatte => {}
                 Item::Rect {
                     rect,
                     rx,
@@ -449,6 +477,18 @@ impl Painter for SceneRecorder<'_> {
 
     fn pop_effect(&mut self) {
         self.0.items.push(Item::PopEffect);
+    }
+
+    fn supports_mattes(&self) -> bool {
+        true
+    }
+
+    fn push_matte(&mut self, mode: crate::matte::MatteMode) {
+        self.0.items.push(Item::PushMatte(mode));
+    }
+
+    fn pop_matte(&mut self) {
+        self.0.items.push(Item::PopMatte);
     }
 
     fn set_subpixel(&mut self, on: bool) {
@@ -759,6 +799,8 @@ impl Walk {
                 self.effect.pop();
                 None
             }
+            // (what a matte draws is inside its layer's box, marked already)
+            Item::PushMatte(_) | Item::PopMatte => None,
             Item::Subpixel(on) => {
                 self.subpixel = Some(*on);
                 None

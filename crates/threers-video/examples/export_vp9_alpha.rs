@@ -1,4 +1,4 @@
-//! Headless cube → VP9 WebM with alpha (ffmpeg `yuva420p`).
+//! Headless cube → VP9 WebM with alpha (threers' own encoder, alpha as a second VP9 stream).
 //!
 //! ```text
 //! cargo run --release --example export_vp9_alpha --features video

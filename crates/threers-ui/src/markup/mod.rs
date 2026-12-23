@@ -436,6 +436,22 @@ fn aria_role(name: &str) -> Option<Role> {
     all.into_iter().find(|r| r.aria() == name)
 }
 
+/// `nodes` as HTML lays them out: white space alone between them is a
+/// space only in a line of text (beside text or text-level elements); between
+/// blocks it is nothing.
+fn laid_out(nodes: &[Node]) -> Vec<Node> {
+    let blank = |n: &Node| matches!(n, Node::Text(p) if p.iter().all(|p| matches!(p, Piece::Lit(t) if t.trim().is_empty())));
+    let flows = nodes.iter().any(|n| match n {
+        Node::Text(_) => !blank(n),
+        Node::Element { tag, .. } => inline(tag),
+        _ => false,
+    });
+    if flows {
+        return nodes.to_vec();
+    }
+    nodes.iter().filter(|n| !blank(n)).cloned().collect()
+}
+
 /// Text-level tags: text beside them flows in a line with them.
 fn inline(tag: &str) -> bool {
     matches!(
@@ -470,6 +486,7 @@ impl<'a, S: Model + 'static> Cx<'a, S> {
     }
 
     fn nodes(&self, nodes: &[Node], locals: &[(String, Value)], out: &mut Vec<El<S>>) {
+        let nodes = &laid_out(nodes)[..];
         // The places of bound controls among these nodes.
         let mut nth = 0usize;
         for n in nodes {
@@ -833,9 +850,19 @@ impl<'a, S: Model + 'static> Cx<'a, S> {
                 let e = bound("checked")?;
                 let on = eval(&e, &self.scope(locals)).truthy();
                 let set = setter(e, cell);
-                Some(crate::view::checkbox(label, on, move |s: &mut S, v| {
-                    set(s, Value::Bool(v))
-                }))
+                // An `aria-label` names it without showing (the text beside it
+                // in the template is what shows).
+                let named = values.contains_key("aria-label");
+                let el = crate::view::checkbox(
+                    if named { String::new() } else { label.clone() },
+                    on,
+                    move |s: &mut S, v| set(s, Value::Bool(v)),
+                );
+                Some(if named {
+                    el.accessibility_label(label)
+                } else {
+                    el
+                })
             }
             ("Toggle", _) => {
                 let e = bound("checked")?;

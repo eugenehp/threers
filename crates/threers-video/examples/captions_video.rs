@@ -14,7 +14,7 @@
 //! | `captions_soft.mp4` | [`CaptionMode::Embed`] | a selectable `mov_text` track the viewer can toggle |
 //! | `captions_soft.webm` | [`CaptionMode::Embed`] | the same as a WebVTT track |
 //!
-//! The MP4/WebM outputs need `ffmpeg` on `PATH`; the GIFs are encoded in-process.
+//! Every output is encoded in-process.
 
 use std::f32::consts::TAU;
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ use threers::{
     AmbientLight, BoxGeometry, CaptionTrack, Color, DirectionalLight, Euler, HeadlessRenderer,
     Mesh, Object3D, PerspectiveCamera, Scene, StandardMaterial, Vector3,
 };
-use threers_video::{CaptionMode, VideoCodec, VideoError, VideoExporter};
+use threers_video::{CaptionMode, VideoCodec, VideoExporter};
 
 const W: u32 = 480;
 const H: u32 = 270;
@@ -117,14 +117,10 @@ impl Clip {
     }
 }
 
-/// Export one variant, reporting ffmpeg-only failures as skips rather than
-/// killing the run.
+/// Export one variant.
 fn export(label: &str, exporter: VideoExporter, clip: &mut Clip) {
     match exporter.export(|i| clip.frame(i)) {
         Ok(()) => println!("  {label}: ok"),
-        Err(e @ VideoError::Spawn(_)) => {
-            println!("  {label}: skipped — {e}");
-        }
         Err(e) => {
             eprintln!("  {label}: FAILED — {e}");
             std::process::exit(1);

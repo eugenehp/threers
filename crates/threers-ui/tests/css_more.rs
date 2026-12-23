@@ -108,11 +108,29 @@ fn a_transform_turns_and_moves_what_is_painted_and_hit() {
         threers_ui::css::apply(s, "transform", "rotate(90deg)")
     });
     assert!((ui.transform3d(b).unwrap().rotate_z - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
-    // A scale that differs across its axes is not one it draws.
+    // A scale that differs across its axes stretches it before it turns:
+    // 25..75 across about its middle, and still 40 down.
+    ui.update_style(b, |s| {
+        threers_ui::css::apply(s, "transform-origin", "center");
+        threers_ui::css::apply(s, "transform", "rotate(0deg) scale(0.5, 1)")
+    });
+    let t = ui.transform3d(b).unwrap();
+    assert_eq!((t.scale, t.scale_x, t.scale_y), (1.0, 0.5, 1.0));
+    assert_eq!(ui.hit_test(30.0, 35.0), Some(b));
+    assert_eq!(ui.hit_test(20.0, 35.0), Some(root));
+    let mut s = Style::default();
+    assert!(threers_ui::css::try_apply(
+        &mut s,
+        "transform",
+        "scaleX(2) scaleY(3)"
+    ));
+    let t = s.transform.unwrap();
+    assert_eq!((t.scale_x, t.scale_y), (2.0, 3.0));
+    // A turn after a stretch would shear it, which it cannot draw.
     assert!(!threers_ui::css::try_apply(
         &mut Style::default(),
         "transform",
-        "scale(2, 3)"
+        "scale(2, 3) rotate(10deg)"
     ));
 }
 
@@ -401,4 +419,29 @@ fn container_queries_follow_the_containers_width() {
     assert_eq!(ui.rect(item).height, 30.0, "the panel is 400 wide");
     laid(&mut ui, 400.0);
     assert_eq!(ui.rect(item).height, 10.0, "200 wide");
+}
+
+#[test]
+fn a_decoration_given_later_reaches_the_text() {
+    let mut ui = Ui::new();
+    let root = ui.root();
+    ui.add_stylesheet(
+        root,
+        Stylesheet::parse(".done .title { text-decoration: line-through }").unwrap(),
+    );
+    let row = ui.add_box(root, style! {});
+    let title = ui.add_box(row, style! {});
+    ui.add_class(title, "title");
+    let text = ui.add_text(title, "milk");
+    laid(&mut ui, 400.0);
+    assert!(!ui.style(text).line_through);
+    ui.add_class(row, "done");
+    laid(&mut ui, 400.0);
+    assert!(
+        ui.style(text).line_through,
+        "struck through once its row is done"
+    );
+    ui.remove_class(row, "done");
+    laid(&mut ui, 400.0);
+    assert!(!ui.style(text).line_through);
 }

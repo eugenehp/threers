@@ -1,8 +1,8 @@
 //! Video for [threers](https://docs.rs/threers):
 //!
-//! - [`export`] — rendered frames to MP4 (H.264), MOV (HEVC), WebM (VP9), GIF
-//!   and APNG, with soft or burned-in captions; the pure-Rust encoders, or
-//!   ffmpeg where it is installed. Native only.
+//! - [`export`] — rendered frames to MP4 (H.264, HEVC), WebM (VP9), GIF and
+//!   APNG, with sound and soft or burned-in captions, all in-process (threers'
+//!   own encoders, or the platform's hardware HEVC). Native only.
 //! - [`sequence`] — render a sequence of stills, a video, or both from one pass.
 //! - [`player`] — [`VideoPlayer`]: video on a mesh, with its sound, decoded in
 //!   pure Rust on every core, in hardware (VideoToolbox, NVDEC, VAAPI) or, in a

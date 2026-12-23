@@ -1091,15 +1091,23 @@ fn gradients_of_other_shapes_match_the_cpu() {
         "radial-gradient(circle at 30% 40%, #ff0000, #ffff00 50%, #0000ff)",
         "conic-gradient(from 45deg, #ff0000, #00ff00, #0000ff, #ff0000)",
         "linear-gradient(135deg, #ffffff, #000000)",
+        // Fading out, mixed premultiplied: across (stretches mixed at
+        // each pixel) and in rings (the ramp).
+        "linear-gradient(90deg, #ff0000, transparent)",
+        "radial-gradient(#ff8000, transparent 80%)",
     ] {
         let b = ui.add_box(root, style! { width: 60px; height: 50px; });
         ui.update_style(b, |s| threers::ui::css::apply(s, "background", g));
         assert!(!ui.style(b).background_gradient.is_empty(), "{g}");
     }
-    let (w, h) = (220u32, 70u32);
+    let (w, h) = (360u32, 70u32);
     ui.layout(w as f32, h as f32, &mut pass.text_measure(1.0));
     let gpu_image = pass.render_to_rgba(device, queue, &ui.scene(), 1.0, (w, h), [0.0; 4]);
     let cpu_image = threers::ui::paint_to_rgba(&ui, 1.0, w, h);
+    // Half way across the fade, red over the grey, with none of the dark
+    // that mixing towards transparent black would bring.
+    let mid = &gpu_image[((35 * w + 250) * 4) as usize..][..3];
+    assert!(mid[0] > 140 && mid[1] < 40 && mid[1] == mid[2], "{mid:?}");
     let mut worst = 0u8;
     let mut off = 0;
     for (p, q) in cpu_image.chunks(4).zip(gpu_image.chunks(4)) {
@@ -1119,6 +1127,137 @@ fn gradients_of_other_shapes_match_the_cpu() {
         assert!(
             row.iter().max().unwrap() - row.iter().min().unwrap() > 60,
             "flat at {x0}: {row:?}"
+        );
+    }
+}
+
+/// The blend modes that read what is behind mix it in as CSS does (W3C
+/// Compositing 1), in encoded values: red over grey (sRGB 128).
+#[test]
+fn blend_modes_that_read_what_is_behind() {
+    let Some(gpu) = threers::gpu::testing::context("the UI pass") else {
+        return;
+    };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut pass = UiPass::new(device);
+    let mut ui = Ui::new();
+    let root = ui.root();
+    ui.set_style(
+        root,
+        style! { display: flex; gap: 10px; padding: 10px; background: #808080; },
+    );
+    // Worked by hand from the formulas, b = 128/255 behind, s = (1, 0, 0).
+    let cases = [
+        ("difference", [127, 128, 128]),
+        ("exclusion", [127, 128, 128]),
+        ("overlay", [255, 1, 1]),
+        ("hard-light", [255, 0, 0]),
+        ("soft-light", [181, 64, 64]),
+        ("color-dodge", [255, 128, 128]),
+        ("color-burn", [128, 0, 0]),
+        ("normal", [255, 0, 0]),
+    ];
+    let boxes: Vec<_> = cases
+        .iter()
+        .map(|(mode, _)| {
+            let b = ui.add_box(
+                root,
+                style! { width: 20px; height: 20px; background: #ff0000; },
+            );
+            assert!(
+                threers::ui::css::try_apply(&mut ui.style(b).clone(), "mix-blend-mode", mode),
+                "{mode}"
+            );
+            ui.update_style(b, |s| threers::ui::css::apply(s, "mix-blend-mode", mode));
+            b
+        })
+        .collect();
+    let (w, h) = (260u32, 40u32);
+    ui.layout(w as f32, h as f32, &mut pass.text_measure(1.0));
+    let img = pass.render_to_rgba(device, queue, &ui.scene(), 1.0, (w, h), [0.0; 4]);
+    for ((mode, want), b) in cases.iter().zip(&boxes) {
+        let r = ui.rect(*b);
+        let (x, y) = ((r.x + 10.0) as u32, (r.y + 10.0) as u32);
+        let i = ((y * w + x) * 4) as usize;
+        let got = [img[i], img[i + 1], img[i + 2]];
+        assert!(
+            (0..3).all(|c| got[c].abs_diff(want[c]) <= 2),
+            "{mode}: {got:?}, want {want:?}"
+        );
+    }
+}
+
+/// A track matte shows a box only through another: by its alpha or its
+/// brightness, either way round; the matte itself is not drawn.
+#[test]
+fn mattes_show_a_box_through_another() {
+    use threers::ui::matte::MatteMode;
+    let Some(gpu) = threers::gpu::testing::context("the UI pass") else {
+        return;
+    };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut pass = UiPass::new(device);
+    for (mode, top, bottom) in [
+        (MatteMode::Alpha, true, false),
+        (MatteMode::AlphaInverted, false, true),
+        (MatteMode::Luma, true, false),
+        (MatteMode::LumaInverted, false, true),
+    ] {
+        let mut ui = Ui::new();
+        let root = ui.root();
+        ui.set_style(root, style! { background: #404040; });
+        let content = ui.add_box(
+            root,
+            style! { position: absolute; left: 10px; top: 10px; width: 80px; height: 40px; background: #ffffff; },
+        );
+        // Over the top half: opaque, and for the brightness modes white
+        // there and black below (a matte that is all opaque).
+        let matte = match mode {
+            MatteMode::Alpha | MatteMode::AlphaInverted => ui.add_box(
+                root,
+                style! { position: absolute; left: 10px; top: 10px; width: 80px; height: 20px; background: #ff00ff; },
+            ),
+            _ => {
+                let m = ui.add_box(
+                    root,
+                    style! { position: absolute; left: 10px; top: 10px; width: 80px; height: 40px; background: #000000; },
+                );
+                ui.add_box(m, style! { width: 80px; height: 20px; background: #ffffff; });
+                m
+            }
+        };
+        ui.set_matte(content, matte, mode);
+        let (w, h) = (100u32, 60u32);
+        ui.layout(w as f32, h as f32, &mut pass.text_measure(1.0));
+        let img = pass.render_to_rgba(device, queue, &ui.scene(), 1.0, (w, h), [0.0; 4]);
+        let at = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [img[i], img[i + 1], img[i + 2]]
+        };
+        let shows = |p: [u8; 3]| p == [255, 255, 255];
+        let behind = |p: [u8; 3]| p == [64, 64, 64];
+        assert!(
+            if top {
+                shows(at(50, 20))
+            } else {
+                behind(at(50, 20))
+            },
+            "{mode:?} top: {:?}",
+            at(50, 20)
+        );
+        assert!(
+            if bottom {
+                shows(at(50, 40))
+            } else {
+                behind(at(50, 40))
+            },
+            "{mode:?} bottom: {:?}",
+            at(50, 40)
+        );
+        // The matte's own colours appear nowhere.
+        assert!(
+            img.chunks(4).all(|p| p[0] == p[1] || p[1] > 0),
+            "{mode:?}: magenta drawn"
         );
     }
 }
@@ -1487,4 +1626,63 @@ fn right_to_left_pieces_keep_their_spaces() {
     // As many gaps between letters, as wide.
     let gaps = |v: &[usize]| v.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 3).count();
     assert_eq!(gaps(&whole), gaps(&pieces));
+}
+
+/// Every effect of the library translates for WebGL2, compiles in the pass
+/// and draws; a few are checked for what they do.
+#[test]
+fn the_effects_library_compiles_and_does_what_it_says() {
+    use threers::ui::effects;
+    for (name, e) in effects::all() {
+        assert_eq!(e.shader.error(), None, "{name}");
+        translates_for_webgl2(
+            &UiPass::effect_wgsl(&e.shader),
+            &["threers_vs"],
+            &["threers_fs"],
+        );
+    }
+    let Some(gpu) = threers::gpu::testing::context("the UI pass") else {
+        return;
+    };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let mut pass = UiPass::new(device);
+    let (w, h) = (160u32, 120u32);
+    // A red box in the middle of a grey frame, through `effect`.
+    let mut draw = |effect: threers::ui::shader::Effect| {
+        let mut ui = Ui::new();
+        let root = ui.root();
+        ui.set_style(root, style! { background: #404040; });
+        let b = ui.add_box(
+            root,
+            style! { position: absolute; left: 40px; top: 30px; width: 80px; height: 60px; background: #ff0000; },
+        );
+        ui.set_effect(b, Some(effect.clone()));
+        ui.layout(w as f32, h as f32, &mut pass.text_measure(1.0));
+        let img = pass.render_to_rgba(device, queue, &ui.scene(), 1.0, (w, h), [0.0; 4]);
+        assert_eq!(pass.effect_error(&effect.shader), None);
+        img
+    };
+    let at = |img: &[u8], x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [img[i], img[i + 1], img[i + 2]]
+    };
+    for (name, e) in effects::all() {
+        let img = draw(e);
+        assert!(img.chunks(4).any(|p| p[3] > 0), "{name} drew nothing");
+    }
+    // Inverted: red is cyan.
+    let img = draw(effects::invert(1.0));
+    assert_eq!(at(&img, 80, 60), [0, 255, 255]);
+    // Half wiped, left to right: the left shows, the right is gone.
+    let img = draw(effects::linear_wipe(0.5, 0.0, 1.0));
+    assert_eq!(at(&img, 50, 60), [255, 0, 0]);
+    assert_eq!(at(&img, 110, 60), [64, 64, 64]);
+    // A shadow in the shape, down and to the right of it, not above.
+    let img = draw(effects::drop_shadow([0.0, 0.0, 0.0, 0.8], [6.0, 6.0], 2.0));
+    assert!(at(&img, 123, 93)[0] < 40, "{:?}", at(&img, 123, 93));
+    assert_eq!(at(&img, 80, 27), [64, 64, 64]);
+    // A glow reaches past the box.
+    let img = draw(effects::outer_glow([1.0, 1.0, 0.0, 1.0], 10.0, 2.0));
+    let past = at(&img, 80, 26);
+    assert!(past[0] > 100 && past[1] > 100, "{past:?}");
 }

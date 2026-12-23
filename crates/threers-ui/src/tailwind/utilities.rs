@@ -469,6 +469,8 @@ fn keyword(u: &str) -> Option<&'static [(&'static str, &'static str)]> {
             ("translate-y", "0px"),
             ("translate-z", "0px"),
             ("scale", "1"),
+            ("scale-x", "1"),
+            ("scale-y", "1"),
         ],
         "backface-hidden" => &[("backface-visibility", "hidden")],
         "backface-visible" => &[("backface-visibility", "visible")],
@@ -624,6 +626,9 @@ const NEGATABLE: &[&str] = &[
     "translate-x",
     "translate-y",
     "translate-z",
+    "scale",
+    "scale-x",
+    "scale-y",
 ];
 
 /// Tailwind classes this UI has no property for, and what to do instead.
@@ -634,7 +639,7 @@ fn unsupported(u: &str, root: Option<&str>) -> Option<&'static str> {
             .any(|p| u == *p || u.starts_with(&format!("{p}-")))
     };
     Some(match root {
-        Some("scale-x" | "scale-y" | "scale-z") => "scales are even: `scale-*`",
+        Some("scale-z") => "no depth to scale: `scale-*`, `scale-x-*` or `scale-y-*`",
         Some("skew-x" | "skew-y") => "no skew",
         Some(_) => return None,
         None if starts(&["fixed", "sticky"]) => {
@@ -1149,12 +1154,15 @@ pub(super) fn utility(
                     emit(p, value.clone().into());
                 }
             }
-            "scale" => {
+            "scale" | "scale-x" | "scale-y" => {
                 let s = match arbitrary(v) {
                     Some(a) => a,
-                    None => (v.parse::<f32>().ok()? / 100.0).to_string(),
+                    None => {
+                        let k = v.parse::<f32>().ok()? / 100.0;
+                        (if neg { -k } else { k }).to_string()
+                    }
                 };
-                emit("scale", s.into());
+                emit(root, s.into());
             }
             "perspective" => {
                 let p = match (v, tw.perspectives.get(v)) {

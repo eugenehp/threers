@@ -1,4 +1,4 @@
-//! Headless cube → HEVC MP4 (ffmpeg `libx265`).
+//! Headless cube → HEVC MP4 (threers' own encoder).
 //!
 //! ```text
 //! cargo run --release --example export_hevc --features video

@@ -19,14 +19,53 @@ const BUILDS = [
     { shim: ['/web', 'threejs-shim.js'], wasm: '/web/pkg/threers_bg.wasm' },
 ];
 
+// The hero gives way to the visitor: its start is cut into steps with the
+// page's turn between them, so a click or a key is answered within a step,
+// not after the whole start; and once a link is pressed (or the page is being
+// left) it stops starting at all — that work would only hold up leaving.
+let leaving = false;
+for (const type of ['pointerdown', 'keydown']) {
+    addEventListener(type, (e) => {
+        const link = e.target instanceof Element && e.target.closest('a[href]');
+        if (link && (type === 'pointerdown' || e.key === 'Enter')) leaving = true;
+    }, { capture: true, passive: true });
+}
+addEventListener('pagehide', () => { leaving = true; });
+// Back from the back/forward cache: the visitor is here again.
+addEventListener('pageshow', (e) => { if (e.persisted) leaving = false; });
+
+class Left extends Error {}
+
+/** The page's turn: input and painting go before the next step. */
+function step(name, t0) {
+    if (t0 !== undefined) performance.measure?.(`threers hero: ${name}`, { start: t0 });
+    const turn = globalThis.scheduler?.yield
+        ? scheduler.yield()
+        : new Promise((r) => setTimeout(r, 0));
+    return turn.then(() => {
+        if (leaving) throw new Left();
+        return performance.now();
+    });
+}
+
 export function startHero(box, builds = BUILDS) {
     if (!box || reduceMotion || slow || small) return;
+    // Prerendered (a link's hover asked for it): not until it is shown.
+    if (document.prerendering) {
+        document.addEventListener('prerenderingchange', () => startHero(box, builds), { once: true });
+        return;
+    }
     const canvas = box.querySelector('canvas');
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
     const seen = new IntersectionObserver((entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         seen.disconnect();
-        idle(() => run(box, canvas, builds).catch((e) => console.info('threers hero: staying on the pictures —', e)), { timeout: 4000 });
+        idle(() => {
+            if (leaving) return;
+            run(box, canvas, builds).catch((e) => {
+                if (!(e instanceof Left)) console.info('threers hero: staying on the pictures —', e);
+            });
+        }, { timeout: 4000 });
     });
     seen.observe(box);
 }
@@ -37,10 +76,14 @@ async function load(builds) {
         try {
             // Joined at run time so the staging's preload hints, which look
             // for the shim's name in a page, leave this page's first load alone.
+            let t = performance.now();
             const mod = await import(shim.join('/'));
+            t = await step('shim', t);
             await mod.initThreers({ module_or_path: wasm });
+            await step('wasm', t);
             return mod.default;
         } catch (e) {
+            if (e instanceof Left) throw e;
             last = e;
         }
     }
@@ -51,7 +94,9 @@ async function run(box, canvas, builds) {
     const THREE = await load(builds);
 
     const w = () => Math.max(1, box.clientWidth), h = () => Math.max(1, box.clientHeight);
+    let t = performance.now();
     const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
+    t = await step('renderer', t);
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     renderer.setSize(w(), h(), false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -59,7 +104,11 @@ async function run(box, canvas, builds) {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b0e13); // the stage's colour in both themes (.hero-stage)
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+    // A 64² room: what the knot reflects looks the same as at the default
+    // 256² (compared at 2× density), and it is built in 38 ms rather than
+    // 339 — on the main thread, where 339 ms held up a click on a link.
+    scene.environment = pmrem.fromScene(new THREE.RoomEnvironment(), 0.04, 0.1, 100, { size: 64 }).texture;
+    t = await step('environment', t);
 
     const knot = new THREE.Mesh(
         new THREE.TorusKnotGeometry(0.8, 0.28, 220, 32),
@@ -84,6 +133,7 @@ async function run(box, canvas, builds) {
     scene.add(key);
     scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x302018, 0.6));
 
+    t = await step('scene', t);
     const camera = new THREE.PerspectiveCamera(40, w() / h(), 0.1, 50);
     camera.position.set(0, 0.4, 5.2);
     camera.lookAt(0, 0, 0);
@@ -110,7 +160,11 @@ async function run(box, canvas, builds) {
             b.position.set(Math.cos(a) * 1.75, Math.sin(a * 1.3) * 0.5, Math.sin(a) * 1.75);
         });
         renderer.render(scene, camera);
-        if (!shown) { shown = true; box.classList.add('live'); }
+        if (!shown) {
+            shown = true;
+            performance.measure?.('threers hero: first frame', { start: t });
+            box.classList.add('live');
+        }
     };
     frame();
 }

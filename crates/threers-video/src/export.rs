@@ -1,8 +1,15 @@
-//! Native video export (behind the `video` feature). Renders a frame sequence
-//! and encodes it — by default with the system `ffmpeg`. When both `video` and
-//! `native-codec` are enabled, [`VideoCodec::Gif`], [`VideoCodec::Apng`], and
-//! [`VideoCodec::H264`] are encoded in-process (no ffmpeg); other codecs still
-//! require ffmpeg.
+//! Video export: a frame sequence encoded, with its sound and captions, into
+//! a file, entirely in-process. Every codec is threers' own (H.264, HEVC,
+//! VP9, GIF, APNG, AAC) or the platform's hardware encoder where one is asked
+//! for; nothing is run outside the process and nothing needs installing.
+//!
+//! | [`VideoCodec`] | Container | Sound ([`VideoOptions::audio`]) |
+//! |---|---|---|
+//! | [`H264`](VideoCodec::H264) | MP4 | AAC |
+//! | [`Hevc`](VideoCodec::Hevc) | MP4 | AAC |
+//! | [`HevcVideoToolbox`](VideoCodec::HevcVideoToolbox) | MP4 (hardware HEVC; the native encoder where there is none, and for sound or embedded captions) | AAC |
+//! | [`Vp9`](VideoCodec::Vp9) | WebM, alpha with `transparent` | Opus |
+//! | [`Gif`](VideoCodec::Gif), [`Apng`](VideoCodec::Apng) | GIF, PNG | none |
 //!
 //! In-process H.264 uses P-frames: a keyframe every
 //! [`keyframe_interval`](VideoOptions::keyframe_interval) frames (two seconds by
@@ -15,7 +22,7 @@
 //!
 //! For browser / wasm downloads (GIF, APNG, WebM, MP4) use
 //! [`threers::encode_animation_rgba`] with [`threers::BrowserCodec`] instead — that
-//! API returns bytes and never shells out.
+//! API returns bytes rather than writing a file.
 //!
 //! Engine-agnostic: you supply a closure that returns the RGBA bytes for a frame
 //! index (e.g. from [`HeadlessRenderer::render_to_rgba`](threers::HeadlessRenderer)).
@@ -94,7 +101,6 @@ type ProgressCallback = Box<dyn FnMut(&VideoExportProgress) + Send>;
 type EventCallback = Box<dyn FnMut(&VideoExportEvent) + Send>;
 
 use std::io::Write;
-use std::process::{Command, Stdio};
 
 use threers::captions::{CaptionFont, CaptionFormat, CaptionPainter, CaptionStyle, CaptionTrack};
 
@@ -196,25 +202,24 @@ fn replace_extension(path: &str, extension: &str) -> String {
 /// Output video codec / container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoCodec {
-    /// H.264 (`libx264`) → `.mp4`. Widely compatible.
+    /// H.264 → `.mp4`, with P-frames. Plays everywhere.
     H264,
-    /// H.265 / HEVC (`libx265`) → `.mp4` (`hvc1` tag).
+    /// HEVC → `.mp4` (`hvc1`), every picture on its own.
     Hevc,
-    /// Hardware HEVC on Apple platforms (`hevc_videotoolbox`) — fast.
+    /// HEVC from the platform's hardware encoder (VideoToolbox, NVENC or
+    /// VAAPI, with the `videotoolbox`, `nvidia` or `vaapi` feature) → `.mp4`;
+    /// the native encoder where there is none. Fast.
     HevcVideoToolbox,
-    /// VP9 (`libvpx-vp9`) → `.webm`. Set `transparent` for an alpha channel.
+    /// VP9 → `.webm`, every picture on its own (width and height multiples
+    /// of 8). Set `transparent` for an alpha channel.
     Vp9,
-    /// Animated GIF. With `native-codec`, encoded in-process; otherwise ffmpeg.
+    /// Animated GIF.
     Gif,
-    /// Animated PNG. With `native-codec`, encoded in-process; otherwise ffmpeg.
+    /// Animated PNG.
     Apng,
 }
 
 impl VideoCodec {
-    fn is_crf_based(self) -> bool {
-        matches!(self, VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9)
-    }
-
     /// Short label for progress messages (`"gif"`, `"h264"`, …).
     pub fn label(self) -> &'static str {
         match self {
@@ -227,8 +232,9 @@ impl VideoCodec {
         }
     }
 
-    /// The ffmpeg subtitle encoder this container takes, or `None` when it has
-    /// no subtitle track at all (GIF, APNG).
+    /// The kind of subtitle track this container takes, by ffmpeg's name
+    /// for it (MP4's 3GPP timed text is `mov_text`), or `None` when it has no
+    /// subtitle track at all (GIF, APNG).
     ///
     /// ```
     /// use threers_video::VideoCodec;
@@ -272,7 +278,8 @@ pub struct VideoOptions {
     /// Preserve the alpha channel where the codec supports it (VP9 → yuva420p,
     /// GIF → transparent index, APNG → RGBA).
     pub transparent: bool,
-    /// Extra raw ffmpeg args appended before the output path (escape hatch).
+    /// Ignored: kept so code written for the ffmpeg-backed exporter still
+    /// builds. Every codec is threers' own now.
     pub extra_args: Vec<String>,
     /// GIF palette size when using the native encoder (`2..=256`, default 256).
     pub gif_colors: u16,
@@ -285,10 +292,12 @@ pub struct VideoOptions {
     /// [`VideoOptions::keyframe_interval`] — this is the single biggest lever on
     /// file size for rendered animation.
     pub keyframe_interval: Option<u32>,
-    /// Software-encoder speed/efficiency preset (`"medium"`, `"slower"`, …).
-    /// `None` uses the encoder default. Ignored by the hardware and native
-    /// codecs.
+    /// Ignored, as [`extra_args`](Self::extra_args) is.
     pub preset: Option<String>,
+    /// Sound to play under the pictures (see [`VideoOptions::audio`]).
+    pub audio: Option<threers_codec::pcm::Pcm>,
+    /// Bits a second for the sound (160 000 unless set).
+    pub audio_bitrate: u32,
 }
 
 impl VideoOptions {
@@ -305,7 +314,33 @@ impl VideoOptions {
             captions: None,
             keyframe_interval: None,
             preset: None,
+            audio: None,
+            audio_bitrate: 160_000,
         }
+    }
+
+    /// Sound under the pictures, from their first frame, encoded as AAC (MP4
+    /// codecs) or Opus (WebM) and cut to their length. Decode a file with
+    /// [`threers_codec::audio_file::read`], or mix clips on a timeline with
+    /// [`threers_codec::mix::Mix`]. GIF and APNG have no sound, and refuse
+    /// it.
+    ///
+    /// ```
+    /// use threers_codec::pcm::Pcm;
+    /// use threers_video::VideoOptions;
+    /// let beep = Pcm { sample_rate: 48_000, channels: vec![vec![0.0; 48_000]] };
+    /// let opts = VideoOptions::new("out.mp4").audio(beep);
+    /// assert!(opts.audio.is_some());
+    /// ```
+    pub fn audio(mut self, pcm: threers_codec::pcm::Pcm) -> Self {
+        self.audio = Some(pcm);
+        self
+    }
+
+    /// Bits a second for the sound.
+    pub fn audio_bitrate(mut self, bits: u32) -> Self {
+        self.audio_bitrate = bits.max(16_000);
+        self
     }
     /// Frames per second (minimum 1).
     pub fn fps(mut self, fps: u32) -> Self {
@@ -317,7 +352,7 @@ impl VideoOptions {
         self.codec = codec;
         self
     }
-    /// Target bitrate string for ffmpeg (e.g. `"12M"`).
+    /// Target bitrate (e.g. `"12M"`, `"800k"`).
     pub fn bitrate(mut self, bitrate: impl Into<String>) -> Self {
         self.quality = VideoQuality::Bitrate(bitrate.into());
         self
@@ -332,7 +367,7 @@ impl VideoOptions {
         self.transparent = transparent;
         self
     }
-    /// Extra ffmpeg CLI args inserted before the output path.
+    /// Ignored (see [`VideoOptions::extra_args`]).
     pub fn extra_args(mut self, args: Vec<String>) -> Self {
         self.extra_args = args;
         self
@@ -361,8 +396,7 @@ impl VideoOptions {
         self
     }
 
-    /// Software-encoder preset (`"veryfast"` … `"veryslow"`). Slower presets
-    /// spend more CPU searching and produce a smaller file at the same quality.
+    /// Ignored (see [`VideoOptions::preset`]).
     pub fn preset(mut self, preset: impl Into<String>) -> Self {
         self.preset = Some(preset.into());
         self
@@ -718,9 +752,10 @@ impl VideoExporter {
 /// Errors from [`export_video`].
 #[derive(Debug)]
 pub enum VideoError {
-    /// `ffmpeg` could not be launched (is it installed / on `PATH`?).
+    /// No longer produced: the exporter ran ffmpeg once, and this was its
+    /// launch failing.
     Spawn(std::io::Error),
-    /// Failed to write a frame to ffmpeg's stdin.
+    /// No longer produced (writing frames to ffmpeg).
     Write(std::io::Error),
     /// Failed to write the output file (native animation path).
     Io(std::io::Error),
@@ -730,13 +765,16 @@ pub enum VideoError {
         expected: usize,
         got: usize,
     },
-    /// ffmpeg exited with a non-zero status.
+    /// No longer produced (ffmpeg's exit status).
     Ffmpeg(Option<i32>),
     /// `frames` was zero.
     NoFrames,
     /// The caption track could not be applied — an unreadable font, or an
     /// [`CaptionMode::Embed`] request for a container with no subtitle track.
     Captions(String),
+    /// The sound could not be written: a codec without sound, or sound the
+    /// AAC encoder refused (its rate or channels).
+    Audio(String),
 }
 
 impl std::fmt::Display for VideoError {
@@ -758,6 +796,7 @@ impl std::fmt::Display for VideoError {
             VideoError::Ffmpeg(code) => write!(f, "ffmpeg exited with status {code:?}"),
             VideoError::NoFrames => write!(f, "frame count was zero"),
             VideoError::Captions(m) => write!(f, "captions could not be applied: {m}"),
+            VideoError::Audio(m) => write!(f, "the sound could not be written: {m}"),
         }
     }
 }
@@ -822,7 +861,6 @@ where
         });
         return Err(err);
     }
-    let expected = (width as usize) * (height as usize) * 4;
     let frames_u = frames as u32;
     let codec = options.codec;
 
@@ -848,98 +886,399 @@ where
     };
 
     let result = (|| {
-        // The soft-subtitle track needs a real file for ffmpeg to read; it is
-        // removed once the child exits.
-        let embedded = EmbeddedSubtitles::prepare(options)?;
-
-        if matches!(options.codec, VideoCodec::Gif | VideoCodec::Apng) {
-            export_native_animation(width, height, frames, options, &mut frame, tracer)?;
-            return write_sidecar(options);
-        }
-
-        if matches!(options.codec, VideoCodec::H264) {
-            export_native_h264(width, height, frames, options, &mut frame, tracer)?;
-            return write_sidecar(options);
-        }
-
-        tracer.emit_event(VideoExportEvent::Start {
-            phase: VideoExportPhase::Capture,
-            frames: frames_u,
-            codec,
-        });
-
-        let mut cmd = Command::new("ffmpeg");
-        cmd.arg("-y")
-            .args(["-f", "rawvideo"])
-            .args(["-pixel_format", "rgba"])
-            .args(["-video_size", &format!("{width}x{height}")])
-            .args(["-framerate", &options.fps.to_string()])
-            .args(["-i", "-"]);
-        if let Some(sub) = &embedded {
-            sub.append_input(&mut cmd);
-        }
-        append_codec_args(&mut cmd, options);
-        if let Some(sub) = &embedded {
-            sub.append_output_args(&mut cmd);
-        }
-        for a in &options.extra_args {
-            cmd.arg(a);
-        }
-        cmd.arg(&options.output);
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit());
-
-        let mut child = cmd.spawn().map_err(VideoError::Spawn)?;
-        {
-            let mut stdin = child.stdin.take().expect("ffmpeg stdin");
-            for i in 0..frames {
-                let buf = frame(i);
-                if buf.len() != expected {
-                    let _ = child.kill();
-                    return Err(VideoError::FrameSize {
-                        frame: i,
-                        expected,
-                        got: buf.len(),
-                    });
+        let sound = options.audio.as_ref().is_some_and(|a| a.frames() > 0);
+        let embeds = options
+            .captions
+            .as_ref()
+            .is_some_and(|c| c.mode.embeds() && !c.track.is_empty());
+        match options.codec {
+            VideoCodec::Gif | VideoCodec::Apng => {
+                if sound {
+                    return Err(VideoError::Audio(format!(
+                        "{} has no sound — export MP4 (H264 or Hevc) for it",
+                        options.codec.label().to_ascii_uppercase()
+                    )));
                 }
-                stdin.write_all(&buf).map_err(VideoError::Write)?;
-                let done = (i + 1) as u32;
-                tracer.emit_progress(make_progress(
-                    VideoExportPhase::Capture,
-                    done,
-                    frames_u,
-                    done as f32 / (frames_u as f32 + 1.0),
-                    codec,
-                ));
+                export_native_animation(width, height, frames, options, &mut frame, tracer)?;
+            }
+            VideoCodec::H264 if sound => {
+                let video = Mp4Video::H264 {
+                    qp: quantizer(options),
+                    keyframe_interval: options.keyframe_interval.unwrap_or(options.fps.max(1) * 2),
+                };
+                export_mp4(width, height, frames, options, video, &mut frame, tracer)?;
+            }
+            VideoCodec::H264 => {
+                export_native_h264(width, height, frames, options, &mut frame, tracer)?;
+            }
+            VideoCodec::Hevc | VideoCodec::HevcVideoToolbox if sound || embeds => {
+                let video = Mp4Video::Hevc {
+                    qp: quantizer(options),
+                };
+                export_mp4(width, height, frames, options, video, &mut frame, tracer)?;
+            }
+            VideoCodec::Hevc | VideoCodec::HevcVideoToolbox => {
+                export_hevc(width, height, frames, options, &mut frame, tracer)?;
+            }
+            VideoCodec::Vp9 => {
+                export_webm(width, height, frames, options, &mut frame, tracer)?;
             }
         }
-        let status = child.wait().map_err(VideoError::Spawn)?;
-        if !status.success() {
-            return Err(VideoError::Ffmpeg(status.code()));
-        }
         write_sidecar(options)?;
-        tracer.emit_progress(make_progress(
-            VideoExportPhase::Done,
-            frames_u,
-            frames_u,
-            1.0,
-            codec,
-        ));
-        Ok(())
-    })();
-
-    match &result {
-        Ok(()) => tracer.emit_event(VideoExportEvent::Complete {
+        tracer.emit_event(VideoExportEvent::Complete {
             output: options.output.clone(),
             frames: frames_u,
             codec,
-        }),
-        Err(e) => tracer.emit_event(VideoExportEvent::Error {
+        });
+        Ok(())
+    })();
+
+    if let Err(e) = &result {
+        tracer.emit_event(VideoExportEvent::Error {
             message: e.to_string(),
-        }),
+        });
     }
     result
+}
+
+/// The quantizer an MP4 written with [`write_mp4_with_audio`] is coded at:
+/// the CRF as given (H.264 and HEVC quantizers sit on its scale), else 26.
+/// A bitrate target has no rate control on that path, so it takes 26 too.
+fn quantizer(options: &VideoOptions) -> i32 {
+    match &options.quality {
+        VideoQuality::Crf(crf) => (*crf as i32).clamp(0, 51),
+        VideoQuality::Default | VideoQuality::Bitrate(_) => 26,
+    }
+}
+
+use threers_codec::mix::{write_mp4_with_audio, Mp4Video};
+
+/// An MP4 of H.264 or HEVC pictures with the options' sound (AAC) and
+/// embedded captions, encoded as the frames come.
+#[allow(clippy::too_many_arguments)]
+fn export_mp4<F>(
+    width: u32,
+    height: u32,
+    frames: usize,
+    options: &VideoOptions,
+    video: Mp4Video,
+    frame: &mut F,
+    tracer: &mut VideoExportTracer,
+) -> Result<(), VideoError>
+where
+    F: FnMut(usize) -> Vec<u8>,
+{
+    if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        return Err(VideoError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MP4 export requires even width and height (4:2:0)",
+        )));
+    }
+    if options.transparent {
+        return Err(VideoError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MP4 export has no alpha channel — use VideoCodec::Vp9 for transparency",
+        )));
+    }
+    let expected = (width as usize) * (height as usize) * 4;
+    let frames_u = frames as u32;
+    let codec = options.codec;
+    let captions = options
+        .captions
+        .as_ref()
+        .filter(|c| c.mode.embeds() && !c.track.is_empty())
+        .map(|c| &c.track);
+    for phase in [VideoExportPhase::Capture, VideoExportPhase::Encode] {
+        tracer.emit_event(VideoExportEvent::Start {
+            phase,
+            frames: frames_u,
+            codec,
+        });
+    }
+    let file = std::fs::File::create(&options.output).map_err(VideoError::Io)?;
+    let mut size_error = None;
+    let source = (0..frames).map_while(|i| {
+        let buf = frame(i);
+        if buf.len() != expected {
+            size_error = Some(VideoError::FrameSize {
+                frame: i,
+                expected,
+                got: buf.len(),
+            });
+            return None;
+        }
+        let done = (i + 1) as u32;
+        tracer.emit_progress(make_progress(
+            VideoExportPhase::Capture,
+            done,
+            frames_u,
+            done as f32 / (frames_u as f32 + 1.0),
+            codec,
+        ));
+        Some(buf)
+    });
+    let wrote = write_mp4_with_audio(
+        std::io::BufWriter::new(file),
+        width,
+        height,
+        options.fps,
+        video,
+        source,
+        options.audio.as_ref(),
+        options.audio_bitrate,
+        captions,
+    );
+    if let Some(e) = size_error {
+        let _ = std::fs::remove_file(&options.output);
+        return Err(e);
+    }
+    if let Err(e) = wrote {
+        let _ = std::fs::remove_file(&options.output);
+        return Err(
+            if e.kind() == std::io::ErrorKind::InvalidInput && options.audio.is_some() {
+                VideoError::Audio(e.to_string())
+            } else {
+                VideoError::Io(e)
+            },
+        );
+    }
+    tracer.emit_progress(make_progress(
+        VideoExportPhase::Done,
+        frames_u,
+        frames_u,
+        1.0,
+        codec,
+    ));
+    Ok(())
+}
+
+/// HEVC in MP4 from [`threers_codec::hw::Mp4Encoder`]: the hardware encoder
+/// for [`VideoCodec::HevcVideoToolbox`] (the native one where there is
+/// none), the native one, frame-parallel, for [`VideoCodec::Hevc`].
+fn export_hevc<F>(
+    width: u32,
+    height: u32,
+    frames: usize,
+    options: &VideoOptions,
+    frame: &mut F,
+    tracer: &mut VideoExportTracer,
+) -> Result<(), VideoError>
+where
+    F: FnMut(usize) -> Vec<u8>,
+{
+    use threers_codec::hw::{EncodeBackend, EncodeOptions, Mp4Encoder};
+
+    if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        return Err(VideoError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "HEVC export requires even width and height (4:2:0)",
+        )));
+    }
+    if options.transparent {
+        return Err(VideoError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MP4 export has no alpha channel — use VideoCodec::Vp9 for transparency",
+        )));
+    }
+    let expected = (width as usize) * (height as usize) * 4;
+    let frames_u = frames as u32;
+    let codec = options.codec;
+    // Quality on the encoders' 0..1 scale, which the native one maps onto
+    // quantizers 40 to 18: a CRF lands on its own quantizer.
+    let qp = quantizer(options) as f32;
+    let encode = EncodeOptions {
+        fps: options.fps.max(1),
+        quality: ((40.0 - qp) / 22.0).clamp(0.0, 1.0),
+        bitrate: match &options.quality {
+            VideoQuality::Bitrate(b) => parse_bitrate(b).map(|v| v.min(u32::MAX as u64) as u32),
+            _ => None,
+        },
+        realtime: false,
+    };
+    let encoder = match codec {
+        VideoCodec::HevcVideoToolbox => Mp4Encoder::new(width, height, encode),
+        _ => Mp4Encoder::with_backend(width, height, encode, EncodeBackend::Native),
+    };
+    let mut encoder = encoder.map_err(|e| VideoError::Io(std::io::Error::other(e)))?;
+    for phase in [VideoExportPhase::Capture, VideoExportPhase::Encode] {
+        tracer.emit_event(VideoExportEvent::Start {
+            phase,
+            frames: frames_u,
+            codec,
+        });
+    }
+    for i in 0..frames {
+        let buf = frame(i);
+        if buf.len() != expected {
+            return Err(VideoError::FrameSize {
+                frame: i,
+                expected,
+                got: buf.len(),
+            });
+        }
+        encoder
+            .push_rgba(&buf)
+            .map_err(|e| VideoError::Io(std::io::Error::other(e)))?;
+        let done = (i + 1) as u32;
+        tracer.emit_progress(make_progress(
+            VideoExportPhase::Capture,
+            done,
+            frames_u,
+            done as f32 / (frames_u as f32 + 1.0),
+            codec,
+        ));
+    }
+    let bytes = encoder
+        .finish()
+        .map_err(|e| VideoError::Io(std::io::Error::other(e)))?;
+    std::fs::write(&options.output, bytes).map_err(VideoError::Io)?;
+    tracer.emit_progress(make_progress(
+        VideoExportPhase::Done,
+        frames_u,
+        frames_u,
+        1.0,
+        codec,
+    ));
+    Ok(())
+}
+
+/// VP9 in WebM, every picture on its own, with an alpha channel when the
+/// options ask for one and WebVTT captions when they embed them. Pictures
+/// are kept only as their coded bytes.
+fn export_webm<F>(
+    width: u32,
+    height: u32,
+    frames: usize,
+    options: &VideoOptions,
+    frame: &mut F,
+    tracer: &mut VideoExportTracer,
+) -> Result<(), VideoError>
+where
+    F: FnMut(usize) -> Vec<u8>,
+{
+    use threers_codec::hevc::Yuv420Frame;
+    use threers_codec::webm::{
+        mux_webm, mux_webm_av, mux_webm_with_captions, WebmCodec, WebmFrame, WebmParams,
+    };
+
+    if !width.is_multiple_of(8) || !height.is_multiple_of(8) {
+        return Err(VideoError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "VP9 export requires width and height that are multiples of 8",
+        )));
+    }
+    let expected = (width as usize) * (height as usize) * 4;
+    let frames_u = frames as u32;
+    let codec = options.codec;
+    let fps = options.fps.max(1) as u64;
+    for phase in [VideoExportPhase::Capture, VideoExportPhase::Encode] {
+        tracer.emit_event(VideoExportEvent::Start {
+            phase,
+            frames: frames_u,
+            codec,
+        });
+    }
+    let mut coded: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::with_capacity(frames);
+    for i in 0..frames {
+        let buf = frame(i);
+        if buf.len() != expected {
+            return Err(VideoError::FrameSize {
+                frame: i,
+                expected,
+                got: buf.len(),
+            });
+        }
+        let mut picture = Yuv420Frame::from_rgba(width, height, &buf);
+        if !options.transparent {
+            picture.alpha = None;
+        }
+        let color = threers_codec::vp9::encode_intra_frame(&picture).0;
+        // The alpha plane, coded as a picture of its own (WebM's way).
+        let alpha = picture.alpha.as_ref().map(|a| {
+            let mut plane = Yuv420Frame::new(width, height);
+            plane.y.copy_from_slice(a);
+            plane.u.fill(128);
+            plane.v.fill(128);
+            threers_codec::vp9::encode_intra_frame(&plane).0
+        });
+        coded.push((color, alpha));
+        let done = (i + 1) as u32;
+        tracer.emit_progress(make_progress(
+            VideoExportPhase::Capture,
+            done,
+            frames_u,
+            done as f32 / (frames_u as f32 + 1.0),
+            codec,
+        ));
+    }
+    // Timecodes in milliseconds, from each frame's own time (a fixed step
+    // of 1000 / fps would drift: 33 ms frames run 1% fast at 30 fps).
+    let webm_frames: Vec<WebmFrame> = coded
+        .iter()
+        .enumerate()
+        .map(|(i, (data, alpha))| WebmFrame {
+            data,
+            alpha: alpha.as_deref(),
+            timecode: i as u64 * 1000 / fps,
+            keyframe: true,
+        })
+        .collect();
+    let params = WebmParams {
+        width,
+        height,
+        codec: WebmCodec::Vp9,
+        timecode_scale_ns: 1_000_000,
+        frames: &webm_frames,
+    };
+    let captions = options
+        .captions
+        .as_ref()
+        .filter(|c| c.mode.embeds() && !c.track.is_empty())
+        .map(|c| &c.track);
+    // The sound as Opus, cut to the pictures' length.
+    let sound = match options.audio.as_ref().filter(|a| a.frames() > 0) {
+        Some(pcm) => {
+            let keep = (frames as u64 * pcm.sample_rate as u64 / fps) as usize;
+            let cut = threers_codec::pcm::Pcm {
+                sample_rate: pcm.sample_rate,
+                channels: pcm
+                    .channels
+                    .iter()
+                    .map(|c| c[..keep.min(c.len())].to_vec())
+                    .collect(),
+            };
+            Some(
+                threers_codec::opus::encoder::encode(&cut, options.audio_bitrate)
+                    .map_err(VideoError::Audio)?,
+            )
+        }
+        None => None,
+    };
+    let bytes = match &sound {
+        Some(enc) => {
+            let audio = threers_codec::webm::WebmAudio {
+                head: &enc.head,
+                channels: enc.channels,
+                pre_skip: enc.pre_skip,
+                packets: &enc.packets,
+                padding: enc.padding,
+            };
+            mux_webm_av(&params, Some(&audio), captions)
+        }
+        None => match captions {
+            Some(track) => mux_webm_with_captions(&params, track),
+            None => mux_webm(&params),
+        },
+    };
+    std::fs::write(&options.output, bytes).map_err(VideoError::Io)?;
+    tracer.emit_progress(make_progress(
+        VideoExportPhase::Done,
+        frames_u,
+        frames_u,
+        1.0,
+        codec,
+    ));
+    Ok(())
 }
 
 /// Read a bitrate like `"5M"`, `"800k"` or `"2500000"` into bits per second.
@@ -1150,6 +1489,7 @@ where
         height,
         timescale: options.fps.max(1),
         avcc: encoder.avcc(),
+        hvcc: None,
     };
     let file = std::fs::File::create(&options.output).map_err(VideoError::Io)?;
     let mut writer = Mp4StreamWriter::new(std::io::BufWriter::new(file), config, None)
@@ -1377,148 +1717,6 @@ fn write_sidecar(options: &VideoOptions) -> Result<(), VideoError> {
     std::fs::write(path, captions.track.to_format(captions.format)).map_err(VideoError::Io)
 }
 
-/// A temporary subtitle file handed to ffmpeg as a second input, deleted when
-/// the export finishes.
-struct EmbeddedSubtitles {
-    path: std::path::PathBuf,
-    encoder: &'static str,
-    language: String,
-    label: String,
-}
-
-impl EmbeddedSubtitles {
-    fn prepare(options: &VideoOptions) -> Result<Option<Self>, VideoError> {
-        let Some(captions) = options.captions.as_ref() else {
-            return Ok(None);
-        };
-        if !captions.mode.embeds() || captions.track.is_empty() {
-            return Ok(None);
-        }
-        let encoder = options.codec.subtitle_encoder().ok_or_else(|| {
-            VideoError::Captions(format!(
-                "{} has no subtitle track — use CaptionMode::Burn or ::Sidecar",
-                options.codec.label().to_ascii_uppercase()
-            ))
-        })?;
-        // WebM only takes WebVTT; MP4 timed text is fed from SubRip.
-        let format = match encoder {
-            "webvtt" => CaptionFormat::Vtt,
-            _ => CaptionFormat::Srt,
-        };
-        let path = std::env::temp_dir().join(format!(
-            "threers-captions-{}.{}",
-            std::process::id(),
-            format.extension()
-        ));
-        std::fs::write(&path, captions.track.to_format(format)).map_err(VideoError::Io)?;
-        Ok(Some(Self {
-            path,
-            encoder,
-            language: String::from_utf8_lossy(&threers::captions::iso639_2(
-                &captions.track.language,
-            ))
-            .into_owned(),
-            label: captions.track.label.clone(),
-        }))
-    }
-
-    /// The subtitle file as ffmpeg input #1.
-    fn append_input(&self, cmd: &mut Command) {
-        cmd.arg("-i").arg(&self.path);
-    }
-
-    /// Map both streams and tag the subtitle track.
-    fn append_output_args(&self, cmd: &mut Command) {
-        cmd.args(["-map", "0:v:0", "-map", "1:s:0"]);
-        cmd.args(["-c:s", self.encoder]);
-        cmd.args(["-metadata:s:s:0", &format!("language={}", self.language)]);
-        if !self.label.is_empty() {
-            cmd.args(["-metadata:s:s:0", &format!("title={}", self.label)]);
-        }
-    }
-}
-
-impl Drop for EmbeddedSubtitles {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-fn append_codec_args(cmd: &mut Command, opts: &VideoOptions) {
-    // x265 takes keyint through its own parameter string rather than `-g`.
-    let x265_params = opts
-        .keyframe_interval
-        .map(|g| format!("keyint={g}:min-keyint={g}"));
-    match opts.codec {
-        VideoCodec::H264 => {
-            cmd.args(["-c:v", "libx264", "-pix_fmt", "yuv420p"]);
-        }
-        VideoCodec::Hevc => {
-            cmd.args(["-c:v", "libx265", "-pix_fmt", "yuv420p", "-tag:v", "hvc1"]);
-            if let Some(p) = &x265_params {
-                cmd.args(["-x265-params", p]);
-            }
-        }
-        VideoCodec::HevcVideoToolbox => {
-            cmd.args([
-                "-c:v",
-                "hevc_videotoolbox",
-                "-tag:v",
-                "hvc1",
-                "-pix_fmt",
-                "yuv420p",
-            ]);
-        }
-        VideoCodec::Vp9 => {
-            let pix = if opts.transparent {
-                "yuva420p"
-            } else {
-                "yuv420p"
-            };
-            cmd.args(["-c:v", "libvpx-vp9", "-pix_fmt", pix]);
-        }
-        VideoCodec::Gif => {
-            cmd.args([
-                "-vf",
-                "split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse",
-            ]);
-        }
-        VideoCodec::Apng => {
-            cmd.args(["-plays", "0", "-f", "apng"]);
-        }
-    }
-    // Keyframe distance. x265 was handled above via `-x265-params`; everything
-    // else takes `-g`. Left unset, x264/x265 use 250 frames while VideoToolbox
-    // picks something far shorter, so an unset value is not a neutral default.
-    if let Some(g) = opts.keyframe_interval
-        && !matches!(
-            opts.codec,
-            VideoCodec::Hevc | VideoCodec::Gif | VideoCodec::Apng
-        )
-    {
-        cmd.args(["-g", &g.to_string()]);
-    }
-    if let Some(preset) = &opts.preset
-        && matches!(
-            opts.codec,
-            VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9
-        )
-    {
-        cmd.args(["-preset", preset]);
-    }
-    match &opts.quality {
-        VideoQuality::Default => {}
-        VideoQuality::Bitrate(b) => {
-            cmd.args(["-b:v", b]);
-        }
-        VideoQuality::Crf(crf) => {
-            if opts.codec.is_crf_based() {
-                cmd.args(["-crf", &crf.to_string()]);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod caption_tests {
     use super::*;
@@ -1642,5 +1840,146 @@ mod tests {
         assert!(out.is_file());
         let bytes = std::fs::read(&out).unwrap();
         assert_eq!(&bytes[..3], b"GIF");
+    }
+
+    /// A second of a tone, for the sound.
+    fn tone() -> threers_codec::pcm::Pcm {
+        threers_codec::pcm::Pcm {
+            sample_rate: 48_000,
+            channels: vec![(0..48_000)
+                .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.3)
+                .collect()],
+        }
+    }
+
+    fn out(name: &str) -> String {
+        let dir = std::env::temp_dir().join("threers-video-native");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join(name).to_string_lossy().into_owned()
+    }
+
+    /// The pictures of a file, decoded by threers.
+    fn pictures(path: &str) -> usize {
+        let bytes = std::fs::read(path).unwrap();
+        let mut n = 0;
+        threers_codec::decode::decode_video(&bytes, |_, _| {
+            n += 1;
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("{path}: {e}"));
+        n
+    }
+
+    #[test]
+    fn mp4_exports_carry_sound_and_captions_without_leaving_the_process() {
+        let track = CaptionTrack::new().cue(0.1, 0.6, "native captions");
+        for codec in [
+            VideoCodec::H264,
+            VideoCodec::Hevc,
+            VideoCodec::HevcVideoToolbox,
+        ] {
+            let path = out(&format!("sound-{}.mp4", codec.label()));
+            let opts = VideoOptions::new(path.clone())
+                .fps(10)
+                .codec(codec)
+                .audio(tone())
+                .captions(track.clone())
+                .caption_mode(CaptionMode::Embed);
+            export_video(64, 48, 10, &opts, |i| {
+                solid(64, 48, (i * 20) as u8, 90, 160)
+            })
+            .unwrap_or_else(|e| panic!("{codec:?}: {e}"));
+            assert_eq!(pictures(&path), 10, "{codec:?}");
+            let bytes = std::fs::read(&path).unwrap();
+            let sound = threers_codec::audio_file::read(&bytes).expect("its sound");
+            assert!(
+                (sound.duration() - 1.0).abs() < 0.03,
+                "{codec:?}: {}s",
+                sound.duration()
+            );
+            assert!(
+                bytes.windows(15).any(|w| w == b"native captions"),
+                "{codec:?}"
+            );
+        }
+        // Without sound, each still writes its pictures.
+        for codec in [VideoCodec::Hevc, VideoCodec::HevcVideoToolbox] {
+            let path = out(&format!("plain-{}.mp4", codec.label()));
+            export_video(
+                64,
+                48,
+                6,
+                &VideoOptions::new(path.clone()).fps(10).codec(codec),
+                |i| solid(64, 48, 30, (i * 30) as u8, 200),
+            )
+            .unwrap_or_else(|e| panic!("{codec:?}: {e}"));
+            assert_eq!(pictures(&path), 6, "{codec:?}");
+        }
+    }
+
+    #[test]
+    fn webm_exports_carry_opus_sound() {
+        let path = out("sound.webm");
+        let opts = VideoOptions::new(path.clone())
+            .fps(10)
+            .codec(VideoCodec::Vp9)
+            .audio(tone());
+        export_video(64, 48, 10, &opts, |i| {
+            solid(64, 48, (i * 20) as u8, 60, 120)
+        })
+        .unwrap();
+        assert_eq!(pictures(&path), 10);
+        let bytes = std::fs::read(&path).unwrap();
+        let sound = threers_codec::opus::decode_webm(&bytes).expect("its sound");
+        assert_eq!(
+            sound.planes[0].len(),
+            48_000,
+            "a second, as long as the pictures"
+        );
+        let rms = (sound.planes[0][10_000..40_000]
+            .iter()
+            .map(|s| s * s)
+            .sum::<f32>()
+            / 30_000.0)
+            .sqrt();
+        assert!(
+            (rms - 0.3 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.03,
+            "rms {rms}"
+        );
+    }
+
+    #[test]
+    fn webm_exports_keep_alpha_and_captions() {
+        let path = out("alpha.webm");
+        let opts = VideoOptions::new(path.clone())
+            .fps(30)
+            .codec(VideoCodec::Vp9)
+            .transparent(true)
+            .captions(CaptionTrack::new().cue(0.0, 0.2, "webvtt cue"))
+            .caption_mode(CaptionMode::Embed);
+        export_video(64, 48, 30, &opts, |i| {
+            let mut px = solid(64, 48, 200, 40, (i * 8) as u8);
+            for p in px.chunks_mut(4).take(64 * 24) {
+                p[3] = 0;
+            }
+            px
+        })
+        .unwrap();
+        assert_eq!(pictures(&path), 30);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.windows(10).any(|w| w == b"webvtt cue"));
+        assert!(
+            bytes.windows(2).any(|w| w == [0x53, 0xC0]),
+            "an AlphaMode element"
+        );
+    }
+
+    #[test]
+    fn codecs_without_sound_say_so() {
+        for (codec, name) in [(VideoCodec::Gif, "x.gif"), (VideoCodec::Apng, "x.png")] {
+            let opts = VideoOptions::new(out(name)).codec(codec).audio(tone());
+            let e = export_video(64, 48, 2, &opts, |_| solid(64, 48, 0, 0, 0)).unwrap_err();
+            assert!(matches!(e, VideoError::Audio(_)), "{codec:?}: {e}");
+        }
     }
 }

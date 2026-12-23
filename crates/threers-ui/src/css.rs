@@ -659,7 +659,9 @@ fn angle(v: &str) -> Option<f32> {
 
 /// `transform`: its functions, as one turn, scale and move (see
 /// [`Transform3d`](crate::depth::Transform3d)); keeps `transform-origin`.
-/// A scale that differs across its axes is not one it can draw.
+/// A scale that differs across its axes stretches the box before it is
+/// turned, so a turn written before it is one it can draw, and a turn
+/// written after it (which would shear the box) is not.
 fn transform(
     v: &str,
     was: Option<crate::depth::Transform3d>,
@@ -675,6 +677,9 @@ fn transform(
     if let Some(o) = origin {
         t.origin = o;
     }
+    // Functions apply right to left: one written after a stretch runs
+    // before it, in the box's own plane.
+    let mut stretched = false;
     for f in v.split(')').map(str::trim).filter(|f| !f.is_empty()) {
         let (name, args) = f.split_once('(')?;
         let a: Vec<&str> = args
@@ -695,9 +700,25 @@ fn transform(
                 let x = n(0)?;
                 let y = n(1).unwrap_or(x);
                 if (x - y).abs() > 1e-6 {
-                    return None;
+                    t.scale_x *= x;
+                    t.scale_y *= y;
+                    stretched = true;
+                } else {
+                    t.scale *= x;
                 }
-                t.scale *= x;
+            }
+            "scaleX" | "scalex" => {
+                t.scale_x *= n(0)?;
+                stretched = true;
+            }
+            "scaleY" | "scaley" => {
+                t.scale_y *= n(0)?;
+                stretched = true;
+            }
+            "rotate" | "rotateZ" | "rotatez" | "rotateX" | "rotatex" | "rotateY" | "rotatey"
+                if stretched =>
+            {
+                return None;
             }
             "rotate" | "rotateZ" | "rotatez" => t.rotate_z += angle(a.first()?)?,
             "rotateX" | "rotatex" => t.rotate_x += angle(a.first()?)?,
@@ -1435,6 +1456,13 @@ pub fn try_apply(s: &mut Style, name: &str, value: &str) -> bool {
                     "plus-lighter" | "plus" => BlendMode::Plus,
                     "darken" => BlendMode::Darken,
                     "lighten" => BlendMode::Lighten,
+                    "overlay" => BlendMode::Overlay,
+                    "color-dodge" => BlendMode::ColorDodge,
+                    "color-burn" => BlendMode::ColorBurn,
+                    "hard-light" => BlendMode::HardLight,
+                    "soft-light" => BlendMode::SoftLight,
+                    "difference" => BlendMode::Difference,
+                    "exclusion" => BlendMode::Exclusion,
                     _ => return None,
                 };
             }

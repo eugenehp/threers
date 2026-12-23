@@ -95,6 +95,7 @@ impl WebMp4Writer {
             height,
             timescale: timescale.max(1),
             avcc: avcc.to_vec(),
+            hvcc: None,
         };
         let err = |e: &dyn std::fmt::Display| JsValue::from_str(&e.to_string());
         let audio = match audio_rate.filter(|&r| r > 0) {

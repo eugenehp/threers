@@ -158,7 +158,7 @@ fn unsupported_classes_are_named_with_a_reason() {
         "bg-nope-500",
         "-p-2",
         "translate-x-1/2",
-        "scale-x-50",
+        "scale-z-50",
         "ease-in",
         "first:p-2",
         "w-screen",
@@ -285,6 +285,11 @@ fn transforms_in_3d() {
     assert_eq!((t.scale, t.translate_y), (1.05, -4.0));
     hover(&mut ui, 300.0, 390.0);
     assert_eq!(ui.transform3d(lift).unwrap().scale, 1.0);
+    // Stretched along one axis, and mirrored along the other.
+    let rule = ui.add_tw(root, "w-40 h-1 scale-x-50 -scale-y-100");
+    ui.layout(400.0, 400.0, &mut FixedWidthText(7.0));
+    let t = ui.transform3d(rule).unwrap();
+    assert_eq!((t.scale, t.scale_x, t.scale_y), (1.0, 0.5, -1.0));
     assert!(tw("p-1").box_sizing == crate::BoxSizing::BorderBox);
     assert!(
         Tailwind::default().style("rotate-y-12").is_err(),

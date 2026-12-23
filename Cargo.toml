@@ -680,6 +680,14 @@ name = "ui_fills"
 required-features = ["ui"]
 
 [[example]]
+name = "motion_title"
+required-features = ["ui", "native-codec"]
+
+[[example]]
+name = "motion_reel"
+required-features = ["ui", "native-decode"]
+
+[[example]]
 name = "ui_charts"
 required-features = ["ui"]
 

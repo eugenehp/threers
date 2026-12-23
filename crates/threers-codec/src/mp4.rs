@@ -582,6 +582,7 @@ fn mux_common_to<W: std::io::Write>(
 
     let text_trak = (!text_samples.is_empty()).then(|| {
         text_track(
+            2,
             p.width,
             p.height,
             captions.map(|c| c.language.as_str()).unwrap_or(""),
@@ -634,9 +635,9 @@ fn mux_common_to<W: std::io::Write>(
 }
 
 /// One `tx3g` sample: a duration in media ticks and its serialized payload.
-struct TextSample {
-    duration: u32,
-    data: Vec<u8>,
+pub(crate) struct TextSample {
+    pub(crate) duration: u32,
+    pub(crate) data: Vec<u8>,
 }
 
 /// Turn cues into the gap-free sample run a `tx3g` track requires.
@@ -644,7 +645,7 @@ struct TextSample {
 /// A `tx3g` track has no notion of "nothing showing" other than a sample whose
 /// text is empty, so every gap — including the one before the first cue and
 /// after the last — becomes a zero-length text sample.
-fn build_text_samples(
+pub(crate) fn build_text_samples(
     track: &CaptionTrack,
     timescale: u32,
     total_duration: u32,
@@ -707,7 +708,8 @@ fn encode_text_sample(text: &str) -> Vec<u8> {
 }
 
 /// Build the `trak` for the timed-text track.
-fn text_track(
+pub(crate) fn text_track(
+    track_id: u32,
     width: u32,
     height: u32,
     language: &str,
@@ -849,7 +851,7 @@ fn text_track(
         let mut v = Vec::new();
         v.extend_from_slice(&0u32.to_be_bytes()); // creation_time
         v.extend_from_slice(&0u32.to_be_bytes()); // modification_time
-        v.extend_from_slice(&2u32.to_be_bytes()); // track_ID
+        v.extend_from_slice(&track_id.to_be_bytes()); // track_ID
         v.extend_from_slice(&0u32.to_be_bytes()); // reserved
         v.extend_from_slice(&total_duration.to_be_bytes());
         v.extend_from_slice(&[0u8; 8]); // reserved

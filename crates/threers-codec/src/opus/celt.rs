@@ -1575,18 +1575,18 @@ fn extract_collapse_mask(iy: &[i32], n: u32, b: u32) -> u32 {
 }
 
 #[inline]
-fn round_mul16(a: i32, b: i32) -> i32 {
+pub(crate) fn round_mul16(a: i32, b: i32) -> i32 {
     (a * b + 16384) >> 15
 }
 
-fn celt_cos(x: i16) -> i16 {
+pub(crate) fn celt_cos(x: i16) -> i16 {
     let x = (((x as i32) * (x as i32) + 4096) >> 13) as i16 as i32;
     let x =
         ((32767 - x) + round_mul16(x, -7651 + round_mul16(x, 8277 + round_mul16(-626, x)))) as i16;
     (x as i32 + 1) as i16
 }
 
-fn celt_log2tan(isin: i32, icos: i32) -> i32 {
+pub(crate) fn celt_log2tan(isin: i32, icos: i32) -> i32 {
     let lc = ilog(icos as u32) as i32;
     let ls = ilog(isin as u32) as i32;
     let icos = icos << (15 - lc);
@@ -1595,7 +1595,7 @@ fn celt_log2tan(isin: i32, icos: i32) -> i32 {
         - round_mul16(icos, round_mul16(icos, -2597) + 7932)
 }
 
-fn bits2pulses(cache: &[u8], bits: i32) -> i32 {
+pub(crate) fn bits2pulses(cache: &[u8], bits: i32) -> i32 {
     let mut low = 0i32;
     let mut high = cache[0] as i32;
     let bits = bits - 1;
@@ -1619,7 +1619,7 @@ fn bits2pulses(cache: &[u8], bits: i32) -> i32 {
     }
 }
 
-fn pulses2bits(cache: &[u8], pulses: i32) -> i32 {
+pub(crate) fn pulses2bits(cache: &[u8], pulses: i32) -> i32 {
     if pulses == 0 {
         0
     } else {
@@ -1627,7 +1627,7 @@ fn pulses2bits(cache: &[u8], pulses: i32) -> i32 {
     }
 }
 
-fn compute_qn(n: i32, b: i32, offset: i32, pulse_cap: i32, stereo: bool) -> i32 {
+pub(crate) fn compute_qn(n: i32, b: i32, offset: i32, pulse_cap: i32, stereo: bool) -> i32 {
     let mut n2 = 2 * n - 1;
     if stereo && n == 2 {
         n2 -= 1;
@@ -1643,7 +1643,7 @@ fn compute_qn(n: i32, b: i32, offset: i32, pulse_cap: i32, stereo: bool) -> i32 
 }
 
 #[inline]
-fn pvq_u(n: u32, k: u32) -> u32 {
+pub(crate) fn pvq_u(n: u32, k: u32) -> u32 {
     let (a, b) = (n.min(k), n.max(k));
     CELT_PVQ_U[PVQ_ROW[a as usize] + b as usize]
 }
@@ -1865,4 +1865,10 @@ fn deemphasis(y: &mut [f32], x: &[f32], coeff: f32, w: &[f32; 16]) -> f32 {
         last = v2[3];
     }
     last
+}
+
+/// `cwrsi`, for the encoder's tests (its pulse indices must come back).
+#[cfg(test)]
+pub(crate) fn cwrsi_for_tests(n: u32, k: u32, i: u32, y: &mut [i32]) -> u64 {
+    cwrsi(n, k, i, y)
 }

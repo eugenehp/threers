@@ -76,6 +76,38 @@ impl Keyframes {
     }
 
     /// A track of colours (straight RGBA) at times.
+    /// A track following a signal sampled `rate` times a second (`values`
+    /// 0 to 1, as a sound's level or one band of its spectrum is), mapped
+    /// onto `low`..`high`: a box that pulses with the music.
+    ///
+    /// ```
+    /// use threers_ui::animation::Property;
+    /// use threers_ui::keyframes::Keyframes;
+    /// let beat = Keyframes::new().from_samples(Property::Scale, 30.0, &[0.0, 1.0, 0.5], 1.0, 1.2);
+    /// assert!((beat.duration() - 2.0 / 30.0).abs() < 1e-6);
+    /// ```
+    pub fn from_samples(
+        self,
+        property: Property,
+        rate: f32,
+        values: &[f32],
+        low: f32,
+        high: f32,
+    ) -> Self {
+        let keys: Vec<(f32, f32, Easing)> = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                (
+                    i as f32 / rate.max(1e-6),
+                    low + (high - low) * v,
+                    Easing::Linear,
+                )
+            })
+            .collect();
+        self.track_eased(property, &keys)
+    }
+
     pub fn track_colors(mut self, property: Property, keys: &[(f32, [f32; 4])]) -> Self {
         let mut keys: Vec<(f32, Value, Easing)> = keys
             .iter()
@@ -126,8 +158,13 @@ impl Keyframes {
             .fold(0.0, f32::max)
     }
 
+    /// How many times it runs.
+    pub(crate) fn repeats(&self) -> Repeat {
+        self.repeat
+    }
+
     /// Each track's value `t` seconds into a run.
-    fn sample(&self, t: f32) -> Vec<(Property, Value)> {
+    pub(crate) fn sample(&self, t: f32) -> Vec<(Property, Value)> {
         self.tracks
             .iter()
             .filter_map(|track| {

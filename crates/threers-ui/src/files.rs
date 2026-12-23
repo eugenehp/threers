@@ -81,7 +81,18 @@ pub fn drop_zone<S: 'static>(
             "Drop a file here".to_owned()
         }
     } else {
-        format!("Drop {} here", accept.join(", "))
+        let what = kinds(&accept);
+        let noun = if multiple { "files" } else { "a file" };
+        match what.as_str() {
+            // `image/*` alone: "Drop images here"
+            w if w.ends_with('s')
+                && !w.contains(' ')
+                && w.chars().next().is_some_and(char::is_lowercase) =>
+            {
+                format!("Drop {w} here")
+            }
+            w => format!("Drop {w} {noun} here"),
+        }
     };
     let message = ui.add_box(zone, style! { font-size: 12px; });
     ui.token_style(message, &[("color", Token::SecondaryText)]);
@@ -172,5 +183,53 @@ pub fn drop_zone<S: 'static>(
         zone,
         browse,
         message,
+    }
+}
+
+/// What an `accept` list takes, as a person says it: `PNG or JPEG`,
+/// `images`, `PDF, PNG or JPEG`.
+fn kinds(accept: &[String]) -> String {
+    let mut names: Vec<String> = vec![];
+    for a in accept {
+        let a = a.trim().to_lowercase();
+        let name = if let Some(family) = a.strip_suffix("/*") {
+            format!("{family}s")
+        } else if let Some((_, sub)) = a.split_once('/') {
+            sub.trim_start_matches("x-").to_uppercase()
+        } else {
+            a.trim_start_matches('.').to_uppercase()
+        };
+        // One name for one kind: JPG is JPEG, SVG+XML is SVG.
+        let name = match name.as_str() {
+            "JPG" => "JPEG".to_owned(),
+            "SVG+XML" => "SVG".to_owned(),
+            "PLAIN" | "TXT" => "text".to_owned(),
+            _ => name,
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn accept_lists_read_as_a_person_says_them() {
+        let k = |a: &[&str]| super::kinds(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            k(&["image/png", "image/jpeg", ".png", ".jpg"]),
+            "PNG or JPEG"
+        );
+        assert_eq!(k(&["image/*"]), "images");
+        assert_eq!(
+            k(&[".pdf", "image/svg+xml", "text/plain"]),
+            "PDF, SVG or text"
+        );
     }
 }

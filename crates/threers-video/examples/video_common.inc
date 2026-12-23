@@ -132,7 +132,6 @@ fn run_export(
         Ok(()) => {}
         Err(e) => {
             eprintln!("export failed: {e}");
-            eprintln!("hint: ffmpeg-backed codecs need `ffmpeg` on PATH; GIF/APNG need --features native-codec");
             std::process::exit(1);
         }
     }

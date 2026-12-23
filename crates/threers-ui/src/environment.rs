@@ -337,6 +337,10 @@ impl Tokens {
     }
 }
 
+/// A node's lines in tabular figures, by the line as shown: its pieces and
+/// where each starts.
+pub(crate) type Figures = HashMap<String, Vec<(String, f32)>>;
+
 /// A text node, where it was laid out, and its links' boxes then.
 pub(crate) type LinkBoxes = (NodeId, crate::Rect, Vec<(crate::Rect, String)>);
 
@@ -393,8 +397,24 @@ pub(crate) struct Env {
     /// Lottie animations playing (see [`lottie`](crate::lottie)).
     #[cfg(feature = "json")]
     pub lotties: HashMap<NodeId, crate::lottie::Playing>,
+    /// Text in tabular figures: each line's pieces and where they start, as
+    /// last laid out (painting does not measure).
+    pub figures: HashMap<NodeId, Figures>,
     /// Animated images playing (see [`animated`](crate::animated)).
     pub animated: HashMap<NodeId, crate::animated::Playing>,
+    /// Boxes shown through other boxes, and how (see [`matte`](crate::matte)).
+    pub mattes: HashMap<NodeId, (NodeId, crate::matte::MatteMode)>,
+    /// Scopes seen through a camera, and boxes riding paths (see
+    /// [`layers3d`](crate::layers3d)).
+    pub cameras: HashMap<NodeId, crate::layers3d::Camera>,
+    pub rides: HashMap<NodeId, crate::layers3d::Ride>,
+    /// Nodes not drawn for now (a timeline's span has not reached them).
+    pub hidden: std::collections::HashSet<NodeId>,
+    /// Path nodes' shape tools (see [`path_ops`](crate::path_ops)).
+    pub path_ops: HashMap<NodeId, Vec<crate::path_ops::PathOp>>,
+    pub repeaters: HashMap<NodeId, crate::path_ops::Repeater>,
+    /// The matte being drawn into its box's layer now.
+    pub drawing_matte: std::cell::Cell<Option<NodeId>>,
     /// Of those, the ones their style's `transform` gave them.
     pub css_transforms: std::collections::HashSet<NodeId>,
     /// While painting: the colour filters of the boxes round the one
@@ -1118,6 +1138,11 @@ impl Ui {
                     | Property::RotateZ
                     | Property::TranslateX
                     | Property::TranslateY
+                    | Property::ScaleX
+                    | Property::ScaleY
+                    | Property::TrimStart
+                    | Property::TrimEnd
+                    | Property::TrimOffset
             )
     }
 }

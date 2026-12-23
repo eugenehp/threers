@@ -1044,13 +1044,13 @@ fn media(ui: &mut Ui, input: &mut Input<State>, state: &State, page: NodeId) {
     // A spinner's eight frames, drawn here.
     let frames: Vec<_> = (0..8)
         .filter_map(|k| {
-            let n = 32u32;
+            let n = 64u32;
             let mut px = vec![0u8; (n * n * 4) as usize];
             for y in 0..n {
                 for x in 0..n {
-                    let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+                    let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
                     let r = (dx * dx + dy * dy).sqrt();
-                    if !(9.0..14.0).contains(&r) {
+                    if !(18.0..28.0).contains(&r) {
                         continue;
                     }
                     let a = (dy.atan2(dx) / std::f32::consts::TAU * 8.0 + 8.0 - k as f32)

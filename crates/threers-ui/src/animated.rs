@@ -3,6 +3,9 @@
 //! (threers decodes GIF and APNG: `threers::ui::decode_animated_image`);
 //! this plays them, as time goes by in [`Ui::step`] (or the input's tick).
 //!
+//! Out of sight (scrolled away, on a page not shown) it waits where it is,
+//! and asks for no frames, as a spinner does.
+//!
 //! Where the system asks for reduced motion
 //! ([`Ui::set_reduce_motion`](crate::Ui::set_reduce_motion)), an animated
 //! image holds its first frame, as browsers do for `prefers-reduced-motion`
@@ -18,7 +21,9 @@
 //! let spin = AnimatedImage::new(vec![(frame(0), 0.1), (frame(255), 0.1)], 0).unwrap();
 //! let mut ui = Ui::new();
 //! let root = ui.root();
-//! let n = ui.add_animated_image(root, style! {}, spin);
+//! let n = ui.add_animated_image(root, style! { width: 2px; height: 2px; }, spin);
+//! // (it plays while it shows)
+//! ui.layout(100.0, 100.0, &mut threers_ui::FixedWidthText(7.0));
 //! assert_eq!(ui.animation_frame(n), Some(0));
 //! ui.step(0.15);
 //! assert_eq!(ui.animation_frame(n), Some(1));
