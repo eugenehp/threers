@@ -14,6 +14,7 @@ members = [
     "crates/threers-swipe-web",
     "crates/threers-whiteboard-web",
     "crates/threers-pool",
+    "crates/threers-motion-reel",
     "crates/threers-spell",
     "crates/threers-ui-demo",
     "crates/threers-ui-demo-visionos",

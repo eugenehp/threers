@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>motion reel — threers</title>
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #08090d;
+            color: #e6e8ee;
+            font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        header {
+            display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+            padding: 18px 24px 12px;
+            border-bottom: 1px solid #1e2129;
+        }
+        h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+        h1 .tag { color: #7d879c; font-weight: 400; }
+        #status { color: #7d879c; font-size: 12px; }
+        nav { margin-left: auto; display: flex; gap: 14px; }
+        nav a { color: #6ea8fe; text-decoration: none; font-size: 13px; }
+        nav a:hover { text-decoration: underline; }
+
+        main { padding: 20px 24px 40px; max-width: 1100px; margin: 0 auto; }
+        .intro { color: #97a0b3; max-width: 78ch; margin: 0 0 18px; font-size: 13px; }
+        .intro code { color: #cfd6e6; background: #14161d; padding: 1px 5px; border-radius: 4px; }
+
+        canvas { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: 10px; background: #05060a; }
+
+        .controls {
+            display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center;
+            margin: 16px 0 8px; padding: 14px 16px;
+            background: #0e1016; border: 1px solid #1e2129; border-radius: 10px;
+        }
+        .controls label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #b9c1d1; }
+        .controls input[type="range"] { accent-color: #6ea8fe; }
+        button {
+            font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px;
+            border: 1px solid #2a2f3c; background: #161a23; color: #e6e8ee; cursor: pointer;
+        }
+        button:hover { background: #1d2230; }
+        button:disabled { opacity: 0.5; cursor: wait; }
+        #time { font-variant-numeric: tabular-nums; color: #7d879c; min-width: 4.5em; }
+        #err { color: #ff8080; white-space: pre-wrap; font-size: 12px; }
+        ul { color: #97a0b3; font-size: 13px; max-width: 78ch; padding-left: 20px; }
+        ul code { color: #cfd6e6; background: #14161d; padding: 1px 5px; border-radius: 4px; }
+    </style>
+    <script src="../webgpu-limit-patch.js"></script>
+</head>
+<body>
+    <header>
+        <h1>motion reel <span class="tag">· threers</span></h1>
+        <span id="status">loading wasm…</span>
+        <nav>
+            <a href="/web/examples/">all examples</a>
+        </nav>
+    </header>
+    <main>
+        <p class="intro">
+            A six-second motion-graphics reel, posed for each frame's time and drawn by threers' UI
+            pass on the GPU — the same scene <code>cargo run --example motion_reel</code> renders and
+            encodes to MP4 and WebM. Every layer is a box of the UI: effects are WGSL shaders on
+            boxes, the 3D stage is a camera over flat layers, and the soundtrack is mixed in Rust.
+        </p>
+
+        <canvas id="c" width="1280" height="720"></canvas>
+
+        <div class="controls">
+            <button id="play" disabled>Pause</button>
+            <button id="sound" disabled>Sound on</button>
+            <span id="time">0.00 s</span>
+            <label>seek
+                <input id="seek" type="range" min="0" max="6" step="0.01" value="0" style="width: 320px">
+            </label>
+        </div>
+        <p id="err"></p>
+
+        <ul>
+            <li>Effects: a drifting fractal-noise sky, a vignette, iris wipes in and out, glows, a light
+                sweep, film grain, and audio bars from the soundtrack's spectrum.</li>
+            <li>A warm light leak in <code>mix-blend-mode: screen</code>.</li>
+            <li>Three cards at different depths through an orbiting, dollying camera; one plays a video
+                clip encoded and decoded in the page by threers' own H.264 codec.</li>
+            <li>A ring trimmed on, a dot riding it, and a two-bone arm reaching for the dot.</li>
+            <li>A star with rounded, wiggling edges in fading copies, pulsing with the music.</li>
+            <li>Title letters rising from the centre with a wave lifting and gilding them, and a subtitle
+                unscrambling as its spacing closes (text animators).</li>
+        </ul>
+    </main>
+    <script type="module" src="./motion-reel-demo.js"></script>
+</body>
+</html>

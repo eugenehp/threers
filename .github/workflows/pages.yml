@@ -57,10 +57,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      # Four of the demos build with zsh scripts.
+      # Five of the demos build with zsh scripts.
       - run: sudo apt-get update && sudo apt-get install -y zsh
-      # pyftsubset, which cuts the pool game's fonts to what it writes
-      # (web/pool/build.sh; 1.4 MB to 24 KB, copied whole without it).
+      # pyftsubset, which cuts the pool game's and the motion reel's fonts to
+      # what they write (web/pool/build.sh; 1.4 MB to 24 KB, copied whole
+      # without it).
       - run: pip install fonttools
       # binaryen's wasm-split, which splits the threers wasm into chunks
       # (web/scripts/split-wasm.mjs), and wasm-opt beside it: npm's binaryen

@@ -61,6 +61,8 @@ const special = {
   'fem': { wait: 12000 },
   'probe': { wait: 12000 },
   'fluid': { click: 'random splats', wait: 4000 },
+  // Its six-second loop, about three seconds in: everything on screen.
+  'motion-reel': { wait: 10000 },
   'geometry-nodes-rust-editor': { page: true },
   'controls-threejs': { page: true },
   'controls-threers': { page: true },

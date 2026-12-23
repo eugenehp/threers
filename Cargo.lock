@@ -4219,6 +4219,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "threers-motion-reel"
+version = "0.1.8"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "threers",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "threers-nav"
 version = "0.1.8"
 dependencies = [

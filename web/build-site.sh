@@ -36,6 +36,7 @@ if [ "${SKIP_BUILD:-}" != "1" ]; then
     zsh web/ui-demo/build.sh
     zsh web/whiteboard/build.sh
     zsh web/pool/build.sh
+    zsh crates/threers-motion-reel/build-web.sh
 fi
 
 node web/scripts/stage-site.mjs

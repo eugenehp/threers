@@ -116,6 +116,20 @@ pub struct HalfPlanes {
 
 const PAD: isize = 8;
 
+/// Runs each of `jobs`, each on a thread of its own when `threads` is more
+/// than one, else here in turn (a wasm build has no threads to spawn).
+fn run_all<F: FnOnce() + Send>(threads: usize, jobs: impl Iterator<Item = F>) {
+    if threads <= 1 {
+        jobs.for_each(|job| job());
+    } else {
+        std::thread::scope(|scope| {
+            for job in jobs {
+                scope.spawn(job);
+            }
+        });
+    }
+}
+
 impl HalfPlanes {
     /// From an 8-bit plane, on up to `threads` threads.
     pub fn new(data: &[u8], width: usize, height: usize, threads: usize) -> HalfPlanes {
@@ -140,36 +154,39 @@ impl HalfPlanes {
             }
         };
         let tap_h = |x: isize, r: isize| p.tap_h(x, r - PAD - 2);
-        std::thread::scope(|scope| {
-            for (i, chunk) in b1.chunks_mut(rows_each(b1_rows) * sw).enumerate() {
-                let first = i * rows_each(b1_rows);
-                scope.spawn(move || fill(chunk, first, &tap_h));
-            }
-        });
+        run_all(
+            threads,
+            b1.chunks_mut(rows_each(b1_rows) * sw)
+                .enumerate()
+                .map(|(i, chunk)| {
+                    let first = i * rows_each(b1_rows);
+                    move || fill(chunk, first, &tap_h)
+                }),
+        );
         let b1 = &b1;
         let n = rows_each(sh);
-        std::thread::scope(|scope| {
-            for (i, (((gc, bc), hc), jc)) in g
-                .chunks_mut(n * sw)
+        run_all(
+            threads,
+            g.chunks_mut(n * sw)
                 .zip(b.chunks_mut(n * sw))
                 .zip(h.chunks_mut(n * sw))
                 .zip(j.chunks_mut(n * sw))
                 .enumerate()
-            {
-                scope.spawn(move || {
-                    for k in 0..gc.len() {
-                        let (r, c) = (i * n + k / sw, k % sw);
-                        let (x, y) = (c as isize - PAD, r as isize - PAD);
-                        gc[k] = p.at(x, y) as u8;
-                        bc[k] = ((b1[(r + 2) * sw + c] + 16) >> 5).clamp(0, 255) as u8;
-                        hc[k] = ((p.tap_v(x, y) + 16) >> 5).clamp(0, 255) as u8;
-                        let t = |d: usize| b1[(r + d) * sw + c];
-                        let j1 = t(0) - 5 * t(1) + 20 * t(2) + 20 * t(3) - 5 * t(4) + t(5);
-                        jc[k] = ((j1 + 512) >> 10).clamp(0, 255) as u8;
+                .map(|(i, (((gc, bc), hc), jc))| {
+                    move || {
+                        for k in 0..gc.len() {
+                            let (r, c) = (i * n + k / sw, k % sw);
+                            let (x, y) = (c as isize - PAD, r as isize - PAD);
+                            gc[k] = p.at(x, y) as u8;
+                            bc[k] = ((b1[(r + 2) * sw + c] + 16) >> 5).clamp(0, 255) as u8;
+                            hc[k] = ((p.tap_v(x, y) + 16) >> 5).clamp(0, 255) as u8;
+                            let t = |d: usize| b1[(r + d) * sw + c];
+                            let j1 = t(0) - 5 * t(1) + 20 * t(2) + 20 * t(3) - 5 * t(4) + t(5);
+                            jc[k] = ((j1 + 512) >> 10).clamp(0, 255) as u8;
+                        }
                     }
-                });
-            }
-        });
+                }),
+        );
         HalfPlanes {
             width,
             height,
@@ -248,16 +265,19 @@ mod tests {
             width: w,
             height: h,
         };
-        let tables = HalfPlanes::new(&data, w, h, 3);
-        for y in -20..h as isize + 20 {
-            for x in -20..w as isize + 20 {
-                for xf in 0..4 {
-                    for yf in 0..4 {
-                        assert_eq!(
-                            tables.sample(x, y, xf, yf),
-                            direct.sample(x, y, xf, yf),
-                            "({x}, {y}) + ({xf}, {yf})/4"
-                        );
+        // One thread is a wasm build's, which fills them here in turn.
+        for threads in [1, 3] {
+            let tables = HalfPlanes::new(&data, w, h, threads);
+            for y in -20..h as isize + 20 {
+                for x in -20..w as isize + 20 {
+                    for xf in 0..4 {
+                        for yf in 0..4 {
+                            assert_eq!(
+                                tables.sample(x, y, xf, yf),
+                                direct.sample(x, y, xf, yf),
+                                "({x}, {y}) + ({xf}, {yf})/4 on {threads}"
+                            );
+                        }
                     }
                 }
             }
