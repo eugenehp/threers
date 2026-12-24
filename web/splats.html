@@ -29,8 +29,8 @@
 <div id="ui">
   <b>Gaussian splats</b> <span id="src"></span>
   <div id="stats">loading…</div>
-  <label>open a <code>.ply</code>, <code>.spz</code> or <code>.splat</code>
-    <input type="file" id="file" accept=".ply,.spz,.splat"></label>
+  <label>open a <code>.ply</code>, <code>.spz</code>, <code>.sog</code> or <code>.splat</code>
+    <input type="file" id="file" accept=".ply,.spz,.sog,.splat"></label>
   <div id="hint">drag to orbit · wheel to zoom · drop a file anywhere<br>
     <code>?src=url</code> · <code>?n=splats</code> · <code>?backend=gl</code> · <code>?flip=0|1</code> · <code>?bench=frames</code> · <code>?scale=1</code> · <code>?worker=0</code></div>
 </div>
@@ -45,10 +45,10 @@
     python3 -m http.server -d web 8000   # then open /splats.html
 
   A trained scene's PLY (the reference 3DGS trainer's output, or the
-  chunk-compressed PLY SuperSplat writes), an `.spz` or a `.splat` loads with
+  chunk-compressed PLY SuperSplat writes), an `.spz`, a SOG or a `.splat` loads with
   `?src=` (same origin), the file picker, or by dropping it on the page;
   without one the page makes a galaxy of its own. Trained scenes come out
-  y-down, so PLYs and `.splat`s are turned over; `.spz` is already y-up.
+  y-down, so PLYs, SOGs and `.splat`s are turned over; `.spz` is already y-up.
   `?flip=0` or `?flip=1` overrides.
 
   The renderer runs in a Worker on an OffscreenCanvas and the sort in

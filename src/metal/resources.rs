@@ -41,6 +41,10 @@ pub struct PipelineKey {
     /// in colour and alpha, as the wgpu backend's `ADDITIVE`. Takes the place
     /// of `blend`.
     pub additive: bool,
+    /// [`Blending::Premultiplied`](crate::materials::Blending): `One,
+    /// OneMinusSrcAlpha`, the fragment's colour already times its alpha.
+    /// Takes the place of `blend`; `additive` wins over it.
+    pub premultiplied: bool,
     /// Draw both eyes in one pass, into two slices of an array attachment.
     pub layered: bool,
     /// Blend the vertex through its bone matrices before the model transform.
@@ -81,7 +85,7 @@ const READS_FRAMEBUFFER: bool = !cfg!(target_abi = "sim");
 /// fixed-function blending is off. Where the device cannot read the
 /// framebuffer the pipeline falls back to the hardware blend, in linear light.
 pub fn render_pipeline(device: &MetalDevice, key: PipelineKey) -> Result<Owned, MetalError> {
-    if (key.blend || key.additive)
+    if (key.blend || key.additive || key.premultiplied)
         && pixel_format::is_srgb(key.color_format)
         && READS_FRAMEBUFFER
         && let Ok(p) = build_render_pipeline(device, key, true, None)
@@ -102,7 +106,7 @@ pub(crate) fn custom_render_pipeline(
     // Blended into an 8-bit sRGB target, blend the encodings as wgpu does
     // (`fs_custom_eb`, `fs_custom_eb_add`); the hardware blend where the
     // device cannot read the framebuffer.
-    if (key.blend || key.additive)
+    if (key.blend || key.additive || key.premultiplied)
         && pixel_format::is_srgb(key.color_format)
         && READS_FRAMEBUFFER
         && let Ok(p) = build_render_pipeline(device, key, true, Some(library))
@@ -172,10 +176,11 @@ fn build_render_pipeline(
             library_function(lib, "vs_custom_entry").or_else(|_| library_function(lib, vs))?,
             library_function(
                 lib,
-                match (encoded_blend, key.additive) {
-                    (true, true) => "fs_custom_eb_add",
-                    (true, false) => "fs_custom_eb",
-                    (false, _) => "fs_custom",
+                match (encoded_blend, key.additive, key.premultiplied) {
+                    (true, true, _) => "fs_custom_eb_add",
+                    (true, false, true) => "fs_custom_eb_pre",
+                    (true, false, false) => "fs_custom_eb",
+                    (false, ..) => "fs_custom",
                 },
             )?,
         ),
@@ -256,6 +261,24 @@ fn build_render_pipeline(
                 sel!("setDestinationAlphaBlendFactor:"),
                 blend_factor::ONE,
             );
+        } else if key.premultiplied && !encoded_blend {
+            let _: () = msg1(color, sel!("setBlendingEnabled:"), YES);
+            let _: () = msg1(color, sel!("setRgbBlendOperation:"), blend_op::ADD);
+            let _: () = msg1(color, sel!("setAlphaBlendOperation:"), blend_op::ADD);
+            for (factor, value) in [
+                (sel!("setSourceRGBBlendFactor:"), blend_factor::ONE),
+                (
+                    sel!("setDestinationRGBBlendFactor:"),
+                    blend_factor::ONE_MINUS_SOURCE_ALPHA,
+                ),
+                (sel!("setSourceAlphaBlendFactor:"), blend_factor::ONE),
+                (
+                    sel!("setDestinationAlphaBlendFactor:"),
+                    blend_factor::ONE_MINUS_SOURCE_ALPHA,
+                ),
+            ] {
+                let _: () = msg1(color, factor, value);
+            }
         } else if key.blend && !encoded_blend {
             let _: () = msg1(color, sel!("setBlendingEnabled:"), YES);
             let _: () = msg1(color, sel!("setRgbBlendOperation:"), blend_op::ADD);
@@ -1396,6 +1419,7 @@ mod tests {
             fx_surface: false,
             custom: 0,
             additive: false,
+            premultiplied: false,
             point_sprites: false,
             slim_lines: false,
             wide_lines: false,
@@ -1410,6 +1434,13 @@ mod tests {
         };
         let b = PipelineKey { blend: true, ..a };
         assert_ne!(a, b);
+        assert_ne!(
+            b,
+            PipelineKey {
+                premultiplied: true,
+                ..b
+            }
+        );
         assert_ne!(
             a,
             PipelineKey {

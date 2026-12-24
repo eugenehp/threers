@@ -1172,6 +1172,7 @@ impl MetalRenderer {
                     && slim_lines_enabled(),
                 blend: item.transparent,
                 additive: item.state.blending == crate::materials::Blending::Additive,
+                premultiplied: item.state.blending == crate::materials::Blending::Premultiplied,
                 layered: layered_draw,
                 // Both halves have to be true: a mesh with a skeleton whose
                 // geometry carries no weights has nothing to blend, and a

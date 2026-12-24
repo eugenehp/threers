@@ -473,16 +473,16 @@ pub use geometries::{
     BoxGeometry, BoxLineGeometry, CapsuleGeometry, ChiralRule, CircleGeometry, Conductivity,
     ConeGeometry, Conform, ConvexGeometry, Cuboct, CuboctAssembly, CuboctAssemblyPlan,
     CuboctAssemblyStep, CuboctFrame, CuboctJoint, CuboctJointKind, CylinderGeometry, DecalGeometry,
-    DodecahedronGeometry, EdgesGeometry, ExtrudeGeometry, Field, FrameMaterial, FrameResponse,
-    Glyph, Hand, IcosahedronGeometry, Infill, KagomeBasket, KirigamiAssembly, KirigamiCell,
-    KirigamiCoreLattice, KirigamiCrease, KirigamiCreaseKind, KirigamiExpandedMiura, KirigamiFace,
-    KirigamiFaceKind, KirigamiMesh, KirigamiNet, KirigamiNetPanel, KirigamiPreset, LatheGeometry,
-    Lattice, LatticeGeometry, LatticeKind, LatticeMetrics, LatticeStyle, OctahedronGeometry,
-    ParametricGeometry, PlaneGeometry, PolygonGeometry, PolyhedronGeometry, QuadGeometry, Region,
-    RingGeometry, ScaleRich, ScaleRichAngles, ScaleRichLigament, ScaleRichNet, SeedLayout,
-    SolidMaterial, Solver, SphereGeometry, Stiffness, Stochastic, Strength, Strut,
-    TetrahedronGeometry, TextGeometry, TorusGeometry, TorusKnotGeometry, Tpms, TubeGeometry,
-    WireframeGeometry, KIRIGAMI_NET_VARIANT,
+    DodecahedronGeometry, EdgesGeometry, ExtrudeGeometry, Field, FingerBox, FingerBoxLid,
+    FingerBoxShape, FrameMaterial, FrameResponse, Glyph, Hand, IcosahedronGeometry, Infill,
+    KagomeBasket, KirigamiAssembly, KirigamiCell, KirigamiCoreLattice, KirigamiCrease,
+    KirigamiCreaseKind, KirigamiExpandedMiura, KirigamiFace, KirigamiFaceKind, KirigamiMesh,
+    KirigamiNet, KirigamiNetPanel, KirigamiPreset, LatheGeometry, Lattice, LatticeGeometry,
+    LatticeKind, LatticeMetrics, LatticeStyle, OctahedronGeometry, ParametricGeometry,
+    PlaneGeometry, PolygonGeometry, PolyhedronGeometry, QuadGeometry, Region, RingGeometry,
+    ScaleRich, ScaleRichAngles, ScaleRichLigament, ScaleRichNet, SeedLayout, SolidMaterial, Solver,
+    SphereGeometry, Stiffness, Stochastic, Strength, Strut, TetrahedronGeometry, TextGeometry,
+    TorusGeometry, TorusKnotGeometry, Tpms, TubeGeometry, WireframeGeometry, KIRIGAMI_NET_VARIANT,
 };
 pub use helpers::{
     ArrowHelper, AxesHelper, BoxHelper, CameraHelper, DirectionalLightHelper, GridHelper,
@@ -573,7 +573,8 @@ pub use textures::{
 };
 pub use utils::jpeg_write::encode_jpeg;
 pub use utils::png::{
-    decode_apng, decode_png, encode_png, encode_png_with_dpi, Apng, ApngFrame, PngImage,
+    decode_apng, decode_png, encode_png, encode_png_with, encode_png_with_dpi, Apng, ApngFrame,
+    PngCompression, PngImage,
 };
 #[cfg(feature = "render")]
 pub use volume::Data3DTexture;

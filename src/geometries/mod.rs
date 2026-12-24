@@ -15,6 +15,8 @@ pub(crate) mod displacement;
 pub mod drop_physics;
 mod edges_geometry;
 mod extrude_geometry;
+/// Laser-cut finger-jointed boxes, solved from where their boards overlap.
+pub mod finger_box;
 pub mod frenet;
 mod kagome_basket;
 mod kirigami;
@@ -69,6 +71,7 @@ pub use edges_geometry::{EdgesGeometry, WireframeGeometry};
 pub use extrude_geometry::{
     ExtrudeBuffers, ExtrudeFace, ExtrudeGeometry, ExtrudeOptions, ExtrudePath,
 };
+pub use finger_box::{FingerBox, FingerBoxLid, FingerBoxShape};
 pub use kagome_basket::KagomeBasket;
 pub use kirigami::{
     KirigamiAssembly, KirigamiCell, KirigamiCoreLattice, KirigamiCrease, KirigamiCreaseKind,

@@ -7,7 +7,7 @@ same code path a CI job or a server would use, no window and no display.
 Images are 640 px JPEGs regenerated from the examples themselves; they live
 in [`docs/images/`](images/) and are excluded from the published crate.
 
-105 of them. The rest of the examples are interactive (winit), export
+106 of them. The rest of the examples are interactive (winit), export
 video rather than a frame, or print numbers — see [`examples/`](../examples/).
 
 | | |
@@ -23,6 +23,7 @@ video rather than a frame, or print numbers — see [`examples/`](../examples/).
 | <a href="images/denoise_compare.jpg"><img src="images/denoise_compare.jpg" width="320"></a> | **`denoise_compare`**<br>One scene, four ways: raw, À-Trous, a trained network, and the reference.<br><br>`cargo run --release --features raytrace --example denoise_compare` <br><sub>4 images; the largest is shown</sub> |
 | <a href="images/dunes.jpg"><img src="images/dunes.jpg" width="320"></a> | **`dunes`**<br>A kilometre of sand dunes grown procedurally and worked by the wind into slip faces at 34°, shaded after Journey's sand (grains, ripples, an anisotropic sheen along the wind, glitter), sand smoking off the crests, under a sky the haze meets without a seam — at dawn, day, sunset and night.<br><br>`cargo run --release --example dunes` |
 | <a href="images/earth_sun_flare.jpg"><img src="images/earth_sun_flare.jpg" width="320"></a> | **`earth_sun_flare`**<br>Earth lit by the sun, with a lens flare — a full PBR scene from procedural high-resolution textures, no asset downloads.<br><br>`cargo run --release --example earth_sun_flare` <br><sub>3 images; the largest is shown</sub> |
+| <a href="images/finger_box.jpg"><img src="images/finger_box.jpg" width="320"></a> | **`finger_box`**<br>Laser-cut boxes with finger joints. On the left, a square box with a lift-off lid, dividers that cross by halving and go through slots in the walls and the floor, and handle slots. On the right, a box with rounded corners whose wall is one strip bent on a living hinge and closed by a comb joint, under an inset lid with a thumb notch. Each board is a slab that overlaps its neighbours, and every overlap is shared out as fingers and corner blocks, so the parts fit at any thickness. Each box's cut sheet goes beside the picture as an SVG, packed tightly and grown by half the kerf. The browser demo: `web/examples/finger-box.html`.<br><br>`cargo run --release --example finger_box` |
 | <a href="images/fluid3d.jpg"><img src="images/fluid3d.jpg" width="320"></a> | **`fluid3d`**<br>A three-dimensional fluid: a rising plume of coloured smoke, ray-marched through a volume packed into a 2D texture.<br><br>`cargo run --release --features fluid --example fluid3d` |
 | <a href="images/fluid_render.jpg"><img src="images/fluid_render.jpg" width="320"></a> | **`fluid_render`**<br>An interactive 2D fluid, driven by a script instead of a hand: four strokes drawn across the canvas and then left to curl for a second.<br><br>`cargo run --release --features fluid --example fluid_render` <br><sub>2 images; the largest is shown</sub> |
 | <a href="images/fur.jpg"><img src="images/fur.jpg" width="320"></a> | **`fur`**<br>Shell fur on a ball and a torus: a short drooping coat and long, curly, clumped tufts, lit by a sun whose shadows the fur casts.<br><br>`cargo run --release --example fur` |

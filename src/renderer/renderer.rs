@@ -1456,6 +1456,11 @@ pub struct Renderer {
     /// Shaders that would not compile. Remembered so the error is logged once
     /// rather than every frame, and so the draw is skipped rather than retried.
     custom_failed: std::collections::HashSet<CustomPipelineKey>,
+    /// `ShaderMaterial` compute passes, compiled. See `custom_compute`.
+    custom_compute: super::custom_compute::ComputeCache,
+    /// What each object's `on_change` compute passes last ran for, by
+    /// (material, mesh slot): see `ShaderCompute::on_change`.
+    custom_compute_ran: HashMap<(u64, u64), u64>,
     depth_view: wgpu::TextureView,
     /// The renderer's own depth texture (COPY_SRC) for the direct-`render` path.
     depth_texture: wgpu::Texture,

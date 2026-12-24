@@ -55,6 +55,7 @@ pub mod material_maps;
 mod pipeline_state;
 // `ShaderMaterial` buffers and bind groups, kept across frames.
 mod custom_cache;
+mod custom_compute;
 pub use custom_cache::CustomShaderStats;
 // Shader-material assembly and validation, for `ShaderMaterial::validate`.
 // Not part of the public surface: the module layout is an implementation

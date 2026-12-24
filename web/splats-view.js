@@ -11,7 +11,7 @@
 //
 // In:  init {canvas, width, height, dpr, params, sortPort?}
 //      resize {width, height, dpr}  (CSS pixels)
-//      load {bytes | url | galaxy, name}
+//      load {bytes | url | galaxy, name}  (a url ending lod-meta.json streams)
 //      orbit {daz, del} · zoom {factor}
 // Out: status {status}  (what the page shows and tests read)
 //      error {text}
@@ -55,6 +55,7 @@ function galaxy(n) {
 export function run(port, inWorker, pageCanvas) {
   const send = (m, transfer) => port.postMessage(m, transfer ?? []);
   let params, renderer, canvas, scene, handle, frame = [0, 0, 0, 1];
+  let gpuSorted = false;
   let sortPort = null, sortGen = 0, sortInFlight = false, sortedElsewhere = false, sentAxis = null;
   // Order buffers back from the sort worker, to send it again: two shuttle
   // between the threads, so a frame's sort allocates nothing to collect.
@@ -67,7 +68,14 @@ export function run(port, inWorker, pageCanvas) {
   // show.
   const cam = { az: 0.25, el: 0.15, dist: 3, target: [0, 0, 0] };
   let camera, pinned, flipParam;
+  // A streamed SOG (lod-meta.json): its base URL, the files queued and in
+  // flight, and a generation that drops fetches for a scene since replaced.
+  let stream = null;
   let fixedScale, maxScale, scale;
+  // How far each splat reaches, in standard deviations (`?reach=`, default
+  // 3): lowered to 2.5 before the render scale when frames run slow, since
+  // it costs less detail for the time it saves.
+  let maxReach = 3, reach = 3;
   const gaps = [];
   let lastTick = 0, frames = 0, last = 0, fps = 0;
   let benchFrames = 0, bench = null;
@@ -87,6 +95,8 @@ export function run(port, inWorker, pageCanvas) {
 
   function load(bytes, name, flip, extra) {
     const t = performance.now();
+    stream = null;
+    gpuSorted = false;
     scene?.free();
     scene = new WebScene();
     scene.background = new WebColor(0, 0, 0);
@@ -97,6 +107,7 @@ export function run(port, inWorker, pageCanvas) {
       return;
     }
     if (flip) scene.setRotationEuler(handle, Math.PI, 0, 0, "XYZ");
+    if (reach < 3) scene.setSplatMaxStdDev(handle, reach);
     frame = Array.from(scene.splatFrame(handle));
     // The centre in world space: turned over with the object.
     cam.target = flip ? [frame[0], -frame[1], -frame[2]] : frame.slice(0, 3);
@@ -112,7 +123,11 @@ export function run(port, inWorker, pageCanvas) {
     sortInFlight = false;
     spare = [];
     sortGen++;
-    if (sortPort) {
+    // On WebGPU the splats are projected and sorted on the GPU: nothing for
+    // the sort worker to do.
+    gpuSorted = scene.splatsSortedOnGpu(handle);
+    status.gpuSorted = gpuSorted;
+    if (sortPort && !gpuSorted) {
       const centres = scene.splatCentres(handle);
       sortPort.postMessage({ type: "centres", centres, gen: sortGen }, [centres.buffer]);
     }
@@ -126,9 +141,71 @@ export function run(port, inWorker, pageCanvas) {
     return new Uint8Array(await r.arrayBuffer());
   }
 
+  /// Stream a streamed SOG from `url`, its lod-meta.json. `?capacity=` caps
+  /// the splats drawn, `?spacing=` the on-screen spacing that calls for finer
+  /// detail (pixels, default 2).
+  async function loadStream(url, name) {
+    const t = performance.now();
+    const meta = await fetchBytes(url);
+    scene?.free();
+    scene = new WebScene();
+    scene.background = new WebColor(0, 0, 0);
+    try {
+      handle = scene.addSplatStream(meta, Number(params.get("capacity")) || undefined,
+                                    Number(params.get("spacing")) || undefined);
+    } catch (e) {
+      send({ type: "error", text: `${name}: ${e.message ?? e}` });
+      return;
+    }
+    // Streamed SOGs keep the trainer's y-down axes, as PLYs do.
+    const flip = flipParam === null ? true : flipParam !== "0";
+    if (flip) scene.setRotationEuler(handle, Math.PI, 0, 0, "XYZ");
+    if (reach < 3) scene.setSplatMaxStdDev(handle, reach);
+    const st = scene.splatStreamState(handle);
+    const lo = [st[2], st[3], st[4]], hi = [st[5], st[6], st[7]];
+    const c = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2);
+    const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    cam.target = flip ? [c[0], -c[1], -c[2]] : c;
+    cam.dist = size * 1.2 * (Number(params.get("dist")) || 1);
+    camera.setNear?.(size * 0.001);
+    frame = [...c, size];
+    stream = { base: url, queue: [], inFlight: 0, gen: (stream?.gen ?? 0) + 1, fetched: 0, bytes: 0 };
+    sortGen++;
+    sortedElsewhere = false;
+    status = { ready: false, name, count: 0, loadMs: performance.now() - t, streamed: true,
+               backend: renderer.backend(), worker: inWorker, sortWorker: false };
+    send({ type: "status", status });
+  }
+
+  /// Fetch the files the stream wants, six at a time, and hand them over.
+  function pumpStream() {
+    if (!stream || !scene) return;
+    for (const f of scene.splatStreamWanted(handle)) stream.queue.push(f);
+    while (stream.inFlight < 6 && stream.queue.length) {
+      const f = stream.queue.shift(), s = stream, sc = scene, h = handle;
+      s.inFlight++;
+      const path = sc.splatStreamPath(h, f);
+      const metaUrl = new URL(path, new URL(s.base, location.href));
+      (async () => {
+        const meta = await fetchBytes(metaUrl);
+        const names = WebScene.splatSogFiles(meta);
+        const blobs = await Promise.all(names.map((n) => fetchBytes(new URL(n, metaUrl))));
+        if (s !== stream || sc !== scene) return;
+        sc.splatStreamProvide(h, f, ["meta.json", ...names], [meta, ...blobs]);
+        s.fetched++;
+        s.bytes += meta.length + blobs.reduce((a, b) => a + b.length, 0);
+      })().catch((e) => {
+        if (s !== stream || sc !== scene) return;
+        sc.splatStreamFailed(h, f, false);
+        send({ type: "error", text: `${path}: ${e.message ?? e}` });
+      }).finally(() => { s.inFlight--; });
+    }
+  }
+
   async function onLoad(m) {
     try {
       if (m.galaxy) return load(galaxy(m.galaxy), "a generated galaxy", flipParam === "1");
+      if (m.url && /lod-meta\.json(\?|$)/.test(m.url)) return await loadStream(m.url, m.name);
       let bytes = m.bytes, extra = {};
       if (m.url) {
         const t0 = performance.now();
@@ -159,7 +236,7 @@ export function run(port, inWorker, pageCanvas) {
   /// Ask the sort worker for the order along the current view axis, if it
   /// has turned since the last ask and no sort is under way.
   function requestSort() {
-    if (!sortPort || sortInFlight || !scene) return;
+    if (!sortPort || sortInFlight || !scene || stream || gpuSorted) return;
     const axis = scene.splatViewAxis(handle, camera);
     if (axis.length !== 3) return;
     if (sentAxis && axis[0] === sentAxis[0] && axis[1] === sentAxis[1] && axis[2] === sentAxis[2]) return;
@@ -172,16 +249,24 @@ export function run(port, inWorker, pageCanvas) {
 
   /// Render scale (drawing-buffer pixels per CSS pixel). It starts at the
   /// screen's own, up to 2, and adapts to hold 30+ fps with room to spare:
-  /// down a fifth while the median frame takes over 28 ms, back up a tenth
-  /// when under 18 ms, never below 0.5. `?scale=` pins it.
+  /// first the splats' reach drops to 2.5 deviations, then the scale a fifth
+  /// at a time while the median frame takes over 28 ms; back up a tenth when
+  /// under 18 ms, and the reach restored under 14. `?scale=` pins both.
   function adapt(t) {
     if (lastTick) gaps.push(t - lastTick);
     lastTick = t;
     if (fixedScale || gaps.length < 30) return;
     const median = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
     gaps.length = 0;
-    if (median > 28 && scale > 0.5) scale = Math.max(0.5, scale * 0.8);
+    if (median > 28 && reach > Math.min(2.5, maxReach)) setReach(Math.min(2.5, maxReach));
+    else if (median > 28 && scale > 0.5) scale = Math.max(0.5, scale * 0.8);
     else if (median < 18 && scale < maxScale) scale = Math.min(maxScale, scale * 1.1);
+    else if (median < 14 && reach < maxReach) setReach(maxReach);
+  }
+
+  function setReach(r) {
+    reach = r;
+    if (scene && handle) scene.setSplatMaxStdDev(handle, r);
   }
 
   /// `?bench=<frames>`: once loaded, orbit by itself a hundredth of a radian
@@ -230,13 +315,22 @@ export function run(port, inWorker, pageCanvas) {
     const t = performance.now();
     requestSort();
     renderer.render(scene, camera);
+    pumpStream();
     const cpu = performance.now() - t;
     frames++;
     status.ready = true;
     status.cpuMs = cpu;
     status.scale = scale;
+    status.reach = reach;
     status.maxCpuMs = Math.max(status.maxCpuMs ?? 0, cpu);
     status.sortedElsewhere = sortedElsewhere;
+    if (stream) {
+      // [drawn, loading, box…, leaves at each level…, leaves drawing nothing]
+      const st = scene.splatStreamState(handle);
+      status.count = st[0];
+      status.stream = { loading: st[1] + stream.queue.length, fetched: stream.fetched,
+                        megabytes: stream.bytes / 1e6, levels: Array.from(st.slice(8)) };
+    }
     if (t - last > 500) {
       fps = frames * 1000 / (t - last);
       frames = 0; last = t;
@@ -258,6 +352,7 @@ export function run(port, inWorker, pageCanvas) {
       pinned = params.get("cam")?.split(",").map(Number);
       flipParam = params.get("flip");
       fixedScale = Number(params.get("scale")) || 0;
+      maxReach = reach = Math.min(3, Number(params.get("reach")) || 3);
       maxScale = fixedScale || Math.min(m.dpr, 2);
       scale = maxScale;
       benchFrames = Number(params.get("bench")) || 0;

@@ -7,6 +7,10 @@ use threers::math::{Matrix4, Quaternion};
 use threers::prelude::*;
 use threers::splats::*;
 
+#[path = "splat_sog/mod.rs"]
+mod splat_sog;
+use splat_sog::sog_members;
+
 fn normalize_quat(q: [f32; 4]) -> [f32; 4] {
     let l = q.iter().map(|v| v * v).sum::<f32>().sqrt();
     q.map(|v| v / l)
@@ -581,11 +585,12 @@ fn the_storage_limit_is_slot_zero() {
         ..Default::default()
     };
     let n = s.len() as u64;
-    // 16 floats a splat in slot 0; in slot 2, 16, 12 and 4 at degrees 3, 2
-    // and 1 — never more, so whatever fits slot 0 keeps every band.
-    let m = splat_material(&s, &opts(16 * 4 * n)).unwrap();
+    // 16 floats a splat in slot 0, and 16 for the one part's matrix; in
+    // slot 2, 16, 12 and 4 at degrees 3, 2 and 1 — never more, so whatever
+    // fits slot 0 keeps every band.
+    let m = splat_material(&s, &opts(16 * 4 * (n + 1))).unwrap();
     assert_eq!(splat_sh_degree(&m), 3);
-    assert_eq!(m.storage0.len(), 16 * n as usize);
+    assert_eq!(m.storage0.len(), 16 * (n + 1) as usize);
     assert_eq!(m.storage2.len(), 16 * n as usize);
     for (degree, stride) in [(1, 4), (2, 12)] {
         let capped = SplatOptions {
@@ -596,7 +601,7 @@ fn the_storage_limit_is_slot_zero() {
         assert_eq!(splat_sh_degree(&m), degree);
         assert_eq!(m.storage2.len(), stride * n as usize);
     }
-    assert!(splat_material(&s, &opts(16 * 4 * n - 1)).is_err());
+    assert!(splat_material(&s, &opts(16 * 4 * (n + 1) - 1)).is_err());
 }
 
 /// Degree 3 with every coefficient set, seen from six directions, against
@@ -718,6 +723,21 @@ fn sort_timing() {
         best = best.min(t.elapsed().as_secs_f64() * 1e3);
     }
     eprintln!("sort of 1M splats: {best:.2} ms (least of 20)");
+    // The same with a budget of a quarter, which ranks them every sort.
+    sorter.set_budget(Some(250_000));
+    let mut best = f64::INFINITY;
+    for k in 0..20 {
+        let a = k as f32 * 0.3;
+        let mut m = Matrix4::identity();
+        m.elements[2] = a.sin();
+        m.elements[6] = 0.3;
+        m.elements[10] = a.cos();
+        m.elements[12] = a;
+        let t = std::time::Instant::now();
+        assert!(sorter.sort(&m));
+        best = best.min(t.elapsed().as_secs_f64() * 1e3);
+    }
+    eprintln!("with a budget of 250k: {best:.2} ms (least of 20)");
 }
 
 // --- `.spz` and the compressed PLY ---------------------------------------
@@ -1600,7 +1620,16 @@ fn compare_with_the_reference_rasteriser() {
         };
         let mut scene = Scene::new();
         scene.background = Color::new(0.0, 0.0, 0.0);
-        let (object, mut sorter) = splat_object(&s, &SplatOptions::default()).unwrap();
+        // `REF_STD_DEV=<d>` draws with `max_std_dev` d, to see what a
+        // shorter reach costs against the reference's three deviations.
+        let options = SplatOptions {
+            max_std_dev: std::env::var("REF_STD_DEV")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3.0),
+            ..Default::default()
+        };
+        let (object, mut sorter) = splat_object(&s, &options).unwrap();
         let id = scene.add(object);
         sorter.update(&mut scene, id, &camera);
         let px = hr.render_to_rgba(&mut scene, &camera);
@@ -1687,5 +1716,1500 @@ fn one_real_splat_against_the_cpu() {
                 &s.sh[..9]
             );
         }
+    }
+}
+
+/// A zip of stored members with a central directory: what the SOG reader
+/// needs to see, and nothing borrowed from it (CRCs left zero, unchecked).
+fn zip_stored(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let (mut out, mut dir) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let at = out.len() as u32;
+        let (n, len) = (name.len() as u16, data.len() as u32);
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        dir.extend_from_slice(b"PK\x01\x02");
+        dir.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        dir.extend_from_slice(&len.to_le_bytes());
+        dir.extend_from_slice(&len.to_le_bytes());
+        dir.extend_from_slice(&n.to_le_bytes());
+        dir.extend_from_slice(&[0; 12]);
+        dir.extend_from_slice(&at.to_le_bytes());
+        dir.extend_from_slice(name.as_bytes());
+    }
+    let (dir_at, dir_len) = (out.len() as u32, dir.len() as u32);
+    out.extend(dir);
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&dir_len.to_le_bytes());
+    out.extend_from_slice(&dir_at.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+/// `s` as `splat-transform`'s writer lays out a SOG of `version` (2 or 3),
+/// every splat its own palette entry. `file_bands` above the splats' degree
+/// (degree 4 under 3) pads each entry with coefficients of 0.9.
+fn sog_file(s: &GaussianSplats, version: u32, file_bands: u32) -> Vec<u8> {
+    let files = sog_members(s, version, file_bands);
+    let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
+    zip_stored(&refs)
+}
+
+#[test]
+fn sog_reads_both_versions_as_the_reference_writes_them() {
+    for (version, degree, file_bands) in [(2, 0, 0), (2, 3, 3), (3, 2, 2), (3, 3, 4), (3, 1, 1)] {
+        let s = random_splats(150, degree, 11 + version + degree);
+        let bytes = sog_file(&s, version, file_bands);
+        let r = GaussianSplats::from_bytes(&bytes)
+            .unwrap_or_else(|e| panic!("v{version} degree {degree}: {e}"));
+        let what = format!("v{version}, degree {degree} in {file_bands} bands");
+        assert_eq!(r.len(), s.len(), "{what}");
+        assert_eq!(r.sh_degree, degree, "{what}");
+        for i in 0..s.len() {
+            for k in 0..3 {
+                let (a, b) = (r.positions[i][k], s.positions[i][k]);
+                assert!(
+                    (a - b).abs() <= 2e-4 * (1.0 + b.abs()),
+                    "{what}: position {a} {b}"
+                );
+                let ratio = r.scales[i][k] / s.scales[i][k];
+                assert!(
+                    (ratio.ln()).abs() <= 7.5 / 255.0 * 0.51,
+                    "{what}: scale {ratio}"
+                );
+                let dc = (r.colors[i][k] - s.colors[i][k]) / SH_C0;
+                assert!(dc.abs() <= 5.0 / 255.0 * 0.51, "{what}: colour {dc}");
+            }
+            let tol = if version == 3 {
+                0.012
+            } else {
+                0.5 / 255.0 + 1e-6
+            };
+            assert!(
+                (r.opacities[i] - s.opacities[i]).abs() <= tol,
+                "{what}: opacity {} {}",
+                r.opacities[i],
+                s.opacities[i]
+            );
+            let angle = quat_angle(r.rotations[i], normalize_quat(s.rotations[i]));
+            assert!(
+                angle < 2.5f32.to_radians(),
+                "{what}: rotation off by {angle}"
+            );
+        }
+        assert_eq!(r.sh.len(), s.sh.len(), "{what}");
+        for (a, b) in r.sh.iter().zip(&s.sh) {
+            assert!(
+                (a - b).abs() <= 1.0 / 255.0 + 1e-6,
+                "{what}: coefficient {a} {b}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sog_labels_past_the_palette_have_no_view_dependent_colour() {
+    let s = random_splats(70, 1, 5);
+    let mut bytes = sog_file(&s, 2, 1);
+    // A palette of 69 entries (shN.count, the later of the two counts):
+    // splat 69's label points past it.
+    let at = bytes
+        .windows(10)
+        .rposition(|w| w == b"\"count\":70")
+        .unwrap();
+    bytes.splice(at..at + 10, *b"\"count\":69");
+    let r = GaussianSplats::from_sog(&bytes).unwrap();
+    assert!(r.sh[69 * 9..].iter().all(|&v| v == 0.0));
+    assert!(r.sh[68 * 9..69 * 9].iter().any(|&v| v != 0.0));
+}
+
+/// SOGs `splat-transform` wrote, against the PLYs they came from: the same
+/// splats, matched by position (the writer reorders them). Set
+/// `THREERS_SPLAT_DATA` to a directory with `fly40k.ply` and its
+/// `fly40k.v2.sog` and `fly40k.v3.sog` (see the docs for how they are made).
+#[test]
+#[ignore]
+fn real_sogs_agree_with_their_plys() {
+    let dir = std::env::var("THREERS_SPLAT_DATA").expect("THREERS_SPLAT_DATA");
+    let read = |f: &str| {
+        GaussianSplats::from_bytes(&std::fs::read(format!("{dir}/{f}")).unwrap()).unwrap()
+    };
+    let ply = read("fly40k.ply");
+    for sog_name in ["fly40k.v2.sog", "fly40k.v3.sog"] {
+        let sog = read(sog_name);
+        assert_eq!(sog.len(), ply.len(), "{sog_name}");
+        assert_eq!(sog.sh_degree, ply.sh_degree, "{sog_name}");
+        let n_rest = sh_rest_coefficients(ply.sh_degree);
+        let mut by_pos = std::collections::HashMap::<[u32; 3], Vec<usize>>::new();
+        let (lo, hi) = (ply.bounding_box().min, ply.bounding_box().max);
+        let cell = (hi - lo).length() / 400.0;
+        let key = |p: [f32; 3]| p.map(|v| (v / cell).floor() as i32 as u32);
+        for (j, p) in ply.positions.iter().enumerate() {
+            by_pos.entry(key(*p)).or_default().push(j);
+        }
+        let (mut dist, mut colour, mut sh) = (vec![], vec![], vec![]);
+        for i in 0..sog.len() {
+            let p = sog.positions[i];
+            let k = key(p);
+            let mut best = (f32::MAX, 0);
+            for d in 0..27u32 {
+                let c = [
+                    k[0].wrapping_add(d % 3).wrapping_sub(1),
+                    k[1].wrapping_add(d / 3 % 3).wrapping_sub(1),
+                    k[2].wrapping_add(d / 9).wrapping_sub(1),
+                ];
+                for &j in by_pos.get(&c).into_iter().flatten() {
+                    let q = ply.positions[j];
+                    let e = (0..3).map(|c| (p[c] - q[c]).powi(2)).sum::<f32>();
+                    if e < best.0 {
+                        best = (e, j);
+                    }
+                }
+            }
+            let j = best.1;
+            dist.push(best.0.sqrt() / cell);
+            colour.push(
+                (0..3)
+                    .map(|c| (sog.colors[i][c] - ply.colors[j][c]).abs())
+                    .fold(0.0, f32::max),
+            );
+            let (a, b) = (
+                &sog.sh[i * n_rest * 3..][..n_rest * 3],
+                &ply.sh[j * n_rest * 3..][..n_rest * 3],
+            );
+            sh.push(
+                a.iter()
+                    .zip(b)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f32::max),
+            );
+        }
+        let pct = |v: &mut Vec<f32>, q: f32| {
+            v.sort_by(f32::total_cmp);
+            v[((v.len() - 1) as f32 * q) as usize]
+        };
+        let (d50, c50, c99, s50, s90) = (
+            pct(&mut dist, 0.5),
+            pct(&mut colour, 0.5),
+            pct(&mut colour, 0.99),
+            pct(&mut sh, 0.5),
+            pct(&mut sh, 0.9),
+        );
+        eprintln!("{sog_name}: distance (cells) median {d50}; colour median {c50} p99 {c99}; harmonics median {s50} p90 {s90}");
+        assert!(d50 < 0.01, "{sog_name}");
+        assert!(c50 < 0.01 && c99 < 0.05, "{sog_name}");
+        assert!(s50 < 0.05 && s90 < 0.15, "{sog_name}");
+    }
+}
+
+/// A splat brighter than white at partial alpha puts down more than a white
+/// one, as the reference's float blend does: the colour goes out
+/// premultiplied, where a straight blend clamped it to 1 first.
+#[test]
+fn colour_past_white_adds_at_partial_alpha() {
+    for format in [
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    ] {
+        let Ok(mut hr) = HeadlessRenderer::builder()
+            .size(N, N)
+            .color_format(format)
+            .build()
+        else {
+            return;
+        };
+        let at = |c: f32, hr: &mut HeadlessRenderer| {
+            let s = one(
+                Vector3::ZERO,
+                [0.5, 0.5, 0.02],
+                [0.0, 0.0, 0.0, 1.0],
+                0.5,
+                [c, 0.2, 0.2],
+            );
+            px(
+                &render_splats(hr, &s, None, Vector3::new(0.0, 0.0, 5.0)),
+                N / 2,
+                N / 2,
+            )
+        };
+        let (white, past) = (at(1.0, &mut hr), at(1.3, &mut hr));
+        assert!(
+            past[0] as i32 > white[0] as i32 + 20,
+            "{format:?}: 1.3 at half alpha {past:?}, 1.0 {white:?}"
+        );
+        // and green, at 0.2 in both, is the same
+        assert!((past[1] as i32 - white[1] as i32).abs() <= 1, "{format:?}");
+    }
+}
+
+/// Three splats at the centre of the view, alternating between two sets:
+/// a group sorts them together, so the nearest is on top and the middle
+/// one, from the other set, shows over the farthest. Drawn as two objects,
+/// one set would go down whole before the other.
+#[test]
+fn a_group_interleaves_its_sets() {
+    let Some(mut hr) = renderer() else { return };
+    let flat = |z: f32, c: [f32; 3]| {
+        one(
+            Vector3::new(0.0, 0.0, z),
+            [0.4, 0.4, 0.02],
+            [0.0, 0.0, 0.0, 1.0],
+            0.6,
+            c,
+        )
+    };
+    let mut a = flat(1.0, [1.0, 0.0, 0.0]); // nearest, red
+    let far = flat(-1.0, [0.0, 0.0, 1.0]); // farthest, blue
+    a.positions.extend(far.positions);
+    a.scales.extend(far.scales);
+    a.rotations.extend(far.rotations);
+    a.opacities.extend(far.opacities);
+    a.colors.extend(far.colors);
+    let b = flat(0.0, [0.0, 1.0, 0.0]); // between, green
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let (object, mut sorter) = splat_group(&[&a, &b], &SplatOptions::default()).unwrap();
+    assert_eq!(sorter.parts(), 2);
+    assert_eq!(sorter.part_ends(), &[2, 3]);
+    let id = scene.add(object);
+    let cam = camera_at(Vector3::new(0.0, 0.0, 5.0));
+    sorter.update(&mut scene, id, &cam);
+    assert_eq!(sorter.order(), &[1, 2, 0], "far blue, green, near red");
+    let p = px(&hr.render_to_rgba(&mut scene, &cam), N / 2, N / 2);
+    assert!(
+        p[0] > p[1] && p[1] > p[2] + 20,
+        "red over green over blue: {p:?}"
+    );
+
+    // Part 1 moved behind everything: green goes first, and is covered.
+    sorter.set_part_matrix(1, &Matrix4::translation(Vector3::new(0.0, 0.0, -2.0)));
+    sorter.update(&mut scene, id, &cam);
+    assert_eq!(sorter.order(), &[2, 1, 0]);
+    let p = px(&hr.render_to_rgba(&mut scene, &cam), N / 2, N / 2);
+    assert!(
+        p[0] > p[2] && p[2] > p[1] + 20,
+        "red over blue over green: {p:?}"
+    );
+
+    // Moved aside, it is drawn aside: the part matrix reaches the shader.
+    sorter.set_part_matrix(1, &Matrix4::translation(Vector3::new(1.5, 0.0, 0.0)));
+    sorter.update(&mut scene, id, &cam);
+    let img = hr.render_to_rgba(&mut scene, &cam);
+    let side = px(&img, N / 2 + (1.5 * focal(5.0)) as u32, N / 2);
+    assert!(side[1] > 100 && side[0] < 30, "green moved right: {side:?}");
+    let p = px(&img, N / 2, N / 2);
+    assert!(p[1] < 10, "and gone from the centre: {p:?}");
+}
+
+/// Sets of different degrees share the highest one, the lower padded with
+/// zeros: the padded set draws as it does alone.
+#[test]
+fn a_group_pads_the_lower_degree() {
+    let (low, high) = (sample(0), sample(2));
+    let m = splat_group_material(&[&low, &high], &SplatOptions::default()).unwrap();
+    assert_eq!(splat_sh_degree(&m), 2);
+    assert_eq!(m.storage0.len(), (low.len() + high.len() + 2) * 16);
+    let Some(mut hr) = renderer() else { return };
+    let eye = Vector3::new(0.3, 0.4, 5.0);
+    let alone = render_splats(&mut hr, &low, None, eye);
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    // the other set moved far off to the side, out of view
+    let (object, mut sorter) = splat_group(&[&low, &high], &SplatOptions::default()).unwrap();
+    sorter.set_part_matrix(1, &Matrix4::translation(Vector3::new(500.0, 0.0, 0.0)));
+    let id = scene.add(object);
+    let cam = camera_at(eye);
+    sorter.update(&mut scene, id, &cam);
+    let grouped = hr.render_to_rgba(&mut scene, &cam);
+    let worst = alone
+        .iter()
+        .zip(&grouped)
+        .map(|(a, b)| (*a as i32 - *b as i32).abs())
+        .max()
+        .unwrap();
+    assert!(worst <= 1, "differs by {worst}");
+}
+
+/// The depth twin writes the splats' depth: a transparent plane drawn after
+/// them, behind the splat, is hidden where the splat is solid, and shows
+/// without the twin (the splats themselves write none).
+#[test]
+fn the_depth_object_writes_where_splats_are_solid() {
+    let Some(mut hr) = renderer() else { return };
+    let s = one(
+        Vector3::ZERO,
+        [0.5, 0.5, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        0.95,
+        [1.0, 0.0, 0.0],
+    );
+    let cam = camera_at(Vector3::new(0.0, 0.0, 5.0));
+    let draw = |twin: Option<f32>, hr: &mut HeadlessRenderer| {
+        let mut scene = Scene::new();
+        scene.background = Color::new(0.0, 0.0, 0.0);
+        let (object, mut sorter) = splat_object(&s, &SplatOptions::default()).unwrap();
+        let id = scene.add(object);
+        if let Some(t) = twin {
+            scene.add_to(id, sorter.depth_object(t));
+        }
+        let mut green = BasicMaterial::new(Color::new(0.0, 1.0, 0.0));
+        green.transparent = true;
+        green.opacity = 0.9;
+        let mut plane = Object3D::mesh(Mesh::new(
+            PlaneGeometry::new(4.0, 4.0),
+            Material::Basic(green),
+        ));
+        plane.position = Vector3::new(0.0, 0.0, -0.5);
+        plane.render_order = 2;
+        scene.add(plane);
+        sorter.update(&mut scene, id, &cam);
+        hr.render_to_rgba(&mut scene, &cam)
+    };
+    let c = N / 2;
+    let without = px(&draw(None, &mut hr), c, c);
+    assert!(
+        without[1] > 150,
+        "no depth: the plane covers the splat: {without:?}"
+    );
+    let img = draw(Some(0.5), &mut hr);
+    let with = px(&img, c, c);
+    assert!(
+        with[0] > 200 && with[1] < 30,
+        "the splat's core hides the plane: {with:?}"
+    );
+    // past the core, where the splat is below the threshold, the plane shows
+    let edge = px(&img, c + (0.5 * 1.8 * focal(5.0)) as u32, c);
+    assert!(edge[1] > 100, "outside the core: {edge:?}");
+}
+
+/// The headless renderer binds what the adapter allows, and splat options
+/// made for its device take that: more than the 128 MiB floor where the
+/// adapter has more.
+#[test]
+fn options_for_the_device_take_its_storage_limit() {
+    let Some(hr) = renderer() else { return };
+    let o = SplatOptions::for_device(hr.device());
+    assert_eq!(
+        o.max_storage_bytes,
+        hr.device().limits().max_storage_buffer_binding_size
+    );
+    assert!(o.max_storage_bytes >= DEFAULT_MAX_STORAGE_BYTES);
+    eprintln!("storage binding: {} MiB", o.max_storage_bytes >> 20);
+}
+
+/// Past the old 2.1-million cap: three million splats, at degree 1, draw on
+/// a device that binds that much — the last half million, past where the
+/// old limit stopped, as a green cluster in the top-left corner (ignored: it
+/// uploads half a gigabyte).
+#[test]
+#[ignore]
+fn three_million_splats_draw() {
+    let Some(mut hr) = renderer() else { return };
+    let mut s = random_splats(3_000_000, 1, 3);
+    for i in 2_500_000..s.len() {
+        let p = s.positions[i];
+        s.positions[i] = [-9.0 + p[0] * 0.05, 9.0 + p[1] * 0.1, p[2]];
+        s.colors[i] = [0.0, 1.0, 0.0];
+        s.opacities[i] = 0.9;
+        s.scales[i] = [0.05, 0.05, 0.05];
+    }
+    for v in &mut s.sh[2_500_000 * 9..] {
+        *v = 0.0;
+    }
+    let o = SplatOptions::for_device(hr.device());
+    if o.max_storage_bytes < (3_000_001 * 64) as u64 {
+        eprintln!("skipping: the device binds {} bytes", o.max_storage_bytes);
+        return;
+    }
+    assert!(
+        splat_object(&s, &SplatOptions::default()).is_err(),
+        "past the floor"
+    );
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let (object, mut sorter) = splat_object(&s, &o).unwrap();
+    let id = scene.add(object);
+    let cam = camera_at(Vector3::new(0.0, 0.0, 30.0));
+    sorter.update(&mut scene, id, &cam);
+    let img = hr.render_to_rgba(&mut scene, &cam);
+    let f = focal(30.0);
+    let (x, y) = (
+        (N as f32 / 2.0 - 9.0 * f) as u32,
+        (N as f32 / 2.0 - 9.0 * f) as u32,
+    );
+    let p = px(&img, x, y);
+    assert!(
+        p[1] > 150 && p[0] < 40,
+        "the last splats' cluster at ({x}, {y}): {p:?}"
+    );
+}
+
+/// A budget of one draws the splat that matters more from where the camera
+/// is: the nearer of two alike, then, from the other side, the other one.
+#[test]
+fn a_budget_keeps_what_matters_from_the_camera() {
+    let Some(mut hr) = renderer() else { return };
+    let mut s = one(
+        Vector3::new(-1.0, 0.0, 2.0),
+        [0.2, 0.2, 0.2],
+        [0.0, 0.0, 0.0, 1.0],
+        0.9,
+        [1.0, 0.0, 0.0],
+    );
+    s.push(
+        Vector3::new(1.0, 0.0, -2.0),
+        [0.2, 0.2, 0.2],
+        [0.0, 0.0, 0.0, 1.0],
+        0.9,
+        [0.0, 1.0, 0.0],
+    );
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let (object, mut sorter) = splat_object(&s, &SplatOptions::default()).unwrap();
+    let id = scene.add(object);
+    let lit = |img: &[u8], channel: usize| {
+        img.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[channel] > 60)
+            .count()
+    };
+    for (eye, near, far) in [
+        (Vector3::new(0.0, 0.0, 6.0), 0, 1),
+        (Vector3::new(0.0, 0.0, -6.0), 1, 0),
+    ] {
+        let cam = camera_at(eye);
+        sorter.set_budget(None);
+        sorter.update(&mut scene, id, &cam);
+        let all = hr.render_to_rgba(&mut scene, &cam);
+        assert!(
+            lit(&all, 0) > 20 && lit(&all, 1) > 20,
+            "both drawn without a budget"
+        );
+        sorter.set_budget(Some(1));
+        assert!(sorter.update(&mut scene, id, &cam));
+        let one = hr.render_to_rgba(&mut scene, &cam);
+        assert!(lit(&one, near) > 20, "from {eye:?} the nearer is kept");
+        assert_eq!(lit(&one, far), 0, "from {eye:?} the farther is dropped");
+    }
+    // A budget past the count draws everything, as no budget does.
+    sorter.set_budget(Some(5));
+    let cam = camera_at(Vector3::new(0.0, 0.0, 6.0));
+    sorter.update(&mut scene, id, &cam);
+    let img = hr.render_to_rgba(&mut scene, &cam);
+    assert!(lit(&img, 0) > 20 && lit(&img, 1) > 20);
+    // With a budget, moving the camera along its axis re-sorts.
+    sorter.set_budget(Some(1));
+    sorter.update(&mut scene, id, &cam);
+    assert!(sorter.update(&mut scene, id, &camera_at(Vector3::new(0.0, 0.0, 7.0))));
+}
+
+/// A ray picks the nearest splat it passes through solidly enough, through
+/// the splat's own shape and the object's and part's transforms.
+#[test]
+fn rays_pick_the_nearest_solid_splat() {
+    // A flat splat long in x (turned 90° about z: long in y), and one
+    // behind it, faint.
+    let q = [
+        0.0,
+        0.0,
+        std::f32::consts::FRAC_PI_4.sin(),
+        std::f32::consts::FRAC_PI_4.cos(),
+    ];
+    let mut s = one(
+        Vector3::new(0.0, 0.0, 1.0),
+        [0.5, 0.05, 0.05],
+        q,
+        0.9,
+        [1.0, 0.0, 0.0],
+    );
+    s.push(
+        Vector3::new(0.0, 0.0, -1.0),
+        [0.3, 0.3, 0.3],
+        [0.0, 0.0, 0.0, 1.0],
+        0.3,
+        [0.0, 1.0, 0.0],
+    );
+    let down = Vector3::new(0.0, 0.0, -1.0);
+    let h = s.raycast(Vector3::new(0.0, 0.0, 5.0), down, 0.5).unwrap();
+    assert_eq!(h.index, 0);
+    assert!(
+        (h.distance - 4.0).abs() < 1e-4 && (h.alpha - 0.9).abs() < 1e-4,
+        "{h:?}"
+    );
+    // Along its long axis (y, after the turn) it still hits; across, not.
+    assert_eq!(
+        s.raycast(Vector3::new(0.0, 0.4, 5.0), down, 0.5)
+            .map(|h| h.index),
+        Some(0)
+    );
+    assert!(s.raycast(Vector3::new(0.4, 0.0, 5.0), down, 0.5).is_none());
+    // Lower the bar and the faint one behind is found where the near one is not.
+    assert_eq!(
+        s.raycast(Vector3::new(0.25, 0.0, 5.0), down, 0.1)
+            .map(|h| h.index),
+        Some(1)
+    );
+    // Behind the origin: no hit.
+    assert!(s.raycast(Vector3::new(0.0, 0.0, -5.0), down, 0.1).is_none());
+
+    // Through the object and a group's part matrix.
+    let other = one(
+        Vector3::ZERO,
+        [0.2, 0.2, 0.2],
+        [0.0, 0.0, 0.0, 1.0],
+        0.9,
+        [0.0, 0.0, 1.0],
+    );
+    let mut scene = Scene::new();
+    let (mut object, mut sorter) = splat_group(&[&s, &other], &SplatOptions::default()).unwrap();
+    object.position = Vector3::new(10.0, 0.0, 0.0);
+    let id = scene.add(object);
+    sorter.set_part_matrix(1, &Matrix4::translation(Vector3::new(0.0, 3.0, 0.0)));
+    let ray = |x: f32, y: f32| threers::math::Ray {
+        origin: Vector3::new(x, y, 5.0),
+        direction: down,
+    };
+    let h = sorter
+        .raycast(&mut scene, id, &[&s, &other], &ray(10.0, 0.0), 0.5)
+        .unwrap();
+    assert_eq!((h.index, h.part), (0, 0));
+    assert!(
+        (h.point - Vector3::new(10.0, 0.0, 1.0)).length() < 1e-3,
+        "{h:?}"
+    );
+    let h = sorter
+        .raycast(&mut scene, id, &[&s, &other], &ray(10.0, 3.0), 0.5)
+        .unwrap();
+    assert_eq!((h.index, h.part), (2, 1));
+    assert!((h.distance - 5.0).abs() < 1e-3, "{h:?}");
+    assert!(sorter
+        .raycast(&mut scene, id, &[&s, &other], &ray(0.0, 0.0), 0.5)
+        .is_none());
+}
+
+/// Edits hide and recolour what their shapes cover, in the object's space,
+/// for drawing and picking alike, and the depth twin goes along.
+#[test]
+fn edits_hide_and_tint_regions() {
+    let sphere = |x: f32, r: f32| SplatShape::Sphere {
+        centre: Vector3::new(x, 0.0, 0.0),
+        radius: r,
+    };
+    let hide = |shape, outside| SplatEdit {
+        shape,
+        action: SplatAction::Hide,
+        outside,
+        softness: 0.0,
+    };
+    // The weight, by itself: inside, outside, and across a soft edge.
+    let soft = SplatEdit {
+        softness: 0.2,
+        ..hide(sphere(0.0, 1.0), false)
+    };
+    assert_eq!(soft.weight(Vector3::ZERO), 1.0);
+    assert_eq!(soft.weight(Vector3::new(2.0, 0.0, 0.0)), 0.0);
+    assert!((soft.weight(Vector3::new(1.0, 0.0, 0.0)) - 0.5).abs() < 1e-6);
+    let boxed = SplatShape::Box {
+        centre: Vector3::ZERO,
+        half_size: Vector3::new(1.0, 2.0, 3.0),
+    };
+    assert_eq!(hide(boxed, false).weight(Vector3::new(0.9, 1.9, 2.9)), 1.0);
+    assert_eq!(hide(boxed, true).weight(Vector3::new(0.9, 1.9, 2.9)), 0.0);
+    assert_eq!(hide(boxed, true).weight(Vector3::new(1.1, 0.0, 0.0)), 1.0);
+
+    let Some(mut hr) = renderer() else { return };
+    let mut s = one(
+        Vector3::new(-1.0, 0.0, 0.0),
+        [0.3, 0.3, 0.05],
+        [0.0, 0.0, 0.0, 1.0],
+        0.95,
+        [1.0, 0.0, 0.0],
+    );
+    s.push(
+        Vector3::new(1.0, 0.0, 0.0),
+        [0.3, 0.3, 0.05],
+        [0.0, 0.0, 0.0, 1.0],
+        0.95,
+        [0.0, 1.0, 0.0],
+    );
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let (mut object, mut sorter) = splat_object(&s, &SplatOptions::default()).unwrap();
+    object.position = Vector3::new(0.0, 0.0, 0.5); // edits stay with the object
+    let id = scene.add(object);
+    let cam = camera_at(Vector3::new(0.0, 0.0, 5.0));
+    sorter.update(&mut scene, id, &cam);
+    let f = focal(4.5);
+    let (left, right) = ((N as f32 / 2.0 - f) as u32, (N as f32 / 2.0 + f) as u32);
+    let mut draw = |sorter: &mut SplatSorter, scene: &mut Scene| {
+        sorter.update(scene, id, &cam);
+        let img = hr.render_to_rgba(scene, &cam);
+        (px(&img, left, N / 2), px(&img, right, N / 2))
+    };
+    let (l, r) = draw(&mut sorter, &mut scene);
+    assert!(l[0] > 200 && r[1] > 200, "both drawn: {l:?} {r:?}");
+    let ray = |x: f32| threers::math::Ray {
+        origin: Vector3::new(x, 0.0, 5.0),
+        direction: Vector3::new(0.0, 0.0, -1.0),
+    };
+    assert!(sorter
+        .raycast(&mut scene, id, &[&s], &ray(-1.0), 0.5)
+        .is_some());
+
+    // Hide the left one.
+    sorter.set_edits(&[hide(sphere(-1.0, 0.5), false)]);
+    let (l, r) = draw(&mut sorter, &mut scene);
+    assert!(l[0] < 10 && r[1] > 200, "left hidden: {l:?} {r:?}");
+    assert!(
+        sorter
+            .raycast(&mut scene, id, &[&s], &ray(-1.0), 0.5)
+            .is_none(),
+        "and not picked"
+    );
+    assert!(sorter
+        .raycast(&mut scene, id, &[&s], &ray(1.0), 0.5)
+        .is_some());
+
+    // Crop to a box round the left one: the right goes instead.
+    let crop = SplatShape::Box {
+        centre: Vector3::new(-1.0, 0.0, 0.0),
+        half_size: Vector3::new(0.5, 0.5, 0.5),
+    };
+    sorter.set_edits(&[hide(crop, true)]);
+    let (l, r) = draw(&mut sorter, &mut scene);
+    assert!(l[0] > 200 && r[1] < 10, "cropped to the left: {l:?} {r:?}");
+
+    // Tint the right one blue, all the way and half way.
+    let tint = |amount| SplatEdit {
+        shape: sphere(1.0, 0.5),
+        action: SplatAction::Tint {
+            color: Color::new(0.0, 0.0, 1.0),
+            amount,
+        },
+        outside: false,
+        softness: 0.0,
+    };
+    sorter.set_edits(&[tint(1.0)]);
+    let (l, r) = draw(&mut sorter, &mut scene);
+    assert!(
+        l[0] > 200 && r[2] > 200 && r[1] < 10,
+        "right tinted blue: {l:?} {r:?}"
+    );
+    sorter.set_edits(&[tint(0.5)]);
+    let (_, r) = draw(&mut sorter, &mut scene);
+    assert!(r[1] > 100 && r[2] > 100, "half way: {r:?}");
+
+    // The depth twin leaves hidden splats out: a plane behind shows there.
+    sorter.set_edits(&[hide(sphere(-1.0, 0.5), false)]);
+    scene.add_to(id, sorter.depth_object(0.5));
+    let mut green = BasicMaterial::new(Color::new(0.0, 0.0, 1.0));
+    green.transparent = true;
+    green.opacity = 0.9;
+    let mut plane = Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(8.0, 8.0),
+        Material::Basic(green),
+    ));
+    plane.position = Vector3::new(0.0, 0.0, 0.0);
+    plane.render_order = 2;
+    scene.add(plane);
+    let (l, r) = draw(&mut sorter, &mut scene);
+    assert!(
+        l[2] > 150,
+        "the plane shows where the hidden splat was: {l:?}"
+    );
+    assert!(
+        r[1] > 200 && r[2] < 30,
+        "and is hidden behind the kept one: {r:?}"
+    );
+
+    sorter.set_edits(&[]);
+    let (l, _) = draw(&mut sorter, &mut scene);
+    assert!(l[0] > 200, "cleared: {l:?}");
+}
+
+/// With `cast_shadows`, a sun casts the splat's core onto the ground: the
+/// ground under a flat splat goes dark, beside it stays lit, and without the
+/// option it is lit throughout.
+#[test]
+fn splats_cast_their_cores_shadows() {
+    const RECEIVER: &str = "@fragment\nfn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n    let s = shadow_factor(in.world_pos, vec3<f32>(0.0, 1.0, 0.0));\n    return vec4<f32>(s, 0.0, 0.0, 1.0);\n}\n";
+    let Some(mut hr) = renderer() else { return };
+    // A flat disc of radius ~1 (a standard deviation of 0.8) at height 3,
+    // three to the side.
+    let s = one(
+        Vector3::new(3.0, 3.0, 0.0),
+        [0.8, 0.02, 0.8],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [0.0, 0.0, 1.0],
+    );
+    let mut cam = PerspectiveCamera::new(50.0, 1.0, 0.5, 200.0);
+    cam.position = Vector3::new(3.0, 14.0, 9.0);
+    threers::cameras::Camera::look_at(&mut cam, Vector3::new(3.0, 0.0, 0.0));
+    let pixel = |p: Vector3| {
+        use threers::cameras::Camera;
+        let c = Vector3::new(p.x, p.y, p.z)
+            .apply_matrix4(&cam.view_matrix())
+            .apply_matrix4(&cam.projection_matrix());
+        (
+            ((c.x + 1.0) * 0.5 * N as f32) as u32,
+            ((1.0 - c.y) * 0.5 * N as f32) as u32,
+        )
+    };
+    let lit = |cast: bool, hr: &mut HeadlessRenderer| {
+        let mut scene = Scene::new();
+        let ground = Object3D::mesh(Mesh::new(
+            BoxGeometry::new(30.0, 0.2, 30.0),
+            Material::Shader(ShaderMaterial::new(RECEIVER)),
+        ));
+        let mut g = ground;
+        g.position = Vector3::new(0.0, -0.1, 0.0);
+        scene.add(g);
+        let options = SplatOptions {
+            cast_shadows: cast,
+            ..Default::default()
+        };
+        let (object, mut sorter) = splat_object(&s, &options).unwrap();
+        let id = scene.add(object);
+        let mut sun = DirectionalLight::new(Color::WHITE, 1.0);
+        sun.direction = Vector3::new(0.0, -1.0, 0.0);
+        sun.cast_shadow = true;
+        sun.shadow = ShadowSettings {
+            camera_size: 8.0,
+            camera_far: 50.0,
+            ..Default::default()
+        };
+        let mut sun_obj = Object3D::light(sun);
+        sun_obj.position = Vector3::new(0.0, 10.0, 0.0);
+        scene.add(sun_obj);
+        sorter.update(&mut scene, id, &cam);
+        let img = hr.render_to_rgba(&mut scene, &cam);
+        // red: the ground's lit fraction, under the splat and beside it
+        let under = pixel(Vector3::new(3.0, 0.0, 0.0));
+        let beside = pixel(Vector3::new(3.0, 0.0, 2.5));
+        (
+            px(&img, under.0, under.1)[0],
+            px(&img, beside.0, beside.1)[0],
+        )
+    };
+    let (under, beside) = lit(false, &mut hr);
+    assert!(
+        under > 200 && beside > 200,
+        "no shadow without the option: {under} {beside}"
+    );
+    let (under, beside) = lit(true, &mut hr);
+    assert!(under < 60, "the core's shadow falls under it: {under}");
+    assert!(beside > 200, "and not beside it: {beside}");
+}
+
+/// A flat grid of `side × side` splats centred on `(cx, 0, 0)`, 1.2 across.
+fn grid(cx: f32, side: usize, color: [f32; 3]) -> GaussianSplats {
+    let mut s = GaussianSplats::default();
+    let step = 1.2 / side as f32;
+    for j in 0..side {
+        for i in 0..side {
+            let x = cx - 0.6 + step * (i as f32 + 0.5);
+            let y = -0.6 + step * (j as f32 + 0.5);
+            s.push(
+                Vector3::new(x, y, 0.0),
+                [step * 0.5, step * 0.5, 0.01],
+                [0.0, 0.0, 0.0, 1.0],
+                0.9,
+                color,
+            );
+        }
+    }
+    s
+}
+
+fn concat(a: &GaussianSplats, b: &GaussianSplats) -> GaussianSplats {
+    let mut s = a.clone();
+    s.positions.extend(&b.positions);
+    s.scales.extend(&b.scales);
+    s.rotations.extend(&b.rotations);
+    s.opacities.extend(&b.opacities);
+    s.colors.extend(&b.colors);
+    s.sh.extend(&b.sh);
+    s
+}
+
+/// A streamed SOG of two leaves side by side, red at `x = -1.25` and green at
+/// `1.25`: level 0 a grid of 64 splats each, one file a leaf; level 1 four
+/// splats each, both in one file. Its files by path, and its splats.
+struct LodFixture {
+    files: std::collections::HashMap<String, Vec<u8>>,
+    fine: [GaussianSplats; 2],
+    coarse: [GaussianSplats; 2],
+}
+
+impl LodFixture {
+    /// The files of the SOG in directory `dir`, by name.
+    fn members(&self, dir: &str) -> Vec<(String, Vec<u8>)> {
+        let prefix = format!("{dir}/");
+        self.files
+            .iter()
+            .filter_map(|(k, v)| k.strip_prefix(&prefix).map(|n| (n.to_string(), v.clone())))
+            .collect()
+    }
+}
+
+fn lod_fixture() -> LodFixture {
+    let fine = [
+        grid(-1.25, 8, [1.0, 0.1, 0.1]),
+        grid(1.25, 8, [0.1, 1.0, 0.1]),
+    ];
+    let coarse = [
+        grid(-1.25, 2, [1.0, 0.1, 0.1]),
+        grid(1.25, 2, [0.1, 1.0, 0.1]),
+    ];
+    let mut files = std::collections::HashMap::new();
+    let mut put = |dir: &str, s: &GaussianSplats| {
+        for (name, bytes) in sog_members(s, 2, 0) {
+            files.insert(format!("{dir}/{name}"), bytes);
+        }
+    };
+    put("0_0", &fine[0]);
+    put("0_1", &fine[1]);
+    put("1_0", &concat(&coarse[0], &coarse[1]));
+    let leaf = |cx: f32, file0: usize, offset1: usize| {
+        serde_json::json!({
+            "bound": {"min": [cx - 0.7, -0.7, -0.05], "max": [cx + 0.7, 0.7, 0.05]},
+            "lods": {
+                "0": {"file": file0, "offset": 0, "count": 64},
+                "1": {"file": 2, "offset": offset1, "count": 4},
+            }
+        })
+    };
+    let meta = serde_json::json!({
+        "version": 1,
+        "count": 136,
+        "counts": [128, 8],
+        "lodLevels": 2,
+        "filenames": ["0_0/meta.json", "0_1/meta.json", "1_0/meta.json"],
+        "tree": {
+            "bound": {"min": [-2.0, -0.7, -0.05], "max": [2.0, 0.7, 0.05]},
+            "children": [leaf(-1.25, 0, 0), leaf(1.25, 1, 4)],
+        }
+    });
+    files.insert("lod-meta.json".into(), serde_json::to_vec(&meta).unwrap());
+    LodFixture {
+        files,
+        fine,
+        coarse,
+    }
+}
+
+fn reader(
+    files: &std::collections::HashMap<String, Vec<u8>>,
+) -> impl FnMut(&str) -> std::io::Result<Vec<u8>> + '_ {
+    |path| {
+        files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path.to_string()))
+    }
+}
+
+/// A camera at `eye` looking at `at`.
+fn camera_looking(eye: Vector3, at: Vector3) -> PerspectiveCamera {
+    let mut cam = PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0);
+    cam.position = eye;
+    threers::cameras::Camera::look_at(&mut cam, at);
+    cam
+}
+
+/// The stream picks coarse from far and fine from near, loads only what the
+/// view needs (the coarsest first), shows the coarser level while the finer
+/// one loads, and draws what it shows as the same splats drawn directly.
+#[test]
+fn a_stream_loads_the_detail_the_view_needs() {
+    let fx = lod_fixture();
+    let meta = LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap();
+    assert_eq!(
+        (meta.levels(), meta.leaves(), meta.count(0), meta.count(1)),
+        (2, 2, 128, 8)
+    );
+    assert_eq!(
+        meta.files(),
+        ["0_0/meta.json", "0_1/meta.json", "1_0/meta.json"]
+    );
+    let options = StreamOptions {
+        pixel_spacing: 8.0,
+        ..Default::default()
+    };
+    let options = StreamOptions {
+        capacity: 1000,
+        ..options
+    };
+    let (object, mut stream) = SplatStream::new(meta, options).unwrap();
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let id = scene.add(object);
+
+    // From far: both leaves coarse, and only the coarse file asked for.
+    let far = camera_at(Vector3::new(0.0, 0.0, 12.0));
+    stream.update(&mut scene, id, &far, N as f32);
+    assert_eq!(stream.drawn(), 0);
+    assert_eq!(stream.levels_drawn(), [0, 0, 2]);
+    assert_eq!(stream.wanted(), [2]);
+    assert_eq!(stream.wanted(), Vec::<usize>::new(), "handed out once");
+    assert_eq!(stream.loading(), 1);
+    assert_eq!(
+        stream.load_wanted(reader(&fx.files)).unwrap(),
+        0,
+        "nothing new to load"
+    );
+    // provide it by hand, as a page would
+    stream.provide(2, &fx.members("1_0")).unwrap();
+    assert!(stream.update(&mut scene, id, &far, N as f32));
+    assert_eq!((stream.drawn(), stream.levels_drawn()), (8, vec![0, 2, 0]));
+
+    // Close to the red leaf, looking at it: it wants its fine file, and
+    // the green leaf, out of view, stays coarse.
+    let near = camera_looking(Vector3::new(-1.25, 0.0, 1.2), Vector3::new(-1.25, 0.0, 0.0));
+    stream.update(&mut scene, id, &near, N as f32);
+    assert_eq!(stream.wanted(), [0]);
+    assert_eq!(
+        stream.levels_drawn(),
+        [0, 2, 0],
+        "coarse while the fine level loads"
+    );
+    stream.update(&mut scene, id, &near, N as f32);
+    assert_eq!(stream.levels_drawn(), [0, 2, 0], "still loading");
+    stream.provide(0, &fx.members("0_0")).unwrap();
+    assert!(stream.update(&mut scene, id, &near, N as f32));
+    assert_eq!((stream.drawn(), stream.levels_drawn()), (68, vec![1, 1, 0]));
+
+    // Drawn as those same splats drawn directly.
+    let Some(mut hr) = renderer() else { return };
+    let streamed = hr.render_to_rgba(&mut scene, &near);
+    let mut direct_scene = Scene::new();
+    direct_scene.background = Color::new(0.0, 0.0, 0.0);
+    let shown = concat(&fx.fine[0], &fx.coarse[1]);
+    let (object, mut sorter) = splat_object(&shown, &SplatOptions::default()).unwrap();
+    let did = direct_scene.add(object);
+    sorter.update(&mut direct_scene, did, &near);
+    let direct = hr.render_to_rgba(&mut direct_scene, &near);
+    let worst = streamed
+        .iter()
+        .zip(&direct)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    let lit = streamed
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] > 100)
+        .count();
+    assert!(lit > 1000, "the red leaf fills the view: {lit}");
+    // SOG quantises positions, scales and colours: a few levels apart at most.
+    assert!(worst <= 12, "streamed against direct: {worst}");
+}
+
+/// Detail is held to the capacity, and files neither drawn nor wanted leave
+/// memory once past the cache, to be asked for again.
+#[test]
+fn a_stream_keeps_to_its_capacity_and_cache() {
+    let fx = lod_fixture();
+    let meta = LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap();
+    // Too small for the coarsest level: an error.
+    assert!(SplatStream::new(
+        meta.clone(),
+        StreamOptions {
+            capacity: 7,
+            ..Default::default()
+        }
+    )
+    .is_err());
+    let options = StreamOptions {
+        capacity: 40,
+        pixel_spacing: 8.0,
+        cache_splats: 0,
+        ..Default::default()
+    };
+    let (object, mut stream) = SplatStream::new(meta, options).unwrap();
+    let mut scene = Scene::new();
+    let id = scene.add(object);
+    let near = camera_looking(Vector3::new(-1.25, 0.0, 1.2), Vector3::new(-1.25, 0.0, 0.0));
+    for _ in 0..3 {
+        stream.update(&mut scene, id, &near, N as f32);
+        stream.load_wanted(reader(&fx.files)).unwrap();
+    }
+    stream.update(&mut scene, id, &near, N as f32);
+    assert!(stream.drawn() <= 40, "{} drawn", stream.drawn());
+    assert_eq!(stream.levels_drawn(), [0, 2, 0], "64 + 4 would not fit 40");
+
+    // Room for the fine level: it loads; back away and it is dropped.
+    let options = StreamOptions {
+        capacity: 100,
+        pixel_spacing: 8.0,
+        cache_splats: 0,
+        ..Default::default()
+    };
+    let (object, mut stream) = SplatStream::new(
+        LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap(),
+        options,
+    )
+    .unwrap();
+    let id = scene.add(object);
+    for _ in 0..3 {
+        stream.update(&mut scene, id, &near, N as f32);
+        stream.load_wanted(reader(&fx.files)).unwrap();
+    }
+    stream.update(&mut scene, id, &near, N as f32);
+    assert_eq!(stream.levels_drawn(), [1, 1, 0]);
+    let far = camera_at(Vector3::new(0.0, 0.0, 12.0));
+    stream.update(&mut scene, id, &far, N as f32);
+    assert_eq!(stream.levels_drawn(), [0, 2, 0]);
+    stream.update(&mut scene, id, &near, N as f32);
+    assert_eq!(
+        stream.wanted(),
+        [0],
+        "the fine file was dropped, so it is wanted again"
+    );
+}
+
+/// A file that does not decode, or holds fewer splats than its runs, fails
+/// and is not asked for again; a missing one can be retried.
+#[test]
+fn a_stream_survives_bad_files() {
+    let fx = lod_fixture();
+    let options = StreamOptions {
+        pixel_spacing: 8.0,
+        ..Default::default()
+    };
+    let (object, mut stream) = SplatStream::new(
+        LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap(),
+        options,
+    )
+    .unwrap();
+    let mut scene = Scene::new();
+    let id = scene.add(object);
+    let far = camera_at(Vector3::new(0.0, 0.0, 12.0));
+    stream.update(&mut scene, id, &far, N as f32);
+    assert_eq!(stream.wanted(), [2]);
+    assert!(stream
+        .provide(2, &[("meta.json".into(), b"{".to_vec())])
+        .is_err());
+    stream.update(&mut scene, id, &far, N as f32);
+    assert!(stream.wanted().is_empty(), "failed: not asked again");
+    assert_eq!(stream.drawn(), 0);
+    // Too short a file for its runs.
+    let (object, mut stream) = SplatStream::new(
+        LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap(),
+        StreamOptions {
+            pixel_spacing: 8.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let id = scene.add(object);
+    stream.update(&mut scene, id, &far, N as f32);
+    assert_eq!(stream.wanted(), [2]);
+    assert!(
+        stream
+            .provide(2, &sog_members(&fx.coarse[0], 2, 0))
+            .is_err(),
+        "four splats where eight are run"
+    );
+    // Missing, then retried.
+    let (object, mut stream) = SplatStream::new(
+        LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap(),
+        StreamOptions {
+            pixel_spacing: 8.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let id = scene.add(object);
+    stream.update(&mut scene, id, &far, N as f32);
+    assert!(stream
+        .load_wanted(|p| Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            p.to_string()
+        )))
+        .is_err());
+    stream.update(&mut scene, id, &far, N as f32);
+    assert!(stream.wanted().is_empty());
+    stream.failed(2, true);
+    stream.update(&mut scene, id, &far, N as f32);
+    assert_eq!(stream.wanted(), [2]);
+    // Malformed meta.
+    assert!(LodMeta::from_json(b"{\"lodLevels\": 2}").is_err());
+    assert!(LodMeta::from_json(br#"{"lodLevels":1,"filenames":["a"],"tree":{"bound":{"min":[0,0,0],"max":[1,1,1]},"lods":{"3":{"file":0,"offset":0,"count":1}}}}"#).is_err());
+}
+
+/// A streamed SOG `splat-transform` wrote, streamed from disk: at three
+/// distances, what it draws and loads, held to its capacity, finer and more
+/// as the camera nears; and its middle view against the full scene drawn
+/// directly. Set `THREERS_SPLAT_DATA` to a directory with `fly-lod/` (the
+/// house fly at three levels, see `docs/splats.md`) and `housefly.ply`'s path
+/// in `THREERS_SPLAT_FULL`. Ignored: it decodes a few hundred megabytes.
+#[test]
+#[ignore]
+fn a_real_stream_streams() {
+    let dir = std::env::var("THREERS_SPLAT_DATA").expect("THREERS_SPLAT_DATA") + "/fly-lod";
+    let read = |p: &str| std::fs::read(format!("{dir}/{p}"));
+    let meta = LodMeta::from_json(&read("lod-meta.json").unwrap()).unwrap();
+    eprintln!(
+        "{} levels, {} leaves, {} files; {:?} splats a level",
+        meta.levels(),
+        meta.leaves(),
+        meta.files().len(),
+        (0..meta.levels())
+            .map(|k| meta.count(k))
+            .collect::<Vec<_>>()
+    );
+    let (lo, hi) = meta.bounds();
+    let centre = (lo + hi) * 0.5;
+    let size = (hi - lo).length();
+    let capacity = 600_000;
+    let Ok(mut hr) = HeadlessRenderer::builder().size(256, 256).build() else {
+        return;
+    };
+    let options = StreamOptions {
+        capacity,
+        splat: SplatOptions::for_device(hr.device()),
+        ..Default::default()
+    };
+    let (object, mut stream) = SplatStream::new(meta, options).unwrap();
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let id = scene.add(object);
+    let mut results = Vec::new();
+    for f in [3.0, 1.0, 0.35] {
+        let eye = centre + Vector3::new(0.0, 0.0, size * f);
+        let mut cam = PerspectiveCamera::new(50.0, 1.0, size * 0.001, size * 10.0);
+        cam.position = eye;
+        threers::cameras::Camera::look_at(&mut cam, centre);
+        let t = std::time::Instant::now();
+        let mut files = 0;
+        for _ in 0..20 {
+            stream.update(&mut scene, id, &cam, 256.0);
+            let n = stream.load_wanted(read).unwrap();
+            files += n;
+            if n == 0 && stream.loading() == 0 {
+                break;
+            }
+        }
+        stream.update(&mut scene, id, &cam, 256.0);
+        let img = hr.render_to_rgba(&mut scene, &cam);
+        eprintln!(
+            "at {f} × the size: {} drawn, leaves at each level {:?}, {files} files loaded in {:.0} ms",
+            stream.drawn(),
+            stream.levels_drawn(),
+            t.elapsed().as_secs_f64() * 1e3
+        );
+        assert!(stream.drawn() <= capacity);
+        assert_eq!(
+            *stream.levels_drawn().last().unwrap(),
+            0,
+            "every leaf drawn"
+        );
+        results.push((stream.drawn(), stream.levels_drawn(), img, cam));
+    }
+    assert!(
+        results[0].0 < results[1].0 && results[1].0 <= results[2].0,
+        "more drawn nearer"
+    );
+    assert!(
+        results[0].1[0] <= results[2].1[0],
+        "more leaves fine nearer"
+    );
+
+    // The middle view against the full scene.
+    let Ok(full_path) = std::env::var("THREERS_SPLAT_FULL") else {
+        return;
+    };
+    let full = GaussianSplats::from_bytes(&std::fs::read(full_path).unwrap()).unwrap();
+    let mut full_scene = Scene::new();
+    full_scene.background = Color::new(0.0, 0.0, 0.0);
+    let (object, mut sorter) = splat_object(&full, &SplatOptions::for_device(hr.device())).unwrap();
+    let fid = full_scene.add(object);
+    let cam = &results[1].3;
+    sorter.update(&mut full_scene, fid, cam);
+    let direct = hr.render_to_rgba(&mut full_scene, cam);
+    let mse = results[1]
+        .2
+        .iter()
+        .zip(&direct)
+        .enumerate()
+        .filter(|(k, _)| k % 4 != 3)
+        .map(|(_, (a, b))| (*a as f64 - *b as f64).powi(2))
+        .sum::<f64>()
+        / (256.0 * 256.0 * 3.0);
+    let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-9)).log10();
+    eprintln!(
+        "streamed against the full {} splats: PSNR {psnr:.2} dB",
+        full.len()
+    );
+    assert!(psnr > 25.0, "{psnr}");
+}
+
+/// A shorter reach cuts a splat's quad at `max_std_dev` deviations, its
+/// falloff faded to nothing there rather than ending in a rim; the centre
+/// keeps its opacity. At three, the default, nothing changes.
+#[test]
+fn a_shorter_reach_fades_to_its_edge() {
+    let Some(mut hr) = renderer() else { return };
+    let s = one(
+        Vector3::ZERO,
+        [0.3, 0.3, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        0.9,
+        [1.0, 1.0, 1.0],
+    );
+    let draw = |d: f32, hr: &mut HeadlessRenderer| {
+        let mut scene = Scene::new();
+        scene.background = Color::new(0.0, 0.0, 0.0);
+        let options = SplatOptions {
+            max_std_dev: d,
+            ..Default::default()
+        };
+        let (object, mut sorter) = splat_object(&s, &options).unwrap();
+        let id = scene.add(object);
+        let cam = camera_at(Vector3::new(0.0, 0.0, 5.0));
+        sorter.update(&mut scene, id, &cam);
+        hr.render_to_rgba(&mut scene, &cam)
+    };
+    let sigma = 0.3 * focal(5.0);
+    let c = N / 2;
+    let at = |img: &[u8], k: f32| px(img, c + (k * sigma).round() as u32, c)[0] as i32;
+    let (three, two) = (draw(3.0, &mut hr), draw(2.0, &mut hr));
+    assert!(
+        (at(&three, 0.0) - at(&two, 0.0)).abs() <= 3,
+        "the centre alike: {} {}",
+        at(&three, 0.0),
+        at(&two, 0.0)
+    );
+    assert!(
+        at(&three, 2.5) > 4,
+        "three deviations still draws at 2.5: {}",
+        at(&three, 2.5)
+    );
+    assert!(at(&two, 2.5) == 0, "two cuts at 2: {}", at(&two, 2.5));
+    // Just inside the cut it has faded close to nothing, where three
+    // deviations still has the Gaussian's own e^-1.6 of the peak.
+    assert!(
+        at(&two, 1.8) < at(&three, 1.8) / 2,
+        "faded: {} against {}",
+        at(&two, 1.8),
+        at(&three, 1.8)
+    );
+    // Halfway out it keeps most of its shape.
+    assert!(
+        at(&two, 1.0) as f32 > 0.6 * at(&three, 1.0) as f32,
+        "{} against {}",
+        at(&two, 1.0),
+        at(&three, 1.0)
+    );
+}
+
+/// Sorting on a thread: the first order is made in place; after the camera
+/// goes round, the new order comes back within a few updates and the other
+/// splat is drawn on top, as a sort in place draws it.
+#[test]
+fn a_background_sort_catches_up() {
+    let Some(mut hr) = renderer() else { return };
+    let mut s = one(
+        Vector3::new(0.0, 0.0, 0.5),
+        [0.4, 0.4, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [1.0, 0.0, 0.0],
+    );
+    s.push(
+        Vector3::new(0.0, 0.0, -0.5),
+        [0.4, 0.4, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        0.99,
+        [0.0, 0.0, 1.0],
+    );
+    let mut scene = Scene::new();
+    scene.background = Color::new(0.0, 0.0, 0.0);
+    let (object, mut sorter) = splat_object(&s, &SplatOptions::default()).unwrap();
+    let id = scene.add(object);
+    sorter.sort_in_background(true);
+    let c = N / 2;
+    let front = camera_at(Vector3::new(0.0, 0.0, 5.0));
+    assert!(
+        sorter.update(&mut scene, id, &front),
+        "the first sort is made in place"
+    );
+    let p = px(&hr.render_to_rgba(&mut scene, &front), c, c);
+    assert!(p[0] > 200 && p[2] < 30, "red nearer from +z: {p:?}");
+    let back = camera_at(Vector3::new(0.0, 0.0, -5.0));
+    let t = std::time::Instant::now();
+    while !sorter.update(&mut scene, id, &back) {
+        assert!(t.elapsed().as_secs() < 5, "no order came back");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let p = px(&hr.render_to_rgba(&mut scene, &back), c, c);
+    assert!(p[2] > 200 && p[0] < 30, "blue nearer from -z: {p:?}");
+    // Still: nothing new to hand over, nothing comes back.
+    assert!(!sorter.update(&mut scene, id, &back));
+    sorter.sort_in_background(false);
+    assert!(sorter.update(&mut scene, id, &front), "in place again");
+}
+
+/// Projected and sorted on the GPU, the splats draw as the per-vertex path
+/// with the CPU's sort draws them: a random cloud with view-dependent
+/// colour, in a group with a part moved, with edits and a shorter reach,
+/// from several sides.
+#[test]
+fn the_gpu_path_draws_what_the_cpu_path_draws() {
+    let Some(mut hr) = renderer() else { return };
+    if !SplatOptions::for_device(hr.device()).gpu_sort {
+        eprintln!("skipping: no compute here");
+        return;
+    }
+    let mut a = random_splats(3000, 2, 41);
+    for p in &mut a.positions {
+        *p = [p[0] * 0.15, p[1] * 0.4, p[2]];
+    }
+    for s in &mut a.scales {
+        *s = s.map(|v| v * 0.15);
+    }
+    let b = random_splats(500, 1, 42);
+    let draw = |gpu: bool, eye: Vector3, hr: &mut HeadlessRenderer| {
+        let options = SplatOptions {
+            gpu_sort: gpu,
+            max_std_dev: 2.7,
+            ..Default::default()
+        };
+        let mut scene = Scene::new();
+        scene.background = Color::new(0.0, 0.0, 0.0);
+        let (object, mut sorter) = splat_group(&[&a, &b], &options).unwrap();
+        let id = scene.add(object);
+        sorter.set_part_matrix(
+            1,
+            &Matrix4::translation(Vector3::new(0.3, 0.2, 0.0))
+                .multiply(&Matrix4::scale(Vector3::new(0.1, 0.1, 0.1))),
+        );
+        sorter.set_edits(&[SplatEdit {
+            shape: SplatShape::Sphere {
+                centre: Vector3::new(0.5, 0.0, 0.0),
+                radius: 0.4,
+            },
+            action: SplatAction::Tint {
+                color: Color::new(0.0, 0.2, 1.0),
+                amount: 0.7,
+            },
+            outside: false,
+            softness: 0.1,
+        }]);
+        let cam = camera_at(eye);
+        sorter.update(&mut scene, id, &cam);
+        hr.render_to_rgba(&mut scene, &cam)
+    };
+    for eye in [
+        Vector3::new(0.0, 0.0, 4.0),
+        Vector3::new(3.0, 1.0, -2.0),
+        Vector3::new(-1.0, 3.5, 0.5),
+    ] {
+        let (cpu, gpu) = (draw(false, eye, &mut hr), draw(true, eye, &mut hr));
+        let lit = cpu
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30)
+            .count();
+        assert!(lit > 2000, "the cloud fills the view from {eye:?}: {lit}");
+        let diffs: Vec<u8> = cpu
+            .iter()
+            .zip(&gpu)
+            .enumerate()
+            .filter(|(k, _)| k % 4 != 3)
+            .map(|(_, (x, y))| x.abs_diff(*y))
+            .collect();
+        let mean = diffs.iter().map(|&d| d as f64).sum::<f64>() / diffs.len() as f64;
+        let worst = *diffs.iter().max().unwrap();
+        eprintln!("from {eye:?}: mean {mean:.3}, worst {worst}");
+        // The sorts break near ties differently (24-bit keys on the CPU,
+        // whole floats on the GPU): a few pixels may differ by a step or two.
+        assert!(
+            mean < 0.1 && worst <= 24,
+            "from {eye:?}: mean {mean}, worst {worst}"
+        );
+    }
+    // That was the GPU path: the material carries the compute stage, slot 1
+    // starts as zeros (no order, no footprints: nothing would draw), and the
+    // sorter never writes it, so only the compute pass can have.
+    let options = SplatOptions {
+        gpu_sort: true,
+        ..Default::default()
+    };
+    let m = splat_material(&a, &options).unwrap();
+    assert!(m.compute.is_some());
+    assert!(m.storage1.len() > a.len() && m.storage1.iter().all(|&v| v == 0.0));
+    let (_, mut sorter) = splat_object(&a, &options).unwrap();
+    assert!(
+        !sorter.sort(&camera_at(Vector3::new(0.0, 0.0, 4.0)).view_matrix()),
+        "no CPU sort"
+    );
+}
+
+/// A stream projected and sorted on the GPU draws what the per-vertex path
+/// draws, through a change of level that frees blocks of its pool (cleared,
+/// so the compute pass draws nothing stale there).
+#[test]
+fn a_stream_on_the_gpu_draws_what_the_cpu_path_draws() {
+    let Some(mut hr) = renderer() else { return };
+    if !SplatOptions::for_device(hr.device()).gpu_sort {
+        return;
+    }
+    let fx = lod_fixture();
+    let near = camera_looking(Vector3::new(-1.25, 0.0, 1.2), Vector3::new(-1.25, 0.0, 0.0));
+    let far = camera_at(Vector3::new(0.0, 0.0, 12.0));
+    let mut images = Vec::new();
+    for gpu in [false, true] {
+        let options = StreamOptions {
+            pixel_spacing: 8.0,
+            capacity: 1000,
+            splat: SplatOptions {
+                gpu_sort: gpu,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (object, mut stream) = SplatStream::new(
+            LodMeta::from_json(&fx.files["lod-meta.json"]).unwrap(),
+            options,
+        )
+        .unwrap();
+        let mut scene = Scene::new();
+        scene.background = Color::new(0.0, 0.0, 0.0);
+        let id = scene.add(object);
+        let mut shots = Vec::new();
+        // near (fine), far (coarse: the fine blocks freed), near again
+        for cam in [&near, &far, &near] {
+            for _ in 0..3 {
+                stream.update(&mut scene, id, cam, N as f32);
+                stream.load_wanted(reader(&fx.files)).unwrap();
+            }
+            stream.update(&mut scene, id, cam, N as f32);
+            shots.push((stream.levels_drawn(), hr.render_to_rgba(&mut scene, cam)));
+        }
+        images.push(shots);
+    }
+    for (k, ((lc, cpu), (lg, gpu))) in images[0].iter().zip(&images[1]).enumerate() {
+        assert_eq!(lc, lg, "view {k}");
+        let worst = cpu
+            .iter()
+            .zip(gpu)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        assert!(worst <= 2, "view {k}: worst {worst}");
     }
 }

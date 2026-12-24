@@ -86,6 +86,7 @@ pub fn ui_to_image(
         dpi: 96.0 * scale as f64,
         background: None,
         fonts: fonts.clone(),
+        compression: Default::default(),
     };
     rasterize_svg(&ui_to_document(ui, width, height, fonts), &options)
 }
@@ -102,6 +103,7 @@ pub fn ui_to_png(
         dpi: 96.0 * scale as f64,
         background: None,
         fonts: fonts.clone(),
+        compression: Default::default(),
     };
     svg_to_png(&ui_to_document(ui, width, height, fonts), &options)
 }

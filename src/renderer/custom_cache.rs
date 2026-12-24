@@ -218,6 +218,53 @@ impl CustomCache {
         memo.hash
     }
 
+    /// The uniform buffer and the three storage buffers `sm`'s draw binds,
+    /// for its compute passes: `None` before [`bind_group`](Self::bind_group)
+    /// has synced them this frame, or on a backend whose storage is
+    /// textures.
+    pub(crate) fn compute_resources(
+        &self,
+        sm: &ShaderMaterial,
+    ) -> Option<(wgpu::Buffer, [wgpu::Buffer; 3], u64)> {
+        let mat = self.mats.get(&sm.live.id())?;
+        let live = sm.live.lock();
+        // What the storage holds, as a stamp that changes with it: the live
+        // version, or the field's allocation and revision.
+        let stamp = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for slot in 0..3 {
+                match &live.storage[slot] {
+                    Some(ls) => (0u8, ls.version).hash(&mut h),
+                    None => {
+                        let f = sm.storage_field(slot);
+                        (1u8, f.as_ptr() as usize, f.len(), sm.live.field_rev(slot)).hash(&mut h)
+                    }
+                }
+            }
+            live.data
+                .unwrap_or_else(|| sm.field_slots())
+                .map(|v| v.map(f32::to_bits))
+                .hash(&mut h);
+            h.finish()
+        };
+        let buffer = |slot: usize| -> Option<wgpu::Buffer> {
+            let g = match &live.storage[slot] {
+                Some(_) => self.live.get(&(sm.live.shared_id(), slot))?.gpu.as_ref(),
+                None => mat.fields[slot].gpu.as_ref(),
+            }?;
+            match &g.res {
+                SlotRes::Buffer(b) => Some(b.clone()),
+                SlotRes::Texture(..) => None,
+            }
+        };
+        Some((
+            mat.uniform.clone(),
+            [buffer(0)?, buffer(1)?, buffer(2)?],
+            stamp,
+        ))
+    }
+
     /// The `@group(1)` bind group for `sm` drawn in slot `draw`, whose mesh
     /// uniform is `mesh_uniform`. Uploads whatever changed since the last frame
     /// and nothing else.

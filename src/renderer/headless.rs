@@ -821,6 +821,12 @@ impl HeadlessRenderer {
         // A mesh is one vertex buffer, and the default cap is 256 MiB: an
         // 11.8M-triangle lattice needs 376. Whatever the adapter can hold.
         limits.max_buffer_size = limits.max_buffer_size.max(adapter_limits.max_buffer_size);
+        // A storage binding as large as the adapter allows: the 128 MiB floor
+        // holds about 2.1 million Gaussian splats, where an adapter commonly
+        // binds gigabytes.
+        limits.max_storage_buffer_binding_size = limits
+            .max_storage_buffer_binding_size
+            .max(adapter_limits.max_storage_buffer_binding_size);
         // WHATEVER COMPRESSION THIS ADAPTER HAS, ask for it — and 16-bit unorm
         // and filtered 32-bit floats (`gpu::TEXTURE_FEATURES`).
         //

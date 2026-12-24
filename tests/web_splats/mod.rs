@@ -33,14 +33,33 @@ async fn read_target(renderer: &threers::wasm::WebRenderer, target_id: u32) -> V
 }
 
 /// `bytes` (a file's) drawn over black from `eye`, looking at the origin.
+/// On WebGPU they are projected and sorted on the GPU, on WebGL2 per vertex
+/// and on the CPU: every test drawn through here checks whichever path its
+/// backend takes.
 async fn draw(bytes: &[u8], eye: [f32; 3]) -> Vec<u8> {
+    let webgpu = super::views_renderer().await.0.borrow().backend() == "webgpu";
+    draw_with(eye, |scene| {
+        let h = scene
+            .add_splats(bytes, None, None)
+            .expect("the splats load");
+        assert_eq!(
+            scene.splats_sorted_on_gpu(&h),
+            webgpu,
+            "the GPU path on WebGPU only"
+        );
+    })
+    .await
+}
+
+/// The scene `setup` makes, over black, from `eye` looking at the origin.
+async fn draw_with(eye: [f32; 3], setup: impl FnOnce(&mut threers::wasm::WebScene)) -> Vec<u8> {
     let (shared, _canvas) = super::views_renderer().await;
     let mut renderer = shared.borrow_mut();
     reset(&mut renderer);
     let target = threers::wasm::WebRenderTarget::new(&renderer, N, N);
     let mut scene = threers::wasm::WebScene::new();
     scene.set_background(&threers::wasm::WebColor::new(0.0, 0.0, 0.0));
-    scene.add_splats(bytes, None).expect("the splats load");
+    setup(&mut scene);
     let mut camera = threers::wasm::WebCamera::perspective(50.0, 1.0, 0.1, 100.0);
     camera.set_position(eye[0], eye[1], eye[2]);
     camera.look_at(0.0, 0.0, 0.0);
@@ -178,4 +197,246 @@ async fn spz_files_load_and_draw() {
             "centre {c:?}: expected mostly the origin splat's (2/3, 2/3, 1/2)"
         );
     }
+}
+
+fn flat(z: f32, x: f32, color: [f32; 3], opacity: f32) -> GaussianSplats {
+    let mut s = GaussianSplats::default();
+    s.push(
+        Vector3::new(x, 0.0, z),
+        [0.5, 0.5, 0.02],
+        [0.0, 0.0, 0.0, 1.0],
+        opacity,
+        color,
+    );
+    s
+}
+
+/// Brighter than white at half opacity puts down more than white: the
+/// premultiplied blend, through ANGLE's GLSL and through Tint.
+#[wasm_bindgen_test]
+async fn colour_past_white_adds() {
+    let c = N / 2;
+    let white = at(
+        &draw(
+            &flat(0.0, 0.0, [1.0, 0.2, 0.2], 0.5).to_ply().unwrap(),
+            [0.0, 0.0, 5.0],
+        )
+        .await,
+        c,
+        c,
+    );
+    let past = at(
+        &draw(
+            &flat(0.0, 0.0, [1.3, 0.2, 0.2], 0.5).to_ply().unwrap(),
+            [0.0, 0.0, 5.0],
+        )
+        .await,
+        c,
+        c,
+    );
+    assert!(
+        past[0] as i32 > white[0] as i32 + 20,
+        "1.3 {past:?}, 1.0 {white:?}"
+    );
+    assert!(
+        (past[1] as i32 - white[1] as i32).abs() <= 2,
+        "green alike: {past:?} {white:?}"
+    );
+}
+
+/// `addSplatGroup` sorts two files' splats together: red near, green
+/// between from the other file, blue far — red over green over blue. A part
+/// matrix sends green behind blue.
+#[wasm_bindgen_test]
+async fn a_group_interleaves_its_files() {
+    let mut a = flat(1.0, 0.0, [1.0, 0.0, 0.0], 0.6);
+    let far = flat(-1.0, 0.0, [0.0, 0.0, 1.0], 0.6);
+    a.positions.extend(far.positions);
+    a.scales.extend(far.scales);
+    a.rotations.extend(far.rotations);
+    a.opacities.extend(far.opacities);
+    a.colors.extend(far.colors);
+    let b = flat(0.0, 0.0, [0.0, 1.0, 0.0], 0.6);
+    let files = || {
+        vec![
+            js_sys::Uint8Array::from(&a.to_ply().unwrap()[..]),
+            js_sys::Uint8Array::from(&b.to_ply().unwrap()[..]),
+        ]
+    };
+    let c = N / 2;
+    let p = at(
+        &draw_with([0.0, 0.0, 5.0], |scene| {
+            scene
+                .add_splat_group(files(), None, None)
+                .expect("the group loads");
+        })
+        .await,
+        c,
+        c,
+    );
+    assert!(
+        p[0] > p[1] && p[1] > p[2] + 20,
+        "red over green over blue: {p:?}"
+    );
+    let p = at(
+        &draw_with([0.0, 0.0, 5.0], |scene| {
+            let h = scene
+                .add_splat_group(files(), None, None)
+                .expect("the group loads");
+            let mut m = [0.0f32; 16];
+            m[0] = 1.0;
+            m[5] = 1.0;
+            m[10] = 1.0;
+            m[15] = 1.0;
+            m[14] = -2.0;
+            scene.set_splat_part_matrix(&h, 1, &m).expect("part 1");
+        })
+        .await,
+        c,
+        c,
+    );
+    assert!(
+        p[0] > p[2] && p[2] > p[1] + 20,
+        "red over blue over green: {p:?}"
+    );
+}
+
+/// An edit hides the splat it covers, and picking passes over it.
+#[wasm_bindgen_test]
+async fn edits_hide_and_picking_skips_them() {
+    let mut s = flat(0.0, -1.0, [1.0, 0.0, 0.0], 0.95);
+    let right = flat(0.0, 1.0, [0.0, 1.0, 0.0], 0.95);
+    s.positions.extend(right.positions);
+    s.scales.extend(right.scales);
+    s.rotations.extend(right.rotations);
+    s.opacities.extend(right.opacities);
+    s.colors.extend(right.colors);
+    let bytes = s.to_ply().unwrap();
+    let f = (N as f32 / 2.0) / (25f32.to_radians().tan() * 5.0);
+    let (l, r) = ((N as f32 / 2.0 - f) as u32, (N as f32 / 2.0 + f) as u32);
+    let mut picks = (Vec::new(), Vec::new());
+    let px = draw_with([0.0, 0.0, 5.0], |scene| {
+        let h = scene
+            .add_splats(&bytes, None, None)
+            .expect("the splats load");
+        // a sphere round the left one, hidden
+        let edit = [
+            1.0, 0.0, -1.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0,
+        ];
+        scene.set_splat_edits(&h, &edit).expect("one edit");
+        picks.0 = scene.pick_splat(&h, -1.0, 0.0, 5.0, 0.0, 0.0, -1.0, None);
+        picks.1 = scene.pick_splat(&h, 1.0, 0.0, 5.0, 0.0, 0.0, -1.0, None);
+    })
+    .await;
+    let (lp, rp) = (at(&px, l, N / 2), at(&px, r, N / 2));
+    assert!(
+        lp[0] < 10 && rp[1] > 200,
+        "left hidden, right drawn: {lp:?} {rp:?}"
+    );
+    assert!(
+        picks.0.is_empty(),
+        "the hidden one is not picked: {:?}",
+        picks.0
+    );
+    assert_eq!(
+        picks.1.first(),
+        Some(&1.0),
+        "the right one is: {:?}",
+        picks.1
+    );
+}
+
+#[path = "../splat_sog/mod.rs"]
+mod splat_sog;
+
+/// A streamed SOG through the page's API: `addSplatStream` on its
+/// `lod-meta.json`, the files `splatStreamWanted` asks for handed over with
+/// `splatStreamProvide`, and drawn — the coarse level from far, the fine one
+/// once close and provided.
+#[wasm_bindgen_test]
+async fn a_streamed_sog_loads_as_asked_and_draws() {
+    let grid = |side: usize| {
+        let mut s = GaussianSplats::default();
+        let step = 1.2 / side as f32;
+        for j in 0..side {
+            for i in 0..side {
+                let p = Vector3::new(
+                    -0.6 + step * (i as f32 + 0.5),
+                    -0.6 + step * (j as f32 + 0.5),
+                    0.0,
+                );
+                s.push(
+                    p,
+                    [step * 0.5, step * 0.5, 0.01],
+                    [0.0, 0.0, 0.0, 1.0],
+                    0.9,
+                    [1.0, 0.5, 0.1],
+                );
+            }
+        }
+        s
+    };
+    let (fine, coarse) = (grid(8), grid(2));
+    let meta = serde_json::json!({
+        "version": 1, "lodLevels": 2,
+        "filenames": ["0_0/meta.json", "1_0/meta.json"],
+        "tree": {
+            "bound": {"min": [-0.7, -0.7, -0.05], "max": [0.7, 0.7, 0.05]},
+            "lods": {"0": {"file": 0, "offset": 0, "count": 64}, "1": {"file": 1, "offset": 0, "count": 4}},
+        }
+    });
+    let meta = serde_json::to_vec(&meta).unwrap();
+    let provide =
+        |scene: &mut threers::wasm::WebScene, h: &threers::wasm::WebObjectHandle, f: u32| {
+            assert_eq!(
+                scene.splat_stream_path(h, f),
+                ["0_0/meta.json", "1_0/meta.json"][f as usize]
+            );
+            let members = splat_sog::sog_members(if f == 0 { &fine } else { &coarse }, 2, 0);
+            let names = members.iter().map(|(n, _)| n.clone()).collect();
+            let bytes = members
+                .iter()
+                .map(|(_, b)| js_sys::Uint8Array::from(&b[..]))
+                .collect();
+            scene
+                .splat_stream_provide(h, f, names, bytes)
+                .expect("the file decodes");
+        };
+    let (shared, _canvas) = super::views_renderer().await;
+    let mut renderer = shared.borrow_mut();
+    reset(&mut renderer);
+    let target = threers::wasm::WebRenderTarget::new(&renderer, N, N);
+    renderer.set_render_target(target.id);
+    let mut scene = threers::wasm::WebScene::new();
+    scene.set_background(&threers::wasm::WebColor::new(0.0, 0.0, 0.0));
+    let h = scene
+        .add_splat_stream(&meta, Some(1000), Some(8.0), None)
+        .expect("the stream opens");
+    let mut camera = threers::wasm::WebCamera::perspective(50.0, 1.0, 0.1, 100.0);
+    camera.set_position(0.0, 0.0, 30.0);
+    camera.look_at(0.0, 0.0, 0.0);
+    renderer.render(&mut scene, &camera);
+    assert_eq!(scene.splat_stream_wanted(&h), [1], "the coarse file first");
+    provide(&mut scene, &h, 1);
+    renderer.render(&mut scene, &camera);
+    let state = scene.splat_stream_state(&h);
+    assert_eq!(
+        (state[0], state[8], state[9]),
+        (4.0, 0.0, 1.0),
+        "four coarse splats: {state:?}"
+    );
+    // Close: the fine file is wanted, and drawn once provided.
+    camera.set_position(0.0, 0.0, 1.5);
+    renderer.render(&mut scene, &camera);
+    assert_eq!(scene.splat_stream_wanted(&h), [0]);
+    provide(&mut scene, &h, 0);
+    renderer.render(&mut scene, &camera);
+    renderer.render(&mut scene, &camera);
+    assert_eq!(scene.splat_stream_state(&h)[0], 64.0);
+    let px = read_target(&renderer, target.id).await;
+    let lit = px.as_chunks::<4>().0.iter().filter(|p| p[0] > 150).count();
+    assert!(
+        lit > (N * N / 3) as usize,
+        "the fine grid fills the view: {lit}"
+    );
 }

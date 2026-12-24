@@ -354,6 +354,12 @@ pub fn renderer_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     limits.max_samplers_per_shader_stage = adapter_limits
         .max_samplers_per_shader_stage
         .max(limits.max_samplers_per_shader_stage);
+    // Storage as large as the adapter binds (Gaussian splats past 2.1
+    // million), the buffer cap with it.
+    limits.max_buffer_size = adapter_limits.max_buffer_size.max(limits.max_buffer_size);
+    limits.max_storage_buffer_binding_size = adapter_limits
+        .max_storage_buffer_binding_size
+        .max(limits.max_storage_buffer_binding_size);
     limits
 }
 

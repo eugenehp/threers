@@ -114,7 +114,7 @@ cfg_apple! {
     #[cfg(feature = "render")]
     pub use crate::renderer::layer::{LayerGpu, LayerRenderer};
 }
-pub use crate::utils::png::{decode_png, encode_png, PngImage};
+pub use crate::utils::png::{decode_png, encode_png, encode_png_with, PngCompression, PngImage};
 
 /// Vector SVG export, and the raster-in-SVG passthrough beside it.
 pub use crate::renderers::{svg_from_rgba, SvgOptions, SvgRenderer, SvgShading};

@@ -34,7 +34,7 @@ use super::svg::{
     SvgDocument, SvgFillRule, SvgGradient, SvgGradientKind, SvgLineCap, SvgLineJoin, SvgStop,
     SvgTextAnchor,
 };
-use crate::utils::png::PngImage;
+use crate::utils::png::{PngCompression, PngImage};
 
 /// How [`rasterize_svg`] draws.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +45,10 @@ pub struct RasterOptions {
     pub background: Option<[u8; 4]>,
     /// The faces text is drawn in.
     pub fonts: DrawingFonts,
+    /// How hard [`svg_to_png`] works at making the file small: `Small` for
+    /// files that are kept, at several times the encoding time. The pixels
+    /// are the same either way, and [`rasterize_svg`] does not read it.
+    pub compression: PngCompression,
 }
 
 impl Default for RasterOptions {
@@ -53,6 +57,7 @@ impl Default for RasterOptions {
             dpi: 96.0,
             background: None,
             fonts: DrawingFonts::new(),
+            compression: PngCompression::Fast,
         }
     }
 }
@@ -115,7 +120,13 @@ pub fn rasterize_svg(doc: &SvgDocument, options: &RasterOptions) -> PngImage {
 /// [`rasterize_svg`], encoded as a PNG that records its resolution.
 pub fn svg_to_png(doc: &SvgDocument, options: &RasterOptions) -> Vec<u8> {
     let img = rasterize_svg(doc, options);
-    crate::utils::png::encode_png_with_dpi(img.width, img.height, &img.rgba, options.dpi)
+    crate::utils::png::encode_png_dpi(
+        img.width,
+        img.height,
+        &img.rgba,
+        options.dpi,
+        options.compression,
+    )
 }
 
 /// How far a flattened curve may stray, in pixels.
@@ -1182,5 +1193,51 @@ mod tests {
             },
         );
         assert_eq!((img.width, img.height), (300, 150));
+    }
+
+    #[test]
+    fn small_compression_writes_the_same_pixels_smaller() {
+        let mut doc = SvgDocument::new(200.0, 120.0, SvgUnit::Pixels);
+        for k in 0..12 {
+            let y = 8.0 + 9.0 * k as f64;
+            let style = SvgStyle {
+                line_cap: Some(SvgLineCap::Round),
+                ..SvgStyle::stroke([20 * k as u8, 90, 200 - 15 * k as u8], 1.0 + k as f64 * 0.4)
+            }
+            .with_dash(&[12.0, 5.0 + k as f64]);
+            doc.line([6.0, y], [194.0, y - 30.0 + 5.0 * k as f64], style);
+        }
+        let fast_options = RasterOptions {
+            dpi: 150.0,
+            ..Default::default()
+        };
+        let fast = svg_to_png(&doc, &fast_options);
+        let small = svg_to_png(
+            &doc,
+            &RasterOptions {
+                compression: PngCompression::Small,
+                ..fast_options.clone()
+            },
+        );
+        let img = rasterize_svg(&doc, &fast_options);
+        assert_eq!(
+            fast,
+            crate::utils::png::encode_png_with_dpi(img.width, img.height, &img.rgba, 150.0),
+            "fast by default"
+        );
+        assert_eq!(
+            crate::utils::png::decode_png(&small).unwrap().rgba,
+            img.rgba
+        );
+        assert!(
+            small.len() < fast.len(),
+            "{} against {}",
+            small.len(),
+            fast.len()
+        );
+        assert!(
+            small.windows(4).any(|w| w == b"pHYs"),
+            "the dpi is still recorded"
+        );
     }
 }

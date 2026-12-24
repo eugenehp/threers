@@ -2102,14 +2102,27 @@ static inline float4 threers_encoded_blend(float4 src, float4 dst, bool additive
     float3 e = additive ? d + s * a : s * a + d * (1.0 - a);
     return float4(srgb_decode(e), additive ? saturate(dst.a + a) : a + dst.a * (1.0 - a));
 }
+
+/// `threers_encoded_blend` for premultiplied colour (`One, OneMinusSrcAlpha`):
+/// the colour is linear times alpha, and the blend wants the encoding times
+/// alpha — unclamped, so a colour past 1 at partial alpha survives as it does
+/// on a `Unorm` target.
+static inline float4 threers_encoded_blend_pre(float4 src, float4 dst) {
+    float a = saturate(src.a);
+    float3 c = a > 0.0 ? max(src.rgb / a, float3(0.0)) : float3(0.0);
+    float3 s = select(1.055 * pow(c, float3(1.0 / 2.4)) - 0.055, c * 12.92, c <= float3(0.0031308)) * a;
+    float3 e = s + srgb_encode(dst.rgb) * (1.0 - a);
+    return float4(srgb_decode(e), a + dst.a * (1.0 - a));
+}
 ";
 
-/// `fs_custom` plus `fs_custom_eb` and `fs_custom_eb_add`: the same entry
-/// reading the destination and blending in encoded values itself, for a
-/// blended draw into an sRGB target (the pipeline turns hardware blending off).
+/// `fs_custom` plus `fs_custom_eb`, `fs_custom_eb_add` and `fs_custom_eb_pre`:
+/// the same entry reading the destination and blending in encoded values
+/// itself, for a blended draw into an sRGB target (the pipeline turns
+/// hardware blending off).
 #[cfg(feature = "render")]
 fn with_encoded_variants(entry: &str) -> String {
-    let variant = |name: &str, additive: bool| -> String {
+    let variant = |name: &str, blend: &str| -> String {
         let mut e = entry.replacen(
             "fragment float4 fs_custom(",
             &format!("fragment float4 {name}("),
@@ -2126,17 +2139,24 @@ fn with_encoded_variants(entry: &str) -> String {
         if let Some(at) = e.rfind("return ") {
             let end = e[at..].find(';').map(|k| at + k).unwrap_or(e.len());
             let value = e[at + 7..end].to_string();
-            e.replace_range(
-                at..end,
-                &format!("return threers_encoded_blend({value}, threers_dst, {additive})"),
-            );
+            e.replace_range(at..end, &blend.replace("{value}", &value));
         }
         e
     };
     format!(
-        "{entry}{}{}",
-        variant("fs_custom_eb", false),
-        variant("fs_custom_eb_add", true)
+        "{entry}{}{}{}",
+        variant(
+            "fs_custom_eb",
+            "return threers_encoded_blend({value}, threers_dst, false)"
+        ),
+        variant(
+            "fs_custom_eb_add",
+            "return threers_encoded_blend({value}, threers_dst, true)"
+        ),
+        variant(
+            "fs_custom_eb_pre",
+            "return threers_encoded_blend_pre({value}, threers_dst)"
+        )
     )
 }
 

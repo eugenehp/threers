@@ -91,7 +91,7 @@ pub use normal_mat::NormalMaterial;
 pub use phong::PhongMaterial;
 pub use physical::PhysicalMaterial;
 pub use points_mat::PointsMaterial;
-pub use shader_material::{ShaderLive, ShaderMaterial};
+pub use shader_material::{ComputePass, ShaderCompute, ShaderLive, ShaderMaterial};
 pub use shared_shader::SharedShader;
 pub use sprite_mat::SpriteMaterial;
 pub use standard::StandardMaterial;
@@ -177,7 +177,14 @@ impl DepthFunc {
 /// `Additive` is three's `AdditiveBlending` (SrcAlpha, One): overlapping
 /// fragments add up, so dense point clouds and stacked translucent slices glow
 /// instead of occluding one another. It only matters on a material that blends
-/// (transparent, or opacity below 1). The Metal backend does not apply it yet.
+/// (transparent, or opacity below 1).
+///
+/// `Premultiplied` is source-over for a fragment that returns its colour
+/// already multiplied by its alpha (One, OneMinusSrcAlpha): what a
+/// [`ShaderMaterial`] needs to put down a colour brighter than the target
+/// holds — 1.3 at alpha 0.5 is 0.65, which an 8-bit target stores, where a
+/// straight blend would clamp the 1.3 first. The built-in materials return
+/// straight colour; this is for shaders written for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Blending {
     /// three.js `NormalBlending`: source-over alpha compositing.
@@ -185,6 +192,10 @@ pub enum Blending {
     Normal,
     /// three.js `AdditiveBlending`.
     Additive,
+    /// Source-over with premultiplied colour (One, OneMinusSrcAlpha). Where
+    /// the blend runs on encoded values (an 8-bit canvas), the colour is
+    /// the encoded one times alpha.
+    Premultiplied,
 }
 
 impl Blending {

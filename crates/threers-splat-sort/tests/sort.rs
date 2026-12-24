@@ -100,6 +100,47 @@ fn ties_keep_their_order_and_nothing_breaks_it() {
     assert_eq!(s.order(), reference(&c, [0.0, 0.0, 1.0]).as_slice());
 }
 
+/// Parts sorted together, each along its own plane: the order is one
+/// permutation of all the centres, ascending in each one's own depth, so
+/// two parts placed through each other interleave.
+#[test]
+fn parts_interleave_by_their_own_planes() {
+    let (a, b) = (cloud(3000, 21), cloud(2000, 22));
+    let all: Vec<[f32; 3]> = a.iter().chain(&b).copied().collect();
+    let mut s = DepthSort::new(&all);
+    s.set_parts(&[3000, 3000, 5000]); // the middle part empty
+    assert_eq!(s.parts(), 3);
+    // Part 0 as it is; part 2 scaled by 2 and shifted 30 along the axis.
+    let planes = [
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 2.0, 30.0],
+    ];
+    s.sort_planes(&planes);
+    let depth = |i: usize| {
+        let p = all[i];
+        let q = if i < 3000 { planes[0] } else { planes[2] };
+        q[0] * p[0] + q[1] * p[1] + q[2] * p[2] + q[3]
+    };
+    let mut seen = vec![false; all.len()];
+    for &i in s.order() {
+        assert!(!seen[i as usize]);
+        seen[i as usize] = true;
+    }
+    // Ascending, to within one quantisation step of the whole range.
+    let step = 300.0 / (1u32 << 24) as f32;
+    for w in s.order().windows(2) {
+        assert!(depth(w[0] as usize) <= depth(w[1] as usize) + step);
+    }
+    // Both parts appear throughout: they interleave.
+    let half = &s.order()[..all.len() / 2];
+    assert!(half.iter().any(|&i| i < 3000) && half.iter().any(|&i| i >= 3000));
+    // One part along one plane is `sort` along its axis.
+    let mut one = DepthSort::new(&a);
+    one.sort_planes(&[[0.0, 0.0, 1.0, 5.0]]);
+    assert_eq!(one.order(), reference(&a, [0.0, 0.0, 1.0]).as_slice());
+}
+
 /// The sorter this replaced: centres as `[f32; 3]`, a sweep for the range,
 /// histograms made with the keys, and a second pass gathering keys by index.
 fn previous(

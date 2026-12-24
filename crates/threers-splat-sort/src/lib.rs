@@ -26,43 +26,40 @@ const MAX: f32 = ((1u32 << BITS) - 1) as f32;
 const LANES: usize = 16;
 
 /// Splat centres, kept ready to sort along any axis.
+///
+/// The centres may be split into parts — consecutive runs, each a set of
+/// splats with a transform of its own — and sorted together, each part along
+/// its own plane ([`sort_planes`](Self::sort_planes)).
 #[derive(Debug, Clone, Default)]
 pub struct DepthSort {
     x: Vec<f32>,
     y: Vec<f32>,
     z: Vec<f32>,
-    /// The bounding box of the finite centres.
-    min: [f32; 3],
-    max: [f32; 3],
+    /// The parts, in order: where each ends, and the bounding box of its
+    /// finite centres. One part, the whole, unless [`set_parts`](Self::set_parts)
+    /// says otherwise.
+    parts: Vec<Part>,
     keys: Vec<u32>,
     /// `key << 32 | index`, after the low-digit pass.
     pairs: Vec<u64>,
     order: Vec<u32>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Part {
+    end: usize,
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
 impl DepthSort {
     /// Ready to sort `centres`. Its order starts as theirs.
     pub fn new(centres: &[[f32; 3]]) -> Self {
-        let mut min = [f32::INFINITY; 3];
-        let mut max = [f32::NEG_INFINITY; 3];
-        for p in centres {
-            if p.iter().all(|v| v.is_finite()) {
-                for k in 0..3 {
-                    min[k] = min[k].min(p[k]);
-                    max[k] = max[k].max(p[k]);
-                }
-            }
-        }
-        Self {
-            x: centres.iter().map(|p| p[0]).collect(),
-            y: centres.iter().map(|p| p[1]).collect(),
-            z: centres.iter().map(|p| p[2]).collect(),
-            min,
-            max,
-            keys: Vec::new(),
-            pairs: Vec::new(),
-            order: (0..centres.len() as u32).collect(),
-        }
+        Self::from_columns(
+            centres.iter().map(|p| p[0]).collect(),
+            centres.iter().map(|p| p[1]).collect(),
+            centres.iter().map(|p| p[2]).collect(),
+        )
     }
 
     /// Ready to sort centres given as three columns of equal length — the
@@ -76,28 +73,56 @@ impl DepthSort {
             x.len() == y.len() && y.len() == z.len(),
             "columns of different lengths"
         );
-        let mut min = [f32::INFINITY; 3];
-        let mut max = [f32::NEG_INFINITY; 3];
-        for i in 0..x.len() {
-            let p = [x[i], y[i], z[i]];
-            if p.iter().all(|v| v.is_finite()) {
-                for k in 0..3 {
-                    min[k] = min[k].min(p[k]);
-                    max[k] = max[k].max(p[k]);
-                }
-            }
-        }
-        let n = x.len() as u32;
-        Self {
+        let n = x.len();
+        let mut s = Self {
             x,
             y,
             z,
-            min,
-            max,
+            parts: Vec::new(),
             keys: Vec::new(),
             pairs: Vec::new(),
-            order: (0..n).collect(),
-        }
+            order: (0..n as u32).collect(),
+        };
+        s.set_parts(&[n]);
+        s
+    }
+
+    /// Split the centres into consecutive parts ending (exclusively) at
+    /// `ends`, for [`sort_planes`](Self::sort_planes). `[len]` is one part.
+    ///
+    /// # Panics
+    ///
+    /// If `ends` is empty, does not rise, or does not end at
+    /// [`len`](Self::len).
+    pub fn set_parts(&mut self, ends: &[usize]) {
+        assert!(
+            ends.last() == Some(&self.len()) && ends.windows(2).all(|w| w[0] <= w[1]),
+            "parts must rise to the number of centres"
+        );
+        let mut start = 0;
+        self.parts = ends
+            .iter()
+            .map(|&end| {
+                let mut min = [f32::INFINITY; 3];
+                let mut max = [f32::NEG_INFINITY; 3];
+                for i in start..end {
+                    let p = [self.x[i], self.y[i], self.z[i]];
+                    if p.iter().all(|v| v.is_finite()) {
+                        for k in 0..3 {
+                            min[k] = min[k].min(p[k]);
+                            max[k] = max[k].max(p[k]);
+                        }
+                    }
+                }
+                start = end;
+                Part { end, min, max }
+            })
+            .collect();
+    }
+
+    /// How many parts the centres are split into.
+    pub fn parts(&self) -> usize {
+        self.parts.len()
     }
 
     /// The centres, as their `x`, `y` and `z` columns.
@@ -129,26 +154,59 @@ impl DepthSort {
     /// Order the centres by ascending `axis · centre`, stably. With the view
     /// axis (row 2 of a model-view matrix, along which view-space z grows
     /// towards the camera) that is farthest first. A centre that is not
-    /// finite sorts with the farthest (key 0), and so is drawn first.
+    /// finite sorts with the farthest (key 0), and so is drawn first. Every
+    /// part is sorted along the same axis.
     pub fn sort(&mut self, axis: [f32; 3]) {
+        let planes = vec![[axis[0], axis[1], axis[2], 0.0]; self.parts.len()];
+        self.sort_planes(&planes);
+    }
+
+    /// Order the centres by ascending `plane · (centre, 1)`, stably, part `k`
+    /// by `planes[k]`: with row 2 of each part's model-view matrix, by
+    /// view-space z across them all, farthest first. Unlike
+    /// [`sort`](Self::sort) the planes' scale matters, since depths from
+    /// different parts are compared.
+    ///
+    /// # Panics
+    ///
+    /// If there is not one plane a part.
+    pub fn sort_planes(&mut self, planes: &[[f32; 4]]) {
+        assert_eq!(planes.len(), self.parts.len(), "one plane a part");
         let n = self.len();
         if n == 0 {
             return;
         }
-        // The range the box spans along the axis: each term at whichever end
-        // of the box makes it least, or most.
-        let (mut lo, mut hi) = (0.0f32, 0.0f32);
-        for k in 0..3 {
-            let (a, b) = (axis[k] * self.min[k], axis[k] * self.max[k]);
-            lo += a.min(b);
-            hi += a.max(b);
+        // The range each part's box spans along its plane: each term at
+        // whichever end of the box makes it least, or most.
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for (part, plane) in self.parts.iter().zip(planes) {
+            if part.min[0] > part.max[0] {
+                continue; // no finite centres (the box is still inverted)
+            }
+            let (mut a, mut b) = (plane[3], plane[3]);
+            for k in 0..3 {
+                let (u, v) = (plane[k] * part.min[k], plane[k] * part.max[k]);
+                a += u.min(v);
+                b += u.max(v);
+            }
+            lo = lo.min(a);
+            hi = hi.max(b);
         }
         let scale = if hi > lo && (hi - lo).is_finite() {
             MAX / (hi - lo)
         } else {
             0.0
         };
-        self.make_keys(axis, lo, scale);
+        if !lo.is_finite() {
+            lo = 0.0;
+        }
+        self.keys.resize(n, 0);
+        let mut start = 0;
+        for k in 0..self.parts.len() {
+            let end = self.parts[k].end;
+            self.make_keys(start..end, planes[k], lo, scale);
+            start = end;
+        }
 
         let mut low = vec![0u32; BUCKETS];
         let mut high = vec![0u32; BUCKETS];
@@ -173,24 +231,22 @@ impl DepthSort {
         }
     }
 
-    /// `keys[i] = ((axis · centre_i − lo) · scale)` clamped to `0..=MAX`, a
-    /// non-finite depth to 0.
-    fn make_keys(&mut self, axis: [f32; 3], lo: f32, scale: f32) {
-        let n = self.len();
-        self.keys.resize(n, 0);
-        let [ax, ay, az] = axis;
+    /// `keys[i] = ((plane · (centre_i, 1) − lo) · scale)` clamped to
+    /// `0..=MAX` over `range`, a non-finite depth to 0.
+    fn make_keys(&mut self, range: std::ops::Range<usize>, plane: [f32; 4], lo: f32, scale: f32) {
+        let [ax, ay, az, aw] = plane;
         let key = |x: f32, y: f32, z: f32| {
-            let d = ((ax * x + ay * y + az * z) - lo) * scale;
+            let d = ((ax * x + ay * y + az * z + aw) - lo) * scale;
             // Not `clamp`, which keeps a NaN: `max` takes 0 over one. The cast
             // saturates.
             #[allow(clippy::manual_clamp)]
             let k = d.max(0.0).min(MAX) as u32;
             k
         };
-        let (kc, kr) = self.keys.as_chunks_mut::<LANES>();
-        let (xc, xr) = self.x.as_chunks::<LANES>();
-        let (yc, yr) = self.y.as_chunks::<LANES>();
-        let (zc, zr) = self.z.as_chunks::<LANES>();
+        let (kc, kr) = self.keys[range.clone()].as_chunks_mut::<LANES>();
+        let (xc, xr) = self.x[range.clone()].as_chunks::<LANES>();
+        let (yc, yr) = self.y[range.clone()].as_chunks::<LANES>();
+        let (zc, zr) = self.z[range].as_chunks::<LANES>();
         for (((k, x), y), z) in kc.iter_mut().zip(xc).zip(yc).zip(zc) {
             for l in 0..LANES {
                 k[l] = key(x[l], y[l], z[l]);

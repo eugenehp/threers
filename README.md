@@ -96,7 +96,7 @@ self-contained subsystem; a Cargo feature it needs is in brackets.
 | [Materials](docs/materials.md) | Clearcoat, transmission, dispersion, anisotropy, sheen, iridescence; HDR pipeline, IBL, area lights; [bounced light](docs/materials.md#bounced-light) from path-traced probes |
 | [Path tracing](docs/path-tracing.md) (`raytrace`) | Global illumination, refraction, depth of field, smoke, fire and clouds (OpenVDB), on CPU and GPU, with denoising |
 | [Fur and hair](docs/materials.md#fur) | Shell fur and strand hair on static or skinned meshes: wind, drag, inertia, shadows, MSAA per strand. `THREE.Fur`, `THREE.Hair` |
-| [Gaussian splats](docs/splats.md) (`splats`) | Millions of splats drawn with the scene on WebGPU, WebGL2 and Metal; PLY, compressed PLY, `.spz`, `.splat`; checked against the reference rasteriser. `scene.addSplats` |
+| [Gaussian splats](docs/splats.md) (`splats`) | Millions of splats drawn with the scene on WebGPU, WebGL2 and Metal; PLY, compressed PLY, `.spz`, SOG, `.splat`; groups, streaming level of detail, a budget, edits, picking, depth and shadows; checked against the reference rasteriser. `scene.addSplats` |
 | [Planets](docs/planets.md) (`planet`) | Atmospheres, starfields, Earth from NASA imagery |
 | [Interactive effects](docs/fx.md) | Glossy liquids that react to the pointer on buttons and any shape (`Venom`, `Gloss`) |
 | [Time smear](docs/time-smear.md) | Echoes in time over a rendered or decoded clip, streamed into the video exporters, on wgpu or Metal. `THREE.TimeSmear` |

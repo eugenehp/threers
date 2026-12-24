@@ -34,6 +34,8 @@ mod curves;
 mod animation;
 mod exporters;
 mod extras;
+// WebFingerBox: laser-cut finger-jointed boxes, meshes and cut file.
+mod finger_box;
 mod generators;
 // GLTFLoader: the three.js r165 parser in `crate::loaders::gltf`, building the
 // scene graph's nodes directly; the shim wraps them.
@@ -1892,8 +1894,8 @@ impl WebRenderer {
     pub fn render(&mut self, scene: &mut WebScene, camera: &WebCamera) {
         #[cfg(feature = "splats")]
         match &camera.inner {
-            CameraInner::Perspective(c) => scene.sort_splats(c),
-            CameraInner::Orthographic(c) => scene.sort_splats(c),
+            CameraInner::Perspective(c) => scene.sort_splats(c, self.height as f32),
+            CameraInner::Orthographic(c) => scene.sort_splats(c, self.height as f32),
         }
         // Targets resized since the last frame: their sample views are new.
         for id in RESIZED_TARGETS.with(|r| std::mem::take(&mut *r.borrow_mut())) {
@@ -1992,16 +1994,18 @@ pub struct WebScene {
     particle_animator: crate::particles::ParticleAnimator,
     /// Candles in this scene (`createCandle`), flickered by `stepCandles`.
     candles: Vec<crate::extras::candle::CandleHandle>,
-    /// Gaussian splats in this scene (`addSplats`), sorted for the camera by
-    /// every `WebRenderer::render`.
+    /// Gaussian splats in this scene (`addSplats`, `addSplatGroup`), sorted
+    /// for the camera by every `WebRenderer::render`.
     #[cfg(feature = "splats")]
-    /// Each with `splatFrame`'s centre and radius.
-    #[allow(clippy::type_complexity)]
-    splat_sorters: Vec<(ObjectId, crate::splats::SplatSorter, [f32; 4])>,
+    splat_sorters: Vec<splats::SplatEntry>,
     /// Splats sorted by the page (a sort worker, `WebSplatSort`) rather than
     /// by every `render`.
     #[cfg(feature = "splats")]
     splats_sorted_elsewhere: bool,
+    /// Streamed splats (`addSplatStream`), updated for the camera by every
+    /// `render`.
+    #[cfg(feature = "splats")]
+    splat_streams: Vec<(ObjectId, crate::splats::SplatStream)>,
 }
 
 #[wasm_bindgen]
@@ -2018,6 +2022,8 @@ impl WebScene {
             splat_sorters: Vec::new(),
             #[cfg(feature = "splats")]
             splats_sorted_elsewhere: false,
+            #[cfg(feature = "splats")]
+            splat_streams: Vec::new(),
         }
     }
 

@@ -127,7 +127,7 @@ if [ "${XR:-}" = "1" ]; then
 fi
 
 # Gaussian splats, composable with any variant: SPLATS=1 ./web/build.sh —
-# `WebScene.addSplats` for a captured scene's PLY or `.splat`, sorted for the
+# `WebScene.addSplats` for a captured scene's PLY, `.spz`, SOG or `.splat`, sorted for the
 # camera by every render (web/splats.html).
 if [ "${SPLATS:-}" = "1" ]; then
     FEATURE_LIST+=("splats")

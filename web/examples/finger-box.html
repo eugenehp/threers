@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>finger-jointed box — threers</title>
+    <meta name="description" content="Design a laser-cut box in 3D and download its cut files: square or rounded corners on a living hinge, five kinds of lid, dividers, handles, an assembly animation and packed cut sheets, solved in Rust.">
+    <style>
+        :root { color-scheme: dark; --line: #1e2129; --panel: #101218; --muted: #7d879c; --accent: #6ea8fe; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: #08090d; color: #e6e8ee;
+            font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        header {
+            display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+            padding: 16px 24px 12px; border-bottom: 1px solid var(--line);
+        }
+        h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+        h1 .tag { color: var(--muted); font-weight: 400; }
+        #status { color: var(--muted); font-size: 12px; }
+        nav { margin-left: auto; display: flex; gap: 14px; }
+        nav a { color: var(--accent); text-decoration: none; font-size: 13px; }
+        nav a:hover { text-decoration: underline; }
+        main { padding: 16px 24px 40px; max-width: 1380px; margin: 0 auto; }
+        .intro { color: #97a0b3; max-width: 96ch; margin: 0 0 14px; font-size: 13px; }
+        .intro code { color: #cfd6e6; background: #14161d; padding: 1px 5px; border-radius: 4px; }
+        .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+        .layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
+        @media (max-width: 960px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+        .stage { position: relative; }
+        canvas { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 10px; background: #05060a; touch-action: none; }
+        .toolbar {
+            position: absolute; left: 10px; right: 10px; bottom: 10px;
+            display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+            background: rgba(12, 14, 20, 0.82); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+            backdrop-filter: blur(6px);
+        }
+        .toolbar label { display: flex; gap: 8px; align-items: center; font-size: 12px; color: #cfd6e6; flex: 1 1 160px; }
+        .toolbar input[type=range] { flex: 1; accent-color: var(--accent); }
+        aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px 14px 12px; }
+        details { border-bottom: 1px solid var(--line); padding: 8px 0; }
+        details:last-of-type { border-bottom: 0; }
+        summary {
+            cursor: pointer; list-style: none; color: var(--muted); font-size: 11px;
+            text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 0 4px;
+        }
+        summary::before { content: '▸ '; }
+        details[open] > summary::before { content: '▾ '; }
+        .row {
+            display: grid; grid-template-columns: 92px minmax(0, 1fr) 64px; gap: 8px; align-items: center;
+            font-size: 13px; margin: 4px 0;
+        }
+        .row input[type=range] { width: 100%; accent-color: var(--accent); }
+        .row input[type=number] {
+            width: 100%; font: inherit; font-size: 12px; padding: 3px 5px; border-radius: 5px;
+            border: 1px solid #2a2f3c; background: #0b0d12; color: #e6e8ee; text-align: right;
+        }
+        .row.hidden, .hidden { display: none; }
+        .check { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 6px 0; }
+        .seg { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+        button, select {
+            font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px;
+            border: 1px solid #2a2f3c; background: #161a23; color: #e6e8ee; cursor: pointer;
+        }
+        button:hover, select:hover { background: #1d2230; }
+        button:disabled { opacity: 0.4; cursor: not-allowed; }
+        button.on, button.primary { border-color: var(--accent); background: #1a2740; }
+        select { width: 100%; }
+        .readout { font-size: 12px; color: #b8c0d2; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+        .readout b { color: #e6e8ee; font-weight: 600; }
+        .ok { color: #7ddc9a; } .bad { color: #ffb86b; }
+        #warnings { color: #ffb86b; font-size: 12px; margin: 10px 0 0; padding-left: 18px; }
+        #warnings:empty { display: none; }
+        .sheet-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 22px 0 8px; }
+        .sheet-head h2 { font-size: 14px; margin: 0 6px 0 0; font-weight: 600; }
+        #sheet-info { color: var(--muted); font-size: 12px; }
+        .sheet-head .grow { flex: 1; }
+        #sheet { background: #f4f1ea; border-radius: 10px; padding: 12px; overflow: auto; max-height: 560px; }
+        #sheet svg { display: block; width: 100%; height: auto; }
+        #sheet path[id] { cursor: pointer; }
+        #sheet path[id]:hover { fill: rgba(255, 0, 0, 0.12); }
+        .steps { margin-top: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+        .steps h2 { font-size: 13px; margin: 0 0 6px; font-weight: 600; }
+        .steps ol { margin: 0; padding-left: 22px; font-size: 13px; color: #b8c0d2; columns: 2 280px; column-gap: 28px; }
+        .steps li { cursor: pointer; padding: 1px 0; break-inside: avoid; }
+        .steps li:hover { color: #e6e8ee; }
+        .steps li.now { color: #e6e8ee; font-weight: 600; }
+        .steps li.done { color: #8a93a6; }
+        .steps li .held { color: #ffb86b; }
+        #err { color: #ff8080; white-space: pre-wrap; font-size: 12px; margin-top: 12px; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>threers <span class="tag">· finger-jointed box</span></h1>
+        <span id="status">loading wasm…</span>
+        <nav>
+            <a href="./index.html">all examples</a>
+        </nav>
+    </header>
+    <main>
+        <p class="intro">
+            A laser-cut box designed in 3D, and put together in an order worked out from the
+            parts' shapes and from gravity: each part slides in along a path that crosses no
+            wood, onto something that holds it up. Each board is a slab that overlaps its neighbours, and
+            every overlap becomes a joint: fingers owned alternately by the two boards, each corner
+            block given to one of them. All overlapping wood has exactly one owner, so the parts fit
+            at any thickness. With rounded corners, the wall is one strip bent on a living hinge.
+            Its cut lines are worked out from how far the wood between them can twist at that
+            radius, so a bend that's too tight is reported, with the tightest radius that would
+            work. The cut sheets are packed tightly, with parts turned where that saves wood. They
+            use the same solver as <code>cargo run --example finger_box</code>.
+        </p>
+        <div class="presets" id="presets"></div>
+        <div class="layout">
+            <div>
+                <div class="stage">
+                    <canvas id="c" width="1200" height="900"></canvas>
+                    <div class="toolbar">
+                        <button id="play" type="button" title="Play the assembly (space)">▶ Assemble</button>
+                        <label>Assembly <input id="assembly" type="range" min="0" max="1" step="0.001" value="1"></label>
+                        <label id="bend-row">Bend <input id="bend" type="range" min="0" max="1" step="0.005" value="1"></label>
+                        <label>Explode <input id="explode" type="range" min="0" max="1" step="0.01" value="0"></label>
+                    </div>
+                </div>
+                <div class="steps">
+                    <h2>Putting it together</h2>
+                    <ol id="steps"></ol>
+                    <p id="physics" class="readout"></p>
+                </div>
+            </div>
+            <aside id="panel"></aside>
+        </div>
+        <div class="sheet-head">
+            <h2>Cut sheets</h2>
+            <div class="seg" id="sheet-tabs"></div>
+            <span id="sheet-info"></span>
+            <span class="grow"></span>
+            <button id="download" class="primary" type="button">Download sheet</button>
+            <button id="download-all" type="button">All sheets</button>
+            <button id="download-test" type="button">Hinge test strip</button>
+            <button id="share" type="button">Copy link</button>
+        </div>
+        <div id="sheet"></div>
+        <div id="err"></div>
+    </main>
+    <script type="module" src="./finger-box-demo.js"></script>
+</body>
+</html>

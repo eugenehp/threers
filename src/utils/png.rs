@@ -102,12 +102,11 @@ impl BitWriter {
             self.bit -= 8;
         }
     }
-    fn push_rev(&mut self, code: u32, bits: u32) {
-        let mut v = 0u32;
-        for i in 0..bits {
-            v |= ((code >> (bits - 1 - i)) & 1) << i;
+    /// Pads to a byte boundary, as a stored block's length must start on one.
+    fn align(&mut self) {
+        if self.bit > 0 {
+            self.push(0, 8 - self.bit);
         }
-        self.push(v, bits);
     }
     fn finish(mut self) -> Vec<u8> {
         if self.bit > 0 {
@@ -264,7 +263,722 @@ fn rle_code_lengths(lengths: &[u8]) -> Vec<(u8, u8, u8)> {
     out
 }
 
-/// LZ77 + dynamic Huffman.
+/// The length symbol (0..29, before the 257 offset) for a match length.
+fn len_sym(len: usize) -> usize {
+    if len == MAX_MATCH {
+        return 28;
+    }
+    let l = len - 3;
+    if l < 8 {
+        return l;
+    }
+    let e = l.ilog2() as usize;
+    4 * (e - 1) + ((l >> (e - 2)) & 3)
+}
+
+/// The distance symbol (0..30) for a match distance.
+fn dist_sym(dist: usize) -> usize {
+    let d = dist - 1;
+    if d < 4 {
+        return d;
+    }
+    let e = d.ilog2() as usize;
+    2 * e + ((d >> (e - 1)) & 1)
+}
+
+const WINDOW: usize = 32768;
+const MIN_MATCH: usize = 3;
+const MAX_MATCH: usize = 258;
+const HASH_BITS: u32 = 16;
+
+/// How hard [`deflate`] works.
+#[derive(Clone, Copy)]
+struct Effort {
+    /// Candidates looked at a position: chain links, or tree nodes.
+    depth: usize,
+    /// A match this long ends the search, and is taken without searching the
+    /// positions it covers, or looking past it for a longer one. Flat art is
+    /// all such matches, and pricing every length at every position of a
+    /// white field is what makes parsing slow.
+    nice: usize,
+    /// Cheapest-path parses after a lazy one, over matches from [`Trees`].
+    /// None is zlib's way: [`Chains`], parsed lazily as they are found.
+    passes: usize,
+}
+
+impl Effort {
+    const FAST: Effort = Effort {
+        depth: 32,
+        nice: 128,
+        passes: 0,
+    };
+    const SMALL: Effort = Effort {
+        depth: 64,
+        nice: 128,
+        passes: 2,
+    };
+}
+/// Bytes parsed together, and so the most a block can start out covering.
+const CHUNK: usize = 1 << 16;
+const NONE: u32 = u32::MAX;
+
+fn hash(v: u32) -> usize {
+    (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize
+}
+
+/// zlib's hash chains: by hash of the next three bytes the newest position,
+/// and by position modulo the window the one before it with that hash.
+///
+/// They miss matches the trees find, a row back behind hundreds of short
+/// ones, but a position costs one store to insert, where a tree has to be
+/// walked for every byte even inside a match it is skipping. Images are
+/// mostly long matches, so this was 2.5 times faster than trees searched
+/// as shallowly as was still worth it.
+struct Chains {
+    effort: Effort,
+    head: Vec<u32>,
+    prev: Vec<u32>,
+}
+
+impl Chains {
+    fn new(effort: Effort) -> Self {
+        Self {
+            effort,
+            head: vec![NONE; 1 << HASH_BITS],
+            prev: vec![NONE; WINDOW],
+        }
+    }
+
+    fn insert(&mut self, d: &[u8], i: usize) {
+        if i + MIN_MATCH <= d.len() {
+            let h = hash((d[i] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i + 2] as u32);
+            self.prev[i % WINDOW] = self.head[h];
+            self.head[h] = i as u32;
+        }
+    }
+
+    /// The longest match at `i` no longer than `max`, as (length, distance),
+    /// or (0, 0); then inserts `i`.
+    fn longest(&mut self, d: &[u8], i: usize, max: usize) -> (usize, usize) {
+        let mut best = (0, 0);
+        let max = max.min(MAX_MATCH);
+        if max >= MIN_MATCH {
+            let nice = max.min(self.effort.nice);
+            let h = hash((d[i] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i + 2] as u32);
+            let mut cand = self.head[h];
+            for _ in 0..self.effort.depth {
+                // `>=`: the link of a position a whole window back is `i`'s own
+                if cand == NONE || i - cand as usize >= WINDOW {
+                    break;
+                }
+                let c = cand as usize;
+                // the byte that would make it longer than the best: most
+                // candidates fail here, without comparing the rest
+                let b = best.0.max(MIN_MATCH - 1);
+                if d[c + b] == d[i + b] {
+                    let l = common_prefix(d, c, i, 0, max);
+                    if l > best.0 {
+                        best = (l, i - c);
+                        if l >= nice {
+                            break;
+                        }
+                    }
+                }
+                cand = self.prev[c % WINDOW];
+            }
+        }
+        self.insert(d, i);
+        if best.0 >= MIN_MATCH {
+            best
+        } else {
+            (0, 0)
+        }
+    }
+
+    /// `d[start..end]` parsed lazily, as zlib does: the longest match, unless
+    /// the next position has a longer one.
+    fn lazy_parse(&mut self, d: &[u8], start: usize, end: usize) -> Vec<Token> {
+        let mut tokens = Vec::new();
+        let mut p = start;
+        let mut cur = self.longest(d, p, end - p);
+        while p < end {
+            if cur.0 >= MIN_MATCH {
+                let look = cur.0 < self.effort.nice && p + 1 < end;
+                if look {
+                    let next = self.longest(d, p + 1, end - p - 1);
+                    if next.0 > cur.0 {
+                        tokens.push(Token::Lit(d[p]));
+                        p += 1;
+                        cur = next;
+                        continue;
+                    }
+                }
+                tokens.push(Token::Match {
+                    len: cur.0 as u16,
+                    dist: cur.1 as u16,
+                });
+                for q in p + 1 + look as usize..p + cur.0 {
+                    self.insert(d, q);
+                }
+                p += cur.0;
+            } else {
+                tokens.push(Token::Lit(d[p]));
+                p += 1;
+            }
+            if p < end {
+                cur = self.longest(d, p, end - p);
+            }
+        }
+        tokens
+    }
+}
+
+/// Binary trees of the positions in the window, one per hash of the next
+/// four bytes, each ordered by the bytes from that position on. zlib's hash
+/// chains are the easy alternative and are hopeless on images: the match
+/// worth having is often a row back, behind hundreds of short ones. A chain
+/// searched 4096 deep found it, in 250 s over a set the tree does in seconds.
+///
+/// Walking down from the newest position, every node passed is the nearest
+/// so far to share that many bytes, so the walk yields the nearest match of
+/// each length, and inserts the new position as the root on the way by
+/// splitting the tree around it — libdeflate's bt_matchfinder.
+///
+/// Three-byte matches come from a plain table of the last position for each
+/// hash of three bytes. Keying the trees on three bytes found the same matches
+/// slower: unrelated strings shared a tree and every walk went through them.
+struct Trees {
+    effort: Effort,
+    head3: Vec<u32>,
+    head: Vec<u32>,
+    /// Two children a node, at `2 * (pos % WINDOW)`: smaller, larger.
+    child: Vec<u32>,
+}
+
+impl Trees {
+    fn new(effort: Effort) -> Self {
+        Self {
+            effort,
+            head3: vec![NONE; 1 << HASH_BITS],
+            head: vec![NONE; 1 << HASH_BITS],
+            child: vec![NONE; 2 * WINDOW],
+        }
+    }
+
+    /// Inserts `i`, and appends to `out` the matches there, cut to `max`:
+    /// each longer than the one before, so the nearest of its length.
+    /// Returns the longest match before the cut.
+    fn advance(&mut self, d: &[u8], i: usize, max: usize, out: &mut Vec<(u16, u16)>) -> usize {
+        let limit = MAX_MATCH.min(d.len() - i);
+        if limit < MIN_MATCH {
+            return 0;
+        }
+        let first = out.len();
+        let three = (d[i] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i + 2] as u32;
+        let h3 = hash(three);
+        let near = self.head3[h3];
+        self.head3[h3] = i as u32;
+        let mut best = 0;
+        if near != NONE
+            && i - (near as usize) < WINDOW
+            && d[near as usize..near as usize + 3] == d[i..i + 3]
+        {
+            best = 3;
+            if max >= 3 {
+                out.push((3, (i - near as usize) as u16));
+            }
+        }
+        if limit < 4 {
+            return best;
+        }
+        let nice = limit.min(self.effort.nice);
+        let h = hash(three << 8 | d[i + 3] as u32);
+        let mut node = self.head[h];
+        self.head[h] = i as u32;
+        let slot = 2 * (i % WINDOW);
+        // where the next node smaller (lt) or larger (gt) than `i` will hang,
+        // and how much every node on that side shares with `i`
+        let (mut lt, mut gt) = (slot, slot + 1);
+        let (mut lt_len, mut gt_len) = (0, 0);
+        for _ in 0..self.effort.depth {
+            // `>=`: the slot of a node a whole window back is `i`'s own
+            if node == NONE || i - node as usize >= WINDOW {
+                break;
+            }
+            let c = node as usize;
+            let cs = 2 * (c % WINDOW);
+            let mut l = lt_len.min(gt_len);
+            if d[c + l] == d[i + l] {
+                l = common_prefix(d, c, i, l + 1, limit);
+                if l > best {
+                    best = l;
+                    let kept = l.min(max);
+                    if kept >= MIN_MATCH
+                        && (out.len() == first || out[out.len() - 1].0 < kept as u16)
+                    {
+                        out.push((kept as u16, (i - c) as u16));
+                    }
+                    if l >= nice {
+                        // as long as can be told apart: `i` takes its place
+                        self.child[lt] = self.child[cs];
+                        self.child[gt] = self.child[cs + 1];
+                        return best;
+                    }
+                }
+            }
+            if d[c + l] < d[i + l] {
+                self.child[lt] = node;
+                lt = cs + 1;
+                node = self.child[lt];
+                lt_len = l;
+            } else {
+                self.child[gt] = node;
+                gt = cs;
+                node = self.child[gt];
+                gt_len = l;
+            }
+        }
+        self.child[lt] = NONE;
+        self.child[gt] = NONE;
+        if best >= MIN_MATCH {
+            best
+        } else {
+            0
+        }
+    }
+}
+
+/// How far `d[a..]` and `d[b..]` agree, from `l` on, up to `limit`.
+fn common_prefix(d: &[u8], a: usize, b: usize, mut l: usize, limit: usize) -> usize {
+    let word = |p: usize| u64::from_le_bytes(d[p..p + 8].try_into().unwrap());
+    while l + 8 <= limit {
+        let x = word(a + l) ^ word(b + l);
+        if x != 0 {
+            return l + (x.trailing_zeros() / 8) as usize;
+        }
+        l += 8;
+    }
+    while l < limit && d[a + l] == d[b + l] {
+        l += 1;
+    }
+    l
+}
+
+/// Bits each symbol is expected to cost, from how often a parse used it.
+struct Prices {
+    lit: [f32; 256],
+    /// By match length, the length symbol and its extra bits.
+    len: [f32; MAX_MATCH + 1],
+    /// By distance symbol, with its extra bits.
+    dist: [f32; 30],
+}
+
+impl Prices {
+    fn of(lit_freq: &[u32; 286], dist_freq: &[u32; 30]) -> Self {
+        // -log2 of the symbol's share; one never used is priced as if used
+        // once, so the parse can still reach for it
+        let bits = |freq: &[u32]| -> Vec<f32> {
+            let total = freq.iter().map(|&f| f.max(1) as f32).sum::<f32>().log2();
+            freq.iter()
+                .map(|&f| total - (f.max(1) as f32).log2())
+                .collect()
+        };
+        let lb = bits(lit_freq);
+        let db = bits(dist_freq);
+        let mut p = Prices {
+            lit: [0.0; 256],
+            len: [0.0; MAX_MATCH + 1],
+            dist: [0.0; 30],
+        };
+        p.lit.copy_from_slice(&lb[..256]);
+        for (len, price) in p.len.iter_mut().enumerate().skip(MIN_MATCH) {
+            let s = len_sym(len);
+            *price = lb[257 + s] + LEN_EXTRA[s] as f32;
+        }
+        for s in 0..30 {
+            p.dist[s] = db[s] + DIST_EXTRA[s] as f32;
+        }
+        p
+    }
+}
+
+fn frequencies(tokens: &[Token]) -> ([u32; 286], [u32; 30]) {
+    let mut lit = [0u32; 286];
+    let mut dist = [0u32; 30];
+    for t in tokens {
+        match *t {
+            Token::Lit(b) => lit[b as usize] += 1,
+            Token::Match { len, dist: d } => {
+                lit[257 + len_sym(len as usize)] += 1;
+                dist[dist_sym(d as usize)] += 1;
+            }
+        }
+    }
+    lit[256] = 1; // end of block
+    (lit, dist)
+}
+
+/// The cheapest way through `d[start..end]` at these prices: literal or one
+/// of the found matches, cut to any length, at each position.
+#[allow(clippy::too_many_arguments)]
+fn cheapest_parse(
+    d: &[u8],
+    start: usize,
+    end: usize,
+    at: &[u32],
+    found: &[(u16, u16)],
+    prices: &Prices,
+    cost: &mut Vec<f32>,
+    step: &mut Vec<(u16, u16)>,
+) -> Vec<Token> {
+    let n = end - start;
+    cost.clear();
+    cost.resize(n + 1, f32::INFINITY);
+    step.clear();
+    step.resize(n + 1, (0, 0));
+    cost[0] = 0.0;
+    for p in 0..n {
+        let base = cost[p];
+        let lit = base + prices.lit[d[start + p] as usize];
+        if lit < cost[p + 1] {
+            cost[p + 1] = lit;
+            step[p + 1] = (1, 0);
+        }
+        let mut shortest = MIN_MATCH;
+        for &(len, dist) in &found[at[p] as usize..at[p + 1] as usize] {
+            let from = base + prices.dist[dist_sym(dist as usize)];
+            for l in shortest..=len as usize {
+                let c = from + prices.len[l];
+                if c < cost[p + l] {
+                    cost[p + l] = c;
+                    step[p + l] = (l as u16, dist);
+                }
+            }
+            shortest = len as usize + 1;
+        }
+    }
+    let mut tokens = Vec::new();
+    let mut p = n;
+    while p > 0 {
+        let (len, dist) = step[p];
+        if len == 1 {
+            tokens.push(Token::Lit(d[start + p - 1]));
+        } else {
+            tokens.push(Token::Match { len, dist });
+        }
+        p -= len as usize;
+    }
+    tokens.reverse();
+    tokens
+}
+
+/// A first parse to price the second from: the longest match, unless the
+/// next position has a longer one (zlib's lazy matching).
+fn lazy_parse(d: &[u8], start: usize, end: usize, at: &[u32], found: &[(u16, u16)]) -> Vec<Token> {
+    let longest = |p: usize| {
+        let (a, b) = (at[p] as usize, at[p + 1] as usize);
+        if a < b {
+            found[b - 1]
+        } else {
+            (0, 0)
+        }
+    };
+    let n = end - start;
+    let mut tokens = Vec::new();
+    let mut p = 0;
+    while p < n {
+        let (len, dist) = longest(p);
+        if len as usize >= MIN_MATCH && (p + 1 >= n || longest(p + 1).0 <= len) {
+            tokens.push(Token::Match { len, dist });
+            p += len as usize;
+        } else {
+            tokens.push(Token::Lit(d[start + p]));
+            p += 1;
+        }
+    }
+    tokens
+}
+
+/// A dynamic Huffman block's tables, as its header writes them.
+struct Code {
+    lit_lengths: Vec<u8>,
+    dist_lengths: Vec<u8>,
+    hlit: usize,
+    hdist: usize,
+    rle: Vec<(u8, u8, u8)>,
+    cl_lengths: Vec<u8>,
+    hclen: usize,
+}
+
+/// The code-length table is itself written in a fixed, frequency-ordered
+/// permutation, so the common entries come first and trailing zeros drop.
+const CL_ORDER: [usize; 19] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
+
+impl Code {
+    fn new(lit_freq: &[u32; 286], dist_freq: &[u32; 30]) -> Self {
+        let lit_lengths = huffman_lengths(lit_freq, 15);
+        let mut dist_freq = *dist_freq;
+        // A distance code is required even when nothing used one.
+        if dist_freq.iter().all(|&f| f == 0) {
+            dist_freq[0] = 1;
+        }
+        let dist_lengths = huffman_lengths(&dist_freq, 15);
+        // HLIT / HDIST: the tables are written truncated to their last used symbol.
+        let hlit = (lit_lengths.iter().rposition(|&l| l > 0).unwrap_or(256) + 1).max(257);
+        let hdist = (dist_lengths.iter().rposition(|&l| l > 0).unwrap_or(0) + 1).max(1);
+        // The two tables are RLE'd together, then that stream gets its own code.
+        let mut table: Vec<u8> = lit_lengths[..hlit].to_vec();
+        table.extend_from_slice(&dist_lengths[..hdist]);
+        let rle = rle_code_lengths(&table);
+        let mut cl_freq = vec![0u32; 19];
+        for &(sym, _, _) in &rle {
+            cl_freq[sym as usize] += 1;
+        }
+        let cl_lengths = huffman_lengths(&cl_freq, 7);
+        let hclen = (CL_ORDER
+            .iter()
+            .rposition(|&i| cl_lengths[i] > 0)
+            .unwrap_or(3)
+            + 1)
+        .max(4);
+        Code {
+            lit_lengths,
+            dist_lengths,
+            hlit,
+            hdist,
+            rle,
+            cl_lengths,
+            hclen,
+        }
+    }
+
+    /// The block's size in bits, header included.
+    fn bits(&self, lit_freq: &[u32; 286], dist_freq: &[u32; 30]) -> u64 {
+        let mut bits = 3 + 5 + 5 + 4 + 3 * self.hclen as u64;
+        for &(sym, _, extra) in &self.rle {
+            bits += (self.cl_lengths[sym as usize] + extra) as u64;
+        }
+        for (s, &f) in lit_freq.iter().enumerate() {
+            let extra = if s > 256 { LEN_EXTRA[s - 257] } else { 0 };
+            bits += f as u64 * (self.lit_lengths[s] + extra) as u64;
+        }
+        for (s, &f) in dist_freq.iter().enumerate() {
+            bits += f as u64 * (self.dist_lengths[s] + DIST_EXTRA[s]) as u64;
+        }
+        bits
+    }
+}
+
+/// Stored blocks for `len` bytes, in bits: each up to 65535 bytes behind a
+/// header, padding to a byte, and its length twice.
+fn stored_bits(len: usize) -> u64 {
+    len.div_ceil(65535).max(1) as u64 * 48 + len as u64 * 8
+}
+
+/// A stretch of the input and how it was parsed.
+struct Block {
+    start: usize,
+    end: usize,
+    tokens: Vec<Token>,
+    lit_freq: [u32; 286],
+    dist_freq: [u32; 30],
+}
+
+impl Block {
+    fn new(start: usize, end: usize, tokens: Vec<Token>) -> Self {
+        let (lit_freq, dist_freq) = frequencies(&tokens);
+        Block {
+            start,
+            end,
+            tokens,
+            lit_freq,
+            dist_freq,
+        }
+    }
+
+    fn bits(&self) -> u64 {
+        Code::new(&self.lit_freq, &self.dist_freq)
+            .bits(&self.lit_freq, &self.dist_freq)
+            .min(stored_bits(self.end - self.start))
+    }
+}
+
+/// Huffman codes bit-reversed, as `BitWriter::push` takes them.
+fn reversed_codes(lengths: &[u8]) -> Vec<u16> {
+    canonical_codes(lengths)
+        .iter()
+        .zip(lengths)
+        .map(|(&c, &l)| {
+            if l == 0 {
+                0
+            } else {
+                c.reverse_bits() >> (16 - l)
+            }
+        })
+        .collect()
+}
+
+fn write_block(w: &mut BitWriter, data: &[u8], b: &Block, last: bool) {
+    let code = Code::new(&b.lit_freq, &b.dist_freq);
+    if stored_bits(b.end - b.start) < code.bits(&b.lit_freq, &b.dist_freq) {
+        let bytes = &data[b.start..b.end];
+        let pieces: Vec<&[u8]> = if bytes.is_empty() {
+            vec![bytes]
+        } else {
+            bytes.chunks(65535).collect()
+        };
+        for (i, piece) in pieces.iter().enumerate() {
+            w.push((last && i + 1 == pieces.len()) as u32, 1);
+            w.push(0, 2); // BTYPE = 00, stored
+            w.align();
+            w.push(piece.len() as u32, 16);
+            w.push(!(piece.len() as u32) & 0xFFFF, 16);
+            w.out.extend_from_slice(piece);
+        }
+        return;
+    }
+    let lit_codes = reversed_codes(&code.lit_lengths);
+    let dist_codes = reversed_codes(&code.dist_lengths);
+    let cl_codes = reversed_codes(&code.cl_lengths);
+    let (ll, dl) = (&code.lit_lengths, &code.dist_lengths);
+    w.push(last as u32, 1); // BFINAL
+    w.push(2, 2); // BTYPE = 10, dynamic Huffman
+    w.push((code.hlit - 257) as u32, 5);
+    w.push((code.hdist - 1) as u32, 5);
+    w.push((code.hclen - 4) as u32, 4);
+    for &idx in CL_ORDER.iter().take(code.hclen) {
+        w.push(code.cl_lengths[idx] as u32, 3);
+    }
+    for &(sym, extra, bits) in &code.rle {
+        w.push(
+            cl_codes[sym as usize] as u32,
+            code.cl_lengths[sym as usize] as u32,
+        );
+        if bits > 0 {
+            w.push(extra as u32, bits as u32);
+        }
+    }
+    for t in &b.tokens {
+        match *t {
+            Token::Lit(c) => w.push(lit_codes[c as usize] as u32, ll[c as usize] as u32),
+            Token::Match { len, dist } => {
+                let li = len_sym(len as usize);
+                w.push(lit_codes[257 + li] as u32, ll[257 + li] as u32);
+                if LEN_EXTRA[li] > 0 {
+                    w.push((len - LEN_BASE[li]) as u32, LEN_EXTRA[li] as u32);
+                }
+                let di = dist_sym(dist as usize);
+                w.push(dist_codes[di] as u32, dl[di] as u32);
+                if DIST_EXTRA[di] > 0 {
+                    w.push((dist - DIST_BASE[di]) as u32, DIST_EXTRA[di] as u32);
+                }
+            }
+        }
+    }
+    w.push(lit_codes[256] as u32, ll[256] as u32);
+}
+
+/// Appends `block`, or merges it into the last block when one code for both
+/// is smaller than two.
+fn add_block(blocks: &mut Vec<Block>, block: Block) {
+    let Some(prev) = blocks.last_mut() else {
+        blocks.push(block);
+        return;
+    };
+    let mut merged = Block {
+        start: prev.start,
+        end: block.end,
+        tokens: Vec::new(),
+        lit_freq: prev.lit_freq,
+        dist_freq: prev.dist_freq,
+    };
+    for (m, b) in merged.lit_freq.iter_mut().zip(&block.lit_freq) {
+        *m += b;
+    }
+    merged.lit_freq[256] = 1;
+    for (m, b) in merged.dist_freq.iter_mut().zip(&block.dist_freq) {
+        *m += b;
+    }
+    if merged.bits() <= prev.bits() + block.bits() {
+        prev.end = block.end;
+        prev.tokens.extend(block.tokens);
+        prev.lit_freq = merged.lit_freq;
+        prev.dist_freq = merged.dist_freq;
+    } else {
+        blocks.push(block);
+    }
+}
+
+/// The cheapest-path parse, and what it keeps between chunks: the trees, and
+/// buffers for the matches and the path.
+struct Parser {
+    effort: Effort,
+    trees: Trees,
+    found: Vec<(u16, u16)>,
+    /// Where each position's matches start in `found`.
+    at: Vec<u32>,
+    cost: Vec<f32>,
+    step: Vec<(u16, u16)>,
+}
+
+impl Parser {
+    fn new(effort: Effort) -> Self {
+        Parser {
+            effort,
+            trees: Trees::new(effort),
+            found: Vec::new(),
+            at: Vec::new(),
+            cost: Vec::new(),
+            step: Vec::new(),
+        }
+    }
+
+    fn parse(&mut self, data: &[u8], start: usize, end: usize) -> Vec<Token> {
+        let (found, at) = (&mut self.found, &mut self.at);
+        found.clear();
+        at.clear();
+        let mut p = start;
+        while p < end {
+            at.push(found.len() as u32);
+            let longest = self.trees.advance(data, p, end - p, found);
+            if longest >= self.effort.nice {
+                // the positions it covers are still inserted, or the trees
+                // would lose a window of them; their matches are thrown away
+                let keep = found.len();
+                for q in p + 1..(p + longest).min(end) {
+                    at.push(keep as u32);
+                    self.trees.advance(data, q, 0, found);
+                    found.truncate(keep);
+                }
+                p = (p + longest).min(end);
+            } else {
+                p += 1;
+            }
+        }
+        at.push(found.len() as u32);
+
+        let mut tokens = lazy_parse(data, start, end, at, found);
+        for _ in 0..self.effort.passes {
+            let (lf, df) = frequencies(&tokens);
+            let prices = Prices::of(&lf, &df);
+            tokens = cheapest_parse(
+                data,
+                start,
+                end,
+                at,
+                found,
+                &prices,
+                &mut self.cost,
+                &mut self.step,
+            );
+        }
+        tokens
+    }
+}
+
+/// LZ77 + dynamic Huffman, parsed for size.
 ///
 /// This used to emit fixed Huffman codes as it went, which is simple and about
 /// a third bigger than it needs to be: measured over the baked planet maps,
@@ -273,181 +987,55 @@ fn rle_code_lengths(lengths: &[u8]) -> Vec<(u8, u8, u8)> {
 /// height map is mostly small deltas and a roughness map is three values, and
 /// neither looks anything like the average of all files ever measured in 1990.
 ///
-/// Choosing the code needs the frequencies, so the match pass now collects
-/// tokens first and the writing happens after. That also makes it worth
-/// searching harder for matches, since a longer match is fewer symbols.
-fn deflate(data: &[u8]) -> Vec<u8> {
-    const WINDOW: usize = 32768;
-    const MIN_MATCH: usize = 3;
-    const MAX_MATCH: usize = 258;
-    const HASH_BITS: usize = 15;
-    // Left where it was. Searching sixteen times harder is worth about five
-    // per cent of the output — measured 21.1 MB against 20.0 MB over the baked
-    // planet maps — because the win here was never the matching. It was the
-    // code: fixed Huffman assumes a distribution real image data does not have.
-    // `encode_png` writes every frame of an animation export, so the cheap
-    // search stays and the saving comes for free.
-    const MAX_CHAIN: usize = 32;
-
-    let mut head = vec![usize::MAX; 1 << HASH_BITS];
-    let mut prev = vec![usize::MAX; data.len().max(1)];
-    let hash = |d: &[u8], i: usize| -> usize {
-        ((d[i] as usize) << 10 ^ (d[i + 1] as usize) << 5 ^ d[i + 2] as usize)
-            & ((1 << HASH_BITS) - 1)
-    };
-
-    let mut tokens: Vec<Token> = Vec::new();
-    let mut lit_freq = vec![0u32; 286];
-    let mut dist_freq = vec![0u32; 30];
-
-    let mut i = 0usize;
-    while i < data.len() {
-        let (mut best_len, mut best_dist) = (0usize, 0usize);
-        if i + MIN_MATCH <= data.len() {
-            let h = hash(data, i);
-            let mut cand = head[h];
-            let mut chain = 0;
-            while cand != usize::MAX && chain < MAX_CHAIN {
-                if i - cand > WINDOW {
-                    break;
-                }
-                let max = MAX_MATCH.min(data.len() - i);
-                let mut l = 0;
-                while l < max && data[cand + l] == data[i + l] {
-                    l += 1;
-                }
-                if l > best_len {
-                    best_len = l;
-                    best_dist = i - cand;
-                    if l >= MAX_MATCH {
-                        break;
-                    }
-                }
-                cand = prev[cand];
-                chain += 1;
-            }
-            prev[i] = head[h];
-            head[h] = i;
+/// Then it took the longest match at each position into one block, which
+/// oxipng beat by 14% on the same filtered bytes (zlib -9 by 7%). Both efforts
+/// now start each 64 KiB as its own block with its own code, and neighbours
+/// merge while one code for both is smaller than two; noise goes stored.
+///
+/// [`Effort::FAST`] finds matches as zlib does and parses lazily, which with
+/// the blocks is 3.5% smaller at the old speed. [`Effort::SMALL`] closes most
+/// of the rest, and most of that is the parse: the longest match is often not
+/// the cheapest path, once a short literal run can buy a long match after
+/// it. So each chunk is parsed three times — a lazy pass to learn what symbols
+/// cost, then the cheapest path through every match found at those prices,
+/// then again at the prices that path paid.
+fn deflate(data: &[u8], effort: Effort) -> Vec<u8> {
+    let mut blocks: Vec<Block> = Vec::new();
+    let chunks = (0..data.len())
+        .step_by(CHUNK)
+        .map(|s| (s, (s + CHUNK).min(data.len())));
+    if effort.passes == 0 {
+        let mut chains = Chains::new(effort);
+        for (start, end) in chunks {
+            let tokens = chains.lazy_parse(data, start, end);
+            add_block(&mut blocks, Block::new(start, end, tokens));
         }
-
-        if best_len >= MIN_MATCH {
-            let li = LEN_BASE
-                .iter()
-                .rposition(|&b| b as usize <= best_len)
-                .unwrap();
-            let di = DIST_BASE
-                .iter()
-                .rposition(|&b| b as usize <= best_dist)
-                .unwrap();
-            lit_freq[257 + li] += 1;
-            dist_freq[di] += 1;
-            tokens.push(Token::Match {
-                len: best_len as u16,
-                dist: best_dist as u16,
-            });
-            // `k` is a position in the window: hashed, stored, and chained.
-            #[allow(clippy::needless_range_loop)]
-            for k in (i + 1)..(i + best_len).min(data.len().saturating_sub(MIN_MATCH - 1)) {
-                let h = hash(data, k);
-                prev[k] = head[h];
-                head[h] = k;
-            }
-            i += best_len;
-        } else {
-            lit_freq[data[i] as usize] += 1;
-            tokens.push(Token::Lit(data[i]));
-            i += 1;
+    } else {
+        let mut parser = Parser::new(effort);
+        for (start, end) in chunks {
+            let tokens = parser.parse(data, start, end);
+            add_block(&mut blocks, Block::new(start, end, tokens));
         }
     }
-    lit_freq[256] += 1; // end of block
-
-    let lit_lengths = huffman_lengths(&lit_freq, 15);
-    // A distance code is required even when nothing used one.
-    if dist_freq.iter().all(|&f| f == 0) {
-        dist_freq[0] = 1;
+    if blocks.is_empty() {
+        blocks.push(Block::new(0, 0, Vec::new()));
     }
-    let dist_lengths = huffman_lengths(&dist_freq, 15);
-    let lit_codes = canonical_codes(&lit_lengths);
-    let dist_codes = canonical_codes(&dist_lengths);
-
-    // HLIT / HDIST: the tables are written truncated to their last used symbol.
-    let hlit = (lit_lengths.iter().rposition(|&l| l > 0).unwrap_or(256) + 1).max(257);
-    let hdist = (dist_lengths.iter().rposition(|&l| l > 0).unwrap_or(0) + 1).max(1);
-
-    // The two tables are RLE'd together, then that stream gets its own code.
-    let mut table: Vec<u8> = lit_lengths[..hlit].to_vec();
-    table.extend_from_slice(&dist_lengths[..hdist]);
-    let rle = rle_code_lengths(&table);
-    let mut cl_freq = vec![0u32; 19];
-    for &(sym, _, _) in &rle {
-        cl_freq[sym as usize] += 1;
-    }
-    let cl_lengths = huffman_lengths(&cl_freq, 7);
-    let cl_codes = canonical_codes(&cl_lengths);
-    // The code-length table is itself written in a fixed, frequency-ordered
-    // permutation, so the common entries come first and trailing zeros drop.
-    const CL_ORDER: [usize; 19] = [
-        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-    ];
-    let hclen = (CL_ORDER
-        .iter()
-        .rposition(|&i| cl_lengths[i] > 0)
-        .unwrap_or(3)
-        + 1)
-    .max(4);
-
     let mut w = BitWriter::new();
-    w.push(1, 1); // BFINAL
-    w.push(2, 2); // BTYPE = 10, dynamic Huffman
-    w.push((hlit - 257) as u32, 5);
-    w.push((hdist - 1) as u32, 5);
-    w.push((hclen - 4) as u32, 4);
-    for &idx in CL_ORDER.iter().take(hclen) {
-        w.push(cl_lengths[idx] as u32, 3);
+    let n = blocks.len();
+    for (i, b) in blocks.iter().enumerate() {
+        write_block(&mut w, data, b, i + 1 == n);
     }
-    for &(sym, extra, bits) in &rle {
-        w.push_rev(
-            cl_codes[sym as usize] as u32,
-            cl_lengths[sym as usize] as u32,
-        );
-        if bits > 0 {
-            w.push(extra as u32, bits as u32);
-        }
-    }
-    for t in &tokens {
-        match *t {
-            Token::Lit(b) => {
-                w.push_rev(lit_codes[b as usize] as u32, lit_lengths[b as usize] as u32);
-            }
-            Token::Match { len, dist } => {
-                let li = LEN_BASE
-                    .iter()
-                    .rposition(|&b| b as usize <= len as usize)
-                    .unwrap();
-                let sym = 257 + li;
-                w.push_rev(lit_codes[sym] as u32, lit_lengths[sym] as u32);
-                if LEN_EXTRA[li] > 0 {
-                    w.push((len as u32) - LEN_BASE[li] as u32, LEN_EXTRA[li] as u32);
-                }
-                let di = DIST_BASE
-                    .iter()
-                    .rposition(|&b| b as usize <= dist as usize)
-                    .unwrap();
-                w.push_rev(dist_codes[di] as u32, dist_lengths[di] as u32);
-                if DIST_EXTRA[di] > 0 {
-                    w.push((dist as u32) - DIST_BASE[di] as u32, DIST_EXTRA[di] as u32);
-                }
-            }
-        }
-    }
-    w.push_rev(lit_codes[256] as u32, lit_lengths[256] as u32);
     w.finish()
 }
 
 /// `data` deflated in a zlib stream (RFC 1950), as PNG and PDF carry it.
 pub fn zlib(data: &[u8]) -> Vec<u8> {
+    zlib_with(data, Effort::FAST)
+}
+
+fn zlib_with(data: &[u8], effort: Effort) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
-    out.extend_from_slice(&deflate(data));
+    out.extend_from_slice(&deflate(data, effort));
     out.extend_from_slice(&adler32(data).to_be_bytes());
     out
 }
@@ -672,7 +1260,34 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 ///
 /// Panics if `rgba.len() != width * height * 4`.
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    encode(width, height, rgba, None)
+    encode(width, height, rgba, None, PngCompression::Fast)
+}
+
+/// How hard [`encode_png_with`] works at making the file small. Either way
+/// the pixels come back exactly; only the size and the time differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PngCompression {
+    /// What [`encode_png`] does, and the choice for animation frames. Over
+    /// 40 renders, plots and screenshots it took 2.6 s and wrote 13.8 MB,
+    /// against 2.6 s and 14.3 MB for the encoder before it.
+    #[default]
+    Fast,
+    /// For files that are kept: about nine times slower than `Fast` and 13%
+    /// smaller on the same 40 images (24 s, 12.0 MB), where oxipng's default
+    /// level wrote 11.7 MB.
+    Small,
+}
+
+/// [`encode_png`], working as hard as `compression` says.
+///
+/// Panics if `rgba.len() != width * height * 4`.
+pub fn encode_png_with(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    compression: PngCompression,
+) -> Vec<u8> {
+    encode(width, height, rgba, None, compression)
 }
 
 /// Encode 8-bit RGBA pixels as a PNG that says its resolution: `dpi` dots
@@ -681,11 +1296,23 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 ///
 /// Panics if `rgba.len() != width * height * 4`.
 pub fn encode_png_with_dpi(width: u32, height: u32, rgba: &[u8], dpi: f64) -> Vec<u8> {
+    encode_png_dpi(width, height, rgba, dpi, PngCompression::Fast)
+}
+
+/// [`encode_png_with_dpi`], working as hard as `compression` says.
+pub(crate) fn encode_png_dpi(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    dpi: f64,
+    compression: PngCompression,
+) -> Vec<u8> {
     encode(
         width,
         height,
         rgba,
         Some((dpi / 0.0254).round().max(1.0) as u32),
+        compression,
     )
 }
 
@@ -702,7 +1329,7 @@ pub fn encode_png16(width: u32, height: u32, rgba: &[u16]) -> Vec<u8> {
     );
     if rgba.iter().all(|&v| v % 257 == 0) {
         let narrow: Vec<u8> = rgba.iter().map(|&v| (v / 257) as u8).collect();
-        return encode(width, height, &narrow, None);
+        return encode(width, height, &narrow, None, PngCompression::Fast);
     }
     let px = rgba.as_chunks::<4>().0;
     let grey = px.iter().all(|p| p[0] == p[1] && p[1] == p[2]);
@@ -729,9 +1356,7 @@ pub fn encode_png16(width: u32, height: u32, rgba: &[u16]) -> Vec<u8> {
         colour,
         &[],
         &[],
-        &rows,
-        take.len() * 2,
-        true,
+        &zlib(&filtered(&rows, take.len() * 2, RowFilter::MinSum)),
         None,
     )
 }
@@ -870,43 +1495,79 @@ fn pack(samples: impl Iterator<Item = u8>, depth: u8) -> Vec<u8> {
     out
 }
 
-fn encode(width: u32, height: u32, rgba: &[u8], pixels_per_metre: Option<u32>) -> Vec<u8> {
+const SMALL_FILTERS: [RowFilter; 3] = [RowFilter::Fixed(0), RowFilter::Entropy, RowFilter::Bigrams];
+
+fn encode(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    pixels_per_metre: Option<u32>,
+    compression: PngCompression,
+) -> Vec<u8> {
     assert_eq!(
         rgba.len(),
         (width as usize) * (height as usize) * 4,
         "rgba size mismatch"
     );
-    let write = |l: &Layout| {
+    let mut layouts = vec![layout(width, height, rgba, true)];
+    if layouts[0].colour == 3 {
+        // A palette is not always smaller: the indices of a smooth gradient go
+        // unfiltered, where its colours filter to almost nothing (580 bytes as
+        // RGB against 1341 as a palette, for a 37x23 swirl). So both, and the
+        // smaller; only images of 256 colours or fewer pay for the second try.
+        layouts.push(layout(width, height, rgba, false));
+    }
+    let mut candidates = Vec::new();
+    for (k, l) in layouts.iter().enumerate() {
         // libpng's advice: palette and packed images compress best unfiltered
         let adaptive = l.colour != 3 && l.depth >= 8;
-        write_png(
-            width,
-            height,
-            l.depth,
-            l.colour,
-            &l.palette,
-            &l.trns,
-            &l.rows,
-            l.bpp,
-            adaptive,
-            pixels_per_metre,
-        )
+        let first = if adaptive {
+            RowFilter::MinSum
+        } else {
+            RowFilter::Fixed(0)
+        };
+        candidates.push((k, filtered(&l.rows, l.bpp, first)));
+        // Nor is the filter heuristic always right: a flat screenshot came
+        // out at half the size with no filter at all, its rows repeating
+        // where filtered they no longer did.
+        if adaptive && compression == PngCompression::Small {
+            for how in SMALL_FILTERS {
+                candidates.push((k, filtered(&l.rows, l.bpp, how)));
+            }
+        }
+    }
+    // Candidates are told apart by the fast coder, which ranks them as the
+    // slow one does, and only the winner pays for the slow one.
+    let ranked: Vec<_> = candidates
+        .into_iter()
+        .map(|(k, raw)| {
+            let fast = zlib_with(&raw, Effort::FAST);
+            let l = &layouts[k];
+            // what the file grows by: PLTE and tRNS cost a chunk each
+            let chunks = [&l.palette, &l.trns]
+                .iter()
+                .filter(|c| !c.is_empty())
+                .map(|c| 12 + c.len())
+                .sum::<usize>();
+            (fast.len() + chunks, k, raw, fast)
+        })
+        .collect();
+    let (_, k, raw, fast) = ranked.into_iter().min_by_key(|c| c.0).unwrap();
+    let idat = match compression {
+        PngCompression::Fast => fast,
+        PngCompression::Small => zlib_with(&raw, Effort::SMALL),
     };
-    let l = layout(width, height, rgba, true);
-    let png = write(&l);
-    if l.colour != 3 {
-        return png;
-    }
-    // A palette is not always smaller: the indices of a smooth gradient go
-    // unfiltered, where its colours filter to almost nothing (580 bytes as
-    // RGB against 1341 as a palette, for a 37x23 swirl). So both, and the
-    // smaller; only images of 256 colours or fewer pay for the second try.
-    let truecolour = write(&layout(width, height, rgba, false));
-    if truecolour.len() < png.len() {
-        truecolour
-    } else {
-        png
-    }
+    let l = &layouts[k];
+    write_png(
+        width,
+        height,
+        l.depth,
+        l.colour,
+        &l.palette,
+        &l.trns,
+        &idat,
+        pixels_per_metre,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -917,19 +1578,9 @@ fn write_png(
     colour: u8,
     palette: &[u8],
     trns: &[u8],
-    rows: &[Vec<u8>],
-    bpp: usize,
-    adaptive: bool,
+    idat: &[u8],
     pixels_per_metre: Option<u32>,
 ) -> Vec<u8> {
-    let raw = if adaptive {
-        filtered(rows, bpp)
-    } else {
-        rows.iter()
-            .flat_map(|r| std::iter::once(0).chain(r.iter().copied()))
-            .collect()
-    };
-
     let mut png = Vec::new();
     png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
     let mut ihdr = Vec::new();
@@ -950,50 +1601,129 @@ fn write_png(
     if !trns.is_empty() {
         chunk(&mut png, b"tRNS", trns);
     }
-    chunk(&mut png, b"IDAT", &zlib(&raw));
+    chunk(&mut png, b"IDAT", idat);
     chunk(&mut png, b"IEND", &[]);
     png
 }
 
-/// The rows filtered, each after its filter type: the filter libpng's
-/// heuristic picks, the one whose bytes, read as signed, sum smallest in
-/// magnitude.
-///
-/// Measured against Sub on every row (the previous encoder's usual pick),
-/// it wins on renders and photographs; on synthetic noise it can lose,
-/// as libpng's does. An entropy estimate to choose between the two per
-/// image picked wrong as often as right, so it is not here.
-fn filtered(rows: &[Vec<u8>], bpp: usize) -> Vec<u8> {
+/// How [`filtered`] picks each row's filter.
+#[derive(Clone, Copy, PartialEq)]
+enum RowFilter {
+    /// The same filter on every row.
+    Fixed(u8),
+    /// libpng's heuristic: the filter whose bytes, read as signed, sum
+    /// smallest in magnitude.
+    ///
+    /// Measured against Sub on every row (the previous encoder's usual
+    /// pick), it wins on renders and photographs; on synthetic noise it
+    /// can lose, as libpng's does. An entropy estimate to choose between
+    /// the two per image picked wrong as often as right, so it is not here.
+    MinSum,
+    /// The filter whose bytes have the least Shannon entropy.
+    Entropy,
+    /// The filter whose bytes have the fewest distinct pairs.
+    Bigrams,
+}
+
+/// The rows filtered, each after its filter type.
+fn filtered(rows: &[Vec<u8>], bpp: usize, how: RowFilter) -> Vec<u8> {
     let mut out = Vec::with_capacity(rows.iter().map(|r| r.len() + 1).sum());
     let empty = Vec::new();
+    let mut trial: [Vec<u8>; 5] = Default::default();
+    let mut pairs = vec![0u64; 1024];
     for (y, row) in rows.iter().enumerate() {
         let prev = if y > 0 { &rows[y - 1] } else { &empty };
-        let mut score = [0u64; 5];
-        for x in 0..row.len() {
-            let (a, b, c) = neighbours(row, prev, bpp, x);
-            let v = row[x];
-            for (f, p) in [0, a, b, ((a as u16 + b as u16) / 2) as u8, paeth(a, b, c)]
-                .into_iter()
-                .enumerate()
-            {
-                score[f] += (v.wrapping_sub(p) as i8).unsigned_abs() as u64;
+        let best = match how {
+            RowFilter::Fixed(f) => f,
+            RowFilter::MinSum => {
+                // scored without writing the rows out: this is every
+                // `Fast` encode, so it stays one pass
+                let mut score = [0u64; 5];
+                for x in 0..row.len() {
+                    let (a, b, c) = neighbours(row, prev, bpp, x);
+                    let v = row[x];
+                    for (f, p) in [0, a, b, ((a as u16 + b as u16) / 2) as u8, paeth(a, b, c)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        score[f] += (v.wrapping_sub(p) as i8).unsigned_abs() as u64;
+                    }
+                }
+                (0..5).min_by_key(|&f| score[f]).unwrap() as u8
             }
-        }
-        let best = (0..5).min_by_key(|&f| score[f]).unwrap();
-        out.push(best as u8);
-        for x in 0..row.len() {
-            let (a, b, c) = neighbours(row, prev, bpp, x);
-            let p = match best {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => ((a as u16 + b as u16) / 2) as u8,
-                _ => paeth(a, b, c),
-            };
-            out.push(row[x].wrapping_sub(p));
-        }
+            RowFilter::Entropy | RowFilter::Bigrams => {
+                let mut best = 0;
+                let mut lowest = f64::INFINITY;
+                for f in 0..5u8 {
+                    let t = &mut trial[f as usize];
+                    t.clear();
+                    filter_row(row, prev, bpp, f, t);
+                    let score = if how == RowFilter::Entropy {
+                        entropy(t)
+                    } else {
+                        distinct_pairs(t, &mut pairs) as f64
+                    };
+                    if score < lowest {
+                        (best, lowest) = (f, score);
+                    }
+                }
+                best
+            }
+        };
+        out.push(best);
+        filter_row(row, prev, bpp, best, &mut out);
     }
     out
+}
+
+/// `row` filtered with filter type `f`, appended to `out`.
+fn filter_row(row: &[u8], prev: &[u8], bpp: usize, f: u8, out: &mut Vec<u8>) {
+    let n = row.len();
+    let up = |x: usize| if prev.is_empty() { 0 } else { prev[x] };
+    match f {
+        0 => out.extend_from_slice(row),
+        1 => {
+            out.extend((0..n).map(|x| row[x].wrapping_sub(if x >= bpp { row[x - bpp] } else { 0 })))
+        }
+        2 => out.extend((0..n).map(|x| row[x].wrapping_sub(up(x)))),
+        _ => out.extend((0..n).map(|x| {
+            let (a, b, c) = neighbours(row, prev, bpp, x);
+            let p = if f == 3 {
+                ((a as u16 + b as u16) / 2) as u8
+            } else {
+                paeth(a, b, c)
+            };
+            row[x].wrapping_sub(p)
+        })),
+    }
+}
+
+/// Shannon entropy of the bytes, in bits, all told.
+fn entropy(t: &[u8]) -> f64 {
+    let mut hist = [0u32; 256];
+    for &v in t {
+        hist[v as usize] += 1;
+    }
+    let n = t.len() as f64;
+    hist.iter()
+        .filter(|&&c| c > 0)
+        .map(|&c| -(c as f64) * (c as f64 / n).log2())
+        .sum()
+}
+
+/// How many different pairs of neighbouring bytes there are.
+fn distinct_pairs(t: &[u8], seen: &mut [u64]) -> usize {
+    seen.fill(0);
+    let mut distinct = 0;
+    for w in t.windows(2) {
+        let k = (w[0] as usize) << 8 | w[1] as usize;
+        let bit = 1u64 << (k % 64);
+        if seen[k / 64] & bit == 0 {
+            seen[k / 64] |= bit;
+            distinct += 1;
+        }
+    }
+    distinct
 }
 
 /// The bytes left, above and above-left of byte `x`, zero past the edges.
@@ -1901,9 +2631,72 @@ mod tests {
             (0..40_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>(),
             sample(64, 64),
         ] {
-            let packed = deflate(&data);
-            let back = inflate(&packed).expect("inflate");
-            assert_eq!(back, data, "roundtrip failed for {} bytes", data.len());
+            for effort in [Effort::FAST, Effort::SMALL] {
+                let packed = deflate(&data, effort);
+                let back = inflate(&packed).expect("inflate");
+                assert_eq!(back, data, "roundtrip failed for {} bytes", data.len());
+            }
+        }
+    }
+
+    /// Bytes from a seeded generator, smooth to noisy as `step` grows.
+    fn wander(n: usize, seed: u32, step: u32) -> Vec<u8> {
+        let mut s = seed;
+        let mut v = 128u8;
+        (0..n)
+            .map(|_| {
+                s = s.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                v = v
+                    .wrapping_add(((s >> 16) % (2 * step + 1)) as u8)
+                    .wrapping_sub(step as u8);
+                v
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deflate_blocks_roundtrip_across_chunks() {
+        // noise needs stored blocks, runs need long matches, and a mix
+        // across several chunks needs blocks that split and merge
+        let mut mixed = wander(70_000, 1, 128);
+        mixed.extend(vec![9u8; 100_000]);
+        mixed.extend(wander(90_000, 2, 3));
+        mixed.extend(wander(20_000, 3, 128));
+        for data in [wander(200_000, 4, 128), wander(150_000, 5, 1), mixed] {
+            for effort in [Effort::FAST, Effort::SMALL] {
+                let packed = deflate(&data, effort);
+                assert_eq!(inflate(&packed).expect("inflate"), data);
+                // noise may grow by no more than stored blocks' 5 bytes a
+                // block, where a Huffman header alone is 50 or more
+                assert!(packed.len() <= data.len() + data.len() / 10_000 + 16);
+            }
+        }
+    }
+
+    #[test]
+    fn both_compressions_give_back_the_pixels() {
+        let (w, h) = (300u32, 200u32);
+        let n = (w * h * 4) as usize;
+        for (k, rgba) in [
+            sample(w, h),
+            wander(n, 6, 2),
+            wander(n, 7, 40),
+            wander(n, 8, 128),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let fast = encode_png_with(w, h, &rgba, PngCompression::Fast);
+            let small = encode_png_with(w, h, &rgba, PngCompression::Small);
+            assert_eq!(fast, encode_png(w, h, &rgba));
+            assert_eq!(decode_png(&fast).unwrap().rgba, rgba, "image {k}, fast");
+            assert_eq!(decode_png(&small).unwrap().rgba, rgba, "image {k}, small");
+            assert!(
+                small.len() <= fast.len(),
+                "image {k}: {} > {}",
+                small.len(),
+                fast.len()
+            );
         }
     }
 

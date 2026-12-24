@@ -264,12 +264,57 @@ pub struct ShaderMaterial {
     /// billboards or ribbons turns toward the light and should leave this off.
     /// Directional and spot lights; a point light casts the mesh. wgpu backend.
     pub shadow_vertex: bool,
+    /// Compute passes run before the material is drawn, once a frame (see
+    /// [`ShaderCompute`]): work done once per object rather than per vertex,
+    /// such as projecting and sorting what the vertex stage then reads. The
+    /// wgpu backend with storage buffers only (WebGPU and native wgpu); on
+    /// WebGL2 and the Metal backend they do not run, so a material that
+    /// depends on them needs a path without them there.
+    pub compute: Option<std::sync::Arc<ShaderCompute>>,
     /// Identity for the renderer's GPU cache, and the uniform and storage
     /// values set through the `&self` setters, which clones share.
     ///
     /// Leave it at its default; it is public only so that struct-literal
     /// construction with `..Default::default()` keeps working.
     pub live: ShaderLive,
+}
+
+/// A [`ShaderMaterial`]'s compute passes: WGSL with one `@compute` entry a
+/// pass, and the passes in the order they run, each over as many
+/// workgroups as it says.
+///
+/// The module sees what a custom shader's vertex stage sees, as
+/// `frame` (`@group(0) @binding(0)`: the camera the frame is drawn from,
+/// not a shadow pass's light), `mesh` and `u_data` (`@group(1)` bindings
+/// 0 and 1: the object drawn and the material's uniform block), and the
+/// storage slots read-write as `@group(1)` bindings 2, 3 and 4, and slot 1
+/// again as binding 5, so that a pass can see it two ways — atomic words
+/// for counters, plain ones for the rest, which are far cheaper to write.
+/// (Four storage buffers: the most a stage may bind at wgpu's floor.) Declare the ones you use yourself,
+/// `var<storage, read_write>`, typed as the pass needs (`array<f32>`,
+/// `array<u32>`, `array<atomic<u32>>`). The passes run
+/// once a frame for each object drawn with the material, before any of the
+/// frame's passes draws it, so what they write is what the vertex and
+/// fragment stages read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ShaderCompute {
+    pub source: String,
+    pub passes: Vec<ComputePass>,
+    /// Run only when something the passes read has changed since they last
+    /// ran for the object: the camera (its view, projection, position and
+    /// viewport), the object's own uniforms, the material's uniform block or
+    /// the contents of its storage. For passes whose output depends on
+    /// nothing else, so that a still frame costs nothing.
+    pub on_change: bool,
+}
+
+/// One dispatch of a [`ShaderCompute`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComputePass {
+    /// The `@compute` entry point.
+    pub entry: String,
+    /// Workgroups in x, y and z.
+    pub workgroups: [u32; 3],
 }
 
 /// The shared, in-place-updatable half of a [`ShaderMaterial`].
@@ -404,6 +449,7 @@ impl Default for ShaderMaterial {
             msl: None,
             alpha_to_coverage: false,
             shadow_vertex: false,
+            compute: None,
             live: ShaderLive::default(),
         }
     }

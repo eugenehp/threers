@@ -145,13 +145,16 @@ impl GaussianSplats {
 
     /// Read any format this module does, told apart by its first bytes: PLY
     /// (plain or compressed, [`from_ply`](Self::from_ply)), `.spz`
-    /// ([`from_spz`](Self::from_spz)), and otherwise `.splat`
+    /// ([`from_spz`](Self::from_spz)), SOG, a zip
+    /// ([`from_sog`](Self::from_sog)), and otherwise `.splat`
     /// ([`from_splat`](Self::from_splat)), which has no header to recognise.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SplatError> {
         if bytes.starts_with(b"ply") {
             Self::from_ply(bytes)
         } else if bytes.starts_with(&[0x1f, 0x8b]) || bytes.starts_with(b"NGSP") {
             Self::from_spz(bytes)
+        } else if bytes.starts_with(b"PK\x03\x04") {
+            Self::from_sog(bytes)
         } else {
             Self::from_splat(bytes)
         }

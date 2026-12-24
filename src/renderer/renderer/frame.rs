@@ -4244,6 +4244,64 @@ impl Renderer {
         custom_cache.evict();
         self.custom_cache = custom_cache;
 
+        // `ShaderMaterial` compute passes: once for each object drawn with
+        // the material, before any pass below draws it (`custom_compute`).
+        if storage_buffers {
+            let mut ran = std::collections::HashSet::new();
+            for (i, d) in draws.iter().enumerate() {
+                if !matches!(d.topology, Topology::Custom(..)) || user_bgs[i].is_none() {
+                    continue;
+                }
+                let sm = shader_data[d.shader_idx].sm();
+                let Some(compute) = sm.compute.as_ref() else {
+                    continue;
+                };
+                if !ran.insert((sm.live.id(), self.per_mesh[i].0)) {
+                    continue;
+                }
+                let Some((uniform, storage, stamp)) = self.custom_cache.compute_resources(sm)
+                else {
+                    continue;
+                };
+                if compute.on_change {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    stamp.hash(&mut h);
+                    for m in [&frame_u.view, &frame_u.projection] {
+                        m.map(f32::to_bits).hash(&mut h);
+                    }
+                    frame_u.camera_position.map(f32::to_bits).hash(&mut h);
+                    frame_u.viewport_size.map(f32::to_bits).hash(&mut h);
+                    let o = self.per_mesh[i].0 as usize;
+                    self.mesh_bytes
+                        .get(o..o + std::mem::size_of::<MeshUniforms>())
+                        .hash(&mut h);
+                    let key = (sm.live.id(), self.per_mesh[i].0);
+                    let fp = h.finish();
+                    if self.custom_compute_ran.get(&key) == Some(&fp) {
+                        continue;
+                    }
+                    self.custom_compute_ran.insert(key, fp);
+                }
+                self.custom_compute.run(
+                    &self.device,
+                    &mut encoder,
+                    compute,
+                    &self.frame_buffer,
+                    std::mem::size_of::<FrameUniforms>() as u64,
+                    (
+                        self.mesh_arena.as_ref().expect("grown above"),
+                        self.per_mesh[i].0,
+                        std::mem::size_of::<MeshUniforms>() as u64,
+                    ),
+                    &uniform,
+                    &storage,
+                );
+            }
+            // Forget objects no longer drawn.
+            self.custom_compute_ran.retain(|k, _| ran.contains(k));
+        }
+
         // The custom-vertex-stage shadow casters queued above, into the passes
         // the built-in casters drew (loaded, not cleared), each with a copy of
         // the frame uniforms whose camera is the pass's light.

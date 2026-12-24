@@ -3849,6 +3849,8 @@ impl Renderer {
             custom_msaa_pipelines: HashMap::new(),
             custom_cache: Default::default(),
             custom_failed: std::collections::HashSet::new(),
+            custom_compute: Default::default(),
+            custom_compute_ran: Default::default(),
             depth_view,
             depth_texture,
             hw_depth_tex,

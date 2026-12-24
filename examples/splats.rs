@@ -10,6 +10,9 @@
 //! With `SPLATS_BENCH=<frames>` it then times that many frames of a slow
 //! orbit (a sort each frame) and as many with the camera still (the GPU
 //! alone), each rendered and waited for, and prints the medians.
+//! `SPLATS_STD_DEV=<d>` sets how far each splat reaches (`max_std_dev`), and
+//! `SPLATS_SIZE=<w>x<h>` the size, `SPLATS_ASYNC=1` sorts on a thread, and
+//! `SPLATS_GPU=1` projects and sorts on the GPU instead.
 //!
 //! Writes `out/splats_<k>.png`. Trained scenes are usually upside down in
 //! three.js's y-up frame (the trainer's cameras are y-down); the object is
@@ -100,7 +103,22 @@ fn main() {
     let flip = path.as_ref().is_some_and(|p| !p.ends_with(".spz"));
     let mut scene = Scene::new();
     scene.background = Color::BLACK;
-    let (mut object, mut sorter) = splat_object(&splats, &SplatOptions::default()).unwrap();
+    // `SPLATS_STD_DEV=<d>`: how far each splat reaches (`max_std_dev`).
+    let options = SplatOptions {
+        max_std_dev: std::env::var("SPLATS_STD_DEV")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3.0),
+        // `SPLATS_GPU=1`: projected and sorted in compute passes.
+        gpu_sort: std::env::var("SPLATS_GPU").is_ok_and(|v| v == "1"),
+        max_storage_bytes: 4 << 30,
+        ..Default::default()
+    };
+    let (mut object, mut sorter) = splat_object(&splats, &options).unwrap();
+    // `SPLATS_ASYNC=1`: sort on a thread of its own.
+    if std::env::var("SPLATS_ASYNC").is_ok_and(|v| v == "1") {
+        sorter.sort_in_background(true);
+    }
     if flip {
         object.set_rotation_from_axis_angle(Vector3::new(1.0, 0.0, 0.0), std::f32::consts::PI);
     }
@@ -165,6 +183,10 @@ fn main() {
         };
         let (mut sorts, mut orbit, mut still) = (Vec::new(), Vec::new(), Vec::new());
         let mut submits = Vec::new();
+        // The main pass on the GPU, from timestamps (a few frames old): what
+        // to compare shader changes by, which wall clock is not.
+        hr.renderer().set_gpu_timing(true);
+        let mut gpu = Vec::new();
         for f in 0..frames * 2 {
             // A slow orbit, a hundredth of a radian a frame, then standing still.
             let a = 0.3 + 0.01 * f.min(frames) as f32;
@@ -179,6 +201,10 @@ fn main() {
             hr.wait_idle();
             let frame = t.elapsed().as_secs_f64() * 1e3;
             submits.push(submit);
+            let g = hr.renderer().gpu_frame_ms() as f64;
+            if f >= frames + 5 && g > 0.0 {
+                gpu.push(g);
+            }
             if f < frames {
                 sorts.push(sort);
                 orbit.push(frame);
@@ -197,6 +223,13 @@ fn main() {
             "bench: render() itself {:.2} ms (p90 {:.2}) of each frame",
             sub.0, sub.1
         );
+        if !gpu.is_empty() {
+            let g = stats(gpu);
+            println!(
+                "bench: main pass on the GPU, still {:.2} ms (p90 {:.2})",
+                g.0, g.1
+            );
+        }
         println!(
             "bench: sort {:.2} ms (p90 {:.2}); frame while orbiting {:.2} ms (p90 {:.2}); still {:.2} ms (p90 {:.2})",
             s.0, s.1, o.0, o.1, st.0, st.1

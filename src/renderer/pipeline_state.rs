@@ -97,6 +97,9 @@ pub(crate) struct ResolvedState {
     pub reversed: bool,
     /// three.js AdditiveBlending on every colour target.
     pub additive: bool,
+    /// Premultiplied source-over on every colour target
+    /// ([`Blending::Premultiplied`](crate::materials::Blending)).
+    pub premultiplied: bool,
     /// The fragment stage's [`FEATURE_CONSTANTS`]: `None` for a pipeline
     /// whose shader has no such overrides, else a bit for each that is on
     /// (compiled in).
@@ -152,6 +155,10 @@ const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
         operation: wgpu::BlendOperation::Add,
     },
 };
+
+/// Source-over for premultiplied colour: `One, OneMinusSrcAlpha` in colour
+/// and alpha.
+const PREMULTIPLIED: wgpu::BlendState = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
 
 /// A depth compare for reversed depth (cleared to 0, nearer is larger).
 pub(crate) fn reverse_compare(c: wgpu::CompareFunction) -> wgpu::CompareFunction {
@@ -219,14 +226,28 @@ impl PipelineRecipe {
             additive: self.fragment.as_ref().is_some_and(|(_, targets)| {
                 targets.iter().flatten().any(|t| t.blend == Some(ADDITIVE))
             }),
+            // Every target, not any: a material's state applies to them all,
+            // and must not spread one target's blend over its neighbours.
+            premultiplied: self.fragment.as_ref().is_some_and(|(_, targets)| {
+                targets.iter().flatten().next().is_some()
+                    && targets
+                        .iter()
+                        .flatten()
+                        .all(|t| t.blend == Some(PREMULTIPLIED))
+            }),
             features: self.fragment.as_ref().and_then(|(f, _)| {
                 // Set all together (`set_feature_constants`), or not at all.
-                f.constants.iter().any(|(k, _)| k == SHADOWS_CONSTANT).then(|| {
-                    FEATURE_CONSTANTS
-                        .iter()
-                        .filter(|(_, name)| f.constants.iter().any(|(k, v)| k == name && *v != 0.0))
-                        .fold(0, |m, (bit, _)| m | bit)
-                })
+                f.constants
+                    .iter()
+                    .any(|(k, _)| k == SHADOWS_CONSTANT)
+                    .then(|| {
+                        FEATURE_CONSTANTS
+                            .iter()
+                            .filter(|(_, name)| {
+                                f.constants.iter().any(|(k, v)| k == name && *v != 0.0)
+                            })
+                            .fold(0, |m, (bit, _)| m | bit)
+                    })
             }),
         }
     }
@@ -256,6 +277,14 @@ impl PipelineRecipe {
                 t.blend = Some(ADDITIVE);
             }
         }
+        if s.premultiplied
+            && !s.additive
+            && let Some((_, targets)) = r.fragment.as_mut()
+        {
+            for t in targets.iter_mut().flatten() {
+                t.blend = Some(PREMULTIPLIED);
+            }
+        }
         if let (Some(features), Some((f, _))) = (s.features, r.fragment.as_mut()) {
             set_feature_constants(f, features);
         }
@@ -267,10 +296,13 @@ impl PipelineRecipe {
     pub(crate) fn resolve(&self, state: &RenderState) -> ResolvedState {
         let stock = self.stock();
         let additive = stock.additive || state.blending == crate::materials::Blending::Additive;
+        let premultiplied =
+            stock.premultiplied || state.blending == crate::materials::Blending::Premultiplied;
         let Some(ds) = self.depth_stencil.as_ref() else {
             return ResolvedState {
                 color_write: stock.color_write && state.color_write,
                 additive,
+                premultiplied,
                 ..stock
             };
         };
@@ -281,6 +313,7 @@ impl PipelineRecipe {
             color_write: stock.color_write && state.color_write,
             reversed: false,
             additive,
+            premultiplied,
             features: stock.features,
         }
     }
@@ -324,6 +357,10 @@ impl PipelineRecipe {
         if state.is_some_and(|s| s.additive) {
             for t in targets.iter_mut().flatten() {
                 t.blend = Some(ADDITIVE);
+            }
+        } else if state.is_some_and(|s| s.premultiplied) {
+            for t in targets.iter_mut().flatten() {
+                t.blend = Some(PREMULTIPLIED);
             }
         }
         let fs_constants: Vec<(&str, f64)> = self
@@ -1034,6 +1071,11 @@ mod tests {
         // a non-default state is what routes a draw to a pipeline variant
         let s = RenderState {
             blending: Blending::Additive,
+            ..RenderState::default()
+        };
+        assert!(!s.is_default());
+        let s = RenderState {
+            blending: Blending::Premultiplied,
             ..RenderState::default()
         };
         assert!(!s.is_default());

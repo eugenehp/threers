@@ -870,6 +870,10 @@ impl WgpuWindow {
         // One vertex buffer a mesh; the default cap of 256 MiB is below what a
         // large mesh needs and well below what the adapter allows.
         limits.max_buffer_size = limits.max_buffer_size.max(adapter_limits.max_buffer_size);
+        // And a storage binding as large as it allows (Gaussian splats).
+        limits.max_storage_buffer_binding_size = limits
+            .max_storage_buffer_binding_size
+            .max(adapter_limits.max_storage_buffer_binding_size);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("threers window"),

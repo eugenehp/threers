@@ -27,19 +27,23 @@
 //! web viewers pass around. Both write back out
 //! ([`to_ply`](GaussianSplats::to_ply), [`to_splat`](GaussianSplats::to_splat)).
 //! [`from_ply`](GaussianSplats::from_ply) also reads SuperSplat's
-//! chunk-compressed PLY, and [`GaussianSplats::from_spz`] Niantic's `.spz`
-//! (every version; degree-4 harmonics are cut to 3). Read only, both:
+//! chunk-compressed PLY, [`GaussianSplats::from_spz`] Niantic's `.spz`
+//! (every version; degree-4 harmonics are cut to 3), and
+//! [`GaussianSplats::from_sog`] PlayCanvas's SOG (versions 2 and 3, with
+//! its colour palette). Read only, those three:
 //! [`GaussianSplats::from_bytes`] picks the reader from a file's first bytes.
 //! Files keep their own axes: trainers write `y` down (turn the object over
-//! about `x` to stand it up), `.spz` is stored `y` up.
+//! about `x` to stand it up), and so does SOG; `.spz` is stored `y` up.
 //!
 //! **Drawing** ([`splat_object`]). Each splat is projected to the screen as
 //! the reference renderer does it — the 3D covariance through the camera's
 //! local affine approximation (EWA splatting), plus a 0.3 px² low-pass — and
 //! drawn as a quad covering three standard deviations, blended front over
-//! back. The splats sit in the scene with everything else: they are depth
+//! back, its colour premultiplied so that one brighter than white keeps what
+//! it adds. The splats sit in the scene with everything else: they are depth
 //! tested against opaque meshes and sorted with other transparent objects as
-//! a whole. The object's transform applies, scale and rotation included, and
+//! a whole — several sets that overlap one another belong in one
+//! [`splat_group`], sorted together. The object's transform applies, scale and rotation included, and
 //! view-dependent colour is evaluated in the splats' own frame.
 //!
 //! **Sorting** ([`SplatSorter`]). Blending needs the splats back to front, so
@@ -64,21 +68,39 @@
 //! WebGL2 it comes from a texture. That sets the limits: up to 2²⁴ splats
 //! (the order is stored as exact `f32`s), and as many as fit in one storage
 //! binding — about 2.1 million at wgpu's default 128 MiB
-//! ([`SplatOptions::max_storage_bytes`]). On WebGL2 the slot is a texture
+//! ([`SplatOptions::max_storage_bytes`]), and up to 2²⁴ with
+//! [`SplatOptions::for_device`] on the renderers, which bind what the
+//! adapter allows. On WebGL2 the slot is a texture
 //! 2048 texels wide and as tall as the browser's largest texture: at the
 //! 2048 wgpu assumes as a floor that is 1 million splats, but browsers
 //! report more (8192 and up), and 2 million draw in Chrome's WebGL2.
+//!
+//! **Beyond drawing.** [`SplatSorter`] also takes a budget
+//! ([`set_budget`](SplatSorter::set_budget)), edits that hide or tint
+//! regions ([`set_edits`](SplatSorter::set_edits)), part matrices for a
+//! group, a raycast for picking ([`raycast`](SplatSorter::raycast)), and
+//! makes a twin that writes depth ([`depth_object`](SplatSorter::depth_object));
+//! [`SplatOptions::cast_shadows`] casts the splats' cores from directional
+//! and spot lights.
+//!
+//! **Streaming.** [`SplatStream`] draws a streamed SOG (`lod-meta.json`) at
+//! the detail each part of the scene needs from the camera, loading its
+//! files as they are wanted: see its module notes.
 
 mod io;
 mod render;
 mod sog;
 mod spz;
+mod stream;
 
 pub use io::SplatError;
 pub use render::{
-    splat_material, splat_object, splat_sh_degree, SplatOptions, SplatSorter,
-    DEFAULT_MAX_STORAGE_BYTES, SPLATS_PER_INSTANCE,
+    splat_group, splat_group_material, splat_material, splat_object, splat_sh_degree, SplatAction,
+    SplatEdit, SplatOptions, SplatShape, SplatSorter, DEFAULT_MAX_STORAGE_BYTES, MAX_SPLAT_EDITS,
+    SPLATS_PER_INSTANCE,
 };
+pub use sog::sog_file_names;
+pub use stream::{LodMeta, SplatStream, StreamOptions, STREAM_SLOT_BYTES};
 /// The depth sort itself (`threers-splat-sort`), to run on another thread:
 /// see [`SplatSorter::view_axis`].
 pub use threers_splat_sort::DepthSort;
@@ -274,11 +296,92 @@ impl GaussianSplats {
     }
 }
 
-/// `R S Sᵀ Rᵀ` for scales `s` and the unit quaternion `q = [x, y, z, w]`, as
-/// `[xx, xy, xz, yy, yz, zz]`.
-pub fn covariance(s: [f32; 3], q: [f32; 4]) -> [f32; 6] {
+/// What a ray met among splats ([`GaussianSplats::raycast`],
+/// [`SplatSorter::raycast`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplatHit {
+    /// The splat: its index among all the splats (a group's sets one after
+    /// another).
+    pub index: usize,
+    /// The set of a group it is in (0 for a single set).
+    pub part: usize,
+    /// How far along the ray its density peaks, in the ray's own units
+    /// (world units, for a unit direction).
+    pub distance: f32,
+    /// Where on the ray its density peaks.
+    pub point: Vector3,
+    /// Its opacity there: peak opacity times the Gaussian's falloff.
+    pub alpha: f32,
+}
+
+impl GaussianSplats {
+    /// The nearest splat the ray `origin + t·direction` (`t >= 0`, in these
+    /// splats' own space) passes through at `min_alpha` or more: where along
+    /// the ray each Gaussian's density peaks, and the opacity it has there.
+    /// 0.5 picks what looks solid; lower picks faint splats too. A pass over
+    /// every splat, a few milliseconds a million: for picking under a click,
+    /// not for every frame.
+    pub fn raycast(&self, origin: Vector3, direction: Vector3, min_alpha: f32) -> Option<SplatHit> {
+        self.raycast_scaled(origin, direction, min_alpha, |_| 1.0)
+    }
+
+    /// [`raycast`](Self::raycast) with splat `i`'s opacity times `kept(i)`.
+    pub(crate) fn raycast_scaled(
+        &self,
+        origin: Vector3,
+        direction: Vector3,
+        min_alpha: f32,
+        kept: impl Fn(usize) -> f32,
+    ) -> Option<SplatHit> {
+        let mut best: Option<SplatHit> = None;
+        for i in 0..self.len() {
+            let mut a = self.opacities[i];
+            if a < min_alpha {
+                continue;
+            }
+            a *= kept(i);
+            if a < min_alpha {
+                continue;
+            }
+            let [px, py, pz] = self.positions[i];
+            let o = [origin.x - px, origin.y - py, origin.z - pz];
+            let d = [direction.x, direction.y, direction.z];
+            // Into the splat's own frame, where it is a unit Gaussian: Rᵀ,
+            // then each axis over its scale.
+            let r = rotation(self.rotations[i]);
+            let s = self.scales[i].map(|v| v.abs().max(1e-12));
+            let local = |v: [f32; 3]| -> [f32; 3] {
+                std::array::from_fn(|k| (r[0][k] * v[0] + r[1][k] * v[1] + r[2][k] * v[2]) / s[k])
+            };
+            let (o, d) = (local(o), local(d));
+            let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if dd <= 0.0 || !dd.is_finite() {
+                continue;
+            }
+            let t = -(o[0] * d[0] + o[1] * d[1] + o[2] * d[2]) / dd;
+            if t < 0.0 || best.is_some_and(|b| t >= b.distance) {
+                continue;
+            }
+            let m2 = (0..3).map(|k| (o[k] + t * d[k]).powi(2)).sum::<f32>();
+            let alpha = a * (-0.5 * m2).exp();
+            if alpha >= min_alpha {
+                best = Some(SplatHit {
+                    index: i,
+                    part: 0,
+                    distance: t,
+                    point: origin + direction * t,
+                    alpha,
+                });
+            }
+        }
+        best
+    }
+}
+
+/// The rotation matrix of the quaternion `q = [x, y, z, w]`, rows first.
+fn rotation(q: [f32; 4]) -> [[f32; 3]; 3] {
     let [x, y, z, w] = normalize_quat(q);
-    let r = [
+    [
         [
             1.0 - 2.0 * (y * y + z * z),
             2.0 * (x * y - w * z),
@@ -294,7 +397,13 @@ pub fn covariance(s: [f32; 3], q: [f32; 4]) -> [f32; 6] {
             2.0 * (y * z + w * x),
             1.0 - 2.0 * (x * x + y * y),
         ],
-    ];
+    ]
+}
+
+/// `R S Sᵀ Rᵀ` for scales `s` and the unit quaternion `q = [x, y, z, w]`, as
+/// `[xx, xy, xz, yy, yz, zz]`.
+pub fn covariance(s: [f32; 3], q: [f32; 4]) -> [f32; 6] {
+    let r = rotation(q);
     // M = R S: column j of R scaled by s[j]; Σ = M Mᵀ.
     let m = |i: usize, j: usize| r[i][j] * s[j];
     let e = |a: usize, b: usize| (0..3).map(|k| m(a, k) * m(b, k)).sum::<f32>();
