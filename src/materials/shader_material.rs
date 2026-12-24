@@ -271,6 +271,16 @@ pub struct ShaderMaterial {
     /// WebGL2 and the Metal backend they do not run, so a material that
     /// depends on them needs a path without them there.
     pub compute: Option<std::sync::Arc<ShaderCompute>>,
+    /// The named uniforms [`with_uniforms`](Self::with_uniforms) laid out in
+    /// the block, for [`set_named_uniform`](Self::set_named_uniform). `None`
+    /// for a material that addresses `u_data` by hand.
+    pub uniform_layout: Option<Arc<super::UniformLayout>>,
+    /// Sample the volume slots (`u_vol_samp`) repeating rather than clamped
+    /// at the edges: for a tiling volume, such as precomputed noise, read with
+    /// coordinates that run past [0, 1]. Off by default, where a scan's far
+    /// face must not wrap onto its near one. Both slots share the sampler.
+    /// three.js's `Data3DTexture.wrapS = RepeatWrapping` sets it in the shim.
+    pub volume_repeat: bool,
     /// Identity for the renderer's GPU cache, and the uniform and storage
     /// values set through the `&self` setters, which clones share.
     ///
@@ -450,6 +460,8 @@ impl Default for ShaderMaterial {
             alpha_to_coverage: false,
             shadow_vertex: false,
             compute: None,
+            uniform_layout: None,
+            volume_repeat: false,
             live: ShaderLive::default(),
         }
     }
@@ -510,6 +522,68 @@ impl ShaderMaterial {
         self
     }
 
+    /// The vertex stage of a material that fills the view behind the scene:
+    /// one triangle over the whole viewport, at the far plane, its
+    /// `world_pos` on the camera's ray through the pixel. See
+    /// [`background`](Self::background).
+    pub const FULLSCREEN_VERTEX: &'static str = "@vertex\n\
+fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut { return threers_fullscreen_vertex(vi); }\n";
+
+    /// A material that draws behind everything, over the whole view: a sky,
+    /// a procedural backdrop, a ray-marched scene the rest is composed over.
+    ///
+    /// The fragment runs once a pixel. `threers_view_ray(in.world_pos)` is
+    /// the camera's ray through it (perspective or orthographic), and
+    /// `in.uv` its place on the screen, (0, 0) bottom left. Depth is the far
+    /// plane, so every other opaque object stands in front whatever the draw
+    /// order, and the material is never frustum-culled.
+    ///
+    /// Draw it with a mesh of three vertices or more (their positions are not
+    /// read): [`fullscreen_geometry`](Self::fullscreen_geometry) is one.
+    pub fn background(fragment: impl Into<String>) -> Self {
+        Self::new(fragment)
+            .with_vertex(Self::FULLSCREEN_VERTEX)
+            .with_side(2)
+    }
+
+    /// A three-vertex geometry for a [`background`](Self::background)
+    /// material to draw with.
+    pub fn fullscreen_geometry() -> crate::BufferGeometry {
+        let mut g = crate::BufferGeometry::new();
+        g.set_attribute("position", crate::BufferAttribute::new(vec![0.0; 9], 3));
+        g
+    }
+
+    /// Name the uniform block's contents: `layout`'s fields become a
+    /// `Uniforms` struct the shader reads with `uniforms()`, and
+    /// [`set_named_uniform`](Self::set_named_uniform) writes them by name.
+    ///
+    /// The generated WGSL is appended to [`fragment`](Self::fragment), after
+    /// the shader's own source, so compile errors keep their line numbers.
+    /// Call it once: a second layout would declare `Uniforms` twice.
+    pub fn with_uniforms(mut self, layout: super::UniformLayout) -> Self {
+        self.fragment.push_str(&layout.wgsl());
+        self.uniform_layout = Some(Arc::new(layout));
+        self
+    }
+
+    /// Write the named uniform `name` (its kind's components, column-major
+    /// for a matrix), in place like [`set_data_floats`](Self::set_data_floats).
+    /// `false` when the material has no uniform of that name.
+    pub fn set_named_uniform(&self, name: &str, values: &[f32]) -> bool {
+        let Some(field) = self.uniform_layout.as_ref().and_then(|l| l.field(name)) else {
+            return false;
+        };
+        let mut block = [0.0f32; super::UniformLayout::CAPACITY];
+        super::UniformLayout::pack(field, values, &mut block);
+        let span = match field.kind {
+            super::UniformKind::Mat3 => 12,
+            k => k.components(),
+        };
+        self.set_data_floats(field.offset, &block[field.offset..field.offset + span]);
+        true
+    }
+
     /// Whether [`validate`](Self::validate) can actually check anything.
     ///
     /// `false` on `wasm32`: naga is not in wgpu's browser build, so there is no
@@ -546,6 +620,52 @@ impl ShaderMaterial {
     /// bindings and the user's code in one string. `storage_buffers` as for
     /// `validate`: `false` is the WebGL2 shape.
     #[cfg(feature = "render")]
+    /// Where line `line` (1-based) of [`module_source`](Self::module_source)
+    /// comes from, in the caller's terms: `"fragment line 12"`, `"vertex
+    /// line 3"`, `"generated uniforms line 2"` or `"preamble line 1704"`.
+    /// For messages from a compiler that saw the assembled module, such as a
+    /// browser's, which number its lines and not the caller's.
+    pub fn source_line(&self, storage_buffers: bool, line: usize) -> String {
+        let module = self.module_source(storage_buffers);
+        let line_of = |offset: usize| module[..offset].matches('\n').count() + 1;
+        // The `threers_*` helpers the shader calls come last, after it.
+        let helpers = crate::renderer::shader_helpers_for(&format!(
+            "{}\n{}",
+            self.vertex.as_deref().unwrap_or(""),
+            self.fragment
+        ));
+        let helpers_at = (!helpers.is_empty())
+            .then(|| module.rfind(&helpers).map(line_of))
+            .flatten();
+        if let Some(h) = helpers_at
+            && line >= h
+        {
+            return format!("threers helpers line {}", line - h + 1);
+        }
+        let generated = self.uniform_layout.as_ref().map(|l| l.wgsl());
+        let own = generated
+            .as_deref()
+            .and_then(|g| self.fragment.strip_suffix(g))
+            .unwrap_or(&self.fragment);
+        // The fragment is last; the vertex stage, when there is one, right
+        // before it. `rfind`, as the preamble could contain the same text.
+        let fragment_at = module.rfind(own).map(line_of);
+        let generated_at = fragment_at.map(|f| f + own.matches('\n').count());
+        let vertex_at = self
+            .vertex
+            .as_deref()
+            .and_then(|v| module[..module.rfind(own).unwrap_or(module.len())].rfind(v))
+            .map(line_of);
+        match (vertex_at, fragment_at, generated_at) {
+            (_, _, Some(g)) if generated.is_some() && line >= g => {
+                format!("generated uniforms line {}", line - g + 1)
+            }
+            (_, Some(f), _) if line >= f => format!("fragment line {}", line - f + 1),
+            (Some(v), _, _) if line >= v => format!("vertex line {}", line - v + 1),
+            _ => format!("preamble line {line}"),
+        }
+    }
+
     pub fn module_source(&self, storage_buffers: bool) -> String {
         crate::renderer::custom_shader_module_source(
             &self.fragment,

@@ -61,7 +61,7 @@ pub use custom_cache::CustomShaderStats;
 // Not part of the public surface: the module layout is an implementation
 // detail and the only supported entry point is that method.
 pub(crate) use renderer::{
-    custom_preamble_lines, custom_shader_module_source, validate_custom_shader,
+    custom_preamble_lines, custom_shader_module_source, shader_helpers_for, validate_custom_shader,
 };
 // Public so the WGSL sources can be parse-validated by `tests/shader_validation.rs`
 // without a GPU. Not part of the stable API surface.

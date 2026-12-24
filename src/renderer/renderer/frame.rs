@@ -4234,6 +4234,7 @@ impl Renderer {
                     data_placeholder: &self.default_data_tex_view,
                     sampler: &self.sampler_linear_repeat,
                     volume_sampler: &self.sampler_volume,
+                    volume_sampler_repeat: &self.sampler_volume_repeat,
                     storage_buffers,
                 };
                 let bg = custom_cache.bind_group(&ctx, sm, i, &binds);

@@ -334,10 +334,6 @@ impl MetalRenderer {
             }
             // A custom shader's `maps`, decoded by their own formats.
             if let Material::Shader(m) = &*item.material {
-                if !m.volumes.is_empty() && !self.samplers.contains_key(&USER_VOLUME_SAMPLER) {
-                    let sampler = new_sampler(&self.device, USER_VOLUME_SAMPLER)?;
-                    self.samplers.insert(USER_VOLUME_SAMPLER, sampler);
-                }
                 // Linear and repeat for `textures` as for `maps`: a cascade
                 // or wake map tiles, and an edge-clamped one goes flat.
                 if (!m.maps.is_empty() || !m.textures.is_empty())
@@ -360,10 +356,6 @@ impl MetalRenderer {
                         if self.volume_maps.ensure(&gpu, v) {
                             stats.texture_uploads += 1;
                         }
-                    }
-                    if !self.samplers.contains_key(&USER_VOLUME_SAMPLER) {
-                        let sampler = new_sampler(&self.device, USER_VOLUME_SAMPLER)?;
-                        self.samplers.insert(USER_VOLUME_SAMPLER, sampler);
                     }
                 }
             }
@@ -1747,26 +1739,8 @@ impl MetalRenderer {
                         )
                     };
                 }
-                let smp = self
-                    .samplers
-                    .get(&USER_VOLUME_SAMPLER)
-                    .map_or(sampler, |s| s.id());
-                let _: () = unsafe {
-                    msg2(
-                        encoder,
-                        sel!("setFragmentSamplerState:atIndex:"),
-                        smp,
-                        USER_VOLUME_SAMPLER_SLOT,
-                    )
-                };
-                let _: () = unsafe {
-                    msg2(
-                        encoder,
-                        sel!("setVertexSamplerState:atIndex:"),
-                        smp,
-                        USER_VOLUME_SAMPLER_SLOT,
-                    )
-                };
+                // `u_vol_samp` is a constant sampler in the shader (see
+                // `threers_volume_sampler`), so nothing is bound for it.
             }
 
             let mut draw_u = draw_uniforms(
@@ -1856,7 +1830,13 @@ impl MetalRenderer {
             draw_u.phys_flags = [
                 phys_bits,
                 self.specular_antialiasing as u32,
-                uv_sets.map_or(0, |(_, f)| f),
+                // Bits 0-1 the uv sets; bit 2 a ShaderMaterial's
+                // `volume_repeat`, which picks its constant volume sampler.
+                uv_sets.map_or(0, |(_, f)| f)
+                    | match &*item.material {
+                        Material::Shader(m) if m.volume_repeat => 4,
+                        _ => 0,
+                    },
                 item.blended_glass as u32,
             ];
             // three.js `envMapIntensity` with the material's own environment,

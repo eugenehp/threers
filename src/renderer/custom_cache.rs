@@ -60,6 +60,8 @@ pub(crate) struct CustomCtx<'a> {
     pub data_placeholder: &'a wgpu::TextureView,
     pub sampler: &'a wgpu::Sampler,
     pub volume_sampler: &'a wgpu::Sampler,
+    /// The same, repeating, for a material with `volume_repeat`.
+    pub volume_sampler_repeat: &'a wgpu::Sampler,
     pub storage_buffers: bool,
 }
 
@@ -429,7 +431,11 @@ impl CustomCache {
             }
             entries.push(wgpu::BindGroupEntry {
                 binding: 15,
-                resource: wgpu::BindingResource::Sampler(ctx.volume_sampler),
+                resource: wgpu::BindingResource::Sampler(if sm.volume_repeat {
+                    ctx.volume_sampler_repeat
+                } else {
+                    ctx.volume_sampler
+                }),
             });
         }
         let bg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {

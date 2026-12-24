@@ -1277,6 +1277,9 @@ pub(crate) fn wgsl_material_to_msl(fragment: &str, vertex: Option<&str>) -> Resu
         Some(v) => format!("{v}\n{fragment}"),
         None => fragment.to_string(),
     };
+    // The preamble's `threers_*` helpers it calls, translated with it: Metal
+    // has its own preamble, which does not carry them.
+    let module = format!("{}{module}", crate::renderer::shader_helpers_for(&module));
     let module = msl_safe_identifiers(&module);
     let fragment: &str = &module;
     if fragment.contains("ThreersFragOut") {
@@ -1466,6 +1469,15 @@ struct ThreersVolumes {
     array<texture3d<float>, 2> vol;
     sampler samp;
 };
+/// `u_vol_samp` as constant samplers, chosen per draw by the material's
+/// `volume_repeat` (`phys_flags.z` bit 2). Not a bound sampler: every
+/// fragment sampler slot is taken, and the one it used to have (9) is the
+/// sampler pool's last, which the pool rebinds for each draw.
+constexpr sampler threers_vol_clamp(filter::linear, address::clamp_to_edge);
+constexpr sampler threers_vol_repeat(filter::linear, address::repeat);
+static inline sampler threers_volume_sampler(constant Draw &draw) {
+    return (draw.phys_flags.z & 4u) != 0u ? threers_vol_repeat : threers_vol_clamp;
+}
 template <int N> struct ThreersUVol {};
 struct ThreersUVolSamp {};
 /// The scene's environment as Metal binds it for every mesh draw.
@@ -1793,12 +1805,11 @@ fragment float4 fs_custom(FIn fin [[stage_in]],
                           texture2d<float> ss_depth [[texture(30)]],
                           array<texture2d<float>, 4> u_tex [[texture(16)]],
                           sampler u_samp [[sampler(15)]],
-                          array<texture3d<float>, 2> u_vol [[texture(20)]],
-                          sampler u_vol_samp [[sampler(9)]]) {
+                          array<texture3d<float>, 2> u_vol [[texture(20)]]) {
     ShadowMaps maps = { shadow_map, spot_map, point_map, shadow_samp };
     ThreersEnv env = { env_map, env_samp, env_atlas, env_atlas_samp };
     ThreersUser ut = { u_tex, u_samp };
-    ThreersVolumes vt = { u_vol, u_vol_samp };
+    ThreersVolumes vt = { u_vol, threers_volume_sampler(draw) };
     ThreersScreen ss = { ss_color, ss_samp, ss_depth,
                          min(fin.view_index + frame.rect_counts.w, ss_color.get_array_size() - 1u) };
     ThreersWgsl sh = { &frame, &draw, threers_wgsl_frame(frame, fin.view_index),
@@ -1828,11 +1839,10 @@ vertex WgslVaryings vs_custom_entry(uint vid [[vertex_id]],
                                     constant uint4 &lens [[buffer(15)]],
                                     array<texture2d<float>, 4> u_tex [[texture(16)]],
                                     sampler u_samp [[sampler(15)]],
-                                    array<texture3d<float>, 2> u_vol [[texture(20)]],
-                                    sampler u_vol_samp [[sampler(9)]]) {
+                                    array<texture3d<float>, 2> u_vol [[texture(20)]]) {
     // The vertex stage has no shadow maps bound; it never reads them.
     ThreersUser ut = { u_tex, u_samp };
-    ThreersVolumes vt = { u_vol, u_vol_samp };
+    ThreersVolumes vt = { u_vol, threers_volume_sampler(draw) };
     ThreersWgsl sh = { &frame, &draw, threers_wgsl_frame(frame, 0u),
                        threers_wgsl_mesh(draw), user, s0, s1, s2, lens, nullptr, nullptr, nullptr, &ut, &vt };
     Vertex v = verts[vid];
@@ -1887,12 +1897,11 @@ fragment float4 fs_custom(WgslVaryings w [[stage_in]],
                           texture2d<float> ss_depth [[texture(30)]],
                           array<texture2d<float>, 4> u_tex [[texture(16)]],
                           sampler u_samp [[sampler(15)]],
-                          array<texture3d<float>, 2> u_vol [[texture(20)]],
-                          sampler u_vol_samp [[sampler(9)]]) {
+                          array<texture3d<float>, 2> u_vol [[texture(20)]]) {
     ShadowMaps maps = { shadow_map, spot_map, point_map, shadow_samp };
     ThreersEnv env = { env_map, env_samp, env_atlas, env_atlas_samp };
     ThreersUser ut = { u_tex, u_samp };
-    ThreersVolumes vt = { u_vol, u_vol_samp };
+    ThreersVolumes vt = { u_vol, threers_volume_sampler(draw) };
     ThreersScreen ss = { ss_color, ss_samp, ss_depth,
                          min(0u + frame.rect_counts.w, ss_color.get_array_size() - 1u) };
     ThreersWgsl sh = { &frame, &draw, threers_wgsl_frame(frame, 0u),

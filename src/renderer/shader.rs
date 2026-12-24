@@ -1990,10 +1990,14 @@ fn standard_vertex_morphed(in : VsIn, vid : u32) -> VsOut {
     out.world_pos = world_p.xyz;
     out.clip_pos = frame.view_proj * world_p;
     // Sky: pin near far plane (three.js sets gl_Position.z = gl_Position.w). WebGPU
-    // depth is [0, 1] with Less compare vs a 1.0 clear — z must stay strictly below w.
+    // depth is [0, 1] with Less compare vs a 1.0 clear — z must stay strictly below w,
+    // and only just: at 0.999 everything past roughly a thousandth of the depth
+    // range from the far plane (98 units out for a 0.1 to 5000 camera) failed
+    // against the sky, which then painted over it when drawn later. One f32 step
+    // from the cleared value, as `threers_fullscreen_vertex` has it.
     if (mesh.flags.x == MAT_SKY) {
         // Reversed depth (camera_position.w) puts the far plane at 0.
-        out.clip_pos.z = out.clip_pos.w * select(0.999, 0.001, frame.camera_position.w > 0.5);
+        out.clip_pos.z = out.clip_pos.w * select(0.99999988, 1.2e-7, frame.camera_position.w > 0.5);
     }
     out.clip_zw = out.clip_pos.zw;
     let n4 = mesh.normal_matrix * vec4<f32>(morphed_n, 0.0);

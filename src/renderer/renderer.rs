@@ -1777,6 +1777,8 @@ pub struct Renderer {
     /// Linear, clamp-to-edge: a volume's `u_vol_samp`. Repeat would wrap the
     /// far face of a scan onto the near one at the boundary.
     sampler_volume: wgpu::Sampler,
+    /// Linear, repeating: `u_vol_samp` for a material with `volume_repeat`.
+    sampler_volume_repeat: wgpu::Sampler,
     /// `(near, far)` of the camera the last frame was drawn with.
     last_camera_planes: (f32, f32),
     /// `(tan(fov/2), aspect)` of the same camera, read back off its projection.
@@ -2276,6 +2278,167 @@ pub(crate) fn custom_shader_hash(fragment: &str, vertex: Option<&str>) -> u64 {
     h.finish()
 }
 
+/// Functions every custom shader can call, so that each one does not carry
+/// its own copy: hashing and noise, a blackbody colour, the camera's ray
+/// through a fragment, and the vertex stage of a fullscreen background
+/// (`ShaderMaterial::background`). All named `threers_*`, so they cannot
+/// collide with a function a shader already defines.
+///
+/// A module gets the ones its shader calls (`shader_helpers_for`), on every
+/// backend; the Metal backend translates them along with the shader, so this
+/// has to stay inside what its translator reads: no `switch`, no pointers, no
+/// overrides.
+pub(crate) const SHADER_HELPERS_WGSL: &str = r#"
+// Dave Hoskins' "hash without sine" (MIT): uniform in [0, 1), stable across
+// GPUs because it uses no transcendental functions.
+fn threers_hash13(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+}
+fn threers_hash33(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+// Value noise in [0, 1]: the hash at the lattice points, smoothly blended.
+fn threers_noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = threers_hash13(i);
+    let b = threers_hash13(i + vec3<f32>(1.0, 0.0, 0.0));
+    let c = threers_hash13(i + vec3<f32>(0.0, 1.0, 0.0));
+    let d = threers_hash13(i + vec3<f32>(1.0, 1.0, 0.0));
+    let e = threers_hash13(i + vec3<f32>(0.0, 0.0, 1.0));
+    let g = threers_hash13(i + vec3<f32>(1.0, 0.0, 1.0));
+    let h = threers_hash13(i + vec3<f32>(0.0, 1.0, 1.0));
+    let k = threers_hash13(i + vec3<f32>(1.0, 1.0, 1.0));
+    return mix(mix(mix(a, b, u.x), mix(c, d, u.x), u.y), mix(mix(e, g, u.x), mix(h, k, u.x), u.y), u.z);
+}
+// Fractal sum of `octaves` noise layers, each twice the frequency and half the
+// amplitude of the last, normalised back to [0, 1].
+fn threers_fbm3(p: vec3<f32>, octaves: i32) -> f32 {
+    var q = p;
+    var sum = 0.0;
+    var amp = 0.5;
+    var norm = 0.0;
+    for (var i = 0; i < octaves; i++) {
+        sum += amp * threers_noise3(q);
+        norm += amp;
+        q = q * 2.03 + vec3<f32>(1.7, 9.2, 3.1);
+        amp *= 0.5;
+    }
+    return sum / max(norm, 1e-6);
+}
+// The colour of a blackbody at `kelvin` (clamped to 1667-25000 K), linear
+// sRGB, brightest channel 1. Its chromaticity on the Planckian locus by Kim et
+// al.'s cubic fit (US patent 7024034), to XYZ, to linear sRGB.
+fn threers_blackbody(kelvin: f32) -> vec3<f32> {
+    let t = clamp(kelvin, 1667.0, 25000.0);
+    let t1 = 1e3 / t;
+    let t2 = t1 * t1;
+    let t3 = t2 * t1;
+    var x = -0.2661239 * t3 - 0.2343589 * t2 + 0.8776956 * t1 + 0.179910;
+    if (t >= 4000.0) {
+        x = -3.0258469 * t3 + 2.1070379 * t2 + 0.2226347 * t1 + 0.240390;
+    }
+    let x2 = x * x;
+    let x3 = x2 * x;
+    var y = 3.0817580 * x3 - 5.87338670 * x2 + 3.75112997 * x - 0.37001483;
+    if (t < 2222.0) {
+        y = -1.1063814 * x3 - 1.34811020 * x2 + 2.18555832 * x - 0.20219683;
+    } else if (t < 4000.0) {
+        y = -0.9549476 * x3 - 1.37418593 * x2 + 2.09137015 * x - 0.16748867;
+    }
+    let xyz = vec3<f32>(x / y, 1.0, (1.0 - x - y) / y);
+    let rgb = max(vec3<f32>(
+        3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z,
+        -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
+        0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z,
+    ), vec3<f32>(0.0));
+    return rgb / max(max(rgb.r, rgb.g), max(rgb.b, 1e-6));
+}
+// The direction the camera looks along through a point: from the eye under a
+// perspective camera, the camera's forward axis under an orthographic one.
+fn threers_view_ray(world_pos: vec3<f32>) -> vec3<f32> {
+    if (frame.projection[2][3] != 0.0) {
+        return normalize(world_pos - frame.camera_position.xyz);
+    }
+    return -normalize(vec3<f32>(frame.view[0][2], frame.view[1][2], frame.view[2][2]));
+}
+// One triangle over the viewport at the far plane, for `vs_custom` to return
+// (`ShaderMaterial::background`). `world_pos` is the point on the far plane
+// behind the pixel, so `threers_view_ray(in.world_pos)` is the pixel's ray;
+// `uv` is (0, 0) at the bottom left. Depth sits a hair in front of the cleared
+// value, so that it passes and everything else in the scene is in front.
+fn threers_fullscreen_vertex(vi: u32) -> VsOut {
+    var out: VsOut;
+    let ndc = vec2<f32>(f32((vi << 1u) & 2u) * 2.0 - 1.0, f32(vi & 2u) * 2.0 - 1.0);
+    let p = frame.projection;
+    let far = clamp(frame.viewport_size.w, 1e-3, 1e7);
+    var view_p = vec3<f32>((ndc.x - p[3][0]) / p[0][0], (ndc.y - p[3][1]) / p[1][1], -far);
+    if (p[2][3] != 0.0) {
+        view_p = vec3<f32>((ndc.x + p[2][0]) / p[0][0], (ndc.y + p[2][1]) / p[1][1], -1.0) * far;
+    }
+    let r = mat3x3<f32>(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
+    let world = transpose(r) * (view_p - frame.view[3].xyz);
+    let reversed = frame.camera_position.w > 0.5;
+    out.clip_pos = vec4<f32>(ndc, select(0.99999988, 1.2e-7, reversed), 1.0);
+    out.clip_zw = out.clip_pos.zw;
+    out.world_pos = world;
+    out.local_pos = world;
+    out.world_normal = -threers_view_ray(world);
+    out.uv = ndc * 0.5 + 0.5;
+    out.view_z = far;
+    out.vertex_color = vec4<f32>(1.0);
+    return out;
+}
+"#;
+
+/// The helpers `source` calls, and the ones those call, in the order they are
+/// declared. Empty when it calls none.
+pub(crate) fn shader_helpers_for(source: &str) -> String {
+    let mut chunks: Vec<(&str, &str)> = Vec::new();
+    for part in SHADER_HELPERS_WGSL.split("\nfn ").skip(1) {
+        let name = part.split('(').next().unwrap_or("");
+        let body = part.split("\n// ").next().unwrap_or(part);
+        chunks.push((name, body));
+    }
+    let calls = |text: &str, name: &str| {
+        text.match_indices(name).any(|(i, _)| {
+            let after = text[i + name.len()..].trim_start();
+            let before = text[..i].chars().last();
+            after.starts_with('(') && !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    };
+    let mut wanted = vec![false; chunks.len()];
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (i, (name, _)) in chunks.iter().enumerate() {
+            if wanted[i] {
+                continue;
+            }
+            let used = calls(source, name)
+                || chunks
+                    .iter()
+                    .zip(&wanted)
+                    .any(|((_, body), w)| *w && calls(body, name));
+            if used {
+                wanted[i] = true;
+                grew = true;
+            }
+        }
+    }
+    chunks
+        .iter()
+        .zip(&wanted)
+        .filter(|(_, w)| **w)
+        .map(|((_, body), _)| format!("fn {}\n", body.trim_end()))
+        .collect()
+}
+
 /// Assemble a full WGSL module for a custom shader: the built-in preamble
 /// (everything before the built-in `fs_main` — structs, `vs_main`, bindings for
 /// groups 0-3, and all helper functions), then the `@group(4)` user bindings,
@@ -2413,8 +2576,14 @@ fn threers_sample_offset(i : u32) -> vec2<f32> {{\n\
     return select(select(select(vec2<f32>(0.125, 0.375), vec2<f32>(-0.375, 0.125), i == 2u), vec2<f32>(0.375, -0.125), i == 1u), vec2<f32>(-0.125, -0.375), i == 0u);\n\
 }}\n"
     );
+    // Only the `threers_*` helpers the shader calls, after its own source:
+    // all of them in every module made each one longer to compile (18.2 s
+    // against 21.8 s for a ShaderMaterial test on WebGL2 under SwiftShader),
+    // and after rather than before keeps the preamble the same length for every
+    // shader, which is what error lines are counted from.
+    let helpers = shader_helpers_for(&format!("{}\n{fragment}", vertex.unwrap_or("")));
     let vertex = vertex.map(|v| format!("\n{v}\n")).unwrap_or_default();
-    format!("{preamble}{user_bindings}{volume_bindings}{storage_bindings}{accessors}{coverage}{vertex}\n{fragment}\n")
+    format!("{preamble}{user_bindings}{volume_bindings}{storage_bindings}{accessors}{coverage}{vertex}\n{fragment}\n{helpers}")
 }
 
 /// Parse and validate an assembled custom-shader module, before wgpu sees it.

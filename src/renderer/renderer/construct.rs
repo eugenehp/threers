@@ -3394,6 +3394,15 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let sampler_volume_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("threers volume sampler (repeat)"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let default_white_linear = GpuTexture::upload(
             &device,
             &queue,
@@ -3975,6 +3984,7 @@ impl Renderer {
             default_volume_view,
             volume_maps: Default::default(),
             sampler_volume,
+            sampler_volume_repeat,
             last_camera_planes: (0.1, 1000.0),
             last_camera_lens: (0.414, 1.0),
             default_normal,

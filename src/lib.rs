@@ -516,6 +516,7 @@ pub use materials::{
     ToonMaterial, TransparencyMode,
 };
 pub use materials::{Blending, DepthFunc, RenderState};
+pub use materials::{UniformKind, UniformLayout, UniformLayoutError};
 pub use math::{
     Box2, Box3, Color, Cylindrical, Euler, EulerOrder, Frustum, Line3, Matrix3, Matrix4, Plane,
     Quaternion, Ray, Sphere, Spherical, Triangle, Vector2, Vector3, Vector4,

@@ -186,9 +186,9 @@ pub fn shim_atmosphere_options(opts: &JsValue) -> Object {
 }
 
 /// ShaderMaterial's options onto its wasm material: `vertex` /
-/// `vertexShader`, an array `uniforms` (three.js's `{ name: { value } }` has
-/// no meaning against a WGSL block and is left alone), `storage0`..`2`, and
-/// the pipeline flags.
+/// `vertexShader`, `uniforms` (an array is the raw block; three.js's
+/// `{ name: { value } }` becomes named uniforms, read as `uniforms().name`),
+/// `storage0`..`2`, `background`, and the pipeline flags.
 #[wasm_bindgen(js_name = shimShaderMaterialApply)]
 pub fn shim_shader_material_apply(sm: &mut WebShaderMaterial, opts: &JsValue) {
     let o = JsOptions(opts);
@@ -200,6 +200,7 @@ pub fn shim_shader_material_apply(sm: &mut WebShaderMaterial, opts: &JsValue) {
     let vertex = [field("vertex"), field("vertexShader")]
         .into_iter()
         .find(|v| !v.is_null() && !v.is_undefined());
+    let has_vertex = vertex.as_ref().is_some_and(JsValue::is_truthy);
     if let Some(src) = vertex
         .filter(JsValue::is_truthy)
         .and_then(|v| v.as_string())
@@ -209,6 +210,15 @@ pub fn shim_shader_material_apply(sm: &mut WebShaderMaterial, opts: &JsValue) {
     let uniforms = field("uniforms");
     if Array::is_array(&uniforms) || js_sys::ArrayBuffer::is_view(&uniforms) {
         sm.set_data(floats(&uniforms));
+    } else if uniforms.is_object() {
+        sm.set_named_uniforms(&uniforms);
+    }
+    // threers' `background: true`: the fullscreen stage, unless the material
+    // brings a vertex stage of its own, and both sides, since which way the
+    // one triangle winds is not the caller's concern.
+    let background = o.get("background").truthy();
+    if background && !has_vertex {
+        sm.set_background();
     }
     for (slot, key) in k::SHADER_STORAGE_KEYS.iter().enumerate() {
         let data = field(key);
@@ -225,6 +235,8 @@ pub fn shim_shader_material_apply(sm: &mut WebShaderMaterial, opts: &JsValue) {
     }
     if let Some(side) = s.side {
         sm.set_side(side as u32);
+    } else if background {
+        sm.set_side(2);
     }
     if let Some(write) = s.depth_write {
         sm.set_depth_write(write);
@@ -374,4 +386,20 @@ pub fn shim_cube_face_raw_slots(has_data: &[u8], widths: &[f64], size: f64) -> V
 #[wasm_bindgen(js_name = shimCubeFaceDrawnSlots)]
 pub fn shim_cube_face_drawn_slots(has_data: &[u8], widths: &[f64], size: f64) -> Vec<u32> {
     crate::three_shim::textures::cube_face_drawn_slots(has_data, widths, size)
+}
+
+/// `ShaderBackground`'s `resolution`: whether it draws through a smaller
+/// target (a finite scale below 1 and above 0) rather than straight to the
+/// frame.
+#[wasm_bindgen(js_name = shimBackgroundScaled)]
+pub fn shim_background_scaled(resolution: f64) -> bool {
+    resolution.is_finite() && resolution > 0.0 && resolution < 1.0
+}
+
+/// The size of that target for a drawing buffer of `width` × `height`: each
+/// side scaled and rounded, at least one pixel.
+#[wasm_bindgen(js_name = shimBackgroundTargetSize)]
+pub fn shim_background_target_size(width: f64, height: f64, resolution: f64) -> Vec<u32> {
+    let side = |v: f64| ((v * resolution).round().max(1.0)) as u32;
+    vec![side(width), side(height)]
 }

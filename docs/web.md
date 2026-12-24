@@ -225,7 +225,84 @@ the renderer's preamble, which is documented in full in
 
 One material shared by many meshes is uploaded once. A setter call reaches
 every mesh drawing it. `material.validate()` checks the WGSL with no GPU and
-reports errors against your own lines.
+reports errors against your own lines, in a native build; in the browser (and
+in Node over the wasm) there is no WGSL compiler, so it always returns `null`.
+
+**Named uniforms.** Pass three.js's object form and read the values by name:
+
+```js
+const material = new THREE.ShaderMaterial({
+  uniforms: { time: { value: 0 }, tint: { value: new THREE.Color(0xff8844) } },
+  fragment: /* wgsl */ `
+    @fragment
+    fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+      let u = uniforms();
+      let c = u.tint * (0.5 + 0.5 * sin(u.time));
+      return vec4<f32>(framebuffer_encode(apply_tone_mapping(c)), 1.0);
+    }`,
+});
+renderer.setAnimationLoop((t) => {
+  material.uniforms.time.value = t / 1000;   // reaches the shader on this render
+  renderer.render(scene, camera);
+});
+```
+
+The fields are laid out in the 64-float block as a WGSL uniform struct would
+be, and a generated `struct Uniforms` and `fn uniforms()` (appended after
+your source, so error lines stay yours; `material.uniformsWgsl` shows it) read
+them back. A number or boolean is an `f32`; `Vector2/3/4`, `Color` (linear
+r, g, b), `Quaternion`, `Matrix3` and `Matrix4` are the matching WGSL types; an
+array of one to four numbers an `f32` or vector. Each render writes the
+current `.value`s, uploading only when one changed. Textures and anything past
+64 floats are left out with a console warning. The names are fixed when the
+material is made; to address the block by hand, pass a `Float32Array` as
+before. From Rust: `ShaderMaterial::with_uniforms(UniformLayout::new(..)?)`
+and `set_named_uniform`.
+
+**Helpers.** Every custom shader can call these from the preamble, on WebGPU,
+WebGL2 and the Metal backend alike:
+
+| Function | Gives |
+|---|---|
+| `threers_hash13(p: vec3f) -> f32`, `threers_hash33(p) -> vec3f` | hash in [0, 1), no trigonometry, so the same on every GPU |
+| `threers_noise3(p) -> f32` | value noise in [0, 1] |
+| `threers_fbm3(p, octaves: i32) -> f32` | fractal noise, normalised to [0, 1] |
+| `threers_blackbody(kelvin) -> vec3f` | a blackbody's colour, linear sRGB, brightest channel 1 (1667–25000 K) |
+| `threers_view_ray(world_pos) -> vec3f` | the camera's ray through a point (perspective or orthographic) |
+| `threers_fullscreen_vertex(vi: u32) -> VsOut` | the background stage, below |
+
+**Backgrounds.** `new THREE.ShaderBackground({ fragment, uniforms })` (or a
+material made with `background: true`) draws one triangle over the whole view
+at the far plane, behind every other object whatever the draw order, never
+culled. The fragment runs once a pixel: `threers_view_ray(in.world_pos)` is
+the pixel's ray and `in.uv` its place on screen, (0, 0) bottom left. Skies,
+procedural backdrops and ray-marched scenes go here, without a large sphere
+around the camera. From Rust: `ShaderMaterial::background(fragment)` drawn
+with `ShaderMaterial::fullscreen_geometry()`.
+
+A background that ray-marches can draw at a fraction of the resolution:
+`new THREE.ShaderBackground({ resolution: 0.5, fragment, uniforms })` draws
+into a half-float target of half the drawing buffer's width and height and
+scales it up, a quarter of the pixels. The material is
+`background.backgroundMaterial`; `background.material` is the upscale.
+
+**Textures and volumes.** `textures: [t0, t1, t2, t3]` (or
+`setTexture(slot, texture)`) binds `u_tex0`..`u_tex3`, sampled with `u_samp`
+(linear, repeating, mipmapped where the texture is): images, canvases,
+`DataTexture`s and render-target textures. `volumes: [v0, v1]` binds
+`Data3DTexture`s as `u_vol0` / `u_vol1`, sampled with `u_vol_samp`, which
+clamps unless the first volume has `wrapS = RepeatWrapping`.
+
+**Checking a shader in the browser.** `await material.validateAsync()`
+compiles the module with the browser's own WGSL compiler and resolves to the
+error against your lines, `fragment line 4, column 20: unresolved value
+'nope'`, or `null`. Without WebGPU it is `validate()`.
+
+**Tone mapping.** End a fragment with
+`framebuffer_encode(apply_tone_mapping(colour))` and it follows
+`renderer.toneMapping` and `toneMappingExposure` as built-in materials do
+(three.js's constants; `toneMapped: false` opts out). There is no need for a
+shader to carry its own ACES curve.
 
 **Fitting the sun's shadow to the view.** `light.shadow.fitView = metres` is
 a threers addition. Above 0, it fits a `DirectionalLight`'s shadow camera to

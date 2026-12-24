@@ -1138,6 +1138,10 @@ name = "shared_shader_lights"
 required-features = ["metal"]
 
 [[test]]
+name = "shader_helpers_metal"
+required-features = ["metal"]
+
+[[test]]
 name = "vertex_buffer_compute"
 required-features = ["metal"]
 

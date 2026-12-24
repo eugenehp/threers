@@ -397,18 +397,10 @@ const SAMPLER_POOL: usize = 10;
 /// never reads. `u_samp`, linear and repeating, at sampler 15.
 const USER_TEXTURE0: usize = 16;
 const USER_SAMPLER_SLOT: usize = 15;
-/// `ShaderMaterial::volumes`: `u_vol0` and `u_vol1` at textures 20 and 21,
-/// `u_vol_samp` (linear, clamp-to-edge, as on wgpu) at sampler 9.
+/// `ShaderMaterial::volumes`: `u_vol0` and `u_vol1` at textures 20 and 21.
+/// `u_vol_samp` is a constant sampler in the shader, clamped or repeating by
+/// the material's `volume_repeat`: no sampler slot is free for it.
 const USER_VOLUME0: usize = 20;
-const USER_VOLUME_SAMPLER_SLOT: usize = 9;
-const USER_VOLUME_SAMPLER: SamplerKey = SamplerKey {
-    mag_linear: true,
-    min_linear: true,
-    mipmapped: false,
-    mip_linear: false,
-    wrap_s: 0,
-    wrap_t: 0,
-};
 const USER_SAMPLER: SamplerKey = SamplerKey {
     mag_linear: true,
     min_linear: true,

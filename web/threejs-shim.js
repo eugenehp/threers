@@ -17,6 +17,7 @@ import init, {
     shimMaterialBaseOptions, shimMaterialNextVersion, shimMaterialCopyKeys, shimPhysicalOptions,
     shimPhysicalKeys, shimPhysicalMapKeys, shimPresetColorKeys, shimIorToReflectivity,
     shimReflectivityToIor, shimTransparencyMode, shimAtmosphereOptions, shimShaderMaterialApply,
+    shimBackgroundScaled, shimBackgroundTargetSize,
     shimIsNoRendererError, shimTextureUvRows, shimTextureUvSyncSlots, shimTextureFilterSyncSlots,
     shimTextureRebindSlots, shimTextureLiveSlots, shimTextureStaleSlots,
     shimColorSlotKeys, shimColorSlotSetters, shimShaderVolumeSlots, shimVolumeClearSlots,
@@ -3979,6 +3980,11 @@ export class ShaderMaterial {
         this._volumeSent = new Array(shimShaderVolumeSlots()).fill(null);
         const volumes = (o.volumes ?? []).slice(0, this._volumes.length);
         for (let i = 0; i < volumes.length; i++) this._volumes[i] = volumes[i] ?? null;
+        // three.js Textures for u_tex0..u_tex3 (bound once their image exists)
+        this._textures = new Array(4).fill(null);
+        this._textureSent = new Array(4).fill(null);
+        const textures = (o.textures ?? []).slice(0, 4);
+        for (let i = 0; i < textures.length; i++) this._textures[i] = textures[i] ?? null;
         this._w = this._sm.material();
         // The surface three.js code reads off a material, kept so existing code
         // does not throw on a property access.
@@ -3987,8 +3993,55 @@ export class ShaderMaterial {
         this.fragmentShader = o.fragment ?? o.fragmentShader ?? '';
         this.defines = o.defines ?? {};
         this.transparent = !!o.transparent;
+        this.isShaderMaterial = true;
         _initMaterialBase(this, o);
         this._syncVolumes();
+        this._syncTextures();
+    }
+
+    /// Bind a three.js `Texture` (an image, canvas, video or `DataTexture`)
+    /// as `u_tex{slot}` (0-3), sampled with `u_samp`; `null` unbinds it.
+    setTexture(slot, texture) {
+        if (!(slot >= 0 && slot < 4)) throw new RangeError('ShaderMaterial texture slots are 0 to 3');
+        this._textures[slot] = texture ?? null;
+        this._syncTextures();
+        return this;
+    }
+
+    /// Bind what changed since the last call: a new texture in a slot, one
+    /// whose image has arrived or been replaced (`needsUpdate`), or a slot
+    /// cleared. Run every render by the renderer, as `_syncVolumes` is.
+    _syncTextures() {
+        const n = this._textures.length;
+        const present = new Uint8Array(n), sent = new Uint8Array(n), same = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+            present[i] = !!this._textures[i]?._w;
+            sent[i] = !!this._textureSent[i];
+            same[i] = present[i] && this._textureSent[i]?.w === this._textures[i]._w
+                && this._textureSent[i]?.version === this._textures[i].version;
+        }
+        let changed = false;
+        for (const i of shimVolumeClearSlots(present, sent)) { // glue: marshal
+            this._sm.clearTexture(i);
+            this._textureSent[i] = null;
+            changed = true;
+        }
+        for (const i of shimVolumeUploadSlots(present, same)) { // glue: marshal
+            this._bindTexture(i);
+            changed = true;
+        }
+        if (changed) {
+            this._w = this._sm.material();
+            this._pushRenderState?.();
+            _materialChanged(this);
+        }
+    }
+
+    _bindTexture(i) {
+        const t = this._textures[i];
+        if (t._w instanceof WebDataTexture) this._sm.setTextureData(i, t._w);
+        else this._sm.setTexture(i, t._w);
+        this._textureSent[i] = { w: t._w, version: t.version };
     }
 
     /// Bind a `Data3DTexture` as `u_vol0` (`slot` 0) or `u_vol1` (1); `null`
@@ -4033,6 +4086,8 @@ export class ShaderMaterial {
     _uploadVolume(i) {
         const t = this._volumes[i];
         const { data, width, height, depth } = t.image ?? {};
+        // three.js RepeatWrapping on the first volume: sample both repeating
+        if (i === 0) this._sm.setVolumeWrap(t.wrapS ?? 1001); // 1001: ClampToEdgeWrapping
         try {
             if (shimVolumeIsF32(t.type, data instanceof Float32Array)) {
                 this._sm.setVolumeF32(i, data instanceof Float32Array ? data : Float32Array.from(data), width, height, depth);
@@ -4061,6 +4116,26 @@ export class ShaderMaterial {
      * Node test rather than a page.
      */
     validate() { return this._sm.validate() ?? null; }
+
+    /**
+     * Compile-check the shader with the browser's own WGSL compiler (Tint,
+     * in Chrome), on a device of its own, and resolve to the error against
+     * your lines (`fragment line 12, column 9: …`), or `null`. Where there is
+     * no WebGPU (Node, a WebGL2-only browser) it is `validate()`.
+     */
+    async validateAsync() {
+        const device = await _validationDevice();
+        if (!device) return this.validate();
+        const info = await device.createShaderModule({ code: this._sm.moduleSource() }).getCompilationInfo();
+        const types = [], lines = [], columns = [], messages = [];
+        info.messages.forEach((m) => { // glue: marshal
+            types.push(m.type);
+            lines.push(m.lineNum);
+            columns.push(m.linePos);
+            messages.push(m.message);
+        });
+        return this._sm.describeCompileMessages(types, lines, columns, messages) ?? null;
+    }
 
     static validationAvailable() { return WebShaderMaterial.validationAvailable(); }
 
@@ -4103,6 +4178,28 @@ export class ShaderMaterial {
         this._sm.setStorageRange(slot, offset, _f32(values));
         return this;
     }
+
+    /// three.js `uniforms: { name: { value } }`, written into the block each
+    /// render (only when a value changed) and read in WGSL as
+    /// `uniforms().name`. Run by the renderer, as `_syncVolumes` is.
+    _syncUniforms() { this._sm.syncUniforms(this.uniforms); }
+
+    /** The WGSL generated for the named uniforms (empty without any). */
+    get uniformsWgsl() { return this._sm.uniformsWgsl(); }
+
+    /** The uniform block as the next frame uploads it: 64 floats. */
+    uniformData() { return this._sm.uniformData(); }
+}
+
+/// One WebGPU device for `ShaderMaterial.validateAsync`, made on first use;
+/// null where there is no WebGPU.
+let _validationDevicePromise = null;
+function _validationDevice() {
+    _validationDevicePromise ??= (async () => {
+        const adapter = await globalThis.navigator?.gpu?.requestAdapter?.();
+        return adapter ? adapter.requestDevice() : null;
+    })().catch(() => null);
+    return _validationDevicePromise;
 }
 
 /** A `Float32Array` view of `values`, copied only when it is not one already. */
@@ -13309,6 +13406,8 @@ function _syncMaterialForRender(m, pass) {
     _syncMaterialColors(m);
     _syncMaterialTextures(m);
     m._syncVolumes?.();
+    m._syncTextures?.();
+    m._syncUniforms?.();
     m._runOnBeforeCompile?.();
     if (m.updateUniforms) {
         m.updateUniforms();
@@ -18920,6 +19019,65 @@ export const MeshoptDecoder = {
 };
 
 // ---- THREE namespace ----
+/**
+ * threers addition: a `ShaderMaterial` drawn behind the whole scene, over the
+ * whole view — a sky, a procedural backdrop, a ray-marched scene the rest is
+ * composed over. Takes a material made with `background: true`, or the
+ * options for one. In the WGSL, `threers_view_ray(in.world_pos)` is the
+ * camera's ray through the pixel and `in.uv` its place on screen.
+ */
+export class ShaderBackground extends Mesh {
+    constructor(materialOrOptions = {}) {
+        const material = materialOrOptions.isShaderMaterial
+            ? materialOrOptions
+            : new ShaderMaterial({ ...materialOrOptions, background: true });
+        const geometry = new BufferGeometry();
+        // Three vertices to draw; the fullscreen stage does not read them.
+        geometry.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3));
+        const resolution = materialOrOptions.resolution ?? 1;
+        const scaled = shimBackgroundScaled(resolution);
+        // Below full resolution the material draws into a smaller half-float
+        // target first, and what this mesh draws is that target, scaled up.
+        const lowTarget = scaled ? new WebGLRenderTarget(1, 1, { type: HalfFloatType }) : null;
+        super(geometry, scaled
+            ? new ShaderMaterial({ fragment: _SHADER_BACKGROUND_UPSCALE, background: true, textures: [lowTarget.texture] })
+            : material);
+        this.frustumCulled = false;
+        this.isShaderBackground = true;
+        /** The material the background is drawn with (the upscale pass's source when `resolution` < 1). */
+        this.backgroundMaterial = material;
+        this.resolution = resolution;
+        this._lowTarget = lowTarget;
+        this._lowScene = scaled ? new Scene() : null;
+        if (scaled) this._lowScene.add(new Mesh(geometry, material));
+        this._lowSize = new Vector2();
+    }
+
+    onBeforeRender(renderer, scene, camera) {
+        if (!this._lowScene) return;
+        renderer.getDrawingBufferSize(this._lowSize);
+        const [w, h] = shimBackgroundTargetSize(this._lowSize.x, this._lowSize.y, this.resolution);
+        if (w !== this._lowTarget.width || h !== this._lowTarget.height) this._lowTarget.setSize(w, h);
+        const previous = renderer.getRenderTarget();
+        renderer.setRenderTarget(this._lowTarget);
+        renderer.render(this._lowScene, camera);
+        renderer.setRenderTarget(previous);
+    }
+}
+
+// ShaderBackground's upscale: the low-resolution target over the whole view.
+// The source already ran the tone curve (into a linear half-float target), so
+// this only encodes for the frame. Clamped half a texel in: `u_samp` repeats,
+// and the opposite edge would bleed into this one.
+const _SHADER_BACKGROUND_UPSCALE = `
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(u_tex0, 0));
+    let uv = clamp(vec2<f32>(in.uv.x, 1.0 - in.uv.y), 0.5 / size, 1.0 - 0.5 / size);
+    let c = textureSampleLevel(u_tex0, u_samp, uv, 0.0).rgb;
+    return vec4<f32>(framebuffer_encode(c), 1.0);
+}`;
+
 const THREE = {
     // Core
     Scene, Group, Object3D, BufferGeometry, BufferAttribute, LineSegments, Line, LineLoop, Points,
@@ -19018,7 +19176,7 @@ const THREE = {
     Interpolant, LinearInterpolant, CubicInterpolant, DiscreteInterpolant, QuaternionLinearInterpolant,
     ArrayCamera, StereoCamera, CubeCamera,
     LineDashedMaterial, MeshMatcapMaterial, MeshDistanceMaterial,
-    ShadowMaterial, ShaderMaterial, RawShaderMaterial,
+    ShadowMaterial, ShaderMaterial, RawShaderMaterial, ShaderBackground,
     DepthTexture, VideoTexture, CompressedTexture, CompressedArrayTexture, CompressedCubeTexture,
     Data3DTexture, DataArrayTexture, FramebufferTexture, Source,
     Int8BufferAttribute, Int16BufferAttribute, Int32BufferAttribute,

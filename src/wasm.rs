@@ -4279,6 +4279,12 @@ pub struct WebShaderMaterial {
     /// `u_vol0` / `u_vol1` as set, kept apart from `inner.volumes` (which is
     /// positional and has no holes — see `sync_volumes`).
     volumes: [Option<crate::marks::gpu::TextureView>; 2],
+    /// The named uniforms' block as last written by `syncUniforms`, so a
+    /// frame in which no `.value` changed writes nothing.
+    named_sent: [f32; crate::UniformLayout::CAPACITY],
+    /// `u_tex0`..`u_tex3` as set, kept apart from `inner.maps` (which is
+    /// positional and has no holes — see `sync_maps`).
+    maps: [Option<Arc<crate::Texture>>; 4],
 }
 
 #[wasm_bindgen]
@@ -4289,6 +4295,8 @@ impl WebShaderMaterial {
         WebShaderMaterial {
             inner: crate::ShaderMaterial::new(fragment),
             volumes: [None, None],
+            named_sent: [0.0; crate::UniformLayout::CAPACITY],
+            maps: [None, None, None, None],
         }
     }
 
@@ -4464,6 +4472,173 @@ impl WebShaderMaterial {
         self.inner.validate(true).err()
     }
 
+    /// three.js's `uniforms: { name: { value } }`, laid out in the uniform
+    /// block and readable in the shader as `uniforms().name` (see
+    /// [`UniformLayout`](crate::UniformLayout)). Call before
+    /// [`material`](Self::material), and once.
+    ///
+    /// A number or boolean is an `f32`; a `Vector2`/`3`/`4`, `Color` (its
+    /// linear `r, g, b`), `Quaternion`, `Matrix3` or `Matrix4` the matching
+    /// WGSL type; an array of one to four numbers an `f32` or vector. Anything
+    /// else (a texture, `null`), and anything past the block's sixty-four
+    /// floats, is left out with a console warning rather than thrown on: code
+    /// written for three.js passes uniforms threers has no use for, and they
+    /// were ignored before this existed.
+    #[wasm_bindgen(js_name = setNamedUniforms)]
+    pub fn set_named_uniforms(&mut self, uniforms: &JsValue) {
+        let Some(obj) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Object>(uniforms) else {
+            return;
+        };
+        let mut fields: Vec<(String, crate::UniformKind)> = Vec::new();
+        let mut values: Vec<Vec<f32>> = Vec::new();
+        let mut left_out: Vec<String> = Vec::new();
+        for key in js_sys::Object::keys(obj).iter() {
+            let Some(name) = key.as_string() else {
+                continue;
+            };
+            let Some((kind, vals)) = uniform_value(&named_value(uniforms, &name)) else {
+                left_out.push(format!("`{name}` (no WGSL type for its value)"));
+                continue;
+            };
+            let mut trial = fields.clone();
+            trial.push((name.clone(), kind));
+            match crate::UniformLayout::new(trial) {
+                Ok(_) => {
+                    fields.push((name, kind));
+                    values.push(vals);
+                }
+                Err(e) => left_out.push(format!("`{name}` ({e})")),
+            }
+        }
+        if !left_out.is_empty() {
+            web_sys::console::warn_1(&JsValue::from_str(&format!(
+                "ShaderMaterial: uniforms left out of `uniforms()`: {}",
+                left_out.join(", ")
+            )));
+        }
+        if fields.is_empty() {
+            return;
+        }
+        let Ok(layout) = crate::UniformLayout::new(fields) else {
+            return;
+        };
+        let mut block = [0.0f32; crate::UniformLayout::CAPACITY];
+        for (field, vals) in layout.fields().iter().zip(&values) {
+            crate::UniformLayout::pack(field, vals, &mut block);
+        }
+        self.inner = std::mem::take(&mut self.inner).with_uniforms(layout);
+        self.inner.set_data_floats(0, &block);
+        self.named_sent = block;
+    }
+
+    /// Write every named uniform's current `.value` from `uniforms` (the same
+    /// object [`setNamedUniforms`](Self::set_named_uniforms) laid out),
+    /// uploading only when one changed. The shim calls it each render, which
+    /// is what makes three.js's `material.uniforms.time.value = t` work.
+    /// A value whose type no longer matches its field is skipped.
+    #[wasm_bindgen(js_name = syncUniforms)]
+    pub fn sync_uniforms(&mut self, uniforms: &JsValue) {
+        let Some(layout) = self.inner.uniform_layout.clone() else {
+            return;
+        };
+        let mut block = self.named_sent;
+        for field in layout.fields() {
+            if let Some((kind, vals)) = uniform_value(&named_value(uniforms, &field.name))
+                && kind == field.kind
+            {
+                crate::UniformLayout::pack(field, &vals, &mut block);
+            }
+        }
+        if block != self.named_sent {
+            self.inner.set_data_floats(0, &block);
+            self.named_sent = block;
+        }
+    }
+
+    /// The uniform block as the next frame will upload it: sixty-four floats.
+    #[wasm_bindgen(js_name = uniformData)]
+    pub fn uniform_data(&self) -> Vec<f32> {
+        self.inner.data_slots().iter().flatten().copied().collect()
+    }
+
+    /// The WGSL generated for the named uniforms (empty without any).
+    #[wasm_bindgen(js_name = uniformsWgsl)]
+    pub fn uniforms_wgsl(&self) -> String {
+        self.inner
+            .uniform_layout
+            .as_ref()
+            .map(|l| l.wgsl())
+            .unwrap_or_default()
+    }
+
+    /// three.js `Texture` (image, canvas, video frame) bound as `u_tex{slot}`,
+    /// sampled with `u_samp` (linear, repeating, mipmapped where the texture
+    /// has mips). Call [`material`](Self::material) again afterwards: a
+    /// material already handed out keeps the textures it had.
+    #[wasm_bindgen(js_name = setTexture)]
+    pub fn set_texture(&mut self, slot: u32, tex: &WebTexture) -> Result<(), JsValue> {
+        self.put_map(slot, Some(tex.inner.clone()))
+    }
+
+    /// `setTexture` for a `DataTexture` (raw bytes).
+    #[wasm_bindgen(js_name = setTextureData)]
+    pub fn set_texture_data(&mut self, slot: u32, tex: &WebDataTexture) -> Result<(), JsValue> {
+        self.put_map(slot, Some(tex.inner.clone()))
+    }
+
+    /// Unbind texture slot `slot`; it reads as opaque white again.
+    #[wasm_bindgen(js_name = clearTexture)]
+    pub fn clear_texture(&mut self, slot: u32) -> Result<(), JsValue> {
+        self.put_map(slot, None)
+    }
+
+    /// three.js `wrapS` of the volume in slot 0 (`RepeatWrapping` is 1000):
+    /// repeating volume sampling when it repeats. Both volume slots share one
+    /// sampler, so slot 0's wrap decides for both.
+    #[wasm_bindgen(js_name = setVolumeWrap)]
+    pub fn set_volume_wrap(&mut self, wrap_s: u32) {
+        self.inner.volume_repeat = wrap_s == 1000;
+    }
+
+    /// Draw behind everything, over the whole view: the fullscreen vertex
+    /// stage of [`ShaderMaterial::background`](crate::ShaderMaterial::background).
+    #[wasm_bindgen(js_name = setBackground)]
+    pub fn set_background(&mut self) {
+        self.inner.vertex = Some(crate::ShaderMaterial::FULLSCREEN_VERTEX.to_string());
+    }
+
+    /// The whole WGSL module the renderer compiles for this material, for a
+    /// compiler of the page's own to check (`ShaderMaterial.validateAsync`).
+    #[wasm_bindgen(js_name = moduleSource)]
+    pub fn module_source(&self) -> String {
+        self.inner.module_source(true)
+    }
+
+    /// A browser compiler's messages about [`moduleSource`](Self::module_source),
+    /// as one report against the caller's own lines; `undefined` when none is
+    /// an error. The arrays are `GPUCompilationInfo.messages`, field by field.
+    #[wasm_bindgen(js_name = describeCompileMessages)]
+    pub fn describe_compile_messages(
+        &self,
+        types: Vec<String>,
+        lines: Vec<u32>,
+        columns: Vec<u32>,
+        messages: Vec<String>,
+    ) -> Option<String> {
+        let report: Vec<String> = types
+            .iter()
+            .zip(lines.iter().zip(columns.iter().zip(&messages)))
+            .filter(|(t, _)| t.as_str() == "error")
+            .map(|(_, (line, (col, msg)))| {
+                format!(
+                    "{}, column {col}: {msg}",
+                    self.inner.source_line(true, *line as usize)
+                )
+            })
+            .collect();
+        (!report.is_empty()).then(|| report.join("\n"))
+    }
+
     /// Whether [`validate`](Self::validate) can check anything here.
     #[wasm_bindgen(js_name = validationAvailable)]
     pub fn validation_available() -> bool {
@@ -4484,7 +4659,124 @@ impl WebShaderMaterial {
     }
 }
 
+/// `uniforms[name].value`.
+fn named_value(uniforms: &JsValue, name: &str) -> JsValue {
+    let entry =
+        js_sys::Reflect::get(uniforms, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED);
+    if entry.is_object() {
+        js_sys::Reflect::get(&entry, &JsValue::from_str("value")).unwrap_or(JsValue::UNDEFINED)
+    } else {
+        JsValue::UNDEFINED
+    }
+}
+
+/// A three.js uniform value as a WGSL type and its floats, or `None` for a
+/// value with no place in a float block (a texture, `null`).
+fn uniform_value(v: &JsValue) -> Option<(crate::UniformKind, Vec<f32>)> {
+    use crate::UniformKind as K;
+    if let Some(n) = v.as_f64() {
+        return Some((K::Float, vec![n as f32]));
+    }
+    if let Some(b) = v.as_bool() {
+        return Some((K::Float, vec![b as u8 as f32]));
+    }
+    if !v.is_object() {
+        return None;
+    }
+    let get =
+        |k: &str| js_sys::Reflect::get(v, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED);
+    let flag = |k: &str| get(k).as_bool() == Some(true);
+    let nums = |keys: &[&str]| -> Option<Vec<f32>> {
+        keys.iter()
+            .map(|k| get(k).as_f64().map(|x| x as f32))
+            .collect()
+    };
+    let elements = |n: usize| -> Option<Vec<f32>> {
+        let e = get("elements");
+        let len = js_sys::Reflect::get(&e, &JsValue::from_str("length"))
+            .ok()?
+            .as_f64()? as usize;
+        if len < n {
+            return None;
+        }
+        (0..n)
+            .map(|i| {
+                js_sys::Reflect::get_u32(&e, i as u32)
+                    .ok()?
+                    .as_f64()
+                    .map(|x| x as f32)
+            })
+            .collect()
+    };
+    if flag("isColor") {
+        return Some((K::Vec3, nums(&["r", "g", "b"])?));
+    }
+    if flag("isVector2") {
+        return Some((K::Vec2, nums(&["x", "y"])?));
+    }
+    if flag("isVector3") {
+        return Some((K::Vec3, nums(&["x", "y", "z"])?));
+    }
+    if flag("isVector4") || flag("isQuaternion") {
+        return Some((K::Vec4, nums(&["x", "y", "z", "w"])?));
+    }
+    if flag("isMatrix3") {
+        return Some((K::Mat3, elements(9)?));
+    }
+    if flag("isMatrix4") {
+        return Some((K::Mat4, elements(16)?));
+    }
+    if js_sys::Array::is_array(v) || js_sys::ArrayBuffer::is_view(v) {
+        let len = get("length").as_f64()? as usize;
+        let kind = match len {
+            1 => K::Float,
+            2 => K::Vec2,
+            3 => K::Vec3,
+            4 => K::Vec4,
+            _ => return None,
+        };
+        let vals = (0..len as u32)
+            .map(|i| {
+                js_sys::Reflect::get_u32(v, i)
+                    .ok()?
+                    .as_f64()
+                    .map(|x| x as f32)
+            })
+            .collect::<Option<Vec<f32>>>()?;
+        return Some((kind, vals));
+    }
+    None
+}
+
 impl WebShaderMaterial {
+    fn put_map(&mut self, slot: u32, tex: Option<Arc<crate::Texture>>) -> Result<(), JsValue> {
+        let Some(at) = self.maps.get_mut(slot as usize) else {
+            return Err(JsValue::from_str(
+                "a ShaderMaterial has four texture slots, 0 to 3",
+            ));
+        };
+        *at = tex;
+        // `inner.maps[i]` fills `u_tex{i}`, so a hole before a texture is
+        // filled with white, which is what an unset slot reads as anyway.
+        let last = self
+            .maps
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(0, |i| i + 1);
+        self.inner.maps = self.maps[..last]
+            .iter()
+            .map(|m| {
+                m.clone().unwrap_or_else(|| {
+                    Arc::new(crate::Texture::solid(
+                        [255, 255, 255, 255],
+                        crate::TextureFormat::Rgba8Unorm,
+                    ))
+                })
+            })
+            .collect();
+        Ok(())
+    }
+
     fn put_volume(
         &mut self,
         slot: u32,

@@ -27,14 +27,17 @@ while ((m = exportRe.exec(src)) !== null) {
 const threeStart = src.indexOf('const THREE = {');
 const threeEnd = src.indexOf('\n};', threeStart);
 const threeBlock = src.slice(threeStart, threeEnd);
-const threeInner = threeBlock.replace(/^const THREE = \{/, '').replace(/\{[\s\S]*?\}/g, (m) => {
+// Line comments go first: an entry after `// Tone mapping` would otherwise
+// read as the token `//` and drop out of the namespace.
+const threeInner = threeBlock.replace(/^const THREE = \{/, '').replace(/\/\/[^\n]*/g, '').replace(/\{[\s\S]*?\}/g, (m) => {
     // preserve nested inline class names
     const cls = m.match(/class\s+(\w+)/);
     return cls ? cls[1] : '';
 });
 const threeKeys = [];
 for (const part of threeInner.split(',')) {
-    const token = part.trim().split(/\s+/)[0].replace(/^class\s+/, '');
+    // `Key: value` entries (the constants) name the key before the colon.
+    const token = part.trim().split(/[\s:]+/)[0].replace(/^class\s+/, '');
     if (/^[A-Za-z_]\w*$/.test(token) && !threeKeys.includes(token)) threeKeys.push(token);
 }
 
@@ -81,6 +84,118 @@ export interface ThreersHandle {
 }
 
 export type ThreersColorInput = number | string | Color | { r: number; g: number; b: number };
+
+/** A three.js uniform value threers can lay out: numbers and booleans as \`f32\`, the math types as their WGSL counterparts. */
+export type ShaderUniformValue =
+    | number | boolean | Color | Vector2 | Vector3 | Vector4 | Quaternion | Matrix3 | Matrix4
+    | [number] | [number, number] | [number, number, number] | [number, number, number, number];
+
+/**
+ * three.js-style named uniforms. Laid out in the material's 64-float block,
+ * read in WGSL as \`uniforms().name\`, and re-uploaded each render when a
+ * \`.value\` changes. Other values (textures, \`null\`) are left out with a warning.
+ */
+export type ShaderUniforms = Record<string, { value: ShaderUniformValue | unknown }>;
+
+export interface ShaderMaterialParameters {
+    /** WGSL defining \`@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32>\`. */
+    fragment?: string;
+    /** Alias of \`fragment\`, for three.js code. Still WGSL. */
+    fragmentShader?: string;
+    /** WGSL defining \`@vertex fn vs_custom(in: VsIn, ...) -> VsOut\`. */
+    vertex?: string;
+    vertexShader?: string;
+    /** Named uniforms (\`uniforms().name\`), or the raw block: up to 64 floats as \`u_data.data[i]\`. */
+    uniforms?: ShaderUniforms | Float32Array | number[];
+    storage0?: Float32Array | number[];
+    storage1?: Float32Array | number[];
+    storage2?: Float32Array | number[];
+    /** threers: draw over the whole view behind the scene (see \`ShaderBackground\`). */
+    background?: boolean;
+    side?: number;
+    transparent?: boolean;
+    opacity?: number;
+    depthWrite?: boolean;
+    depthTest?: boolean;
+    toneMapped?: boolean;
+    /** Draw in the screen-space pass, with the opaque scene readable. */
+    screenSpace?: boolean;
+    alphaToCoverage?: boolean;
+    /** Up to two volumes, \`u_vol0\` / \`u_vol1\`, sampled with \`u_vol_samp\` (linear; repeating when the first has \`wrapS = RepeatWrapping\`). */
+    volumes?: (Data3DTexture | null)[];
+    /** Up to four textures, \`u_tex0\`..\`u_tex3\`, sampled with \`u_samp\` (linear, repeating). Render-target textures work too. */
+    textures?: (Texture | null)[];
+    defines?: Record<string, unknown>;
+}
+
+/**
+ * three.js \`ShaderMaterial\`, taking WGSL. The preamble gives the fragment
+ * \`VsOut\`, \`frame\`, \`mesh\`, \`apply_tone_mapping\` / \`framebuffer_encode\`, and
+ * the \`threers_*\` helpers (\`threers_hash13\`, \`threers_hash33\`,
+ * \`threers_noise3\`, \`threers_fbm3\`, \`threers_blackbody\`, \`threers_view_ray\`,
+ * \`threers_fullscreen_vertex\`).
+ */
+export class ShaderMaterial implements ThreersHandle {
+    _w?: unknown;
+    constructor(parameters?: ShaderMaterialParameters | string);
+    readonly isShaderMaterial: true;
+    uniforms: ShaderUniforms | Float32Array | number[];
+    vertexShader: string;
+    fragmentShader: string;
+    defines: Record<string, unknown>;
+    transparent: boolean;
+    side: number;
+    opacity: number;
+    toneMapped: boolean;
+    depthWrite: boolean;
+    depthTest: boolean;
+    visible: boolean;
+    needsUpdate: boolean;
+    /** The WGSL generated for the named uniforms (empty without any). */
+    readonly uniformsWgsl: string;
+    /** The uniform block as the next frame uploads it: 64 floats. */
+    uniformData(): Float32Array;
+    /** Compile-check the WGSL; the error, or \`null\`. Always \`null\` in a browser (no WGSL compiler in the wasm build): use \`validateAsync\` there. */
+    validate(): string | null;
+    /** Compile-check with the browser's own WGSL compiler, on a device of its own; the error against your lines (\`fragment line 12, column 9: …\`), or \`null\`. \`validate()\` where there is no WebGPU. */
+    validateAsync(): Promise<string | null>;
+    /** Bind a texture as \`u_tex{slot}\`; \`null\` unbinds it. */
+    setTexture(slot: 0 | 1 | 2 | 3, texture: Texture | null): this;
+    static validationAvailable(): boolean;
+    /** Replace the raw uniform block. */
+    setUniforms(values: Float32Array | number[]): this;
+    /** Float \`index\` of the raw block, or the floats from \`index\` on. */
+    setUniform(index: number, value: number | Float32Array | number[]): this;
+    setStorage(slot: 0 | 1 | 2, values: Float32Array | number[]): this;
+    setStorageRange(slot: 0 | 1 | 2, offset: number, values: Float32Array | number[]): this;
+    setVolume(slot: 0 | 1, texture: Data3DTexture | null): this;
+    clone(): this;
+    dispose(): void;
+    [key: string]: any;
+}
+
+/** three.js \`RawShaderMaterial\`: the same as \`ShaderMaterial\` here. */
+export class RawShaderMaterial extends ShaderMaterial {}
+
+/**
+ * threers: a \`ShaderMaterial\` drawn over the whole view, behind every other
+ * object. \`threers_view_ray(in.world_pos)\` is the pixel's camera ray and
+ * \`in.uv\` its screen position, (0, 0) bottom left.
+ */
+export interface ShaderBackgroundParameters extends ShaderMaterialParameters {
+    /** Draw at this fraction of the drawing buffer's size (0 < r < 1) into a half-float target, then scale it up: a ray-marched background at a quarter of the pixels. Default 1. */
+    resolution?: number;
+}
+
+export class ShaderBackground extends Mesh {
+    constructor(materialOrParameters?: ShaderMaterial | ShaderBackgroundParameters);
+    readonly isShaderBackground: true;
+    /** What this mesh draws: the background material, or its upscale when \`resolution\` < 1. */
+    material: ShaderMaterial;
+    /** The material the background is drawn with. */
+    readonly backgroundMaterial: ShaderMaterial;
+    readonly resolution: number;
+}
 
 // ---- Math (mirrors three.js; backed by wasm) ----
 
@@ -241,6 +356,9 @@ export class WebGLRenderer implements ThreersHandle {
     _w?: unknown;
     domElement: HTMLCanvasElement;
     shadowMap: { enabled: boolean; type: number };
+    /** three.js \`toneMapping\` (\`THREE.ACESFilmicToneMapping\` and the rest): applied by built-in materials and by a ShaderMaterial ending in \`framebuffer_encode(apply_tone_mapping(c))\`. */
+    toneMapping: number;
+    toneMappingExposure: number;
     /** three.js \`renderer.xr\` (needs a wasm build with the \`xr\` feature). */
     xr: WebXRManager;
     /** \`callback(time, frame)\` each display frame, or each headset frame while presenting; null stops it. */
@@ -813,6 +931,7 @@ export class EffectComposer {
     insertPass(pass: Pass, index: number): void;
     removePass(pass: Pass): void;
     setSize(width: number, height: number): void;
+    setPixelRatio(ratio: number): void;
     render(deltaTime?: number): Promise<void>;
     dispose(): void;
 }
@@ -1247,12 +1366,21 @@ export class Texture implements ThreersHandle, ThreersEventTarget {
     magFilter: number;
     minFilter: number;
     flipY: boolean;
+    /** Build mipmaps on upload (with a mipmapped \`minFilter\`). */
+    generateMipmaps: boolean;
+    colorSpace: string;
+    version: number;
     needsUpdate: boolean;
 }
 
 export class CubeTexture extends Texture {}
 
-export class DataTexture extends Texture {}
+/** three.js \`DataTexture\`: raw pixels, RGBA8 unless \`format\` / \`type\` say otherwise. */
+export class DataTexture extends Texture {
+    constructor(data?: ArrayBufferView | null, width?: number, height?: number, format?: number, type?: number);
+    format: number;
+    type: number;
+}
 
 export class CanvasTexture extends Texture {}
 
@@ -1580,9 +1708,16 @@ manualNames.add('captureSceneFrames');
 manualNames.add('exportSceneVideo');
 manualNames.add('exportAndDownloadSceneVideo');
 
+// The shim's post-processing passes (\`extends _Pass\`): typed as \`Pass\`, or
+// \`composer.addPass(new UnrealBloomPass(...))\` does not type-check, since an
+// index signature does not stand in for \`Pass\`'s named fields.
+const passClasses = new Set([...src.matchAll(/^export class (\w+) extends _Pass\b/gm)].map((m) => m[1]));
 const stubs = exports
     .filter((e) => e.kind === 'class' && !manualNames.has(e.name))
     .map((e) => {
+        if (passClasses.has(e.name)) {
+            return `/** @see three.js \`${e.name}\` — threers shim implementation */\nexport class ${e.name} implements ThreersHandle, Pass {\n    _w?: unknown;\n    constructor(...args: any[]);\n    enabled: boolean;\n    needsSwap: boolean;\n    renderToScreen: boolean;\n    [key: string]: any;\n}\n`;
+        }
         return `/** @see three.js \`${e.name}\` — threers shim implementation */\nexport class ${e.name} implements ThreersHandle {\n    _w?: unknown;\n    constructor(...args: any[]);\n    [key: string]: any;\n}\n`;
     })
     .join('\n');
@@ -1612,9 +1747,19 @@ const valueTwins = [...typeOnly]
         : `export declare const ${name}: { new (...args: any[]): ${name}; prototype: ${name}; [key: string]: any };`)
     .join('\n');
 
+// The constants' literal values (`ACESFilmicToneMapping: 4`), so their type
+// comes from what they hold rather than from what they are called.
+const literalTypes = new Map();
+for (const m of threeBlock.matchAll(/\b([A-Za-z_]\w*)\s*:\s*(-?\d|'|")/g)) {
+    literalTypes.set(m[1], /^-?\d/.test(m[2]) ? 'number' : 'string');
+}
+
 const namespaceEntries = [...new Set([...threeKeys, ...exportNames])].sort().map((key) => {
     if (exportNames.has(key) || manualNames.has(key)) {
         return `    ${key}: typeof ${key};`;
+    }
+    if (literalTypes.has(key)) {
+        return `    readonly ${key}: ${literalTypes.get(key)};`;
     }
     if (/^[A-Z][A-Z0-9_]+$/.test(key) || /Format$|Type$|Filter$|Mapping$|Side$|Blending$|Depth$|Stencil|Factor$|Equation$|Compare$|Usage$|Ending$|Mode$|Operation$/.test(key)) {
         return `    readonly ${key}: number;`;
