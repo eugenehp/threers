@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>threers — quadruped robot</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d10; overflow: hidden;
+               font: 12px/1.45 -apple-system, system-ui, sans-serif; color: #e2e6ec; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #ui { position: fixed; top: 12px; left: 12px; width: 250px;
+        background: rgba(14,17,22,.7); backdrop-filter: blur(10px);
+        padding: 10px 12px 12px; border-radius: 10px; border: 1px solid #262c36; }
+  #ui[hidden] { display: none; }
+  h1 { font-size: 13px; margin: 0 0 2px; font-weight: 650; }
+  h2 { font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: #8b97a8;
+       margin: 12px 0 6px; font-weight: 600; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { background: #171c24; color: #e2e6ec; border: 1px solid #2c3441; border-radius: 6px;
+           padding: 4px 9px; font: inherit; cursor: pointer; }
+  button:hover { border-color: #e8752a; }
+  button[aria-pressed="true"] { background: #e8752a; border-color: #e8752a; color: #111; }
+  kbd { font: 10px ui-monospace, monospace; color: inherit; opacity: .6; margin-left: 4px; }
+  #level, #simtime { margin-top: 6px; color: #f0a46e; font-variant-numeric: tabular-nums; }
+  #stats { margin-top: 10px; padding-top: 8px; border-top: 1px solid #262c36; color: #8b97a8;
+           font-variant-numeric: tabular-nums; white-space: pre-line; }
+  #hint { margin-top: 8px; color: #5e6878; }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; text-align: center;
+         padding: 2rem; background: #0b0d10; font-size: 14px; }
+  #msg.hidden { display: none; }
+  code { color: #f0a46e; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A walking quadruped robot assembly; drag to orbit"></canvas>
+<div id="ui" hidden>
+  <h1>Quadruped robot</h1>
+  <div style="color:#8b97a8">a CAD assembly, exploded by its part tree, or walking under MuJoCo physics</div>
+  <h2>Mode</h2>
+  <div class="row" id="modes">
+    <button data-sim="0" aria-pressed="true">explode</button>
+    <button data-sim="1" aria-pressed="false">simulate <kbd>S</kbd></button>
+  </div>
+  <div id="simpanel" hidden>
+  <h2>Simulation</h2>
+  <div class="row">
+    <button id="walk" aria-pressed="true">trot <kbd>W</kbd></button>
+    <button id="reset">reset <kbd>R</kbd></button>
+  </div>
+  <div id="simtime">0.0 s</div>
+  <div id="simhint" style="color:#5e6878;margin-top:4px">hold <kbd>&larr;</kbd> <kbd>&rarr;</kbd> to steer · 12 position servos, 2 ms steps</div>
+  </div>
+  <div id="explodepanel">
+  <h2>Explode</h2>
+  <div class="row"><button id="explode">Explode one level <kbd>E</kbd></button></div>
+  <div id="level">assembled</div>
+  </div>
+  <h2>Colour</h2>
+  <div class="row" id="colours">
+    <button data-mode="material" aria-pressed="true">material</button>
+    <button data-mode="part" aria-pressed="false">part</button>
+    <button data-mode="group" aria-pressed="false">group</button>
+  </div>
+  <h2>View</h2>
+  <div class="row"><button id="spin" aria-pressed="true">turntable <kbd>space</kbd></button></div>
+  <div id="stats"></div>
+  <div id="hint">drag orbits · right-drag pans · scroll zooms · <kbd>C</kbd> cycles colours</div>
+</div>
+<div id="msg">loading the model…</div>
+<script type="module">
+import init, { start } from "./pkg-quadruped/threers_quadruped.js";
+const $ = (id) => document.getElementById(id);
+const msg = $("msg");
+const canvas = $("c");
+function fail(html) { msg.classList.remove("hidden"); msg.innerHTML = html; }
+
+async function fetchBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function fetchText(url) {
+  const r = await fetch(url).catch(() => null);
+  return r && r.ok ? r.text() : undefined;
+}
+
+if (!navigator.gpu) {
+  fail(`This page needs <b>WebGPU</b>.<br><br>
+        Safari 18+ (macOS 15+), Chrome 113+, or Edge 113+.<br>
+        In Safari, WebGPU may need enabling under
+        <code>Develop &rsaquo; Feature Flags &rsaquo; WebGPU</code>.`);
+} else {
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.floor(innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(innerHeight * dpr));
+  }
+  resize();
+  addEventListener("resize", resize);
+
+  let robot;
+  try {
+    // The model (6.5 MB) and the wasm download together.
+    const [glb, meta, tree] = await Promise.all([
+      fetchBytes("./quadruped/quadruped-display.glb"),
+      fetchText("./quadruped/quadruped-display.json"),
+      fetchText("./quadruped/quadruped-hierarchy.json"),
+      init(),
+    ]);
+    msg.textContent = "building the parts…";
+    // Let the message paint before the parse holds the thread.
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    robot = await start(canvas, glb, meta, tree);
+  } catch (e) {
+    fail(`Failed to start:<br><br><code>${String(e)}</code>`);
+    throw e;
+  }
+  msg.classList.add("hidden");
+  $("stats").textContent = robot.summary().join("\n").replace(/^quadruped: /, "");
+  $("ui").hidden = false;
+
+  let simulating = false;
+  const simulate = (on) => {
+    if (on && !robot.canSimulate()) return;
+    simulating = robot.setSimulating(on);
+    $("simpanel").hidden = !simulating;
+    $("explodepanel").hidden = simulating;
+    $("walk").setAttribute("aria-pressed", String(simulating));
+    $("level").textContent = "assembled";
+    for (const b of $("modes").children) b.setAttribute("aria-pressed", String((b.dataset.sim === "1") === simulating));
+  };
+  if (!robot.canSimulate()) $("modes").children[1].disabled = true;
+  const walk = () => { if (simulating) $("walk").setAttribute("aria-pressed", String(robot.toggleWalk())); };
+  const reset = () => { if (simulating) robot.reset(); };
+  setInterval(() => { if (simulating) $("simtime").textContent = robot.simTime().toFixed(1) + " s simulated"; }, 200);
+  const explode = () => {
+    if (simulating) simulate(false);
+    $("level").textContent = robot.explode();
+  };
+  const modes = ["material", "part", "group"];
+  let mode = 0;
+  const colour = (i) => {
+    mode = i;
+    robot.setColouring(modes[i]);
+    for (const b of $("colours").children) b.setAttribute("aria-pressed", String(b.dataset.mode === modes[i]));
+  };
+  const spin = () => { $("spin").setAttribute("aria-pressed", String(robot.toggleSpin())); };
+  // A drag stops the turntable on the Rust side; keep the button honest.
+  canvas.addEventListener("mousedown", () => $("spin").setAttribute("aria-pressed", "false"));
+
+  $("explode").onclick = explode;
+  $("walk").onclick = walk;
+  $("reset").onclick = reset;
+  for (const b of $("modes").children) b.onclick = () => simulate(b.dataset.sim === "1");
+  const steer = { ArrowLeft: -1, ArrowRight: 1 };
+  addEventListener("keyup", (e) => { if (e.key in steer) robot.setTurn(0); });
+  $("spin").onclick = spin;
+  for (const b of $("colours").children) b.onclick = () => colour(modes.indexOf(b.dataset.mode));
+  addEventListener("keydown", (e) => {
+    if (e.target.closest("button") && e.key === " ") return;
+    if (e.key in steer) { robot.setTurn(steer[e.key]); e.preventDefault(); return; }
+    if (e.repeat) return;
+    if (e.key === "e" || e.key === "E") explode();
+    else if (e.key === "s" || e.key === "S") simulate(!simulating);
+    else if (e.key === "w" || e.key === "W") walk();
+    else if (e.key === "r" || e.key === "R") reset();
+    else if (e.key === "c" || e.key === "C") colour((mode + 1) % modes.length);
+    else if (e.key === " ") { spin(); e.preventDefault(); }
+  });
+}
+</script>
+</body>
+</html>

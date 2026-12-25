@@ -18,8 +18,8 @@ set -euo pipefail
 #   UI=1          — adds threers-ui and the node editor (`WebNodeEditor`)
 #   WEBGL=1       — adds the WebGL2 fallback to any of the above, for browsers
 #                   with no WebGPU. Off by default, and the reason is the size:
-#                   measured on mini, after wasm-bindgen, 1.64 MiB becomes
-#                   5.41 MiB. The GL backend brings glow and naga's GLSL
+#                   measured on mini (0.1.8), after wasm-bindgen, 5.35 MiB
+#                   becomes 7.03 MiB. The GL backend brings glow and naga's GLSL
 #                   translator, which is most of that — so a WebGPU-only
 #                   deployment should not pay it, and mini in particular exists
 #                   to be small.
@@ -103,8 +103,8 @@ fi
 
 # WebGL2 fallback, composable with any variant: WEBGL=1 VARIANT=full ./web/build.sh
 #
-# Off by default because of what it costs: on mini, after wasm-bindgen, 1.64 MiB
-# becomes 5.41 MiB — the GL backend pulls in glow and naga's GLSL translator, and
+# Off by default because of what it costs: on mini (0.1.8), after wasm-bindgen,
+# 5.35 MiB becomes 7.03 MiB — the GL backend pulls in glow and naga's GLSL translator, and
 # a WebGPU-only deployment never executes any of it. Turn it on to serve browsers
 # without WebGPU, where the alternative is a blank canvas. WebGPU is still
 # preferred wherever it exists, so this only widens what runs.

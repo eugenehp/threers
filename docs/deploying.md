@@ -164,7 +164,7 @@ None of threers needs cross-origin isolation (`COOP`/`COEP`): it uses no
 
 ## Which wasm
 
-Measured on 0.0.6, after `wasm-opt -Oz`:
+Measured on 0.0.6, after `wasm-opt -Oz` (mini has grown since: see below):
 
 | Build | Raw | Brotli | What is in it |
 |---|---|---|---|
@@ -173,8 +173,10 @@ Measured on 0.0.6, after `wasm-opt -Oz`:
 
 Pick the smallest that has what the page uses. `WEBGL=1` adds the WebGL2
 fallback for browsers without WebGPU, at a price: the GL backend brings glow and
-naga's GLSL translator, and `web/build.sh` measured mini at 1.64 MiB without it
-and 5.41 MiB with it (before `wasm-opt`).
+naga's GLSL translator. Measured on 0.1.8 (`web/scripts/build-dual.sh`), mini is
+5.35 MiB without it (1.73 MB brotli) and 7.03 MiB with it (2.26 MB brotli);
+`wasm-opt -Oz` takes off about 4% raw and nothing after brotli. Earlier mini
+builds were 1.64 and 5.41 MiB.
 
 ## From a package CDN
 

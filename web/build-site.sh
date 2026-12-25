@@ -29,6 +29,7 @@ if [ "${SKIP_BUILD:-}" != "1" ]; then
     SPLIT=1 VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
     bash web/build-probe.sh
     bash crates/threers-ocean/build.sh
+    bash crates/threers-quadruped/build.sh
     bash crates/threers-fem/build-web.sh
     bash crates/threers-mechanism-tour/build.sh
     bash crates/threers-physics-bench/build.sh

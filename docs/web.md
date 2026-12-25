@@ -161,8 +161,9 @@ next render, loses its node in the scene's wasm graph at that render. Its
 geometry's wasm copy goes when nothing else holds it. A move (`add` to another
 parent, `attach`) keeps the node.
 
-**Two builds, one loader.** WebGL2 support makes the wasm about three times
-larger (1.6 to 5.4 MiB for mini), and one wasm cannot load that backend later.
+**Two builds, one loader.** WebGL2 support makes the wasm larger (5.35 to
+7.03 MiB for mini on 0.1.8; 1.73 to 2.26 MB brotli), and one wasm cannot load
+that backend later.
 `web/scripts/build-dual.sh OUT_DIR` builds both side by side, and
 `threers-loader.js` picks one at run time, so browsers with WebGPU never fetch
 the WebGL2 one:

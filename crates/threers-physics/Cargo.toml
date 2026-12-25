@@ -52,7 +52,10 @@ mujoco = []
 [dependencies]
 # `mesh-bvh` powers triangle-mesh colliders and mesh raycasts. It is a
 # compile-time feature of `threers` with no extra crate dependencies.
-threers = { path = "../..", version = "0.1.8", features = ["mesh-bvh"] }
+# Not threers' default features: a dependant compiled to wasm would carry
+# audio, captions, the winit layer and JPEG it never asked for (+4.6 MB on the
+# quadruped page). The examples and tests get them back below.
+threers = { path = "../..", version = "0.1.8", default-features = false, features = ["mesh-bvh"] }
 wgpu = { version = "30", optional = true }
 bytemuck = { version = "1.16", features = ["derive"], optional = true }
 # Awaiting the buffer mapping in the GPU broad phase — the one place this crate
@@ -71,6 +74,7 @@ tokio = { version = "1", default-features = false, features = [
 ], optional = true }
 
 [dev-dependencies]
+threers = { path = "../..", features = ["mesh-bvh"] }
 pollster = "1"
 criterion = "0.8"
 

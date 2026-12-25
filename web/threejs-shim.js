@@ -224,7 +224,11 @@ import {
 // Cargo feature. A named import of one of these would fail at load time for
 // every build that lacks it, taking the whole shim with it, so they are looked
 // up on the namespace instead.
-import * as _optional from './pkg/threers.js';
+import * as _optionalExports from './pkg/threers.js';
+// Exports only some builds have (soft bodies, XR, …), looked up at run time.
+// A plain copy of the namespace: bundlers check member reads on a namespace
+// object, and warned about every one a smaller build leaves out.
+const _optional = { ..._optionalExports };
 import {
     BrowserVideoFormat,
     VideoEncodeWorker,
@@ -315,6 +319,46 @@ function patchWebGpuDeviceLimits() {
 patchWebGpuDeviceLimits();
 
 let _wasmReady = null;
+// ---- panics ----
+// A Rust panic is a wasm trap (`RuntimeError: unreachable`). Inside an async
+// call it is thrown in a microtask, so the promise the caller holds never
+// settles, and the instance is unusable from then on: a page that waited on
+// `create` or a load hung for ever. The trap is seen here instead (thrown
+// through a shim call, or uncaught on the window or worker) and every waiting
+// promise rejects; later calls fail at once, saying so. A new instance needs a
+// new page, or a new worker.
+let _panic = null;
+const _panicWaiters = new Set();
+function _isWasmTrap(e) {
+    return (typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError)
+        || /\bunreachable\b|panicked at/.test(String(e?.message ?? ''));
+}
+function _panicError() {
+    return Object.assign(new Error(`threers: the wasm panicked and cannot be used again in this page or worker (${_panic?.message ?? _panic}); reload, or start a new worker`), { cause: _panic, panic: true });
+}
+function _onWasmTrap(e) {
+    if (_panic) return;
+    _panic = e;
+    for (const reject of _panicWaiters) reject(_panicError());
+    _panicWaiters.clear();
+}
+globalThis.addEventListener?.('error', (e) => { if (_isWasmTrap(e.error)) _onWasmTrap(e.error); });
+globalThis.addEventListener?.('unhandledrejection', (e) => { if (_isWasmTrap(e.reason)) _onWasmTrap(e.reason); });
+/// `promise`, rejected instead of left pending if the wasm panics meanwhile.
+function _untilPanic(promise) {
+    if (_panic) return Promise.reject(_panicError());
+    return new Promise((resolve, reject) => {
+        const onPanic = (err) => reject(err);
+        _panicWaiters.add(onPanic);
+        Promise.resolve(promise).then(
+            (v) => { _panicWaiters.delete(onPanic); resolve(v); },
+            (e) => { _panicWaiters.delete(onPanic); if (_isWasmTrap(e)) { _onWasmTrap(e); reject(_panicError()); } else reject(e); },
+        );
+    });
+}
+/// The trap that ended this wasm instance, or `null` while it is healthy.
+export function threersPanic() { return _panic; }
+
 /// Load and compile the wasm. `initThreers()` fetches `pkg/threers_bg.wasm`
 /// next to the glue; `initThreers(url)` or `initThreers({ module_or_path })`
 /// another one (a URL, a `Response`, a compiled `WebAssembly.Module`).
@@ -324,6 +368,7 @@ let _wasmReady = null;
 /// `Content-Encoding`): it is unpacked as it streams in, and still compiled
 /// while it downloads.
 export async function initThreers(wasmUrl) {
+    if (_panic) throw _panicError();
     if (!patchWebGpuDeviceLimits()) {
         for (let i = 0; i < 100 && !patchWebGpuDeviceLimits(); i++) {
             await new Promise((r) => setTimeout(r, 10));
@@ -12940,6 +12985,8 @@ export class WebGLRenderer {
     ///   has WebGPU, with no need to hide `navigator.gpu`).
     /// - `lazy`: build pipelines when first drawn, so `create` returns sooner;
     ///   `await renderer.compileAsync(scene, camera)` while a loading state shows.
+    ///   Unset: eager on WebGPU; on WebGL2, whose shader compiles block the
+    ///   thread, lazy, with the built-ins warmed in the background.
     /// - `uploadBudget`: bytes of new geometry one render uploads (see the
     ///   `uploadBudget` property).
     /// - `trackTimestamp`: as three.js's WebGPU renderer, GPU time in
@@ -12959,23 +13006,40 @@ export class WebGLRenderer {
         parameters = parameters ?? {};
         if (!_wasmReady) await initThreers();
         const backend = parameters.backend ?? 'auto';
-        const lazy = parameters.lazy === true;
+        // Eager (`lazy` false) builds every built-in pipeline inside `create`.
+        // WebGL2 compiles shaders synchronously, so there that held the page's
+        // thread for seconds (about 4 s in Safari). Unless `lazy` is given,
+        // WebGL2 starts lazy and warms the built-ins in the background instead,
+        // a few at a time; WebGPU builds them without blocking, so stays eager.
+        const lazyFor = (b) => parameters.lazy ?? (b === 'webgl2' || (b === 'auto' && !globalThis.navigator?.gpu));
         // older builds have no `newWith`: their constructors by `lazy`
-        const legacy = lazy ? WebRenderer.newLazy : WebRenderer.new;
-        const make = (c, b) => (WebRenderer.newWith ? WebRenderer.newWith(c, b, lazy) : legacy.call(WebRenderer, c));
+        const make = (c, b) => {
+            const lazy = lazyFor(b);
+            if (WebRenderer.newWith) return WebRenderer.newWith(c, b, lazy);
+            return (lazy ? WebRenderer.newLazy : WebRenderer.new).call(WebRenderer, c);
+        };
+        if (_panic) throw _panicError();
         let w;
+        let used = backend;
         try {
-            w = await make(canvas, backend);
+            w = await _untilPanic(make(canvas, backend));
         } catch (e) {
             const fresh = backend === 'auto' && parameters.fallback !== false && WebRenderer.newWith ? _replaceCanvas(canvas) : null;
             if (!fresh) throw e;
             console.warn('[threers] WebGPU failed, falling back to WebGL2:', e?.message ?? e);
             canvas = fresh;
-            w = await make(canvas, 'webgl2');
+            used = 'webgl2';
+            w = await _untilPanic(make(canvas, 'webgl2'));
+        }
+        let warming = null;
+        if (parameters.lazy === undefined && lazyFor(used)) {
+            // the background warm-up; a draw before it finishes builds what it needs
+            warming = _untilPanic(w.warmUp?.()?.run?.()).catch((err) => console.warn('[threers] pipeline warm-up:', err?.message ?? err));
         }
         const r = Object.create(WebGLRenderer.prototype);
         r._w = w;
         r._canvas = canvas;
+        r._warming = warming;
         _liveRenderers.add(w);
         if (parameters.uploadBudget != null) w.setUploadBudget?.(parameters.uploadBudget);
         // three.js `shadowMap`; autoUpdate / needsUpdate live in wasm (a
@@ -13149,8 +13213,14 @@ export class WebGLRenderer {
     /// renderer the built-in pipelines too, with validation's verdict awaited
     /// (a browser cannot block on it).
     async compileAsync(scene, camera) {
-        const warm = this._w.warmUp?.();
-        if (warm?.run) await warm.run();
+        // the background warm-up a WebGL2 renderer started in `create`, rather than a second one
+        if (_panic) throw _panicError();
+        if (this._warming) await this._warming;
+        else {
+            const warm = this._w.warmUp?.();
+            if (warm?.run) await _untilPanic(warm.run());
+        }
+        if (_panic) throw _panicError();
         const materials = this.compile(scene, camera);
         await new Promise((r) => setTimeout(r, 0));
         return materials;
@@ -16109,7 +16179,7 @@ export class GLTFLoader extends _Loader {
     }
     parse(data, path, onLoad, onError) {
         // As three.js's: an error thrown by `onLoad` reaches `onError` too.
-        _gltfParse(this, data, path)
+        _untilPanic(_gltfParse(this, data, path))
             .then((gltf) => onLoad(gltf))
             .catch((e) => { if (onError) onError(e); else console.error(e); });
     }

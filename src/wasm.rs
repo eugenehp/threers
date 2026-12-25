@@ -722,6 +722,24 @@ impl WebRenderTarget {
     }
 }
 
+/// The canvas's compositing mode: premultiplied, so a clear alpha below 1
+/// shows the page through, as three.js's canvas does.
+///
+/// wgpu's WebGPU backend reports only `Opaque` in the surface capabilities,
+/// though every WebGPU canvas takes `premultiplied` (`GPUCanvasAlphaMode`)
+/// and wgpu configures it. Going by the capabilities alone left every WebGPU
+/// canvas opaque: a transparent clear came out black. The WebGL2 backend
+/// reports what it can do, so there the capabilities decide.
+pub(crate) fn browser_surface_alpha_mode(
+    adapter: &wgpu::Adapter,
+    modes: &[wgpu::CompositeAlphaMode],
+) -> wgpu::CompositeAlphaMode {
+    if adapter.get_info().backend == wgpu::Backend::BrowserWebGpu {
+        return wgpu::CompositeAlphaMode::PreMultiplied;
+    }
+    pick_surface_alpha_mode(modes)
+}
+
 /// Prefer alpha compositing modes that preserve a transparent canvas.
 pub fn pick_surface_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
     for preferred in [
@@ -901,7 +919,7 @@ impl WebRenderer {
             width,
             height,
             present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: pick_surface_alpha_mode(&surface_caps.alpha_modes),
+            alpha_mode: browser_surface_alpha_mode(&adapter, &surface_caps.alpha_modes),
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Srgb,

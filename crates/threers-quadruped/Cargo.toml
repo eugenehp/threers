@@ -1,0 +1,44 @@
+[package]
+name = "threers-quadruped"
+version.workspace = true
+edition = "2024"
+authors = ["Eugene Hauptmann"]
+description = "A 542-part quadruped robot: exploded through its part tree, and walking under MuJoCo physics"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Only the renderer for this crate's own use; `threers-physics` asks for what
+# it needs on top.
+threers = { path = "../..", default-features = false, features = ["render"] }
+# `mj`: the MuJoCo port the robot walks in.
+threers-physics = { path = "../threers-physics", features = ["mujoco"] }
+wgpu = "30"
+
+# The desktop example's window. Dev-dependencies only, so none of it reaches
+# the browser build.
+[dev-dependencies]
+threers = { path = "../..", features = ["sketch"] }
+winit = "0.30"
+env_logger = "0.11"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3"
+features = [
+    "Window",
+    "Document",
+    "HtmlCanvasElement",
+    "Performance",
+    "MouseEvent",
+    "WheelEvent",
+    "EventTarget",
+]

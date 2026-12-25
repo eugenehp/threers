@@ -25,6 +25,7 @@ members = [
     "crates/threers-physics",
     "crates/threers-fem",
     "crates/threers-ocean",
+    "crates/threers-quadruped",
     "crates/threers-animation",
     "crates/threers-ecs",
     "crates/threers-android-demo",

@@ -4342,6 +4342,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "threers-quadruped"
+version = "0.1.8"
+dependencies = [
+ "console_error_panic_hook",
+ "env_logger",
+ "js-sys",
+ "threers",
+ "threers-physics",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "threers-rendergraph"
 version = "0.1.8"
 dependencies = [
