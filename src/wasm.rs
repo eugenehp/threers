@@ -788,6 +788,19 @@ pub fn install_console_logger() {
 }
 
 impl WebRenderer {
+    /// For Rust apps on the web (not a binding): `scene` drawn from
+    /// `camera` onto the canvas (or the render target set), as
+    /// [`render`](Self::render) draws the bindings' scene and camera.
+    pub fn render_scene(&mut self, scene: &mut crate::Scene, camera: &crate::PerspectiveCamera) {
+        let mut web = WebScene::new();
+        std::mem::swap(&mut web.inner, scene);
+        let camera = WebCamera {
+            inner: CameraInner::Perspective(camera.clone()),
+        };
+        self.render(&mut web, &camera);
+        std::mem::swap(&mut web.inner, scene);
+    }
+
     /// The renderer's device and queue, for other bindings that compute on
     /// the same GPU (`WebSoftBody::useGpu`).
     pub(crate) fn device_queue(&self) -> (Arc<wgpu::Device>, Arc<wgpu::Queue>) {
