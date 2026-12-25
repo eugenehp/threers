@@ -318,6 +318,34 @@ impl MetalRenderTarget {
         self.unpack_staging(staging, width, height, padded, bpp, out)
     }
 
+    /// The colour attachment's texels as stored, tightly packed, top row
+    /// first: for a float format the raw `f32` or `f16` bits, which
+    /// [`read_rgba`](Self::read_rgba) cannot return.
+    pub fn read_raw(&self, device: &MetalDevice) -> Result<Vec<u8>, MetalError> {
+        let bpp = pixel_format::bytes_per_pixel(self.color_format).ok_or_else(|| {
+            MetalError::Unsupported(format!(
+                "readback of pixel format {} is not implemented",
+                self.color_format
+            ))
+        })?;
+        let (width, height) = (self.width as usize, self.height as usize);
+        let padded = padded_row_bytes(width, bpp);
+        let staging = device.new_buffer(&vec![0u8; padded * height])?;
+        self.blit_color_to_buffer(device, 0, &staging, padded)?;
+        let mut out = Vec::new();
+        // Not BGRA: the bytes go back as they are.
+        unpack_staging_buffer(
+            &staging,
+            width,
+            height,
+            padded,
+            bpp,
+            pixel_format::RGBA8_UNORM,
+            &mut out,
+        )?;
+        Ok(out)
+    }
+
     fn readback_layout(&self) -> Result<(usize, usize, usize, usize), MetalError> {
         let bpp = pixel_format::bytes_per_pixel(self.color_format).ok_or_else(|| {
             MetalError::Unsupported(format!(

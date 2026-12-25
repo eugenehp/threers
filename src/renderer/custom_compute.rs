@@ -47,7 +47,7 @@ pub(crate) fn compute_module_source(user: &str) -> String {
     let source = super::shader::legacy_shader_source();
     let preamble = source.split("@fragment").next().unwrap_or(source);
     format!(
-        "{preamble}\nstruct ThreersUserData {{ data: array<vec4<f32>, 16>, }};\n\
+        "{preamble}\nstruct ThreersUserData {{ data: array<vec4<f32>, 32>, }};\n\
          @group(1) @binding(1) var<uniform> u_data: ThreersUserData;\n{user}\n"
     )
 }
@@ -87,7 +87,7 @@ impl ComputeCache {
             label: Some("threers compute object"),
             entries: &[
                 uniform(0, mesh_size),
-                uniform(1, 256),
+                uniform(1, (crate::materials::USER_DATA_SLOTS * 16) as u64),
                 storage(2),
                 storage(3),
                 storage(4),

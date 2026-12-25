@@ -221,10 +221,41 @@ export class Vector3 {
     x: number;
     y: number;
     z: number;
+    readonly isVector3: true;
     constructor(x?: number, y?: number, z?: number);
     set(x: number, y?: number, z?: number): this;
+    setScalar(s: number): this;
     copy(v: Vector3): this;
     clone(): Vector3;
+    add(v: Vector3): this;
+    addScalar(s: number): this;
+    addScaledVector(v: Vector3, s: number): this;
+    addVectors(a: Vector3, b: Vector3): this;
+    sub(v: Vector3): this;
+    subVectors(a: Vector3, b: Vector3): this;
+    multiply(v: Vector3): this;
+    multiplyScalar(s: number): this;
+    divideScalar(s: number): this;
+    negate(): this;
+    dot(v: Vector3): number;
+    cross(v: Vector3): this;
+    crossVectors(a: Vector3, b: Vector3): this;
+    length(): number;
+    lengthSq(): number;
+    manhattanLength(): number;
+    normalize(): this;
+    setLength(l: number): this;
+    lerp(v: Vector3, t: number): this;
+    distanceTo(v: Vector3): number;
+    distanceToSquared(v: Vector3): number;
+    angleTo(v: Vector3): number;
+    reflect(normal: Vector3): this;
+    applyQuaternion(q: Quaternion): this;
+    applyMatrix4(m: { elements: ArrayLike<number> }): this;
+    transformDirection(m: { elements: ArrayLike<number> }): this;
+    equals(v: Vector3): boolean;
+    fromArray(array: ArrayLike<number>, offset?: number): this;
+    toArray(array?: number[], offset?: number): number[];
 }
 
 export class Euler {
@@ -296,6 +327,20 @@ export class PerspectiveCamera implements ThreersHandle {
     lookAt(x: number, y: number, z: number): this;
     lookAt(v: Vector3): this;
     updateProjectionMatrix(): void;
+    setFocalLength(focalLength: number): void;
+    getFocalLength(): number;
+    /** threers: a physical camera's f-number (default 8). Changes nothing by itself. */
+    fStop: number;
+    /** threers: shutter time in seconds (default 1/60). */
+    shutterSpeed: number;
+    /** threers: sensor ISO (default 100). */
+    iso: number;
+    /** threers: the exposure value at ISO 100 of \`fStop\`, \`shutterSpeed\` and \`iso\`. */
+    getEv100(): number;
+    /** threers: scene luminance (cd/m²) to the image's linear value, 1 where the sensor saturates. */
+    getExposure(): number;
+    /** threers: focal length / 2N, in millimetres. */
+    getApertureRadius(): number;
 }
 
 export class OrthographicCamera implements ThreersHandle {
@@ -442,14 +487,15 @@ export class WebGLRenderer implements ThreersHandle {
         cam?: unknown,
         p3?: [number, number, number, number],
     ): void;
+    /** RGBA rows; a \`HalfFloatType\` target reads back as half floats (\`Uint16Array\`). */
     readRenderTargetPixels(
         target: WebGLRenderTarget,
         x: number,
         y: number,
         width: number,
         height: number,
-        buffer?: Uint8Array,
-    ): Promise<Uint8Array | void>;
+        buffer?: Uint8Array | Uint16Array,
+    ): Promise<Uint8Array | Uint16Array | void>;
 }
 
 export type WebGPURenderer = WebGLRenderer;
@@ -577,6 +623,8 @@ export interface WebGLRenderTargetOptions {
 
 export class OrbitControls {
     constructor(camera: PerspectiveCamera, domElement?: HTMLElement | null);
+    /** Whether the controls respond to input (three.js \`enabled\`). */
+    enabled: boolean;
     target: Vector3;
     enableDamping: boolean;
     dampingFactor: number;
@@ -696,6 +744,15 @@ export class TransformControls extends Object3D {
     pointerUp(pointer: { x: number; y: number; button: number } | null): void;
     dispose(): void;
 }
+
+/** An image's visibility amplitude (what an interferometer samples): \`|V| / |V(0)|\`
+ *  on a \`size × size\` grid, zero frequency at its centre; cell \`k\` from it is
+ *  \`k / size\` cycles a pixel. */
+export function imageVisibility(
+    values: ArrayLike<number>,
+    width: number,
+    height: number,
+): { size: number; amplitude: Float32Array };
 
 /** Speed remapping: \`'linear' | 'smooth' | 'smoother' | 'inOut' | easing name\`. */
 export function speedRamp(
@@ -1377,10 +1434,96 @@ export class CubeTexture extends Texture {}
 
 /** three.js \`DataTexture\`: raw pixels, RGBA8 unless \`format\` / \`type\` say otherwise. */
 export class DataTexture extends Texture {
+    /** \`type\` HalfFloatType with a Uint16Array, or FloatType with a Float32Array: linear HDR (kept as half floats). */
     constructor(data?: ArrayBufferView | null, width?: number, height?: number, format?: number, type?: number);
     format: number;
     type: number;
+    image: { data: ArrayBufferView; width: number; height: number };
 }
+
+/** threers: the aperture's diffraction over the whole frame, convolved through an FFT. */
+export interface GlarePassParameters {
+    intensity?: number;
+    /** The first dark ring's radius at 550 nm, in frame pixels. */
+    size?: number;
+    /** Straight blades; below 3, round. */
+    blades?: number;
+    rotation?: number;
+    obstruction?: number;
+    vanes?: number;
+    vaneWidth?: number;
+    spectral?: boolean;
+    scatter?: number;
+    /** FFT grid size, a power of two (64–2048). */
+    resolution?: number;
+}
+export class GlarePass implements ThreersHandle, Pass {
+    _w?: unknown;
+    constructor(options?: GlarePassParameters);
+    enabled: boolean;
+    needsSwap: boolean;
+    renderToScreen: boolean;
+    intensity: number;
+    size: number;
+    blades: number;
+    rotation: number;
+    obstruction: number;
+    vanes: number;
+    vaneWidth: number;
+    spectral: boolean;
+    scatter: number;
+    resolution: number;
+    setSize(width: number, height: number): void;
+    dispose(): void;
+}
+
+/** threers: progressive rendering in place of a RenderPass, into a 32-bit mean. */
+export interface AccumulatePassParameters {
+    jitter?: boolean;
+    /** 0: no limit. */
+    maxSamples?: number;
+    autoReset?: boolean;
+}
+export class AccumulatePass implements ThreersHandle, Pass {
+    _w?: unknown;
+    constructor(scene: Scene, camera: PerspectiveCamera | OrthographicCamera, options?: AccumulatePassParameters);
+    enabled: boolean;
+    needsSwap: boolean;
+    renderToScreen: boolean;
+    scene: Scene;
+    camera: PerspectiveCamera | OrthographicCamera;
+    jitter: boolean;
+    maxSamples: number;
+    autoReset: boolean;
+    /** Samples in the mean (read-only). */
+    readonly samples: number;
+    /** The mean (linear, half-float); null before the first frame. */
+    readonly renderTarget: WebGLRenderTarget | null;
+    reset(): void;
+    setSize(width: number, height: number): void;
+    dispose(): void;
+}
+
+export interface EXRExporterOptions {
+    /** HalfFloatType (default) or FloatType. */
+    type?: number;
+    /** NO_COMPRESSION, ZIPS_COMPRESSION or ZIP_COMPRESSION (default). */
+    compression?: number;
+    /** threers: convert linear sRGB to ACEScg and record its primaries. */
+    colorSpace?: 'acescg';
+    /** threers: render passes as \`name.R\` … channels: targets, or RGBA pixels already read (top row first). */
+    layers?: Record<string, WebGLRenderTarget | Uint16Array | Float32Array>;
+    /** threers: layers written as they are under \`colorSpace\` (depths, redshifts, IDs). */
+    dataLayers?: string[];
+}
+/** three.js \`EXRExporter\`. */
+export class EXRExporter {
+    parse(texture: DataTexture, options?: EXRExporterOptions): Uint8Array;
+    parse(renderer: WebGLRenderer, renderTarget: WebGLRenderTarget, options?: EXRExporterOptions): Promise<Uint8Array>;
+}
+export const NO_COMPRESSION: 0;
+export const ZIPS_COMPRESSION: 2;
+export const ZIP_COMPRESSION: 3;
 
 export class CanvasTexture extends Texture {}
 
@@ -1643,7 +1786,7 @@ export function exportAndDownloadSceneVideo(
 
 const manualNames = new Set(
     MANUAL.split('\n')
-        .map((line) => line.match(/^export (?:class|interface|type|function) (\w+)/))
+        .map((line) => line.match(/^export (?:class|interface|type|function|const) (\w+)/))
         .filter(Boolean)
         .map((m) => m[1]),
 );

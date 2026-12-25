@@ -123,6 +123,14 @@ fn postfx_msl() -> &'static Result<(String, String, String), String> {
 fn metal_format(format: wgpu::TextureFormat) -> NSUInteger {
     match format {
         wgpu::TextureFormat::Rgba16Float => pixel_format::RGBA16_FLOAT,
+        // The float formats as they are: a pass that asks for 32 bits needs
+        // them (an accumulated mean, an FFT grid), where an 8-bit target
+        // would clamp it to 0–1.
+        wgpu::TextureFormat::Rgba32Float => pixel_format::RGBA32_FLOAT,
+        wgpu::TextureFormat::Rg32Float => pixel_format::RG32_FLOAT,
+        wgpu::TextureFormat::R32Float => pixel_format::R32_FLOAT,
+        wgpu::TextureFormat::Rg16Float => pixel_format::RG16_FLOAT,
+        wgpu::TextureFormat::R16Float => pixel_format::R16_FLOAT,
         wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
             pixel_format::BGRA8_UNORM_SRGB
         }
@@ -130,10 +138,23 @@ fn metal_format(format: wgpu::TextureFormat) -> NSUInteger {
     }
 }
 
+/// Whether a Metal pixel format holds 32-bit floats.
+fn is_float32(format: NSUInteger) -> bool {
+    matches!(
+        format,
+        pixel_format::RGBA32_FLOAT | pixel_format::RG32_FLOAT | pixel_format::R32_FLOAT
+    )
+}
+
 /// The wgpu format with the same storage as a Metal one, for the clear rule.
 fn wgpu_equivalent(format: NSUInteger) -> wgpu::TextureFormat {
     match format {
         pixel_format::RGBA16_FLOAT => wgpu::TextureFormat::Rgba16Float,
+        pixel_format::RGBA32_FLOAT => wgpu::TextureFormat::Rgba32Float,
+        pixel_format::RG32_FLOAT => wgpu::TextureFormat::Rg32Float,
+        pixel_format::R32_FLOAT => wgpu::TextureFormat::R32Float,
+        pixel_format::RG16_FLOAT => wgpu::TextureFormat::Rg16Float,
+        pixel_format::R16_FLOAT => wgpu::TextureFormat::R16Float,
         pixel_format::BGRA8_UNORM_SRGB => wgpu::TextureFormat::Bgra8UnormSrgb,
         _ => wgpu::TextureFormat::Rgba8UnormSrgb,
     }
@@ -385,6 +406,18 @@ impl MetalPostFx {
         } else {
             self.nearest.id()
         };
+        // A 32-bit float input through a nearest sampler: Metal filters such
+        // a texture only where the device allows it, and reads zero
+        // otherwise. Same-size reads land on texel centres, so it is exact.
+        let input_is_f32 = self
+            .targets
+            .get(&op.input)
+            .is_some_and(|r| is_float32(r.rt.color_format()));
+        let input_sampler = if input_is_f32 {
+            self.nearest.id()
+        } else {
+            self.linear.id()
+        };
         let clear =
             (op.blend == PostFxBlend::Replace).then(|| clear_color(op.clear, out_format, display));
         let _pool = AutoreleasePool::new();
@@ -401,7 +434,7 @@ impl MetalPostFx {
             {
                 let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), tex, slot);
             }
-            for (slot, s) in [self.linear.id(), aux, self.noise_sampler.id()]
+            for (slot, s) in [input_sampler, aux, self.noise_sampler.id()]
                 .into_iter()
                 .enumerate()
             {
@@ -756,6 +789,200 @@ impl PostBackend for MetalPostBackend<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::postprocessing::kinds;
+
+    /// The glare's FFT kinds on Metal, into 32-bit grids and into half-float
+    /// ones, against a direct DFT: each Stockham stage's output read back.
+    #[test]
+    fn glare_fft_kinds_transform_on_metal() {
+        let Ok(device) = MetalDevice::new() else {
+            eprintln!("skipping: no Metal device");
+            return;
+        };
+        let mut fx = MetalPostFx::new(&device).expect("post-fx");
+        fx.prepare().expect("shader");
+        let n = 16u32;
+        let src = fx
+            .register(n, n, wgpu::TextureFormat::Rgba16Float)
+            .expect("source");
+        let px = |i: u32| {
+            let (x, y) = ((i % n) as f32, (i / n) as f32);
+            [
+                (x * 0.37 + y * 0.11).sin() * 0.5 + 0.5,
+                (x * y * 0.05).cos() * 0.5 + 0.5,
+                0.25,
+                1.0,
+            ]
+        };
+        let texels: Vec<[f32; 4]> = (0..n * n).map(px).collect();
+        fx.upload_f16(src.id(), &texels).expect("upload");
+        // The DFT of R + iG (two channels), x then y, forward (e^-i).
+        let dft = |c: usize| -> Vec<(f64, f64)> {
+            let v: Vec<(f64, f64)> = texels
+                .iter()
+                .map(|t| {
+                    if c == 0 {
+                        (t[0] as f64, t[1] as f64)
+                    } else {
+                        (t[2] as f64, 0.0)
+                    }
+                })
+                .collect();
+            let nn = n as usize;
+            let mut out = vec![(0.0, 0.0); nn * nn];
+            for ky in 0..nn {
+                for kx in 0..nn {
+                    let (mut re, mut im) = (0.0, 0.0);
+                    for y in 0..nn {
+                        for x in 0..nn {
+                            let a = -2.0 * std::f64::consts::PI * ((kx * x + ky * y) as f64)
+                                / nn as f64;
+                            let (vr, vi) = v[y * nn + x];
+                            re += vr * a.cos() - vi * a.sin();
+                            im += vr * a.sin() + vi * a.cos();
+                        }
+                    }
+                    out[ky * nn + kx] = (re, im);
+                }
+            }
+            out
+        };
+        let (want0, want1) = (dft(0), dft(1));
+        let half = |b: u16| crate::three_shim::geometry::from_half(b) as f64;
+        for format in [
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureFormat::Rgba16Float,
+        ] {
+            let grids = [
+                fx.register(n, n, format).expect("grid"),
+                fx.register(n, n, format).expect("grid"),
+            ];
+            let read = |fx: &MetalPostFx, id: u32| -> Vec<[f64; 4]> {
+                let raw = fx.targets[&id].rt.read_raw(&fx.device).expect("readback");
+                if format == wgpu::TextureFormat::Rgba32Float {
+                    raw.chunks_exact(16)
+                        .map(|c| {
+                            std::array::from_fn(|k| {
+                                f32::from_le_bytes(c[k * 4..k * 4 + 4].try_into().unwrap()) as f64
+                            })
+                        })
+                        .collect()
+                } else {
+                    raw.chunks_exact(8)
+                        .map(|c| {
+                            std::array::from_fn(|k| {
+                                half(u16::from_le_bytes([c[k * 2], c[k * 2 + 1]]))
+                            })
+                        })
+                        .collect()
+                }
+            };
+            let mut op = PostFxOp::new(kinds::GLARE_PACK, src.id());
+            op.blend = PostFxBlend::Overwrite;
+            op.p3 = [n as f32, n as f32, 1.0, 1.0];
+            fx.run(&op, grids[0].id()).expect("pack");
+            let packed = read(&fx, grids[0].id());
+            let worst_pack = packed
+                .iter()
+                .zip(&texels)
+                .map(|(p, t)| (p[0] - t[0] as f64).abs().max((p[2] - t[2] as f64).abs()))
+                .fold(0.0, f64::max);
+            assert!(worst_pack < 1e-3, "{format:?}: pack off by {worst_pack}");
+            let log2n = n.trailing_zeros();
+            let mut at = 0;
+            for axis in 0..2 {
+                for stage in 0..log2n {
+                    let mut op = PostFxOp::new(kinds::GLARE_STAGE, grids[at].id());
+                    op.blend = PostFxBlend::Overwrite;
+                    op.p2 = [n as f32, stage as f32, axis as f32, -1.0];
+                    fx.run(&op, grids[1 - at].id()).expect("stage");
+                    at = 1 - at;
+                }
+            }
+            let got = read(&fx, grids[at].id());
+            let mut worst = 0.0f64;
+            for (i, g) in got.iter().enumerate() {
+                let (a, b) = (want0[i], want1[i]);
+                let e = (g[0] - a.0)
+                    .abs()
+                    .max((g[1] - a.1).abs())
+                    .max((g[2] - b.0).abs())
+                    .max((g[3] - b.1).abs());
+                worst = worst.max(e);
+            }
+            eprintln!(
+                "{format:?}: worst error after the forward FFT {worst:.5} (DC {:.3})",
+                want0[0].0
+            );
+            // Half floats round to about 1e-3 of the DC (~140).
+            let tol = if format == wgpu::TextureFormat::Rgba32Float {
+                1e-2
+            } else {
+                0.5
+            };
+            assert!(worst < tol, "{format:?}: the FFT is off by up to {worst}");
+        }
+    }
+
+    /// A 32-bit float target written by a post-fx draw and read by another
+    /// (AccumulatePass's mean on Metal: the transition kind into it, a copy
+    /// out of it) keeps its values.
+    #[test]
+    fn float32_targets_round_trip_on_metal() {
+        let Ok(device) = MetalDevice::new() else {
+            eprintln!("skipping: no Metal device");
+            return;
+        };
+        let mut fx = MetalPostFx::new(&device).expect("post-fx");
+        fx.prepare().expect("shader");
+        let n = 8u32;
+        let src = fx
+            .register(n, n, wgpu::TextureFormat::Rgba16Float)
+            .expect("source");
+        fx.upload_f16(src.id(), &vec![[0.25, 0.5, 2.0, 1.0]; (n * n) as usize])
+            .expect("upload");
+        let mean = fx
+            .register(n, n, wgpu::TextureFormat::Rgba32Float)
+            .expect("mean");
+        let out = fx
+            .register(n, n, wgpu::TextureFormat::Rgba16Float)
+            .expect("out");
+        let f32_at0 = |fx: &MetalPostFx, id: u32| -> [f32; 4] {
+            let raw = fx.targets[&id].rt.read_raw(&fx.device).expect("readback");
+            std::array::from_fn(|k| f32::from_le_bytes(raw[k * 4..k * 4 + 4].try_into().unwrap()))
+        };
+        let f16_at0 = |fx: &MetalPostFx, id: u32| -> [f32; 4] {
+            let raw = fx.targets[&id].rt.read_raw(&fx.device).expect("readback");
+            std::array::from_fn(|k| {
+                crate::three_shim::geometry::from_half(u16::from_le_bytes([
+                    raw[k * 2],
+                    raw[k * 2 + 1],
+                ])) as f32
+            })
+        };
+        // mean ← mix(mean, sample, 1): the sample.
+        let mut op = PostFxOp::new(kinds::TRANSITION, src.id());
+        op.normal = mean.id();
+        op.p2 = [1.0, 0.0, 0.0, 0.0];
+        op.blend = PostFxBlend::Overwrite;
+        fx.run(&op, mean.id()).expect("transition");
+        let m = f32_at0(&fx, mean.id());
+        assert!(
+            (m[0] - 0.25).abs() < 1e-3 && (m[2] - 2.0).abs() < 1e-3,
+            "transition into 32-bit: {m:?}"
+        );
+        let mut op = PostFxOp::new(kinds::COPY, mean.id());
+        op.p2 = [1.0, 0.0, 0.0, 0.0];
+        op.blend = PostFxBlend::Overwrite;
+        fx.run(&op, out.id()).expect("copy");
+        let o = f16_at0(&fx, out.id());
+        assert!(
+            (o[0] - 0.25).abs() < 1e-3 && (o[2] - 2.0).abs() < 1e-2,
+            "copy out of 32-bit: {o:?}"
+        );
+    }
+
     #[test]
     fn postfx_shader_translates_to_msl() {
         let (msl, vs, fs) = super::postfx_msl()

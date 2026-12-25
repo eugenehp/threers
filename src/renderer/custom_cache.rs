@@ -16,7 +16,7 @@
 //!   storage upload it once.
 //!
 //! The uniform block is compared by value each frame and written when it
-//! differs — 256 bytes, cheaper to compare than to version. A storage field is
+//! differs — 512 bytes, cheaper to compare than to version. A storage field is
 //! recognised by its allocation and length, plus a revision the caller bumps
 //! for in-place edits; live storage by its version, with recent ranges logged
 //! so a range update uploads only the range. A buffer is recreated only when
@@ -116,7 +116,7 @@ struct MatGpu {
     last_frame: u64,
     uniform: wgpu::Buffer,
     /// What `uniform` holds; `None` until the first write.
-    data: Option<[[f32; 4]; 16]>,
+    data: Option<[[f32; 4]; crate::materials::USER_DATA_SLOTS]>,
     fields: [FieldGpu; 3],
     bind_groups: HashMap<usize, BgEntry>,
 }
@@ -282,7 +282,7 @@ impl CustomCache {
         if !self.mats.contains_key(&id) {
             let uniform = ctx.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("threers user uniform"),
-                size: (16 * 16) as u64,
+                size: (crate::materials::USER_DATA_SLOTS * 16) as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -324,7 +324,7 @@ impl CustomCache {
             if !same {
                 ctx.queue
                     .write_buffer(&mat.uniform, 0, bytemuck::bytes_of(&data));
-                stats.bytes_uploaded += 256;
+                stats.bytes_uploaded += std::mem::size_of_val(&data) as u64;
                 mat.data = Some(data);
             }
             for (slot, k) in key.iter_mut().take(3).enumerate() {

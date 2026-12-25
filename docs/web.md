@@ -213,7 +213,7 @@ the renderer's preamble, which is documented in full in
   @builtin(vertex_index) vi: u32) -> VsOut`. Start from `standard_vertex(in)`
   and change what you need.
 - `uniforms` is a `Float32Array` of up to 64 floats, read as
-  `u_data.data[i]` (sixteen `vec4`s). Update it with `setUniforms(array)`.
+  `u_data.data[i]` (thirty-two `vec4`s, 128 floats). Update it with `setUniforms(array)`.
 - `storage0..2` are float arrays, read as `s0(i)`, `s1(i)`, `s2(i)`. These
   work on WebGPU and WebGL2 alike; on WebGL2 they are a texture underneath, so
   do not read `u_s0` directly. `setStorage(slot, array)` replaces one, and
@@ -437,3 +437,57 @@ CSG in the browser (after `BVH_CSG=1` build):
 import { installBvhCsg, Brush, Evaluator, ADDITION } from '/web/bvh-csg-addon.js';
 installBvhCsg(THREE);
 ```
+
+## Physically based optics, progressive stills and EXR
+
+Three of threers's own passes and an exporter for images that should look
+photographed rather than rendered:
+
+```js
+const composer = new THREE.EffectComposer(renderer);
+const still = new THREE.AccumulatePass(scene, camera, { maxSamples: 1024 });
+composer.addPass(still);                         // in place of a RenderPass
+composer.addPass(new THREE.GlarePass({ blades: 6, size: 2.5, scatter: 0.02 }));
+composer.addPass(new THREE.OutputPass());
+
+camera.fStop = 8; camera.shutterSpeed = 1 / 125; camera.iso = 200;
+renderer.toneMappingExposure = sceneNitsPerUnit * camera.getExposure();
+
+// Later, once `still.samples` is high enough:
+const bytes = await new THREE.EXRExporter().parse(renderer, still.renderTarget, {
+    colorSpace: 'acescg',
+});
+```
+
+- **`AccumulatePass(scene, camera, { jitter, maxSamples, autoReset })`** draws
+  the scene once a frame, a sub-pixel off each time, into a running mean in
+  32-bit floats. A still keeps improving for thousands of samples. Anything
+  else that varies per frame averages too: let a shader read a frame counter
+  to pick a point on a lens, or set its `time` to a random instant within the
+  shutter, and the mean has depth of field or motion blur. Call `reset()` when
+  something other than the camera changes the picture; the camera is watched
+  for you.
+- **`GlarePass({ intensity, size, blades, rotation, obstruction, vanes,
+  vaneWidth, spectral, scatter, resolution })`** convolves the frame with the
+  aperture's diffraction pattern through an FFT. Every pixel diffracts in
+  proportion to its brightness, so only what is very bright throws visible
+  rings and spikes. `size` is the radius of the first dark ring at 550 nm, in
+  frame pixels; `intensity` 1 adds the light the aperture really scatters
+  outside that ring. Changing an aperture parameter rebuilds the kernel on the
+  CPU (about 50 ms natively at the default resolution of 512).
+- **`EXRExporter`** writes three.js's EXR. threers adds `colorSpace: 'acescg'`
+  (converted primaries, recorded in the file), `layers` (render passes as
+  `name.R`, `name.G`, … from more targets, or from RGBA pixels already read
+  back) and `dataLayers` (passes such as depth left unconverted).
+- **`PerspectiveCamera.fStop`, `.shutterSpeed`, `.iso`** with `getEv100()`,
+  `getExposure()` (cd/m² to linear, 1 at sensor saturation) and
+  `getApertureRadius()` (millimetres). They do not change the render by
+  themselves; feed `getExposure()` to `renderer.toneMappingExposure`.
+- **`new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.HalfFloatType)`**
+  (a `Uint16Array`, or `FloatType` with a `Float32Array`) is a linear HDR
+  texture, mipmapped like any other — a sky with real stars in it.
+
+Both passes run on every backend. On the native Metal backend they go
+through the shared post-fx shader instead of their own pipelines:
+`AccumulatePass` keeps its mean in 32-bit targets, and `GlarePass` runs its
+FFT over 32-bit grids, within 1/255 of the wgpu result.

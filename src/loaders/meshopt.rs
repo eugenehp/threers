@@ -234,8 +234,8 @@ fn decode_vertex_buffer(
                 continue;
             }
             if control == 3 {
-                let raw = reader.slice(block)?.to_vec();
-                deltas[delta_base..delta_base + block].copy_from_slice(&raw);
+                let raw = reader.slice(block)?;
+                deltas[delta_base..delta_base + block].copy_from_slice(raw);
                 continue;
             }
 
@@ -255,7 +255,7 @@ fn decode_vertex_buffer(
                     // Sentinel encodings: the packed value is the delta unless
                     // it is all ones, which means "read a whole byte instead".
                     1 => {
-                        let packed = reader.slice(2)?.to_vec();
+                        let packed = reader.slice(2)?;
                         for m in 0..16 {
                             let mut d = (packed[m >> 3] >> (m & 7)) & 1;
                             if d == 1 {
@@ -265,7 +265,7 @@ fn decode_vertex_buffer(
                         }
                     }
                     2 => {
-                        let packed = reader.slice(4)?.to_vec();
+                        let packed = reader.slice(4)?;
                         for m in 0..16 {
                             let shift = 6 - ((m & 3) << 1);
                             let mut d = (packed[m >> 2] >> shift) & 3;
@@ -276,7 +276,7 @@ fn decode_vertex_buffer(
                         }
                     }
                     4 => {
-                        let packed = reader.slice(8)?.to_vec();
+                        let packed = reader.slice(8)?;
                         for m in 0..16 {
                             let shift = 4 - ((m & 1) << 2);
                             let mut d = (packed[m >> 1] >> shift) & 0x0f;
@@ -287,7 +287,7 @@ fn decode_vertex_buffer(
                         }
                     }
                     _ => {
-                        let raw = reader.slice(16)?.to_vec();
+                        let raw = reader.slice(16)?;
                         for (m, v) in raw.iter().enumerate() {
                             set(&mut deltas, out + m, *v);
                         }
@@ -296,58 +296,74 @@ fn decode_vertex_buffer(
             }
         }
 
-        // Deltas are now a plane per byte; fold them into vertices.
-        for element in 0..block {
-            let vertex = base + element;
-            for group in (0..stride).step_by(4) {
-                let mode = if version == 0 {
-                    0
-                } else {
-                    channels[group >> 2] & 3
-                };
-                match mode {
-                    // Byte deltas, zigzagged, against the previous vertex.
-                    0 => {
-                        for byte in group..group + 4 {
-                            let d = dezig(deltas[byte * block + element] as u32) as u8;
-                            let v = last[byte].wrapping_add(d);
-                            last[byte] = v;
-                            put(target, vertex * stride + byte, v);
+        // Deltas are now a plane per byte; fold them into vertices a channel
+        // (4 bytes, one mode) at a time, down each plane (channels are
+        // independent, so this is the vertex-by-vertex order's result without
+        // its per-byte mode test and bounds check).
+        let out = target
+            .get_mut(base * stride..(base + block) * stride)
+            .ok_or(MeshoptError::BadParameters)?;
+        for group in (0..stride).step_by(4) {
+            let mode = if version == 0 {
+                0
+            } else {
+                channels[group >> 2] & 3
+            };
+            match mode {
+                // Byte deltas, zigzagged, against the previous vertex.
+                0 => {
+                    for byte in group..group + 4 {
+                        let plane = &deltas[byte * block..(byte + 1) * block];
+                        let mut v = last[byte];
+                        for (element, &d) in plane.iter().enumerate() {
+                            v = v.wrapping_add(dezig(d as u32) as u8);
+                            out[element * stride + byte] = v;
                         }
+                        last[byte] = v;
                     }
-                    // 16-bit deltas across each pair of bytes.
-                    1 => {
-                        for byte in (group..group + 4).step_by(2) {
-                            let packed = deltas[byte * block + element] as u32
-                                | ((deltas[(byte + 1) * block + element] as u32) << 8);
-                            let d = dezig(packed) as u16;
-                            let was = last[byte] as u16 | ((last[byte + 1] as u16) << 8);
-                            let v = was.wrapping_add(d);
-                            last[byte] = v as u8;
-                            last[byte + 1] = (v >> 8) as u8;
-                            put(target, vertex * stride + byte, v as u8);
-                            put(target, vertex * stride + byte + 1, (v >> 8) as u8);
+                }
+                // 16-bit deltas across each pair of bytes.
+                1 => {
+                    for byte in (group..group + 4).step_by(2) {
+                        let lo = &deltas[byte * block..(byte + 1) * block];
+                        let hi = &deltas[(byte + 1) * block..(byte + 2) * block];
+                        let mut v = last[byte] as u16 | ((last[byte + 1] as u16) << 8);
+                        for element in 0..block {
+                            let d = dezig(lo[element] as u32 | ((hi[element] as u32) << 8)) as u16;
+                            v = v.wrapping_add(d);
+                            out[element * stride + byte] = v as u8;
+                            out[element * stride + byte + 1] = (v >> 8) as u8;
                         }
+                        last[byte] = v as u8;
+                        last[byte + 1] = (v >> 8) as u8;
                     }
-                    // 32-bit XOR against a rotation of the delta, which is how
-                    // float mantissas compress when the exponent is stable.
-                    2 => {
+                }
+                // 32-bit XOR against a rotation of the delta, which is how
+                // float mantissas compress when the exponent is stable.
+                2 => {
+                    let rot = (channels[group >> 2] >> 4) as u32 % 32;
+                    let mut was = u32::from_le_bytes([
+                        last[group],
+                        last[group + 1],
+                        last[group + 2],
+                        last[group + 3],
+                    ]);
+                    for element in 0..block {
                         let mut d = 0u32;
-                        let mut was = 0u32;
                         for i in 0..4 {
                             d |= (deltas[(group + i) * block + element] as u32) << (8 * i);
-                            was |= (last[group + i] as u32) << (8 * i);
                         }
-                        let rot = (channels[group >> 2] >> 4) as u32;
-                        let v = was ^ d.rotate_right(rot % 32);
-                        for i in 0..4 {
-                            let b = (v >> (8 * i)) as u8;
-                            last[group + i] = b;
-                            put(target, vertex * stride + group + i, b);
-                        }
+                        was ^= d.rotate_right(rot);
+                        let x = was.to_le_bytes();
+                        let at = element * stride + group;
+                        out[at] = x[0];
+                        out[at + 1] = x[1];
+                        out[at + 2] = x[2];
+                        out[at + 3] = x[3];
                     }
-                    _ => return Err(MeshoptError::BadParameters),
+                    last[group..group + 4].copy_from_slice(&was.to_le_bytes());
                 }
+                _ => return Err(MeshoptError::BadParameters),
             }
         }
         base += block;
@@ -356,12 +372,6 @@ fn decode_vertex_buffer(
 }
 
 fn set(buffer: &mut [u8], at: usize, value: u8) {
-    if let Some(slot) = buffer.get_mut(at) {
-        *slot = value;
-    }
-}
-
-fn put(buffer: &mut [u8], at: usize, value: u8) {
     if let Some(slot) = buffer.get_mut(at) {
         *slot = value;
     }
@@ -397,8 +407,7 @@ fn decode_index_buffer(
     // One code byte per triangle, straight after the header.
     let codes = source
         .get(1..1 + triangles)
-        .ok_or(MeshoptError::Truncated)?
-        .to_vec();
+        .ok_or(MeshoptError::Truncated)?;
     let codeaux_at = source
         .len()
         .checked_sub(16)
@@ -406,45 +415,44 @@ fn decode_index_buffer(
 
     let mut next: u32 = 0;
     let mut last: u32 = 0;
-    let mut edges = [0u32; 32];
-    let mut vertices = [0u32; 16];
+    // The last 16 edges and vertices, as rings: entry `k` is the k-th newest
+    // (a FIFO that shifted every entry on each push cost most of the decode).
+    let mut edges = Ring::<[u32; 2]>::default();
+    let mut vertices = Ring::<u32>::default();
     let mut out = 0usize;
 
-    for &code in &codes {
+    for &code in codes {
         let (hi, lo) = (code >> 4, code & 0x0f);
 
         let (a, b, c) = if hi < 0x0f {
-            let a = edges[(hi as usize) << 1];
-            let b = edges[((hi as usize) << 1) + 1];
+            let [a, b] = edges.get(hi as usize);
             let c = match lo {
                 0x00 => {
                     let c = next;
                     next += 1;
-                    push(&mut vertices, c);
+                    vertices.push(c);
                     c
                 }
-                v if v < 0x0d => vertices[v as usize],
+                v if v < 0x0d => vertices.get(v as usize),
                 0x0d => {
                     last = last.wrapping_sub(1);
-                    push(&mut vertices, last);
+                    vertices.push(last);
                     last
                 }
                 0x0e => {
                     last = last.wrapping_add(1);
-                    push(&mut vertices, last);
+                    vertices.push(last);
                     last
                 }
                 _ => {
                     last = last.wrapping_add(dezig(data.leb128()?));
-                    push(&mut vertices, last);
+                    vertices.push(last);
                     last
                 }
             };
-            // The pushes go in backwards, so the newest edge ends up first.
-            push(&mut edges, b);
-            push(&mut edges, c);
-            push(&mut edges, c);
-            push(&mut edges, a);
+            // The newest edge first: (c, a), then (b, c).
+            edges.push([c, b]);
+            edges.push([a, c]);
             (a, b, c)
         } else if lo < 0x0e {
             // A fresh triangle whose shape comes from the shared table.
@@ -459,28 +467,25 @@ fn decode_index_buffer(
                 next += 1;
                 v
             } else {
-                vertices[(z - 1) as usize]
+                vertices.get((z - 1) as usize)
             };
             let c = if w == 0 {
                 let v = next;
                 next += 1;
                 v
             } else {
-                vertices[(w - 1) as usize]
+                vertices.get((w - 1) as usize)
             };
-            push(&mut vertices, a);
+            vertices.push(a);
             if z == 0 {
-                push(&mut vertices, b);
+                vertices.push(b);
             }
             if w == 0 {
-                push(&mut vertices, c);
+                vertices.push(c);
             }
-            push(&mut edges, a);
-            push(&mut edges, b);
-            push(&mut edges, b);
-            push(&mut edges, c);
-            push(&mut edges, c);
-            push(&mut edges, a);
+            edges.push([b, a]);
+            edges.push([c, b]);
+            edges.push([a, c]);
             (a, b, c)
         } else {
             // Fully spelled out, with the shape byte in the data stream.
@@ -507,7 +512,7 @@ fn decode_index_buffer(
                     last = last.wrapping_add(dezig(data.leb128()?));
                     last
                 }
-                _ => vertices[(z - 1) as usize],
+                _ => vertices.get((z - 1) as usize),
             };
             let c = match w {
                 0 => {
@@ -519,30 +524,68 @@ fn decode_index_buffer(
                     last = last.wrapping_add(dezig(data.leb128()?));
                     last
                 }
-                _ => vertices[(w - 1) as usize],
+                _ => vertices.get((w - 1) as usize),
             };
-            push(&mut vertices, a);
+            vertices.push(a);
             if z == 0 || z == 0x0f {
-                push(&mut vertices, b);
+                vertices.push(b);
             }
             if w == 0 || w == 0x0f {
-                push(&mut vertices, c);
+                vertices.push(c);
             }
-            push(&mut edges, a);
-            push(&mut edges, b);
-            push(&mut edges, b);
-            push(&mut edges, c);
-            push(&mut edges, c);
-            push(&mut edges, a);
+            edges.push([b, a]);
+            edges.push([c, b]);
+            edges.push([a, c]);
             (a, b, c)
         };
 
-        for v in [a, b, c] {
-            write_index(target, out, stride, v);
-            out += 1;
+        // a triangle at a time; 32-bit indices byte by byte into one
+        // 12-byte window (a short slice copy, as `write_index` makes, and an
+        // iterator over the three are calls in the size-tuned wasm build)
+        if stride == 4 {
+            if let Some(s) = target.get_mut(out * 4..out * 4 + 12) {
+                put_u32(s, 0, a);
+                put_u32(s, 4, b);
+                put_u32(s, 8, c);
+            }
+        } else {
+            write_index(target, out, stride, a);
+            write_index(target, out + 1, stride, b);
+            write_index(target, out + 2, stride, c);
         }
+        out += 3;
     }
     Ok(())
+}
+
+/// `v` as 4 little-endian bytes at `s[at..at + 4]`, byte by byte.
+#[inline(always)]
+fn put_u32(s: &mut [u8], at: usize, v: u32) {
+    let x = v.to_le_bytes();
+    s[at] = x[0];
+    s[at + 1] = x[1];
+    s[at + 2] = x[2];
+    s[at + 3] = x[3];
+}
+
+/// 16 entries in a ring: `push` overwrites the oldest, `get(k)` is the
+/// k-th newest (0 the newest), as meshoptimizer's decoder keeps its FIFOs.
+#[derive(Default)]
+struct Ring<T: Copy + Default> {
+    items: [T; 16],
+    at: usize,
+}
+
+impl<T: Copy + Default> Ring<T> {
+    #[inline(always)]
+    fn push(&mut self, v: T) {
+        self.items[self.at] = v;
+        self.at = (self.at + 1) & 15;
+    }
+    #[inline(always)]
+    fn get(&self, k: usize) -> T {
+        self.items[(self.at + 15 - (k & 15)) & 15]
+    }
 }
 
 /// A plain index sequence — two interleaved running values, LEB128 deltas.
@@ -581,14 +624,6 @@ fn write_index(target: &mut [u8], slot: usize, stride: usize, value: u32) {
     } else if let Some(s) = target.get_mut(at..at + 4) {
         s.copy_from_slice(&value.to_le_bytes());
     }
-}
-
-/// The FIFOs shift rather than wrap: entry 0 is always the newest.
-fn push(fifo: &mut [u32], value: u32) {
-    for i in (1..fifo.len()).rev() {
-        fifo[i] = fifo[i - 1];
-    }
-    fifo[0] = value;
 }
 
 // ---- Filters ----
@@ -1308,5 +1343,47 @@ mod tests {
         );
         // Out of range: left alone.
         assert_eq!(optimize_vertex_cache(&[0, 1, 9], 3, 16), vec![0, 1, 9]);
+    }
+
+    /// A version-1 stream (which the encoder here never writes) with a
+    /// 16-bit channel and a rotated-XOR channel, its delta planes stored
+    /// verbatim: decodes as the channels' rules applied vertex by vertex.
+    #[test]
+    fn version_1_channels_decode_vertex_by_vertex() {
+        let (count, stride) = (20usize, 8usize);
+        let channels = [0x01u8, 0x52]; // 16-bit deltas; XOR rotated right 5
+        let base: Vec<u8> = (0..stride as u8)
+            .map(|i| i.wrapping_mul(37).wrapping_add(11))
+            .collect();
+        // planes of deltas, one per byte of the vertex
+        let planes: Vec<Vec<u8>> = (0..stride)
+            .map(|b| {
+                (0..count)
+                    .map(|e| ((e * 29 + b * 53 + e * e * 7) % 256) as u8)
+                    .collect()
+            })
+            .collect();
+        let mut source = vec![0xa1];
+        source.extend([0xff; 2]); // every plane stored verbatim (control 3)
+        planes.iter().for_each(|p| source.extend(p));
+        source.extend(&base);
+        source.extend(channels);
+        let mut want = vec![0u8; count * stride];
+        let mut last = base.clone();
+        for e in 0..count {
+            for byte in [0, 2] {
+                let d = dezig(planes[byte][e] as u32 | ((planes[byte + 1][e] as u32) << 8)) as u16;
+                let v = (last[byte] as u16 | ((last[byte + 1] as u16) << 8)).wrapping_add(d);
+                last[byte..byte + 2].copy_from_slice(&v.to_le_bytes());
+            }
+            let d = (0..4).fold(0u32, |a, i| a | (planes[4 + i][e] as u32) << (8 * i));
+            let was = u32::from_le_bytes([last[4], last[5], last[6], last[7]]);
+            last[4..8].copy_from_slice(&(was ^ d.rotate_right(5)).to_le_bytes());
+            want[e * stride..(e + 1) * stride].copy_from_slice(&last);
+        }
+        assert_eq!(
+            decode(count, stride, &source, Mode::Attributes, Filter::None).unwrap(),
+            want
+        );
     }
 }

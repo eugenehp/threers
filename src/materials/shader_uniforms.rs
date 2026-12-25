@@ -1,7 +1,7 @@
 //! Named uniforms for a [`ShaderMaterial`](super::ShaderMaterial): three.js's
-//! `uniforms: { time: { value: 0 } }` over threers' sixty-four-float block.
+//! `uniforms: { time: { value: 0 } }` over threers' 128-float block.
 //!
-//! The block a custom shader reads is `u_data.data[0..16]`, sixteen `vec4`s,
+//! The block a custom shader reads is `u_data.data[0..32]`, thirty-two `vec4`s,
 //! and the only way to use it used to be by hand: put `time` at float 0, the
 //! tint at floats 4 to 6, and write `u_data.data[1].xyz` in the shader. That is
 //! two places to keep in step and nothing that says when they drift. A
@@ -224,8 +224,8 @@ pub struct UniformLayout {
 }
 
 impl UniformLayout {
-    /// The floats a block holds: sixteen `vec4`s.
-    pub const CAPACITY: usize = 64;
+    /// The floats a block holds: thirty-two `vec4`s.
+    pub const CAPACITY: usize = super::shader_material::USER_DATA_SLOTS * 4;
 
     /// Place `fields` in order.
     pub fn new<S: Into<String>>(
@@ -338,20 +338,19 @@ mod tests {
     #[test]
     fn refuses_what_does_not_fit_and_says_which() {
         use UniformKind::*;
-        let fits = UniformLayout::new([("m0", Mat4), ("m1", Mat4), ("m2", Mat4), ("m3", Mat4)]);
-        assert!(fits.is_ok(), "four matrices are exactly sixty-four floats");
-        let over = UniformLayout::new([
-            ("m0", Mat4),
-            ("m1", Mat4),
-            ("m2", Mat4),
-            ("t", Float),
-            ("m3", Mat4),
-        ]);
+        let m = |i: usize| (format!("m{i}"), Mat4);
+        let fits = UniformLayout::new((0..8).map(m));
+        assert!(fits.is_ok(), "eight matrices are exactly 128 floats");
+        let over = UniformLayout::new(
+            (0..7)
+                .map(m)
+                .chain([("t".to_string(), Float), ("m7".to_string(), Mat4)]),
+        );
         assert_eq!(
             over,
             Err(UniformLayoutError::TooLarge {
-                name: "m3".into(),
-                needed: 68
+                name: "m7".into(),
+                needed: 132
             })
         );
     }
@@ -376,7 +375,7 @@ mod tests {
     #[test]
     fn packs_a_matrix3_with_its_columns_padded() {
         let l = UniformLayout::new([("t", UniformKind::Float), ("m", UniformKind::Mat3)]).unwrap();
-        let mut block = [0.0; 64];
+        let mut block = [0.0; UniformLayout::CAPACITY];
         UniformLayout::pack(&l.fields()[0], &[7.0], &mut block);
         UniformLayout::pack(
             &l.fields()[1],

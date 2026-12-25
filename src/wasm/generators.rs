@@ -203,11 +203,12 @@ impl WebGeometry {
         ))
     }
 
-    /// three.js addon `TeapotGeometry(size, segments, bottom, lid, body, fitLid, blinn)`.
+    /// three.js addon `TeapotGeometry(size, segments, bottom, lid, body, fitLid, blinn)`;
+    /// `segments` floored, at least 2, as the addon takes it.
     #[wasm_bindgen(js_name = teapot)]
     pub fn teapot(
         size: f64,
-        segments: usize,
+        segments: f64,
         bottom: bool,
         lid: bool,
         body: bool,
@@ -216,7 +217,7 @@ impl WebGeometry {
     ) -> WebGeometry {
         web(TeapotGeometry::new(TeapotOptions {
             size,
-            segments,
+            segments: segments.floor().max(2.0) as usize,
             bottom,
             lid,
             body,

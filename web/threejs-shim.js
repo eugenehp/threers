@@ -86,6 +86,7 @@ import init, {
     shimClearBackground, shimClearColorHex, shimClearColorRgbHex, shimClearAlpha,
     shimEnvironmentMethod, shimPmremEquirectPlan, shimPmremSceneSize,
     // Post-processing passes and the composer (src/wasm/shim_postfx.rs)
+    encodeExr, shimEv100, shimExposure, shimApertureRadius,
     shimPassNew, shimPassSet, shimPassApply, shimPassAssign, shimPassGroupNames, shimPassSetSize,
     shimPassSetLut, shimPassSchema, shimComposerSetSize, shimComposerIsLastEnabled, shimComposerSlots,
     // Color + ColorManagement (src/wasm/shim_color.rs)
@@ -145,6 +146,15 @@ import {
     shimGeomCheckPolygons, shimGeomMergeLength, shimGeomInferQuadsAngle, shimGeomSegments, shimGeomQuadCorners,
     shimGeomExtrudeUvPlan, shimGeomParametricSamples, shimGeomParametric, shimGeomParametricDefault,
     shimGeomRoundedBoxDivisions, shimGeomRoundedBoxSegments,
+    shimGeomKlein, shimGeomMobius, shimGeomPlane, shimGeomMerge, shimGeomConcat, shimGeomInterleave,
+    shimGeomEstimateBytes, shimGeomStripToSegments, shimGeomHalfEdges,
+} from './pkg/threers.js';
+// The add-ons, loaders, helpers and video capture options (src/wasm/shim_misc.rs,
+// shim_loaders.rs, shim_helpers.rs, shim_renderer.rs).
+import {
+    shimImprovedNoise, shimImageVisibility, shimImageVisibilityGrid, shimSimplexPermutation, shimCaptureFrames, shimCaptureConcurrency,
+    shimCornerPunchSize, shimPunchCorner, shimAverage, shimCandleSeed, shimSvgRenderInfo,
+    shimResolveUrl, shimGltfResourcePath, shimParseMtl, shimArrowHead, shimObliqueNearPlane,
 } from './pkg/threers.js';
 // Camera paths, animators, shot timelines, Tween / Spring / Timeline / PoseBlend
 // and QuadView's layout size (src/wasm/shim_controls.rs).
@@ -423,6 +433,7 @@ export const NotEqualDepth = 7;
 // three.js texture type constants (also exported on default THREE object below).
 const UnsignedByteType = 1009;
 const HalfFloatType = 1016;
+const FloatType = 1015;
 
 // ---- Math helpers ----
 /// A wasm `WebColor` for a three.js colour argument, made at the point a
@@ -4140,11 +4151,11 @@ export class ShaderMaterial {
     static validationAvailable() { return WebShaderMaterial.validationAvailable(); }
 
     /**
-     * Replace the uniform block — a flat array of floats, four to a
-     * `u_data.data[i]`.
+     * Replace the uniform block — a flat array of up to 128 floats, four to
+     * a `u_data.data[i]`.
      *
      * In place: every mesh holding this material sees it on the next frame,
-     * without being handed the material again. It costs one 256-byte write.
+     * without being handed the material again. It costs one 512-byte write.
      */
     setUniforms(values) {
         this._sm.setData(_f32(values));
@@ -4187,7 +4198,7 @@ export class ShaderMaterial {
     /** The WGSL generated for the named uniforms (empty without any). */
     get uniformsWgsl() { return this._sm.uniformsWgsl(); }
 
-    /** The uniform block as the next frame uploads it: 64 floats. */
+    /** The uniform block as the next frame uploads it: 128 floats. */
     uniformData() { return this._sm.uniformData(); }
 }
 
@@ -6111,7 +6122,7 @@ export class SDF {
     /// every field given, joined, the seams blended over k
     static unionAll(parts, k = 0) {
         if (!parts.length) throw new RangeError('THREE.SDF.unionAll: no parts');
-        return parts.slice(1).reduce((a, b) => a.union(b, k), parts[0]);
+        return parts.slice(1).reduce((a, b) => a.union(b, k), parts[0]); // glue: marshal
     }
     union(other, k = 0) { return new SDF(this._w.union(other._w, k)); }
     intersect(other, k = 0) { return new SDF(this._w.intersect(other._w, k)); }
@@ -6741,6 +6752,11 @@ function _linkParticles() {
     for (const p of _particleLinks) p._link(); // glue: marshal
 }
 
+/// One per-instance custom column (`InstancedMesh.setCustom`) to the wasm
+/// mesh, for its first `n` instances.
+function _instanceCustomTo(w, h, slot, col, n) {
+    if (col) w.setInstanceCustom(h, slot, col.components, col.array.slice(0, n * col.components));
+}
 export class InstancedMesh extends Mesh {
     constructor(geometry, material, count) {
         super(geometry, material);
@@ -6815,9 +6831,7 @@ export class InstancedMesh extends Mesh {
             w.setInstanceColors(h, c ? c.array.slice(0, n * 3) : new Float32Array(0));
             // the two per-instance custom columns a ShaderMaterial reads as
             // `in.icustom0` / `in.icustom1` (`setCustom`)
-            if (this._custom) this._custom.forEach((col, slot) => {
-                if (col) w.setInstanceCustom(h, slot, col.components, col.array.slice(0, n * col.components));
-            });
+            this._custom?.forEach((col, slot) => _instanceCustomTo(w, h, slot, col, n)); // glue: marshal
         }
     }
     /// Per-instance custom column `slot` (0 or 1) for a `ShaderMaterial`:
@@ -6941,6 +6955,15 @@ function _attrTransform(attr, m, op) {
 }
 /// The values as three.js's accessors read them, packed, as a Float64Array.
 function _attrValues(attr) { return _attrKernels(attr).values(attr.array, ..._attrLayout(attr)); }
+/// `computeVertexNormals` from a position attribute as stored, by its array's
+/// constructor (src/wasm/shim_normals.rs; a build without them: none, and the
+/// packed path is taken).
+const _NORMALS_FROM_ATTRIBUTE = new Map([
+    [Float32Array, () => _optional.shimGeomComputeVertexNormalsAttrF32], [Int8Array, () => _optional.shimGeomComputeVertexNormalsAttrI8],
+    [Uint8Array, () => _optional.shimGeomComputeVertexNormalsAttrU8], [Uint8ClampedArray, () => _optional.shimGeomComputeVertexNormalsAttrU8],
+    [Int16Array, () => _optional.shimGeomComputeVertexNormalsAttrI16], [Uint16Array, () => _optional.shimGeomComputeVertexNormalsAttrU16],
+    [Int32Array, () => _optional.shimGeomComputeVertexNormalsAttrI32], [Uint32Array, () => _optional.shimGeomComputeVertexNormalsAttrU32],
+]);
 /// `f` run on the attribute's values as a packed Float32Array: in place when
 /// its array is one, else on a copy written back through the setters.
 function _attrUpdate(attr, f) {
@@ -6974,7 +6997,10 @@ export class BufferAttribute {
     /// eager copy here only doubled every attribute's memory.
     get _w() {
         if (this._wAttr === undefined) {
-            const a = this.array;
+            // a normalized integer or half-float array as the values it
+            // stands for (the Rust kernels of `_attrPacked`), as the
+            // geometry upload reads it; a plain one as stored
+            const a = this.array && (this.normalized || this._half) ? _attrPacked(this) : this.array;
             this._wAttr = a ? new WebBufferAttribute(a instanceof Float32Array ? a : new Float32Array(a), this.itemSize) : null;
         }
         return this._wAttr;
@@ -7361,10 +7387,18 @@ export class BufferGeometry {
         const position = this.attributes.position;
         if (position === undefined) return this;
         if (this.attributes.normal === undefined) this.setAttribute('normal', new BufferAttribute(new Float32Array(position.count * 3), 3));
-        const p = _attrPacked(position);
         const index = this.index?.array;
-        const kernel = p instanceof Float64Array ? shimGeomComputeVertexNormalsF64 : shimGeomComputeVertexNormals;
-        _attrUpdate(this.attributes.normal, (normals) => kernel(p, position.itemSize, index, normals));
+        // an interleaved, normalized or half-float position attribute read as
+        // stored, its values made and the normals computed in one Rust call
+        // (src/wasm/shim_normals.rs), not brought out of wasm and back
+        const fromAttr = (position.isInterleavedBufferAttribute || position.normalized || position._half) && _NORMALS_FROM_ATTRIBUTE.get(position.array?.constructor)?.();
+        if (fromAttr) {
+            _attrUpdate(this.attributes.normal, (normals) => fromAttr(position.array, ..._attrLayout(position), index, normals));
+        } else {
+            const p = _attrPacked(position);
+            const kernel = p instanceof Float64Array ? shimGeomComputeVertexNormalsF64 : shimGeomComputeVertexNormals;
+            _attrUpdate(this.attributes.normal, (normals) => kernel(p, position.itemSize, index, normals));
+        }
         this.attributes.normal.needsUpdate = true;
         return this;
     }
@@ -7630,6 +7664,18 @@ export class MeshBuilder {
     /** A BufferGeometry with each triangle shaded flat. */
     buildFlat() { return _fillFromWasm(new BufferGeometry(), this._w.buildFlat()); }
     dispose() { this._w.free(); }
+}
+
+/** threers extension: an image's visibility amplitude — what an
+ *  interferometer's baselines sample of it (van Cittert–Zernike) — from a
+ *  `width × height` row-major array of intensities. The image is centred in
+ *  a zero-padded square grid of side `size` (a power of two, at least twice
+ *  its larger side, at most 1024) and transformed: `amplitude[v * size + u]`
+ *  is `|V| / |V(0)|`, zero frequency at `(size / 2, size / 2)`, and a cell
+ *  `k` from there is `k / size` cycles a pixel. */
+export function imageVisibility(values, width, height) {
+    const amplitude = shimImageVisibility(_f32(values), width, height);
+    return { size: shimImageVisibilityGrid(width, height), amplitude };
 }
 
 /** threers extension: what is wrong with a geometry, if anything, as
@@ -8232,21 +8278,32 @@ export class DataTexture {
         } else {
             [data, width, height, colourSpace] = args;
         }
-        const u8 = (() => {
+        // three.js's `type`: RGBA half floats (`Uint16Array`) or floats
+        // (`Float32Array`), linear HDR, kept as half floats on the GPU.
+        const type = args[4];
+        const hdr = (type === HalfFloatType && data instanceof Uint16Array)
+            || (type === FloatType && data instanceof Float32Array);
+        const u8 = hdr ? null : (() => {
             // Always copy into a tight buffer. ImageData / worker views onto
             // pooled ArrayBuffers scramble uploads if we pass .buffer raw.
             if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
             if (data instanceof ArrayBuffer) return new Uint8Array(data).slice();
             return new Uint8Array(data);
         })();
-        this._w = colourSpace === 'srgb'
-            ? WebDataTexture.newSrgb(width, height, u8)
-            : new WebDataTexture(width, height, u8);
-        this.image = { data: u8, width, height };
+        if (hdr) {
+            this._w = type === HalfFloatType
+                ? WebDataTexture.newHalfFloat(width, height, data)
+                : WebDataTexture.newFloat(width, height, data);
+        } else {
+            this._w = colourSpace === 'srgb'
+                ? WebDataTexture.newSrgb(width, height, u8)
+                : new WebDataTexture(width, height, u8);
+        }
+        this.image = { data: hdr ? data : u8, width, height };
         this.needsUpdate = false;
         this.magFilter = 1006; this.minFilter = 1008;
         this.wrapS = 1001; this.wrapT = 1001;
-        this.format = 1023; this.type = 1009;
+        this.format = 1023; this.type = hdr ? type : 1009;
         this.colorSpace = colourSpace === 'srgb' ? 'srgb' : '';
         this.center = new Vector2(0, 0);
         this.rotation = 0;
@@ -9201,8 +9258,13 @@ export class CubicInterpolant extends Interpolant {
     }
 }
 export class QuaternionLinearInterpolant extends Interpolant {}
+/// three.js r165 `GLTFLoader`'s `GLTFCubicSplineInterpolant`, which it
+/// makes for a CUBICSPLINE sampler (values `[in, value, out]` per key), and
+/// its quaternion twin, which normalizes. Both run in Rust.
+class GLTFCubicSplineInterpolant extends Interpolant {}
+class GLTFCubicSplineQuaternionInterpolant extends GLTFCubicSplineInterpolant {}
 _INTERPOLANT_KIND.set(DiscreteInterpolant, 0).set(LinearInterpolant, 1).set(CubicInterpolant, 2)
-    .set(QuaternionLinearInterpolant, 3);
+    .set(QuaternionLinearInterpolant, 3).set(GLTFCubicSplineInterpolant, 4).set(GLTFCubicSplineQuaternionInterpolant, 5);
 
 // ---- Keyframe tracks ----
 
@@ -10863,16 +10925,8 @@ function _postFxCameraFrom(camera, kernelRadius = 8, kernelSize = 32) {
  *  as three.js's code all draws from `Math.random`. */
 const _ppNativeRandom = Math.random;
 export function seedRandom(seed) {
-    if (typeof _optional.seedRandom === 'function') {
-        _optional.seedRandom(seed >>> 0);
-        Math.random = () => _optional.random();
-        return;
-    }
-    let s = seed >>> 0;
-    Math.random = () => {
-        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-        return s / 4294967296;
-    };
+    _optional.seedRandom(seed >>> 0);
+    Math.random = () => _optional.random();
 }
 export function unseedRandom() {
     _optional.unseedRandom?.();
@@ -11766,6 +11820,39 @@ export class StarburstPass extends _Pass {
     }
 }
 
+// threers's own: the aperture's diffraction over the whole frame, convolved through an
+// FFT — rings, spikes and scatter from every pixel by its brightness (`intensity`,
+// `size`, `blades`, `rotation`, `obstruction`, `vanes`, `vaneWidth`, `spectral`,
+// `scatter`, `resolution`).
+export class GlarePass extends _Pass {
+    constructor(options = {}) {
+        super(shimPassNew('GlarePass', []));
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: progressive rendering in place of a RenderPass — one jittered sample
+// a frame averaged into a 32-bit mean while nothing moves (`jitter`, `maxSamples`,
+// `autoReset`; `samples` counts them). `reset()` starts over; `renderTarget` is the
+// mean, linear, for `readRenderTargetPixels` or `EXRExporter`.
+export class AccumulatePass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(shimPassNew('AccumulatePass', []));
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    reset() { this._w.temporalReset(); }
+    get renderTarget() {
+        const wrt = this._w.outputTarget();
+        if (!wrt) return null;
+        this._targets ??= new Map();
+        return _ppWrapTarget(this._renderer, wrt, this._targets);
+    }
+    _beforeRender(renderer) { this._renderer = renderer; }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
 // threers's own: exposure scopes — `mode` 1 false colour, 2 zebra, 3 focus peaking —
 // and a waveform and RGB histogram (`waveform`, `histogram`, `size`, `opacity`).
 export class ScopesPass extends _Pass {
@@ -12062,9 +12149,9 @@ export class PolarGridHelper extends _RustHelperObject {
 /// computed by `WebThreeSimplexNoise` (src/extras/three_simplex_noise.rs).
 export class SimplexNoise {
     constructor(r = Math) {
-        const p = new Uint8Array(256);
-        for (let i = 0; i < 256; i++) p[i] = Math.floor(r.random() * 256);
-        this._w = new WebThreeSimplexNoise(p);
+        const draws = new Float64Array(256);
+        for (let i = 0; i < 256; i++) draws[i] = r.random();
+        this._w = new WebThreeSimplexNoise(shimSimplexPermutation(draws));
     }
     noise(x, y) { return this._w.noise(x, y); }
     noise3d(x, y, z) { return this._w.noise3d(x, y, z); }
@@ -12121,37 +12208,34 @@ export class SVGRenderer {
     /// than nesting one document inside another.
     render(scene, camera) {
         const markup = this.renderToString(scene, camera);
-        let faces = 0;
-        for (let i = markup.indexOf('<path'); i >= 0; i = markup.indexOf('<path', i + 5)) faces++;
-        this.info.render.faces = faces;
-        this.info.render.vertices = this.info.render.faces * 3;
+        [this.info.render.faces, this.info.render.vertices] = shimSvgRenderInfo(markup);
         if (!this.domElement) return markup;
         // The body through the HTML parser, which reads SVG as foreign content
         // in about a third of the XML parser's time, straight into place
         // rather than parsed aside and moved node by node; the `<svg>` tag's
         // attributes copied only when they change (a resize).
-        const open = markup.indexOf('>') + 1;
+        const gt = markup.indexOf('>');
         const close = markup.lastIndexOf('</svg>');
-        if (markup.startsWith('<svg') && open > 0 && close >= open && 'innerHTML' in this.domElement) {
-            const head = markup.slice(0, open);
+        if (markup.startsWith('<svg') && gt >= 0 && close > gt && 'innerHTML' in this.domElement) {
+            const head = markup.slice(0, gt + 1);
             if (head !== this._head) {
                 this._head = head;
                 const tag = new DOMParser().parseFromString(`${head}</svg>`, 'image/svg+xml').documentElement;
-                for (const attr of Array.from(tag.attributes)) {
+                for (const attr of Array.from(tag.attributes)) { // glue: marshal
                     this.domElement.setAttribute(attr.name, attr.value);
                 }
             }
-            const body = markup.slice(open, close);
+            const body = markup.slice(gt + 1, close);
             if (this.autoClear) this.domElement.innerHTML = body;
             else this.domElement.insertAdjacentHTML('beforeend', body);
             return markup;
         }
         if (this.autoClear) this.clear();
         const parsed = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
-        for (const attr of Array.from(parsed.attributes)) {
+        for (const attr of Array.from(parsed.attributes)) { // glue: marshal
             this.domElement.setAttribute(attr.name, attr.value);
         }
-        while (parsed.firstChild) this.domElement.appendChild(parsed.firstChild);
+        this.domElement.append(...Array.from(parsed.childNodes));
         return markup;
     }
 
@@ -12164,7 +12248,7 @@ export class SVGRenderer {
     renderToString(scene, camera) {
         scene._syncTransforms?.(camera);
         if (!camera?._orbitControlled) camera._sync?.();
-        else if (camera.zoom != null) camera._w?.setZoom?.(camera.zoom);
+        if (camera?._orbitControlled && camera.zoom != null) camera._w?.setZoom?.(camera.zoom);
         this._syncBackground(scene);
         const markup = this._w.renderToString(scene._w, camera._w);
         _lodReadBack(scene._graph);
@@ -12182,30 +12266,22 @@ export class SVGRenderer {
     /// was asked for.
     _syncBackground(scene) {
         if (this._clearColorSet) return;
-        const bg = scene?._background;
-        const hex = (bg && typeof bg.getHex === 'function')
-            ? bg.getHex()
-            : (typeof bg === 'number' ? bg : null);
+        const hex = _clearColorHex(scene?._background);
         if (hex == null || hex === this._sceneBackgroundHex) return;
         this._sceneBackgroundHex = hex;
         this._w.setClearColor(hex >>> 0, scene._backgroundAlpha ?? 1);
     }
 
     clear() {
-        if (!this.domElement) return;
-        while (this.domElement.firstChild) {
-            this.domElement.removeChild(this.domElement.firstChild);
-        }
+        this.domElement?.replaceChildren();
     }
 
     // ---- three.js SVGRenderer surface ----
 
     /// `0xRRGGBB` or a `Color`, plus an alpha. Overrides `scene.background`.
     setClearColor(color, alpha = 1) {
-        const hex = (color && typeof color.getHex === 'function')
-            ? color.getHex()
-            : (typeof color === 'string' ? parseInt(color.replace('#', ''), 16) : Number(color));
-        if (!Number.isFinite(hex)) return;
+        const hex = _clearColorHex(color);
+        if (hex == null) return;
         // An explicit colour wins over the scene's from here on.
         this._clearColorSet = true;
         this._w.setClearColor(hex >>> 0, alpha);
@@ -12653,6 +12729,11 @@ export class PerspectiveCamera extends Camera {
         this.view = null;
         this.filmGauge = 35;
         this.filmOffset = 0;
+        // threers's own: the settings of a physical camera, for getExposure(),
+        // getEv100() and getApertureRadius(). They change nothing by themselves.
+        this.fStop = 8;
+        this.shutterSpeed = 0.016666666666666666; // 1/60 s
+        this.iso = 100;
         this.updateProjectionMatrix();
     }
     get fov() { return this._fov; }
@@ -12671,9 +12752,21 @@ export class PerspectiveCamera extends Camera {
         this.view = source.view === null ? null : Object.assign({}, source.view);
         this.filmGauge = source.filmGauge;
         this.filmOffset = source.filmOffset;
+        this.fStop = source.fStop;
+        this.shutterSpeed = source.shutterSpeed;
+        this.iso = source.iso;
         this.updateProjectionMatrix();
         return this;
     }
+    /// threers's own: the exposure value at ISO 100 of `fStop`, `shutterSpeed`
+    /// (seconds) and `iso`.
+    getEv100() { return shimEv100(this.fStop, this.shutterSpeed, this.iso); }
+    /// threers's own: the factor from scene luminance in cd/m² to the image's
+    /// linear value (1 where the sensor saturates) — `renderer.toneMappingExposure`
+    /// for a scene lit in physical units.
+    getExposure() { return shimExposure(this.fStop, this.shutterSpeed, this.iso); }
+    /// threers's own: the aperture's radius, focal length / 2N, in millimetres.
+    getApertureRadius() { return shimApertureRadius(this.getFocalLength(), this.fStop); }
     setFocalLength(focalLength) {
         this.fov = shimFovFromFocalLength(focalLength, this.getFilmHeight());
         this.updateProjectionMatrix();
@@ -12789,11 +12882,12 @@ function _clipPlaneOf(renderer, o) {
     const local = renderer.localClippingEnabled && mat?.clippingPlanes?.length ? mat.clippingPlanes : null;
     const global = renderer.clippingPlanes?.length ? renderer.clippingPlanes : null;
     if (!local && !global) return null;
-    if ((local?.length ?? 0) + (global?.length ?? 0) > 1 && !_clipWarned) {
+    const planes = [...(global ?? []), ...(local ?? [])];
+    if (planes.length > 1 && !_clipWarned) {
         _clipWarned = true;
         console.warn('[threers] one clipping plane per object is applied; the others are ignored');
     }
-    return (global ?? local)[0];
+    return planes[0];
 }
 function _syncClipPlane(renderer, o) {
     const m = o._m;
@@ -13733,12 +13827,8 @@ export async function captureSceneFrames(renderer, scene, camera, options = {}) 
     const canvas = renderer?.domElement;
     let width = (options.width | 0) || (canvas?.width | 0);
     let height = (options.height | 0) || (canvas?.height | 0);
-    const fps = Math.max(1, (options.fps | 0) || 30);
-    let frameCount = options.frameCount | 0;
-    if (!frameCount && options.frames) frameCount = options.frames | 0;
-    if (!frameCount && options.duration) {
-        frameCount = Math.max(1, Math.round(Number(options.duration) * fps));
-    }
+    const [fps, frameCount] = shimCaptureFrames(options.fps | 0, options.frameCount | 0, options.frames | 0,
+        Number(options.duration) || 0);
 
     const formatInfo = options.format != null
         ? parseVideoFormat(options.format)
@@ -13777,18 +13867,9 @@ export async function captureSceneFrames(renderer, scene, camera, options = {}) 
     const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     let mapFrame = typeof options.mapFrame === 'function' ? options.mapFrame : null;
     if (!mapFrame && options.transparentCornerPunch) {
-        const punchSize = options.transparentCornerPunch === true
-            ? Math.min(40, width, height)
-            : Math.min(Math.max(1, options.transparentCornerPunch | 0), width, height);
-        mapFrame = (rgba) => {
-            const copy = new Uint8Array(rgba);
-            for (let y = 0; y < punchSize; y++) {
-                for (let x = 0; x < punchSize; x++) {
-                    copy[(y * width + x) * 4 + 3] = 0;
-                }
-            }
-            return copy;
-        };
+        const punchSize = shimCornerPunchSize(options.transparentCornerPunch === true,
+            options.transparentCornerPunch | 0, width, height);
+        mapFrame = (rgba) => shimPunchCorner(rgba, width, punchSize);
     }
 
     const ownedTargets = [];
@@ -13980,18 +14061,9 @@ export class TimeSmear {
 
 /** @param {object} options @param {number} frameCount */
 function resolveCaptureConcurrency(options, frameCount) {
-    let n = 1;
-    if (options.concurrency != null) {
-        n = Number(options.concurrency) || 1;
-    } else if (options.parallel === true) {
-        n = 2;
-    } else if (typeof options.parallel === 'number') {
-        n = options.parallel;
-    } else if (options.parallel) {
-        n = 2;
-    }
-    n = Math.max(1, Math.min(8, n | 0));
-    return Math.min(n, Math.max(1, frameCount | 0));
+    const parallel = options.parallel;
+    return shimCaptureConcurrency(options.concurrency != null ? Number(options.concurrency) : undefined,
+        typeof parallel === 'number' ? parallel : undefined, !!parallel, frameCount);
 }
 
 /**
@@ -14002,7 +14074,7 @@ export async function exportSceneVideo(renderer, scene, camera, options = {}) {
     const canvas = renderer?.domElement;
     let width = (options.width | 0) || (canvas?.width | 0);
     let height = (options.height | 0) || (canvas?.height | 0);
-    const fps = Math.max(1, (options.fps | 0) || 30);
+    const [fps] = shimCaptureFrames(options.fps | 0, 0, 0, 0);
     const parsed = options.format != null
         ? parseVideoFormat(options.format)
         : { format: VideoFormat.Gif, transparent: false };
@@ -14463,8 +14535,8 @@ export class GeometryNodesSimulation {
         this.geometry.computeBoundingSphere();
     }
 
-    /** One frame `dt` seconds on; returns `geometry`, refilled. */
-    step(dt = 1 / 60) {
+    /** One frame `dt` seconds on (1/60 s by default); returns `geometry`, refilled. */
+    step(dt = 0.016666666666666666) {
         _fillFromWasm(this.geometry, this._w.step(dt));
         this.geometry.computeBoundingSphere();
         return this.geometry;
@@ -14571,7 +14643,7 @@ export class ConvexHull {
     setFromPoints(points) {
         if (points.length >= 4) {
             this._w.setFromPoints(_flatPoints(points, 3));
-            this.vertices = points.map((point) => ({ point, prev: null, next: null, face: null }));
+            this.vertices = points.map((point) => new _HullVertex(point)); // glue: marshal
             this._readFaces();
         }
         return this;
@@ -14579,22 +14651,15 @@ export class ConvexHull {
     setFromObject(object) {
         const points = [];
         object.updateMatrixWorld?.(true);
-        const visit = (node) => {
+        object.traverse((node) => {
             const attribute = node.geometry?.attributes?.position;
-            if (attribute) {
-                const a = _attrPacked(attribute), s = attribute.itemSize || 3, e = node.matrixWorld.elements;
-                for (let i = 0, l = attribute.count; i < l; i++) {
-                    const x = a[i * s], y = a[i * s + 1], z = a[i * s + 2];
-                    const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
-                    points.push(new Vector3(
-                        (e[0] * x + e[4] * y + e[8] * z + e[12]) * w,
-                        (e[1] * x + e[5] * y + e[9] * z + e[13]) * w,
-                        (e[2] * x + e[6] * y + e[10] * z + e[14]) * w));
-                }
-            }
-            for (const c of node.children ?? []) visit(c);
-        };
-        visit(object);
+            if (!attribute) return;
+            // The positions to world space in Rust (`applyMatrix4`, as three.js).
+            const a = Float64Array.from(_attrPacked(attribute)), s = attribute.itemSize || 3;
+            _shimScratch().set(node.matrixWorld.elements);
+            shimAttrTransformF64(a, s, s, 0, attribute.count, false, 1, 1);
+            for (let i = 0; i < a.length; i += s) points.push(new Vector3(a[i], a[i + 1], a[i + 2]));
+        });
         return this.setFromPoints(points);
     }
     containsPoint(point) { return this._w.containsPoint(point.x, point.y, point.z); }
@@ -14607,52 +14672,54 @@ export class ConvexHull {
     makeEmpty() { this.faces = []; this.vertices = []; this._w.makeEmpty(); return this; }
     _readFaces() {
         this.tolerance = this._w.tolerance;
-        const loops = this._w.faceVertexIndices();
         const data = this._w.faceData();
+        // Five numbers an edge: head vertex, face, next, previous, twin.
+        const he = shimGeomHalfEdges(this._w.faceVertexIndices());
         const faces = [];
-        const byEnds = new Map();
-        const halfEdge = (vertex, face) => ({
-            vertex, prev: null, next: null, twin: null, face,
-            head() { return this.vertex; },
-            tail() { return this.prev ? this.prev.vertex : null; },
-            length() { const t = this.tail(); return t ? t.point.distanceTo(this.vertex.point) : -1; },
-            lengthSquared() { const t = this.tail(); return t ? t.point.distanceToSquared(this.vertex.point) : -1; },
-            setTwin(e) { this.twin = e; e.twin = this; return this; },
-        });
-        for (let i = 0, f = 0; i < loops.length; f++) {
-            const n = loops[i++];
-            const d = f * 8;
-            const face = {
-                normal: new Vector3(data[d], data[d + 1], data[d + 2]),
-                midpoint: new Vector3(data[d + 3], data[d + 4], data[d + 5]),
-                constant: data[d + 6], area: data[d + 7],
-                outside: null, mark: 0, edge: null,
-                distanceToPoint(p) { return this.normal.dot(p) - this.constant; },
-                getEdge(k) {
-                    let e = this.edge;
-                    while (k > 0) { e = e.next; k--; }
-                    while (k < 0) { e = e.prev; k++; }
-                    return e;
-                },
-            };
-            const edges = [];
-            for (let k = 0; k < n; k++) edges.push(halfEdge(this.vertices[loops[i + k]], face));
-            for (let k = 0; k < n; k++) {
-                edges[k].next = edges[(k + 1) % n];
-                edges[(k + 1) % n].prev = edges[k];
-            }
-            face.edge = edges[0];
-            for (let k = 0; k < n; k++) {
-                const tail = loops[i + (k + n - 1) % n], head = loops[i + k];
-                const twin = byEnds.get(`${head},${tail}`);
-                if (twin) edges[k].setTwin(twin);
-                else byEnds.set(`${tail},${head}`, edges[k]);
-            }
-            faces.push(face);
-            i += n;
+        for (let f = 0; f < data.length / 8; f++) faces.push(new _HullFace(data, f));
+        const edges = [];
+        for (let e = 0; e < he.length; e += 5) edges.push(new _HullHalfEdge(this.vertices[he[e]], faces[he[e + 1]]));
+        for (let k = 0; k < edges.length; k++) {
+            edges[k].next = edges[he[k * 5 + 2]];
+            edges[k].prev = edges[he[k * 5 + 3]];
+            edges[k].twin = edges[he[k * 5 + 4]];
         }
         this.faces = faces;
     }
+}
+/// three.js `ConvexHull`'s `VertexNode`.
+class _HullVertex {
+    constructor(point) { this.point = point; this.prev = null; this.next = null; this.face = null; }
+}
+/// three.js `ConvexHull`'s `Face`: normal, midpoint, constant and area from
+/// the Rust hull (`faceData()`, eight numbers a face), and its edges.
+class _HullFace {
+    constructor(data, f) {
+        this.normal = new Vector3(data[f * 8], data[f * 8 + 1], data[f * 8 + 2]);
+        this.midpoint = new Vector3(data[f * 8 + 3], data[f * 8 + 4], data[f * 8 + 5]);
+        this.constant = data[f * 8 + 6];
+        this.area = data[f * 8 + 7];
+        this.outside = null;
+        this.mark = 0;
+        this.edge = null;
+        this._edges = [];
+        this._plane = new Plane().setFromNormalAndCoplanarPoint(this.normal, this.midpoint);
+    }
+    distanceToPoint(p) { return this._plane.distanceToPoint(p); }
+    getEdge(k) { return this._edges[MathUtils.euclideanModulo(k, this._edges.length)]; }
+}
+/// three.js `ConvexHull`'s `HalfEdge`: made in order round its face.
+class _HullHalfEdge {
+    constructor(vertex, face) {
+        this.vertex = vertex; this.prev = null; this.next = null; this.twin = null; this.face = face;
+        face._edges.push(this);
+        face.edge ??= this;
+    }
+    head() { return this.vertex; }
+    tail() { return this.prev ? this.prev.vertex : null; }
+    length() { const t = this.tail(); return t ? t.point.distanceTo(this.vertex.point) : -1; }
+    lengthSquared() { const t = this.tail(); return t ? t.point.distanceToSquared(this.vertex.point) : -1; }
+    setTwin(e) { this.twin = e; e.twin = this; return this; }
 }
 
 // ConvexGeometry — three.js r165 addon: one triangle per hull face, unindexed,
@@ -14702,7 +14769,7 @@ export class DecalGeometry extends BufferGeometry {
         super();
         const src = _wasmSourceOf(mesh?.geometry);
         if (!src) return;
-        const mw = mesh.matrixWorld?.elements ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        const mw = mesh.matrixWorld?.elements ?? new Matrix4().elements;
         try {
             _fillFromWasm(this, WebGeometry.decal(src.wasm, Float64Array.from(mw),
                 new Float64Array([position.x, position.y, position.z]),
@@ -14808,9 +14875,7 @@ function _helperWorldPosition(obj) {
     return [e[12], e[13], e[14]];
 }
 function _helperSameArray(a, b) {
-    if (!a || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
+    return a?.length === b.length && shimSameNumbers(a, b, b.length);
 }
 /// Base: a LineSegments drawing world-space lines from Rust. `_helperCompute()`
 /// returns a `WebHelperGeometry` (or null); `fill` options make a translucent
@@ -14837,19 +14902,24 @@ class _RustLineHelper extends LineSegments {
             if (colors.length) g.setAttribute('color', new BufferAttribute(colors, 3));
             else g.deleteAttribute('color');
         }
-        if (this._fillOptions && mesh.length) {
-            const fill = this._helperParts[0];
-            if (!fill) {
-                const fg = new BufferGeometry();
-                fg.setAttribute('position', new BufferAttribute(mesh, 3));
-                const part = new Mesh(fg, new MeshBasicMaterial(this._fillOptions));
-                part.parent = this;
-                this._helperParts.push(part);
-                this._dirty(_D_CHILDREN);
-            } else if (!_helperSameArray(fill.geometry.attributes.position.array, mesh)) {
+        if (this._fillOptions && mesh.length) this._helperFill(mesh);
+    }
+    /// The translucent part: made the first time, its triangles replaced
+    /// when they change.
+    _helperFill(mesh) {
+        const fill = this._helperParts[0];
+        if (fill) {
+            if (!_helperSameArray(fill.geometry.attributes.position.array, mesh)) {
                 fill.geometry.setAttribute('position', new BufferAttribute(mesh, 3));
             }
+            return;
         }
+        const fg = new BufferGeometry();
+        fg.setAttribute('position', new BufferAttribute(mesh, 3));
+        const part = new Mesh(fg, new MeshBasicMaterial(this._fillOptions));
+        part.parent = this;
+        this._helperParts.push(part);
+        this._dirty(_D_CHILDREN);
     }
     _helperCompute() { return null; }
     update() { this._helperApply(this._helperCompute()); return this; }
@@ -14943,7 +15013,7 @@ export class SpotLightHelper extends _RustLineHelper {
         if (!this.light) return null;
         const [tx, ty, tz] = _helperWorldPosition(this.light.target);
         return helperSpotLight(new Float64Array(_helperWorld(this.light)), tx, ty, tz,
-            this.light.distance ?? 0, this.light.angle ?? Math.PI / 3);
+            this.light.distance ?? 0, this.light.angle ?? shimSpotLightDefaultAngle());
     }
 }
 /// A camera's projection matrix, rebuilt from its parameters the way its
@@ -14957,7 +15027,7 @@ function _helperProjection(camera) {
         return helperOrthographicProjection(camera.left, camera.right, camera.top, camera.bottom,
             camera.near, camera.far, camera.zoom ?? 1, view);
     }
-    const filmWidth = (camera.filmGauge ?? 35) * Math.min(camera.aspect ?? 1, 1);
+    const filmWidth = shimFilmWidth(camera.filmGauge ?? 35, camera.aspect ?? 1);
     return helperPerspectiveProjection(camera.fov ?? 50, camera.aspect ?? 1, camera.near ?? 0.1,
         camera.far ?? 2000, camera.zoom ?? 1, camera.filmOffset ?? 0, filmWidth, view);
 }
@@ -14977,13 +15047,13 @@ export class CameraHelper extends _RustLineHelper {
     }
     _helperCompute() {
         if (!this.camera) return null;
-        const [f, c, u, t, x] = this._colors.map((col) => _color(col));
+        const [f, c, u, t, x] = this._colors.map((col) => _color(col)); // glue: marshal
         return helperCamera(_helperProjection(this.camera), new Float64Array(_helperWorld(this.camera)), f, c, u, t, x);
     }
 }
 export class ArrowHelper extends _RustLineHelper {
     constructor(dir = new Vector3(0, 0, 1), origin = new Vector3(0, 0, 0), length = 1, color = 0xffff00,
-                headLength = length * 0.2, headWidth = headLength * 0.2) {
+                headLength, headWidth) {
         super(color, { color, toneMapped: false });
         this.type = 'ArrowHelper';
         this.matrixAutoUpdate = true;
@@ -14997,8 +15067,12 @@ export class ArrowHelper extends _RustLineHelper {
         this.quaternion.set(x, y, z, w);
         return this.update();
     }
-    setLength(length, headLength = length * 0.2, headWidth = headLength * 0.2) {
-        this._length = length; this._headLength = headLength; this._headWidth = headWidth;
+    /// `headLength` defaults to a fifth of the length, `headWidth` to a fifth
+    /// of the head's length.
+    setLength(length, headLength, headWidth) {
+        shimArrowHead(length, headLength, headWidth);
+        const s = _shimScratch();
+        this._length = length; this._headLength = s[0]; this._headWidth = s[1];
         return this.update();
     }
     setColor(color) {
@@ -15030,8 +15104,7 @@ export class PlaneHelper extends _RustLineHelper {
 /// three.js `getBoneList`: `object` and its descendants that are bones.
 function _helperBoneList(object) {
     const out = [];
-    if (object?.isBone === true) out.push(object);
-    for (const c of object?.children ?? []) out.push(..._helperBoneList(c));
+    object?.traverse?.((o) => { if (o.isBone === true) out.push(o); });
     return out;
 }
 export class SkeletonHelper extends _RustLineHelper {
@@ -15046,9 +15119,9 @@ export class SkeletonHelper extends _RustLineHelper {
     }
     _helperCompute() {
         if (!this.root) return null;
-        const worlds = new Float64Array(this.bones.length * 16);
-        this.bones.forEach((b, i) => worlds.set(_helperWorld(b), i * 16));
-        const parents = new Int32Array(this.bones.map((b) => (b.parent?.isBone ? this.bones.indexOf(b.parent) : -1)));
+        const worlds = new Float64Array(this.bones.flatMap((b) => Array.from(_helperWorld(b))));
+        // A parent that is not a bone is not in the list: -1, as three.js has it.
+        const parents = new Int32Array(this.bones.map((b) => this.bones.indexOf(b.parent))); // glue: marshal
         return helperSkeleton(new Float64Array(_helperWorld(this.root)), worlds, parents);
     }
 }
@@ -15063,20 +15136,16 @@ export class BoxHelper extends _RustLineHelper {
     _helperCompute() {
         if (!this.object) return null;
         const worlds = [], positions = [], counts = [];
-        const visit = (node) => {
+        this.object.traverse((node) => {
             const g = node.geometry;
-            if (g && !node._worldSpaceLines) {
-                const pos = _attrPacked(g.attributes?.position)
-                    ?? (g._w?.toBufferGeometry ? g._w.toBufferGeometry().getAttributeArray('position') : null);
-                if (pos?.length) {
-                    worlds.push(..._helperWorld(node));
-                    for (let i = 0; i < pos.length; i++) positions.push(pos[i]);
-                    counts.push(pos.length);
-                }
-            }
-            for (const c of node.children ?? []) visit(c);
-        };
-        visit(this.object);
+            if (!g || node._worldSpaceLines) return;
+            const pos = _attrPacked(g.attributes?.position)
+                ?? (g._w?.toBufferGeometry ? g._w.toBufferGeometry().getAttributeArray('position') : null);
+            if (!pos?.length) return;
+            worlds.push(..._helperWorld(node));
+            for (let i = 0; i < pos.length; i++) positions.push(pos[i]);
+            counts.push(pos.length);
+        });
         return helperBoxOfObjects(new Float64Array(worlds), new Float32Array(positions), new Uint32Array(counts));
     }
 }
@@ -15091,13 +15160,7 @@ export class Box3Helper extends _RustLineHelper {
     _helperCompute() {
         const b = this.box;
         if (!b || b.isEmpty?.()) return null;
-        // The shim's Box3 keeps its corners in wasm; read them back through it.
-        let min = b.min, max = b.max;
-        if (!min || !max) {
-            const c = b._w.center(), s = b._w.size();
-            min = { x: c.x - s.x / 2, y: c.y - s.y / 2, z: c.z - s.z / 2 };
-            max = { x: c.x + s.x / 2, y: c.y + s.y / 2, z: c.z + s.z / 2 };
-        }
+        const min = b.min, max = b.max;
         return helperBox3(new Float64Array([min.x, min.y, min.z]), new Float64Array([max.x, max.y, max.z]));
     }
 }
@@ -15111,7 +15174,8 @@ export class VertexNormalsHelper extends _RustLineHelper {
     }
     _helperCompute() {
         const g = this.object?.geometry;
-        const src = g?.attributes?.position ? g : (g ? geometryToBufferGeometry(g) : null);
+        if (!g) return null;
+        const src = g.attributes?.position ? g : geometryToBufferGeometry(g);
         const pos = _attrPacked(src?.attributes?.position), nrm = _attrPacked(src?.attributes?.normal);
         if (!pos || !nrm) return null;
         return helperVertexNormals(new Float64Array(_helperWorld(this.object)), new Float32Array(pos), new Float32Array(nrm), this.size);
@@ -15302,7 +15366,7 @@ export class BufferGeometryLoader extends _Loader {
         const g = new BufferGeometry();
         const data = json.data || json;
         const attrs = data.attributes || {};
-        for (const name of Object.keys(attrs)) {
+        for (const name of Object.keys(attrs)) { // glue: marshal
             const a = attrs[name];
             const Ctor = _typedArrayByName(a.type) || Float32Array;
             const arr = new Ctor(a.array);
@@ -15318,19 +15382,11 @@ export class BufferGeometryLoader extends _Loader {
         return g;
     }
 }
+const _TYPED_ARRAYS_BY_NAME = {
+    Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array,
+};
 function _typedArrayByName(name) {
-    switch (name) {
-        case 'Int8Array': return Int8Array;
-        case 'Uint8Array': return Uint8Array;
-        case 'Uint8ClampedArray': return Uint8ClampedArray;
-        case 'Int16Array': return Int16Array;
-        case 'Uint16Array': return Uint16Array;
-        case 'Int32Array': return Int32Array;
-        case 'Uint32Array': return Uint32Array;
-        case 'Float32Array': return Float32Array;
-        case 'Float64Array': return Float64Array;
-        default: return null;
-    }
+    return Object.hasOwn(_TYPED_ARRAYS_BY_NAME, name) ? _TYPED_ARRAYS_BY_NAME[name] : null;
 }
 // Real ObjectLoader. Parses three.js's Scene JSON: geometries[], materials[],
 // images[]/textures[], object{ children[] }. We support a useful subset:
@@ -15371,19 +15427,12 @@ function _parseMaterialJson(md) {
     if (md.side !== undefined) opts.side = md.side;
     if (md.wireframe !== undefined) opts.wireframe = md.wireframe;
     if (md.vertexColors !== undefined) opts.vertexColors = md.vertexColors;
-    switch (md.type) {
-        case 'MeshBasicMaterial': return new MeshBasicMaterial(opts);
-        case 'MeshLambertMaterial': return new MeshLambertMaterial(opts);
-        case 'MeshPhongMaterial': return new MeshPhongMaterial(opts);
-        case 'MeshStandardMaterial': return new MeshStandardMaterial(opts);
-        case 'MeshPhysicalMaterial': return new MeshPhysicalMaterial(opts);
-        case 'MeshNormalMaterial': return new MeshNormalMaterial();
-        case 'MeshDepthMaterial': return new MeshDepthMaterial();
-        case 'MeshToonMaterial': return new MeshToonMaterial(opts);
-        case 'LineBasicMaterial': return new LineBasicMaterial(opts);
-        case 'PointsMaterial': return new PointsMaterial(opts);
-        default: return new MeshStandardMaterial(opts);
-    }
+    const Ctor = {
+        MeshBasicMaterial, MeshLambertMaterial, MeshPhongMaterial, MeshStandardMaterial, MeshPhysicalMaterial,
+        MeshNormalMaterial, MeshDepthMaterial, MeshToonMaterial, LineBasicMaterial, PointsMaterial,
+    }[md.type] ?? MeshStandardMaterial;
+    // The normal and depth materials take none of these options.
+    return new Ctor(Ctor === MeshNormalMaterial || Ctor === MeshDepthMaterial ? undefined : opts);
 }
 function _parseObjectJson(od, geomById, matById) {
     let obj;
@@ -15457,14 +15506,10 @@ export class CubeTextureLoader extends _Loader {
     load(urls, onLoad, _onProgress, onError) {
         if (!Array.isArray(urls)) urls = [urls, urls, urls, urls, urls, urls];
         const tex = new CubeTexture();
-        let done = 0;
-        const imgs = new Array(6);
-        urls.forEach((u, i) => {
-            new ImageLoader(this.manager).load(u, (img) => {
-                imgs[i] = img; done++;
-                // three.js's `CubeTextureLoader` marks the result sRGB.
-                if (done === 6) { tex.images = imgs; tex.colorSpace = 'srgb'; tex.needsUpdate = true; onLoad?.(tex); }
-            }, undefined, onError);
+        const loads = urls.map((u) => new Promise((done) => new ImageLoader(this.manager).load(u, done, undefined, onError))); // glue: marshal
+        Promise.all(loads).then((imgs) => {
+            // three.js's `CubeTextureLoader` marks the result sRGB.
+            tex.images = imgs; tex.colorSpace = 'srgb'; tex.needsUpdate = true; onLoad?.(tex);
         });
         return tex;
     }
@@ -15533,65 +15578,6 @@ const _GLTF_MATERIAL_DEFAULTS = {
     LineBasicMaterial: { map: null, linewidth: 1, linecap: 'round', linejoin: 'round' },
 };
 
-/// three.js r165's `GLTFCubicSplineInterpolant` (and its quaternion twin,
-/// which normalizes): values are `[in, value, out]` per key. Made on first
-/// use — `Interpolant` is defined further down this file.
-let _gltfInterpolants = null;
-function _gltfCubicInterpolant(quaternion) {
-    _gltfInterpolants ??= (() => {
-        class GLTFCubicSplineInterpolant extends Interpolant {
-            constructor(parameterPositions, sampleValues, sampleSize, resultBuffer) {
-                super(parameterPositions, sampleValues, sampleSize, resultBuffer);
-                this.parameterPositions = parameterPositions;
-                this.sampleValues = sampleValues;
-                this.valueSize = sampleSize;
-                this.resultBuffer = resultBuffer ?? new sampleValues.constructor(sampleSize);
-            }
-            copySampleValue_(index) {
-                const result = this.resultBuffer, values = this.sampleValues, valueSize = this.valueSize;
-                const offset = index * valueSize * 3 + valueSize;
-                for (let i = 0; i !== valueSize; i++) result[i] = values[offset + i];
-                return result;
-            }
-            interpolate_(i1, t0, t, t1) {
-                const result = this.resultBuffer, values = this.sampleValues, stride = this.valueSize;
-                const stride2 = stride * 2, stride3 = stride * 3, td = t1 - t0;
-                const p = (t - t0) / td, pp = p * p, ppp = pp * p;
-                const offset1 = i1 * stride3, offset0 = offset1 - stride3;
-                const s2 = -2 * ppp + 3 * pp, s3 = ppp - pp, s0 = 1 - s2, s1 = s3 - pp + p;
-                for (let i = 0; i !== stride; i++) {
-                    const p0 = values[offset0 + i + stride], m0 = values[offset0 + i + stride2] * td;
-                    const p1 = values[offset1 + i + stride], m1 = values[offset1 + i] * td;
-                    result[i] = s0 * p0 + s1 * m0 + s2 * p1 + s3 * m1;
-                }
-                return result;
-            }
-            evaluate(t) {
-                const pp = this.parameterPositions, n = pp.length;
-                if (n === 0) return this.resultBuffer;
-                if (t <= pp[0]) return this.copySampleValue_(0);
-                if (t >= pp[n - 1]) return this.copySampleValue_(n - 1);
-                let lo = 1, hi = n - 1;
-                while (lo < hi) {
-                    const mid = (lo + hi) >> 1;
-                    if (t < pp[mid]) hi = mid; else lo = mid + 1;
-                }
-                return this.interpolate_(lo, pp[lo - 1], t, pp[lo]);
-            }
-        }
-        class GLTFCubicSplineQuaternionInterpolant extends GLTFCubicSplineInterpolant {
-            interpolate_(i1, t0, t, t1) {
-                const r = super.interpolate_(i1, t0, t, t1);
-                const len = Math.hypot(r[0], r[1], r[2], r[3]) || 1;
-                r[0] /= len; r[1] /= len; r[2] /= len; r[3] /= len;
-                return r;
-            }
-        }
-        return { GLTFCubicSplineInterpolant, GLTFCubicSplineQuaternionInterpolant };
-    })();
-    return quaternion ? _gltfInterpolants.GLTFCubicSplineQuaternionInterpolant : _gltfInterpolants.GLTFCubicSplineInterpolant;
-}
-
 /// Whether the browser decodes WebP and AVIF (three.js's `detectSupport`).
 let _gltfSupport = null;
 function _gltfImageSupport() {
@@ -15646,18 +15632,8 @@ function _gltfFetch(options, uri) {
     });
 }
 
-/// Whether a Rust node (`nodeInfo`) is the node a JS object's mirror kind wants.
-function _gltfSameKind(kind, info) {
-    if (!info) return false;
-    const [base, mode] = kind.split(':');
-    if (base !== info.kind) return false;
-    if (base === 'group') return info.isGroup === (mode === 'g');
-    if (base === 'line') return info.lineMode === Number(mode);
-    return true;
-}
-
 function _gltfWarn(p) {
-    for (const w of p.takeWarnings()) console.warn(w);
+    for (const w of p.takeWarnings()) console.warn(w); // glue: marshal
 }
 
 /// three.js's `parser`: `json`, `associations`, `options`, `extensions`,
@@ -15679,8 +15655,8 @@ class _GLTFParser {
     setPlugins(plugins) { this.plugins = plugins; }
     getDependency(type, index) { return this._state.dependency(type, index); }
     getDependencies(type) {
-        const defs = this.json[type + (type === 'mesh' ? 'es' : 's')] || [];
-        return Promise.all(defs.map((_, i) => this.getDependency(type, i)));
+        const defs = this.json[type === 'mesh' ? 'meshes' : `${type}s`] || [];
+        return Promise.all(defs.map((_, i) => this.getDependency(type, i))); // glue: marshal
     }
     loadScene(i) { return this.getDependency('scene', i); }
     loadNode(i) { return this.getDependency('node', i); }
@@ -15976,7 +15952,7 @@ class _GLTFState {
             const handle = w.handleOf(o.id);
             if (!handle) continue;
             const kind = obj._mirrorKind();
-            if (!_gltfSameKind(kind, w.nodeInfo(handle))) {
+            if (!w.nodeIsKind(handle, kind)) {
                 // Not the node this object needs: let the mirror make that.
                 console.warn(`THREE.GLTFLoader: node for ${o.type} "${o.name}" is a ${w.nodeInfo(handle)?.kind}; rebuilt`);
                 w.deleteNode(handle);
@@ -16002,7 +15978,7 @@ class _GLTFState {
             if (t.interpolation === 'CUBICSPLINE') {
                 const quaternion = t.kind === 'quaternion';
                 track.createInterpolant = function InterpolantFactoryMethodGLTFCubicSpline(result) {
-                    const Interp = _gltfCubicInterpolant(quaternion);
+                    const Interp = quaternion ? GLTFCubicSplineQuaternionInterpolant : GLTFCubicSplineInterpolant;
                     return new Interp(this.times, this.values, this.getValueSize() / 3, result);
                 };
                 track.createInterpolant.isInterpolantFactoryMethodGLTFCubicSpline = true;
@@ -16097,10 +16073,7 @@ export class GLTFLoader extends _Loader {
         this.pluginCallbacks = [];
     }
     load(url, onLoad, onProgress, onError) {
-        let resourcePath;
-        if (this.resourcePath !== '') resourcePath = this.resourcePath;
-        else if (this.path !== '') resourcePath = LoaderUtils.resolveURL(LoaderUtils.extractUrlBase(url), this.path);
-        else resourcePath = LoaderUtils.extractUrlBase(url);
+        const resourcePath = shimGltfResourcePath(this.resourcePath ?? '', this.path ?? '', url);
         this.manager.itemStart(url);
         const _onError = (e) => {
             if (onError) onError(e); else console.error(e);
@@ -17734,10 +17707,10 @@ const _lodV1 = new Vector3();
 
 // Loaders.
 export class Loader extends _Loader {}
-export class LoaderUtils { static decodeText(buf) { return new TextDecoder().decode(buf); } static extractUrlBase(url) { const i = url.lastIndexOf('/'); return i < 0 ? './' : url.slice(0, i + 1); } static resolveURL(url, path) { if (typeof url !== 'string' || url === '') return ''; if (/^https?:\/\//i.test(path) && /^\//.test(url)) path = path.replace(/(^https?:\/\/[^/]+).*/i, '$1'); if (/^(https?:)?\/\//i.test(url)) return url; if (/^data:.*,.*$/i.test(url)) return url; if (/^blob:.*$/i.test(url)) return url; return path + url; } }
+export class LoaderUtils { static decodeText(buf) { return new TextDecoder().decode(buf); } static extractUrlBase(url) { const i = url.lastIndexOf('/'); return i < 0 ? './' : url.slice(0, i + 1); } static resolveURL(url, path) { return shimResolveUrl(url, String(path)); } }
 export class DataTextureLoader extends _Loader { load(url, onLoad, _onProgress, onError) { new FileLoader(this.manager).setResponseType('arraybuffer').load(url, (buf) => { const tex = new DataTexture(new Uint8Array(buf), 1, 1); onLoad?.(tex); }, undefined, onError); } }
 export class CompressedTextureLoader extends _Loader { load(url, onLoad, _onProgress, onError) { new FileLoader(this.manager).setResponseType('arraybuffer').load(url, () => onLoad?.(new CompressedTexture()), undefined, onError); } }
-export class ImageBitmapLoader extends _Loader { setOptions(opts) { this.options = opts; return this; } load(url, onLoad, _onProgress, onError) { fetch(this.path + url).then(r => r.blob()).then(b => createImageBitmap(b, this.options)).then(onLoad).catch(onError); } }
+export class ImageBitmapLoader extends _Loader { setOptions(opts) { this.options = opts; return this; } load(url, onLoad, _onProgress, onError) { fetch(`${this.path}${url}`).then(r => r.blob()).then(b => createImageBitmap(b, this.options)).then(onLoad).catch(onError); } }
 
 // Misc.
 export class Cache { static add(k, v) { this.files[k] = v; } static get(k) { return this.files[k]; } static remove(k) { delete this.files[k]; } static clear() { this.files = {}; } }
@@ -17848,7 +17821,7 @@ function _sh3Take(s, at, sh) {
 export class Uniform { constructor(value) { this.value = value; } clone() { return new Uniform(this.value?.clone ? this.value.clone() : this.value); } }
 export class UniformsGroup { constructor() { this.uniforms = []; this.name = ''; } add(u) { this.uniforms.push(u); return this; } setName(n) { this.name = n; return this; } }
 export const UniformsLib = { common: {}, lights: {}, points: {}, sprite: {}, shadowmap: {}, fog: {} };
-export const UniformsUtils = { clone(uniforms) { const out = {}; for (const k of Object.keys(uniforms)) out[k] = new Uniform(uniforms[k].value); return out; }, merge(list) { const out = {}; for (const u of list) Object.assign(out, u); return out; } };
+export const UniformsUtils = { clone(uniforms) { const out = {}; for (const k of Object.keys(uniforms)) out[k] = new Uniform(uniforms[k].value); return out; }, merge(list) { const out = {}; for (const u of list) Object.assign(out, u); return out; } }; // glue: marshal
 export const ShaderChunk = {};
 export const ShaderLib = { common: { uniforms: {}, vertexShader: '', fragmentShader: '' }, basic: { uniforms: {}, vertexShader: '', fragmentShader: '' }, lambert: { uniforms: {}, vertexShader: '', fragmentShader: '' }, phong: { uniforms: {}, vertexShader: '', fragmentShader: '' }, standard: { uniforms: {}, vertexShader: '', fragmentShader: '' }, physical: { uniforms: {}, vertexShader: '', fragmentShader: '' }, points: { uniforms: {}, vertexShader: '', fragmentShader: '' } };
 export const ImageUtils = { getDataURL(_img) { return ''; }, sRGBToLinear(img) { return img; } };
@@ -17872,7 +17845,7 @@ export const ShapeUtils = {
 // (MathUtils + ColorManagement already declared above; not re-declared here.)
 // PropertyBinding / PropertyMixer / AnimationAction defined with AnimationMixer above.
 export class AudioContext { static getContext() { if (!this._ctx && typeof window !== 'undefined' && window.AudioContext) this._ctx = new (window.AudioContext || window.webkitAudioContext)(); return this._ctx; } static setContext(c) { this._ctx = c; } }
-export class AudioAnalyser { constructor(audio, fftSize = 2048) { this.analyser = AudioContext.getContext()?.createAnalyser?.(); this.data = new Uint8Array(fftSize / 2); } getFrequencyData() { this.analyser?.getByteFrequencyData?.(this.data); return this.data; } getAverageFrequency() { let s = 0; for (const v of this.data) s += v; return s / this.data.length; } }
+export class AudioAnalyser { constructor(audio, fftSize = 2048) { this.analyser = AudioContext.getContext()?.createAnalyser?.(); this.data = new Uint8Array(fftSize / 2); } getFrequencyData() { this.analyser?.getByteFrequencyData?.(this.data); return this.data; } getAverageFrequency() { return shimAverage(this.data); } }
 export class PositionalAudio extends Audio { constructor(listener) { super(listener); this.panner = AudioContext.getContext()?.createPanner?.(); } setRefDistance() {} setRolloffFactor() {} setDistanceModel() {} setMaxDistance() {} setDirectionalCone() {} }
 export class PMREMGenerator {
     constructor(renderer) {
@@ -18038,30 +18011,10 @@ export class Capsule {
     getCenter(target = new Vector3()) { return target.addVectors(this.start, this.end).multiplyScalar(0.5); }
 }
 
-// 3D Perlin noise (`examples/jsm/math/ImprovedNoise.js`). Returns values in
-// roughly [-1, 1] for any (x,y,z). Used heavily for terrain/cloud synthesis.
+// 3D Perlin noise (`examples/jsm/math/ImprovedNoise.js`), computed in Rust
+// (`three_shim::misc::improved_noise`). Returns values in roughly [-1, 1].
 export class ImprovedNoise {
-    constructor() {
-        const p = new Array(512);
-        const permutation = [151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180];
-        for (let i = 0; i < 256; i++) p[i] = p[i + 256] = permutation[i];
-        this.p = p;
-    }
-    noise(x, y, z) {
-        const p = this.p;
-        const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-        const lerp = (t, a, b) => a + t * (b - a);
-        const grad = (h, x, y, z) => { h = h & 15; const u = h < 8 ? x : y; const v = h < 4 ? y : h === 12 || h === 14 ? x : z; return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v); };
-        const X = Math.floor(x) & 255, Y = Math.floor(y) & 255, Z = Math.floor(z) & 255;
-        x -= Math.floor(x); y -= Math.floor(y); z -= Math.floor(z);
-        const u = fade(x), v = fade(y), w = fade(z);
-        const A = p[X] + Y, AA = p[A] + Z, AB = p[A + 1] + Z;
-        const B = p[X + 1] + Y, BA = p[B] + Z, BB = p[B + 1] + Z;
-        return lerp(w, lerp(v, lerp(u, grad(p[AA], x, y, z), grad(p[BA], x - 1, y, z)),
-                              lerp(u, grad(p[AB], x, y - 1, z), grad(p[BB], x - 1, y - 1, z))),
-                       lerp(v, lerp(u, grad(p[AA + 1], x, y, z - 1), grad(p[BA + 1], x - 1, y, z - 1)),
-                              lerp(u, grad(p[AB + 1], x, y - 1, z - 1), grad(p[BB + 1], x - 1, y - 1, z - 1))));
-    }
+    noise(x, y, z) { return shimImprovedNoise(x, y, z); }
 }
 
 // ---- Geometry add-ons ----
@@ -18085,36 +18038,21 @@ export class RoundedBoxGeometry extends BufferGeometry {
 export class TeapotGeometry extends BufferGeometry {
     constructor(size = 50, segments = 10, bottom = true, lid = true, body = true, fitLid = true, blinn = true) {
         super();
-        _fillFromWasm(this, WebGeometry.teapot(size, Math.max(2, Math.floor(segments)), !!bottom, !!lid, !!body, !!fitLid, !!blinn));
+        _fillFromWasm(this, WebGeometry.teapot(size, segments, !!bottom, !!lid, !!body, !!fitLid, !!blinn));
     }
 }
 
 // ParametricGeometries — curated collection that wraps ParametricGeometry
-// with built-in surface formulas. Common ones: klein, mobius, plane.
+// with built-in surface formulas, computed in Rust: klein, mobius, plane.
+/// A Vector3 from scratch slots 0..3.
+function _v3FromScratch(target) {
+    const s = _shimScratch();
+    target.set(s[0], s[1], s[2]);
+}
 export const ParametricGeometries = {
-    klein(u, v, target) {
-        u *= Math.PI; v *= 2 * Math.PI;
-        u = u * 2;
-        let x, z;
-        if (u < Math.PI) {
-            x = 3 * Math.cos(u) * (1 + Math.sin(u)) + (2 * (1 - Math.cos(u) / 2)) * Math.cos(u) * Math.cos(v);
-            z = -8 * Math.sin(u) - 2 * (1 - Math.cos(u) / 2) * Math.sin(u) * Math.cos(v);
-        } else {
-            x = 3 * Math.cos(u) * (1 + Math.sin(u)) + (2 * (1 - Math.cos(u) / 2)) * Math.cos(v + Math.PI);
-            z = -8 * Math.sin(u);
-        }
-        const y = -2 * (1 - Math.cos(u) / 2) * Math.sin(v);
-        target.set(x, y, z);
-    },
-    mobius(u, t, target) {
-        u = u - 0.5; const v = 2 * Math.PI * t;
-        const a = 2;
-        const x = Math.cos(v) * (a + u * Math.cos(v / 2));
-        const y = Math.sin(v) * (a + u * Math.cos(v / 2));
-        const z = u * Math.sin(v / 2);
-        target.set(x, y, z);
-    },
-    plane(width, height) { return (u, v, target) => { target.set(u * width, 0, v * height); }; },
+    klein(u, v, target) { shimGeomKlein(u, v); _v3FromScratch(target); },
+    mobius(u, t, target) { shimGeomMobius(u, t); _v3FromScratch(target); },
+    plane(width, height) { return (u, v, target) => { shimGeomPlane(width, height, u, v); _v3FromScratch(target); }; },
     KleinGeometry: class extends ParametricGeometry { constructor(slices = 25, stacks = 25) { super(ParametricGeometries.klein, slices, stacks); this.type = 'KleinGeometry'; } },
     MobiusGeometry: class extends ParametricGeometry { constructor(slices = 25, stacks = 25) { super(ParametricGeometries.mobius, slices, stacks); this.type = 'MobiusGeometry'; } },
 };
@@ -18166,16 +18104,8 @@ export class LineSegmentsGeometry extends BufferGeometry {
 export class LineGeometry extends LineSegmentsGeometry {
     constructor() { super(); this.type = 'LineGeometry'; }
     setPositions(arr) {
-        // LineGeometry stores a STRIP — convert to paired segments.
-        const src = arr instanceof Float32Array ? arr : new Float32Array(arr);
-        const n = src.length / 3 | 0;
-        const out = new Float32Array(Math.max(0, n - 1) * 6);
-        let o = 0;
-        for (let i = 0; i < n - 1; i++) {
-            out[o++] = src[i * 3];     out[o++] = src[i * 3 + 1]; out[o++] = src[i * 3 + 2];
-            out[o++] = src[(i + 1) * 3]; out[o++] = src[(i + 1) * 3 + 1]; out[o++] = src[(i + 1) * 3 + 2];
-        }
-        return super.setPositions(out);
+        // LineGeometry stores a STRIP — paired segments from Rust.
+        return super.setPositions(shimGeomStripToSegments(arr instanceof Float32Array ? arr : new Float32Array(arr)));
     }
 }
 
@@ -18204,46 +18134,38 @@ export class Wireframe extends LineSegments2 {
 
 // ---- Utility namespaces (`examples/jsm/utils/...`) ----
 
+/// An attribute's own elements, packed: an interleaved one's components
+/// rather than the whole shared buffer (three.js reads those with
+/// `getComponent`).
+function _attrRaw(a) {
+    return a.isInterleavedBufferAttribute ? new a.array.constructor(a._deinterleaved()) : a.array;
+}
+/// A geometry's index for merging: its own, the wasm geometry's, or none.
+function _mergeIndex(g) {
+    return g.index?.array || g._w?.index;
+}
 // BufferGeometryUtils. We support the most common operations: merge,
 // flatten, compute tangents (stubbed).
 export const BufferGeometryUtils = {
     mergeGeometries(geoms, _useGroups = false) {
-        // Merge by concatenating position/normal/uv/index arrays.
-        const positions = [], normals = [], uvs = [], indices = [];
-        let vOff = 0;
-        for (const g of geoms) {
-            const posAttr = g.attributes?.position;
-            if (!posAttr) continue;
-            // Packed views, so interleaved attributes merge too.
-            const pos = { array: _attrPacked(posAttr) };
-            for (const v of pos.array) positions.push(v);
-            const nrm = _attrPacked(g.attributes?.normal);
-            for (let i = 0; i < pos.array.length; i++) normals.push(nrm?.[i] ?? 0);
-            const uv = _attrPacked(g.attributes?.uv);
-            for (let i = 0; i < (pos.array.length / 3) * 2; i++) uvs.push(uv?.[i] ?? 0);
-            const idx = g.index?.array || g._w?.index;
-            if (idx) {
-                for (const i of idx) indices.push(i + vOff);
-            } else {
-                const n = pos.array.length / 3 | 0;
-                for (let i = 0; i < n; i++) indices.push(i + vOff);
-            }
-            vOff += pos.array.length / 3;
-        }
+        // Positions end to end, normals and uvs alongside (zeros where a
+        // geometry has none), one index offset per geometry — in Rust.
+        // Packed views, so interleaved attributes merge too.
+        const list = geoms.filter((g) => g.attributes?.position); // glue: marshal
+        const [positions, normals, uvs, indices] = shimGeomMerge(
+            list.map((g) => _attrPacked(g.attributes.position)), // glue: marshal
+            list.map((g) => _attrPacked(g.attributes.normal)), // glue: marshal
+            list.map((g) => _attrPacked(g.attributes.uv)), // glue: marshal
+            list.map((g) => _mergeIndex(g))); // glue: marshal
         const out = new BufferGeometry();
-        out.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
-        out.setAttribute('normal',   new BufferAttribute(new Float32Array(normals), 3));
-        out.setAttribute('uv',       new BufferAttribute(new Float32Array(uvs), 2));
-        out.setIndex(indices);
+        out.setAttribute('position', new BufferAttribute(positions, 3));
+        out.setAttribute('normal',   new BufferAttribute(normals, 3));
+        out.setAttribute('uv',       new BufferAttribute(uvs, 2));
+        out.setIndex(Array.from(indices));
         return out;
     },
     mergeAttributes(attrs) {
-        // An interleaved attribute contributes its own components, not the
-        // whole shared buffer (three.js reads those with `getComponent`).
-        const raw = (a) => a.isInterleavedBufferAttribute ? new a.array.constructor(a._deinterleaved()) : a.array;
-        let total = 0; for (const a of attrs) total += raw(a).length;
-        const out = new (attrs[0].array.constructor)(total);
-        let o = 0; for (const a of attrs) { const r = raw(a); out.set(r, o); o += r.length; }
+        const out = new attrs[0].array.constructor(shimGeomConcat(attrs.map((a) => _attrRaw(a)))); // glue: marshal
         const result = new BufferAttribute(out, attrs[0].itemSize);
         result.normalized = !!attrs[0].normalized;
         return result;
@@ -18251,31 +18173,15 @@ export const BufferGeometryUtils = {
     /// three.js r165: one `InterleavedBuffer` holding all of `attributes`
     /// (same array type), returned as an `InterleavedBufferAttribute` each.
     interleaveAttributes(attributes) {
-        let TypedArray, arrayLength = 0, stride = 0;
-        for (const attribute of attributes) {
-            if (TypedArray === undefined) TypedArray = attribute.array.constructor;
-            if (TypedArray !== attribute.array.constructor) {
-                console.error('AttributeBuffers of different types cannot be interleaved');
-                return null;
-            }
-            arrayLength += attribute.array.length;
-            stride += attribute.itemSize;
+        if (!attributes.length) return [];
+        if (new Set(attributes.map((a) => a.array.constructor)).size > 1) { // glue: marshal
+            console.error('AttributeBuffers of different types cannot be interleaved');
+            return null;
         }
-        const interleavedBuffer = new InterleavedBuffer(new TypedArray(arrayLength), stride);
-        let offset = 0;
-        const res = [];
-        const getters = ['getX', 'getY', 'getZ', 'getW'];
-        const setters = ['setX', 'setY', 'setZ', 'setW'];
-        for (const attribute of attributes) {
-            const itemSize = attribute.itemSize, count = attribute.count;
-            const iba = new InterleavedBufferAttribute(interleavedBuffer, itemSize, offset, attribute.normalized);
-            res.push(iba);
-            offset += itemSize;
-            for (let c = 0; c < count; c++) {
-                for (let k = 0; k < itemSize; k++) iba[setters[k]](c, attribute[getters[k]](c));
-            }
-        }
-        return res;
+        // An offset per attribute, the stride, then the buffer.
+        const r = shimGeomInterleave(attributes.map((a) => _attrRaw(a)), Uint32Array.from(attributes, (a) => a.itemSize)); // glue: marshal
+        const buffer = new InterleavedBuffer(new attributes[0].array.constructor(r.subarray(attributes.length + 1)), r[attributes.length]);
+        return attributes.map((a, i) => new InterleavedBufferAttribute(buffer, a.itemSize, r[i], a.normalized)); // glue: marshal
     },
     /// three.js r165: a plain copy of an interleaved attribute.
     deinterleaveAttribute(attribute) {
@@ -18296,27 +18202,22 @@ export const BufferGeometryUtils = {
             if (!map.has(attr)) map.set(attr, this.deinterleaveAttribute(attr));
             return map.get(attr);
         };
-        for (const key of Object.keys(geometry.attributes)) geometry.setAttribute(key, swap(geometry.attributes[key]));
+        for (const key of Object.keys(geometry.attributes)) geometry.setAttribute(key, swap(geometry.attributes[key])); // glue: marshal
         const morph = geometry.morphAttributes ?? {};
-        let changed = false;
-        for (const key of Object.keys(morph)) {
-            morph[key] = morph[key].map((a) => { const b = swap(a); changed ||= b !== a; return b; });
-        }
+        const changed = Object.values(morph).flat().some((a) => a?.isInterleavedBufferAttribute); // glue: marshal
+        for (const key of Object.keys(morph)) morph[key] = morph[key].map(swap);
         if (changed) geometry.morphAttributes = morph;
     },
     mergeBufferGeometries(geoms, useGroups) { return this.mergeGeometries(geoms, useGroups); },
     mergeBufferAttributes(attrs) { return this.mergeAttributes(attrs); },
     computeTangents(geom) { return geom; },
     estimateBytesUsed(geom) {
-        let bytes = 0;
-        for (const k of Object.keys(geom.attributes || {})) {
-            const a = geom.attributes[k];
-            // three.js: itemSize × count × element size, so an interleaved
-            // attribute counts its own share of the buffer.
-            bytes += a.isInterleavedBufferAttribute ? a.count * a.itemSize * a.array.BYTES_PER_ELEMENT : a.array.byteLength;
-        }
-        if (geom.index?.array) bytes += geom.index.array.byteLength;
-        return bytes;
+        // three.js: itemSize × count × element size, so an interleaved
+        // attribute counts its own share of the buffer.
+        const attrs = Object.values(geom.attributes || {});
+        return shimGeomEstimateBytes(Float64Array.from(attrs, (a) => a.count), Float64Array.from(attrs, (a) => a.itemSize),
+            Float64Array.from(attrs, (a) => a.array.BYTES_PER_ELEMENT), Float64Array.from(attrs, (a) => a.array.byteLength),
+            Uint8Array.from(attrs, (a) => !!a.isInterleavedBufferAttribute), geom.index?.array?.byteLength ?? 0);
     },
     toCreasedNormals(geom) { geom.computeVertexNormals?.(); return geom; },
     toTrianglesDrawMode(geom) { return geom; },
@@ -18327,8 +18228,12 @@ export const SceneUtils = {
     createMeshesFromInstancedMesh(_im) { return new Group(); },
     createMeshesFromMultiMaterialMesh(mesh) { return [mesh]; },
     sortInstancedMesh(_im, _cmp) {},
-    cloneMaterials(materials) { return materials.map(m => m.clone?.() || m); },
+    cloneMaterials(materials) { return materials.map((m) => _cloneMaterial(m)); }, // glue: marshal
 };
+
+function _cloneMaterial(m) {
+    return m.clone?.() || m;
+}
 
 // SkeletonUtils — bone-tree clone for sharing skeletons.
 export const SkeletonUtils = {
@@ -18387,28 +18292,9 @@ export class MTLLoader extends _Loader {
         }, undefined, onError);
     }
     parse(text, _path) {
+        // The `newmtl` blocks with `Kd`, `Ks`, `Ns`, `d` and `map_Kd`, parsed in Rust.
         const materials = {};
-        let current = null;
-        for (const raw of text.split(/\r?\n/)) {
-            const line = raw.trim();
-            if (!line || line.startsWith('#')) continue;
-            const [tok, ...args] = line.split(/\s+/);
-            if (tok === 'newmtl') {
-                current = { name: args[0], color: 0xffffff };
-                materials[args[0]] = current;
-            } else if (current && tok === 'Kd') {
-                const r = +args[0] || 0, g = +args[1] || 0, b = +args[2] || 0;
-                current.color = (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
-            } else if (current && tok === 'Ks') {
-                current.specular = { r: +args[0], g: +args[1], b: +args[2] };
-            } else if (current && tok === 'Ns') {
-                current.shininess = +args[0];
-            } else if (current && tok === 'd') {
-                current.opacity = +args[0];
-            } else if (current && tok === 'map_Kd') {
-                current.mapKd = args.join(' ');
-            }
-        }
+        for (const m of shimParseMtl(text)) materials[m.name] = m;
         return {
             materials,
             preload() { return this; },
@@ -18440,7 +18326,7 @@ export class MTLLoader extends _Loader {
 /// rotation is kept in step with, as in three.js).
 function _exportQuaternion(o) {
     const q = o.quaternion;
-    return q ? [q.x, q.y, q.z, q.w] : [0, 0, 0, 1];
+    return q ? [q.x, q.y, q.z, q.w] : new Quaternion().toArray();
 }
 /// An object's world matrix as three.js's `updateWorldMatrix(true, false)`
 /// leaves it, in f64.
@@ -18546,10 +18432,63 @@ export class PLYExporter {
         return result;
     }
 }
+// three.js `EXRExporter` (examples/jsm/exporters/EXRExporter.js): `parse(renderer,
+// renderTarget, options)` (a Promise, as three.js's is for WebGPU) or
+// `parse(dataTexture, options)`, to the bytes of an OpenEXR file. `type` HalfFloatType
+// (the default) or FloatType; `compression` NO_COMPRESSION, ZIPS_COMPRESSION or
+// ZIP_COMPRESSION (the default). threers's own options: `colorSpace: 'acescg'` converts
+// the linear sRGB to ACEScg and records its primaries; `layers: { name: renderTarget }`
+// adds render passes as `name.R` … channels, converted too unless named in `dataLayers`
+// (a layer may also be a `Uint16Array` of half floats or a `Float32Array` already read
+// back, RGBA from the top row).
+export const NO_COMPRESSION = 0;
+export const ZIPS_COMPRESSION = 2;
+export const ZIP_COMPRESSION = 3;
+/// A layer's pixels: a render target read back, or pixels already read back
+/// (RGBA, top row first, the main target's size).
+function _exrLayerPixels(renderer, rt) {
+    return ArrayBuffer.isView(rt) ? rt : renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height);
+}
+export class EXRExporter {
+    parse(arg1, arg2, arg3) {
+        if (arg1 instanceof DataTexture || arg1?.isDataTexture) return this._parseTexture(arg1, arg2 || {});
+        return this._parseTarget(arg1, arg2, arg3 || {});
+    }
+    _options(o) {
+        return [o.type === FloatType, o.compression ?? ZIP_COMPRESSION, o.colorSpace === 'acescg'];
+    }
+    _parseTexture(texture, options) {
+        const { width, height, data } = texture.image;
+        if (!(data instanceof Float32Array || data instanceof Uint16Array)) {
+            throw new Error('EXRExporter.parse: a DataTexture of FloatType or HalfFloatType');
+        }
+        const [full, compression, aces] = this._options(options);
+        return encodeExr(width, height, [''], new Uint8Array([1]), [data], full, compression, aces, true);
+    }
+    async _parseTarget(renderer, target, options) {
+        const entries = [['', target], ...Object.entries(options.layers || {})];
+        const data = await Promise.all(entries.map(([, rt]) => _exrLayerPixels(renderer, rt))); // glue: marshal
+        const dataLayers = new Set(options.dataLayers || []);
+        const color = Uint8Array.from(entries, ([name]) => !dataLayers.has(name));
+        const [full, compression, aces] = this._options(options);
+        return encodeExr(target.width, target.height, entries.map(([name]) => name), color, data, // glue: marshal
+            full, compression, aces, false);
+    }
+}
+/// `[scenes, everything else]`.
+function _splitScenes(inputs) {
+    const scenes = [], others = [];
+    for (const i of inputs) (i instanceof Scene ? scenes : others).push(i);
+    return [scenes, others];
+}
 export class GLTFExporter {
     constructor() { this.pluginCallbacks = []; }
     register(callback) { this.pluginCallbacks.push(callback); return this; }
-    unregister(callback) { this.pluginCallbacks = this.pluginCallbacks.filter((c) => c !== callback); return this; }
+    unregister(callback) {
+        const i = this.pluginCallbacks.indexOf(callback);
+        if (i !== -1) this.pluginCallbacks.splice(i, 1);
+        return this;
+    }
     /// `parse(input, onDone, onError, options)`: `input` an object, a Scene or
     /// an array of them; `options.binary` gives a GLB `ArrayBuffer`, otherwise
     /// the glTF JSON object with its buffer inline. Honours `trs` and
@@ -18558,8 +18497,7 @@ export class GLTFExporter {
         const o = { binary: false, trs: false, onlyVisible: true, ...options };
         try {
             const inputs = Array.isArray(input) ? input : [input];
-            const scenes = inputs.filter((i) => i instanceof Scene);
-            const others = inputs.filter((i) => !(i instanceof Scene));
+            const [scenes, others] = _splitScenes(inputs);
             // three.js writes one scene; objects outside a Scene go into an "AuxScene".
             const ex = scenes.length
                 ? _exportScene(scenes.slice(0, 1), { visibleOnly: o.onlyVisible, skipRoot: true })
@@ -18643,28 +18581,12 @@ export class Sky extends Mesh {
 // the sample unchanged.
 // Oblique near clip for mirror RT renders (three.js Reflector.js / Lengyel 2007).
 function _applyObliqueNearPlane(P, normal, planePoint, viewMatrix, clipBias = 0) {
-    const e = viewMatrix.elements;
-    const px = normal.x, py = normal.y, pz = normal.z;
-    const pw = -(px * planePoint.x + py * planePoint.y + pz * planePoint.z);
-    const clip = {
-        x: e[0] * px + e[4] * py + e[8] * pz + e[12] * pw,
-        y: e[1] * px + e[5] * py + e[9] * pz + e[13] * pw,
-        z: e[2] * px + e[6] * py + e[10] * pz + e[14] * pw,
-        w: e[3] * px + e[7] * py + e[11] * pz + e[15] * pw,
-    };
-    const q = {
-        x: (Math.sign(clip.x) + P[8]) / P[0],
-        y: (Math.sign(clip.y) + P[9]) / P[5],
-        z: -1.0,
-        w: (1.0 + P[10]) / P[14],
-    };
-    const dot = clip.x * q.x + clip.y * q.y + clip.z * q.z + clip.w * q.w;
-    const scale = 2.0 / dot;
-    clip.x *= scale; clip.y *= scale; clip.z *= scale; clip.w *= scale;
-    P[2] = clip.x;
-    P[6] = clip.y;
-    P[10] = clip.z + 1.0 - clipBias;
-    P[14] = clip.w;
+    const s = _shimScratch();
+    s.set(P, 0);
+    s.set(viewMatrix.elements, 16);
+    s.set([normal.x, normal.y, normal.z, planePoint.x, planePoint.y, planePoint.z], 32);
+    shimObliqueNearPlane(clipBias);
+    for (let i = 0; i < 16; i++) P[i] = s[i];
     return P;
 }
 
@@ -18744,18 +18666,17 @@ export class Reflector extends Mesh {
         const view = new Vector3().subVectors(reflectorPos, camPos);
         // Facing away: the reflection is not visible.
         if (view.dot(normal) > 0) return;
-        const reflect = (v) => v.sub(new Vector3().copy(normal).multiplyScalar(2 * v.dot(normal)));
-        reflect(view).negate();
+        view.reflect(normal).negate();
         view.add(reflectorPos);
         const camRot = new Matrix4().extractRotation(camera.matrixWorld);
         const lookAtPosition = new Vector3(0, 0, -1).applyMatrix4(camRot).add(camPos);
         const target = new Vector3().subVectors(reflectorPos, lookAtPosition);
-        reflect(target).negate();
+        target.reflect(normal).negate();
         target.add(reflectorPos);
         const vc = this._virtualCam;
         vc.position.copy(view);
         vc.up.set(0, 1, 0).applyMatrix4(camRot);
-        reflect(vc.up);
+        vc.up.reflect(normal);
         vc.lookAt(target);
         vc._w.setAspect(camera.aspect || 1);
         vc._sync();
@@ -18850,14 +18771,8 @@ export class WebXRManager {
     getHand(i) { return this._input(i).hand; }
     /// The eyes of the last frame, as three.js's `ArrayCamera`.
     getCamera() {
-        const d = this._x?.eyeData() ?? [];
-        this._camera.cameras.forEach((c, i) => {
-            if (d.length < 36 * (i + 1)) return;
-            c.projectionMatrix.fromArray(d, 36 * i);
-            c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
-            c.matrix.fromArray(d, 36 * i + 16).decompose(c.position, c.quaternion, c.scale);
-            c.viewport = new Vector4(...d.slice(36 * i + 32, 36 * i + 36));
-        });
+        const d = this._x?.eyeData() ?? new Float32Array(0);
+        this._camera.cameras.forEach((c, i) => _xrEye(c, d, i)); // glue: marshal
         return this._camera;
     }
     /// Opens a session (from a click) and presents into it.
@@ -18891,12 +18806,8 @@ export class WebXRManager {
     _frame(callback) {
         return (time, frame) => {
             this._f = frame;
-            for (const s of this._x.inputs()) _xrPlace(this._input(s.slot), s);
-            for (const [type, slot, data] of this._x.takeEvents()) {
-                const c = this._input(slot);
-                if (type === 'disconnected') for (const g of [c.ray, c.grip, c.hand]) g.visible = false;
-                for (const g of [c.ray, c.grip, c.hand]) g.dispatchEvent({ type, data });
-            }
+            for (const s of this._x.inputs()) _xrPlace(this._input(s.slot), s); // glue: marshal
+            for (const [type, slot, data] of this._x.takeEvents()) _xrEvent(this._input(slot), type, data); // glue: marshal
             callback?.(time, frame);
             this._f = null;
         };
@@ -18919,17 +18830,40 @@ function _xr() {
     return _optional.WebXr;
 }
 function _xrGroup() { const g = new Group(); g.visible = false; return g; }
+/// Eye `i` of `eyeData()` (36 numbers an eye: projection, world matrix,
+/// viewport) onto one of the `ArrayCamera`'s cameras.
+function _xrEye(c, d, i) {
+    const eye = d.subarray(36 * i, 36 * i + 36);
+    if (eye.length < 36) return;
+    c.projectionMatrix.fromArray(eye, 0);
+    c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    c.matrix.fromArray(eye, 16).decompose(c.position, c.quaternion, c.scale);
+    c.viewport = new Vector4(...eye.subarray(32, 36));
+}
+/// An input event to a controller's three groups, hidden first when it
+/// disconnected.
+function _xrEvent(c, type, data) {
+    const groups = [c.ray, c.grip, c.hand];
+    if (type === 'disconnected') for (const g of groups) g.visible = false; // glue: marshal
+    for (const g of groups) g.dispatchEvent({ type, data }); // glue: marshal
+}
+/// A group to a pose (a 4×4 matrix), hidden without one.
+function _xrPut(g, m) {
+    g.visible = !!m;
+    if (m) new Matrix4().fromArray(m).decompose(g.position, g.quaternion, g.scale);
+}
+/// Hand joint `i` (16 numbers a pose in `s.joints`), made the first time.
+function _xrJoint(hand, s, name, i) {
+    const j = hand.joints[name] ??= hand.add(_xrGroup()) && hand.children[hand.children.length - 1];
+    _xrPut(j, s.joints.subarray(16 * i, 16 * i + 16));
+    j.jointRadius = s.radii[i];
+}
 function _xrPlace(c, s) {
-    const put = (g, m) => { g.visible = !!m; if (m) new Matrix4().fromArray(m).decompose(g.position, g.quaternion, g.scale); };
-    put(c.ray, s.ray);
-    put(c.grip, s.grip);
+    _xrPut(c.ray, s.ray);
+    _xrPut(c.grip, s.grip);
     c.hand.visible = !!s.joints;
     if (!s.joints) return;
-    _xr().jointNames().forEach((name, i) => {
-        const j = c.hand.joints[name] ??= c.hand.add(_xrGroup()) && c.hand.children[c.hand.children.length - 1];
-        put(j, s.joints.subarray(16 * i, 16 * i + 16));
-        j.jointRadius = s.radii[i];
-    });
+    _xr().jointNames().forEach((name, i) => _xrJoint(c.hand, s, name, i)); // glue: marshal
 }
 function _xrButton(renderer, mode, label, init) {
     const btn = (typeof document !== 'undefined') ? document.createElement('button') : { textContent: '', style: {} };
@@ -18968,7 +18902,7 @@ export class XRHandModelFactory { constructor() {} createHandModel(_hand) { retu
 ///     scene.add(candle);
 export class Candle extends Object3D {
     constructor({ realistic = false, height = 0.12, radius = 0.024, wax = 0xf1e6cf, flameHeight = 0.045,
-                  intensity = 0.06, steps = 64, seed = Math.random() * 100, castShadow = realistic } = {}) {
+                  intensity = 0.06, steps = 64, seed = shimCandleSeed(_jsRandom()), castShadow = realistic } = {}) {
         super();
         this.type = 'Candle';
         this.isCandle = true;
@@ -18991,18 +18925,26 @@ export class CSS3DObject extends Object3D { constructor(element) { super(); this
 export class CSS3DSprite extends CSS3DObject { constructor(el) { super(el); this._isCSS3DSprite = true; } }
 export class CSS3DRenderer extends CSS2DRenderer {}
 
-// MeshoptDecoder — loads meshoptimizer WASM decoder on first use: the first
-// `await MeshoptDecoder.ready`, not every page that loads the shim (it was a
-// fetch and a wasm instance on each, for the few that decode meshopt data).
+// MeshoptDecoder — three.js's API over threers' own Rust decoder
+// (`shimMeshoptDecode`, src/wasm/shim_meshopt.rs, the one the glTF loader
+// uses). meshoptimizer's wasm module only for a build without it, loaded on
+// the first `await MeshoptDecoder.ready` then (it was a fetch and a wasm
+// instance on each page that loads the shim, for the few that decode meshopt).
 let _meshoptImpl = null;
 let _meshoptReady = null;
 export const MeshoptDecoder = {
     get ready() {
         _meshoptReady ??= (async () => {
+            if (_optional.shimMeshoptDecode) {
+                MeshoptDecoder.supported = true;
+                return MeshoptDecoder;
+            }
             try {
                 const mod = await import('./deps/meshopt_decoder.module.js');
-                await mod.default.ready;
-                _meshoptImpl = mod.default;
+                // meshoptimizer's module exports it by name (no default)
+                const impl = mod.MeshoptDecoder ?? mod.default;
+                await impl.ready;
+                _meshoptImpl = impl;
                 MeshoptDecoder.supported = true;
             } catch (_) {
                 MeshoptDecoder.supported = false;
@@ -19012,11 +18954,37 @@ export const MeshoptDecoder = {
         return _meshoptReady;
     },
     supported: true,
+    // three.js's MeshoptDecoder calls (with the Rust decoder, usable before
+    // `ready` settles)
     decodeGltfBuffer(target, count, stride, source, mode, filter) {
-        if (!_meshoptImpl) throw new Error('MeshoptDecoder not ready — await MeshoptDecoder.ready');
-        return _meshoptImpl.decodeGltfBuffer(target, count, stride, source, mode, filter);
+        _meshoptDecode(target, count, stride, source, mode, filter);
+    },
+    decodeVertexBuffer(target, count, stride, source, filter) {
+        _meshoptDecode(target, count, stride, source, 'ATTRIBUTES', filter);
+    },
+    decodeIndexBuffer(target, count, stride, source) {
+        _meshoptDecode(target, count, stride, source, 'TRIANGLES');
+    },
+    decodeIndexSequence(target, count, stride, source) {
+        _meshoptDecode(target, count, stride, source, 'INDICES');
+    },
+    decodeGltfBufferAsync(count, stride, source, mode, filter) {
+        return MeshoptDecoder.ready.then(() => {
+            const target = new Uint8Array(count * stride);
+            _meshoptDecode(target, count, stride, source, mode, filter);
+            return target;
+        });
     },
 };
+/// `count` × `stride` bytes into `target`: in Rust when the build has it.
+function _meshoptDecode(target, count, stride, source, mode, filter) {
+    if (_optional.shimMeshoptDecode) {
+        target.set(_optional.shimMeshoptDecode(count, stride, source, mode, filter ?? 'NONE'));
+        return;
+    }
+    if (!_meshoptImpl) throw new Error(MeshoptDecoder.supported === false ? 'MeshoptDecoder: the decoder module did not load' : 'MeshoptDecoder not ready — await MeshoptDecoder.ready');
+    _meshoptImpl.decodeGltfBuffer(target, count, stride, source, mode, filter);
+}
 
 // ---- THREE namespace ----
 /**
@@ -19098,6 +19066,7 @@ const THREE = {
     CaptionTrack, CaptionOverlay, // threers extension (`captions` feature)
     GeometryNodesGeometry, GeometryNodesSimulation, // threers extension
     MeshBuilder, meshReport, // threers extension
+    imageVisibility, // threers extension
     // Materials
     MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial,
     MeshPhongMaterial, MeshPhysicalMaterial, MeshNormalMaterial, MeshDepthMaterial,
@@ -19300,7 +19269,8 @@ const THREE = {
     RoundedBoxGeometry, TeapotGeometry, ParametricGeometries,
     LineMaterial, LineGeometry, LineSegmentsGeometry, Line2, LineSegments2, Wireframe,
     BufferGeometryUtils, geometryToBufferGeometry, SceneUtils, SkeletonUtils, RoomEnvironment,
-    MTLLoader, OBJExporter, STLExporter, PLYExporter, GLTFExporter, MeshoptDecoder,
+    MTLLoader, OBJExporter, STLExporter, PLYExporter, GLTFExporter, EXRExporter,
+    NO_COMPRESSION, ZIPS_COMPRESSION, ZIP_COMPRESSION, MeshoptDecoder,
     Reflector, Refractor, Water, Sky, Lensflare,
     VRButton, ARButton, XRControllerModelFactory, XRHandModelFactory, Candle,
     CSS3DObject, CSS3DSprite, CSS3DRenderer,
@@ -19309,7 +19279,7 @@ const THREE = {
     AdaptiveToneMappingPass, InvertPass, SharpenPass, GrainPass, MotionBlurPass, GodRaysPass, LensFlarePass, DepthOfFieldPass, InkEdgesPass, GTAOPass,
     HalationPass, HeightFogPass, ContactShadowsPass, SSGIPass, SubsurfacePass, TemporalAAPass,
     OilPaintPass, PixelSortPass, AutoExposurePass, LocalToneMapPass,
-    TemporalUpscalePass, StarburstPass, ScopesPass, WatercolorPass, CelShadingPass,
+    TemporalUpscalePass, StarburstPass, GlarePass, AccumulatePass, ScopesPass, WatercolorPass, CelShadingPass,
     RollingShutterPass, UnderwaterPass,
     DatamoshPass, FrameInterpolationPass, PrecipitationPass, StereoPass, PencilSketchPass,
     // Missing tail — final constants and aliases for full canonical coverage.

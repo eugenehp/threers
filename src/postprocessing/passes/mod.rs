@@ -1,12 +1,14 @@
 //! three.js's post-processing passes (`examples/jsm/postprocessing`, r165,
 //! with AdaptiveToneMappingPass from r152).
 
+mod accumulate;
 mod atmosphere;
 mod basic;
 mod bloom;
 mod common;
 mod depth_fx;
 mod effects;
+mod glare;
 pub(crate) use effects::smaa_tables;
 mod god_rays;
 mod ink;
@@ -22,6 +24,7 @@ mod tone;
 mod underwater;
 mod upscale;
 
+pub use accumulate::AccumulatePass;
 pub use atmosphere::{ContactShadowsPass, HeightFogPass};
 pub use basic::{
     fxaa_pass, ClearMaskPass, ClearPass, CopyPass, CubeTexturePass, DrawContext, DrawPass,
@@ -33,6 +36,7 @@ pub use effects::{
     AfterimagePass, BokehPass, DotScreenPass, FilmPass, GlitchPass, GrainPass, HalftonePass,
     InvertPass, LutPass, SharpenPass, SmaaPass,
 };
+pub use glare::{glare_kernel, glare_psf, Aperture, GlarePass, GlareShape};
 pub use god_rays::GodRaysPass;
 pub use ink::InkEdgesPass;
 pub use lighting::{SsgiPass, SubsurfacePass};

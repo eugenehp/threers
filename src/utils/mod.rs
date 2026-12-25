@@ -11,6 +11,8 @@ pub mod jpeg;
 
 pub mod parallel;
 
+pub mod fft;
+
 #[cfg(feature = "captions")]
 pub mod contrast;
 pub use threers_math::srgb;

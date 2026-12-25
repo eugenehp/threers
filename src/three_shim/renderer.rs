@@ -371,6 +371,55 @@ pub fn pmrem_scene_size(size: Option<f64>) -> f64 {
     size.filter(|s| *s != 0.0 && !s.is_nan()).unwrap_or(256.0)
 }
 
+/// JavaScript's `Math.sign`.
+fn js_sign(x: f64) -> f64 {
+    if x > 0.0 {
+        1.0
+    } else if x < 0.0 {
+        -1.0
+    } else {
+        x
+    }
+}
+
+/// three.js `Reflector`'s oblique near plane (Lengyel 2005): projection
+/// `p` changed so its near plane is the mirror's plane (`normal` through
+/// `point`, in world space) seen from `view`, less `clip_bias`.
+pub fn oblique_near_plane(
+    p: &Mat4,
+    normal: [f64; 3],
+    point: [f64; 3],
+    view: &Mat4,
+    clip_bias: f64,
+) -> Mat4 {
+    let e = view;
+    let [px, py, pz] = normal;
+    let pw = -(px * point[0] + py * point[1] + pz * point[2]);
+    let mut clip = [
+        e[0] * px + e[4] * py + e[8] * pz + e[12] * pw,
+        e[1] * px + e[5] * py + e[9] * pz + e[13] * pw,
+        e[2] * px + e[6] * py + e[10] * pz + e[14] * pw,
+        e[3] * px + e[7] * py + e[11] * pz + e[15] * pw,
+    ];
+    let q = [
+        (js_sign(clip[0]) + p[8]) / p[0],
+        (js_sign(clip[1]) + p[9]) / p[5],
+        -1.0,
+        (1.0 + p[10]) / p[14],
+    ];
+    let dot = clip[0] * q[0] + clip[1] * q[1] + clip[2] * q[2] + clip[3] * q[3];
+    let scale = 2.0 / dot;
+    for c in &mut clip {
+        *c *= scale;
+    }
+    let mut out = *p;
+    out[2] = clip[0];
+    out[6] = clip[1];
+    out[10] = clip[2] + 1.0 - clip_bias;
+    out[14] = clip[3];
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,5 +563,23 @@ mod tests {
         assert_eq!(environment_method(false, true), "setEnvironmentMap");
         assert_eq!(pmrem_equirect_plan(None, Some(64.0)), [512.0, 64.0, 128.0]);
         assert_eq!(cube_face_targets([1.0, 2.0, 3.0])[15..], [1.0, 2.0, 2.0]);
+    }
+
+    #[test]
+    fn oblique_near_plane_puts_the_near_plane_on_the_mirror() {
+        // A camera at the origin looking down -z, the mirror the plane z = -2.
+        let p = m4_make_perspective(-0.1, 0.1, 0.1, -0.1, 0.1, 100.0);
+        let view = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let o = oblique_near_plane(&p, [0.0, 0.0, 1.0], [0.0, 0.0, -2.0], &view, 0.0);
+        // A point on the plane lands on the near plane (NDC z = -1).
+        let clip = |x: f64, y: f64, z: f64| {
+            let w = o[3] * x + o[7] * y + o[11] * z + o[15];
+            (o[2] * x + o[6] * y + o[10] * z + o[14]) / w
+        };
+        assert!((clip(0.0, 0.0, -2.0) + 1.0).abs() < 1e-12);
+        assert!((clip(0.3, -0.2, -2.0) + 1.0).abs() < 1e-12);
+        assert_eq!((o[0], o[5], o[8], o[9]), (p[0], p[5], p[8], p[9]));
     }
 }

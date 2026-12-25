@@ -58,7 +58,9 @@ mod shim_helpers;
 mod shim_loaders;
 mod shim_materials;
 mod shim_math;
+mod shim_meshopt;
 mod shim_misc;
+mod shim_normals;
 mod shim_object3d;
 mod shim_postfx;
 mod shim_renderer;
@@ -4373,10 +4375,10 @@ impl WebShaderMaterial {
     }
 
     /// The uniform block, as a flat array of floats read four at a time into
-    /// `u_data.data[0..16]`. Anything past sixty-four floats is ignored.
+    /// `u_data.data[0..32]`. Anything past 128 floats is ignored.
     ///
     /// In place: every mesh already holding a `material()` of this one sees
-    /// it on the next frame, and the cost is one 256-byte write.
+    /// it on the next frame, and the cost is one 512-byte write.
     #[wasm_bindgen(js_name = setData)]
     pub fn set_data(&mut self, data: Vec<f32>) {
         let slots: Vec<[f32; 4]> = data
@@ -4480,7 +4482,7 @@ impl WebShaderMaterial {
     /// A number or boolean is an `f32`; a `Vector2`/`3`/`4`, `Color` (its
     /// linear `r, g, b`), `Quaternion`, `Matrix3` or `Matrix4` the matching
     /// WGSL type; an array of one to four numbers an `f32` or vector. Anything
-    /// else (a texture, `null`), and anything past the block's sixty-four
+    /// else (a texture, `null`), and anything past the block's 128
     /// floats, is left out with a console warning rather than thrown on: code
     /// written for three.js passes uniforms threers has no use for, and they
     /// were ignored before this existed.
@@ -4555,7 +4557,7 @@ impl WebShaderMaterial {
         }
     }
 
-    /// The uniform block as the next frame will upload it: sixty-four floats.
+    /// The uniform block as the next frame will upload it: 128 floats.
     #[wasm_bindgen(js_name = uniformData)]
     pub fn uniform_data(&self) -> Vec<f32> {
         self.inner.data_slots().iter().flatten().copied().collect()

@@ -1110,6 +1110,10 @@ name = "metal_texture_formats"
 required-features = ["metal"]
 
 [[test]]
+name = "optics_metal"
+required-features = ["metal"]
+
+[[test]]
 name = "metal_backend"
 required-features = ["metal"]
 

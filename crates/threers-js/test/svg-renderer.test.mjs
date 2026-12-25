@@ -1,17 +1,20 @@
-// The shim's `SVGRenderer`, tested without a wasm build.
+// The shim's `SVGRenderer`, against a stubbed renderer handle.
 //
 // Everything here is the JavaScript half — `domElement`, `render`, `setSize`,
-// the option forwarding — so it runs against a stubbed handle and a small DOM
-// rather than waiting on `wasm-pack`. The Rust half has its own tests.
+// the option forwarding — so it runs against a stubbed `WebSvgRenderer` and a
+// small DOM. The small rules it leans on (the face count, clear colours) are
+// the shim's kernels from a real wasm build (`THREERS_PKG_DIR`, else web/pkg;
+// skipped without one). The renderer's own Rust has its own tests.
 //
-// The class is lifted out of the shim source instead of imported because
-// importing the shim pulls in the wasm module, which is the thing being avoided.
+// The class is lifted out of the shim source instead of imported, so the
+// renderer handle can be the stub.
 
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shimKernels } from './shim-kernels.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const shimSource = readFileSync(join(repo, 'web/threejs-shim.js'), 'utf8');
@@ -53,6 +56,12 @@ class El {
     return child;
   }
   get firstChild() { return this.childNodes[0] ?? null; }
+  append(...nodes) { for (const n of nodes) this.appendChild(n); }
+  replaceChildren(...nodes) {
+    for (const c of this.childNodes) c.parent = null;
+    this.childNodes = [];
+    this.append(...nodes);
+  }
 }
 
 globalThis.document = { createElementNS: (_ns, nodeName) => new El(nodeName) };
@@ -90,10 +99,21 @@ globalThis.WebSvgRenderer = class {
 // After a draw the shim reads LOD levels back from the graph; these scenes
 // have no graph, so there is nothing to read.
 const _lodReadBack = () => {};
-const SVGRenderer = eval(`(${extractClass(shimSource, 'SVGRenderer')})`);
+// `Color` (for `_clearColorHex`) is three.js r165's code beside the
+// ColorManagement helpers: the whole section.
+const colorSection = shimSource.slice(shimSource.indexOf('// ---- Color + ColorManagement'),
+  shimSource.indexOf('// ---- Math value types')).replace(/^export /gm, '');
+const clearColorHex = shimSource.slice(shimSource.indexOf('\nfunction _clearColorHex(') + 1,
+  shimSource.indexOf('\n}\n', shimSource.indexOf('\nfunction _clearColorHex(')) + 3);
+const K = await shimKernels();
+const noWasm = !K && 'no wasm build for the shim kernels';
+if (noWasm && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${noWasm}`);
+const SVGRenderer = K && new Function(...K.names, 'WebSvgRenderer', '_lodReadBack',
+  `${colorSection}\n${clearColorHex}\nreturn (${extractClass(shimSource, 'SVGRenderer')});`,
+)(...K.values, globalThis.WebSvgRenderer, _lodReadBack);
 const sawCall = (name) => calls.find((c) => c[0] === name);
 
-describe('shim SVGRenderer', () => {
+describe('shim SVGRenderer', { skip: noWasm }, () => {
   let r;
   beforeEach(() => {
     calls = [];

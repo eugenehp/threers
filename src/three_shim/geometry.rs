@@ -390,7 +390,12 @@ pub fn expand<T: Elem>(a: &[T], l: &Layout, index: &[u32]) -> Vec<T> {
 /// A packed array's item `i`, NaN past its end.
 #[inline(always)]
 fn item3<T: Elem>(a: &[T], item_size: usize, i: usize) -> Vec3 {
-    let at = |c: usize| a.get(i * item_size + c).map_or(f64::NAN, |v| v.get());
+    let o = i * item_size;
+    // the whole item in range: one check (the common case, inlined)
+    if let Some(s) = a.get(o..o + 3) {
+        return [s[0].get(), s[1].get(), s[2].get()];
+    }
+    let at = |c: usize| a.get(o + c).map_or(f64::NAN, |v| v.get());
     [at(0), at(1), at(2)]
 }
 
@@ -411,22 +416,21 @@ pub fn compute_vertex_normals<P: Elem>(
     normals: &mut [f32],
 ) {
     let p = |v: usize| item3(positions, pos_item_size, v);
-    let add = |normals: &mut [f32], v: usize, n: Vec3| {
-        if let Some(s) = normals.get_mut(v * 3..v * 3 + 3) {
-            for c in 0..3 {
-                s[c] = (f64::from(s[c]) + n[c]) as f32;
-            }
-        }
-    };
     match index {
         Some(index) => {
             normals.fill(0.0);
+            // inlined helpers rather than closures: in the size-tuned wasm
+            // build the closures were calls, most of the kernel's time
             for t in index.chunks_exact(3) {
                 let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
-                let n = face_normal(p(a), p(b), p(c));
-                add(normals, a, n);
-                add(normals, b, n);
-                add(normals, c, n);
+                let n = face_normal(
+                    item3(positions, pos_item_size, a),
+                    item3(positions, pos_item_size, b),
+                    item3(positions, pos_item_size, c),
+                );
+                add_normal(normals, a, n);
+                add_normal(normals, b, n);
+                add_normal(normals, c, n);
             }
         }
         None => {
@@ -448,6 +452,18 @@ pub fn compute_vertex_normals<P: Elem>(
         for c in 0..3 {
             s[c] = n[c] as f32;
         }
+    }
+}
+
+/// `n` added to vertex `v`'s normal, each sum stored as `f32` before the next
+/// one reads it (three.js's `setXYZ` into a Float32Array); a vertex past the
+/// end left alone.
+#[inline(always)]
+fn add_normal(normals: &mut [f32], v: usize, n: Vec3) {
+    if let Some(s) = normals.get_mut(v * 3..v * 3 + 3) {
+        s[0] = (f64::from(s[0]) + n[0]) as f32;
+        s[1] = (f64::from(s[1]) + n[1]) as f32;
+        s[2] = (f64::from(s[2]) + n[2]) as f32;
     }
 }
 
@@ -616,6 +632,7 @@ pub const QUAD_CORNERS: [f64; 12] = [
 ];
 
 pub mod primitives;
+pub mod utils;
 
 #[cfg(test)]
 mod tests;

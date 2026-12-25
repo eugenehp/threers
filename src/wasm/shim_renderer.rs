@@ -85,6 +85,26 @@ pub fn shim_focal_length(fov: f64, film_height: f64) -> f64 {
     r::focal_length(fov, film_height)
 }
 
+/// `camera.getEv100()`: the exposure value at ISO 100 of an f-number,
+/// shutter time (seconds) and ISO.
+#[wasm_bindgen(js_name = shimEv100)]
+pub fn shim_ev100(f_number: f32, shutter: f32, iso: f32) -> f32 {
+    crate::cameras::exposure::ev100(f_number, shutter, iso)
+}
+
+/// `camera.getExposure()`: scene luminance (cd/m²) to the image's linear
+/// value, 1 where the sensor saturates.
+#[wasm_bindgen(js_name = shimExposure)]
+pub fn shim_exposure(f_number: f32, shutter: f32, iso: f32) -> f32 {
+    crate::cameras::exposure::exposure(f_number, shutter, iso)
+}
+
+/// `camera.getApertureRadius()`: f / 2N, in the focal length's units.
+#[wasm_bindgen(js_name = shimApertureRadius)]
+pub fn shim_aperture_radius(focal_length: f32, f_number: f32) -> f32 {
+    crate::cameras::exposure::aperture_radius(focal_length, f_number)
+}
+
 #[wasm_bindgen(js_name = shimEffectiveFov)]
 pub fn shim_effective_fov(fov: f64, zoom: f64) -> f64 {
     r::effective_fov(fov, zoom)
@@ -198,4 +218,17 @@ pub fn shim_pmrem_equirect_plan(width: Option<f64>, height: Option<f64>) -> Vec<
 #[wasm_bindgen(js_name = shimPmremSceneSize)]
 pub fn shim_pmrem_scene_size(size: Option<f64>) -> f64 {
     r::pmrem_scene_size(size)
+}
+
+/// `Reflector`'s oblique near plane: the projection at scratch 0..16, the
+/// view matrix at 16..32, the plane's normal at 32..35 and a point on it at
+/// 35..38; the changed projection comes back at 0..16.
+#[wasm_bindgen(js_name = shimObliqueNearPlane)]
+pub fn shim_oblique_near_plane(clip_bias: f64) {
+    let s = super::shim_abi::scratch();
+    let p: [f64; 16] = s[..16].try_into().unwrap();
+    let view: [f64; 16] = s[16..32].try_into().unwrap();
+    let normal = [s[32], s[33], s[34]];
+    let point = [s[35], s[36], s[37]];
+    s[..16].copy_from_slice(&r::oblique_near_plane(&p, normal, point, &view, clip_bias));
 }

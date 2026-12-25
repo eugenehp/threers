@@ -92,7 +92,9 @@ pub use normal_mat::NormalMaterial;
 pub use phong::PhongMaterial;
 pub use physical::PhysicalMaterial;
 pub use points_mat::PointsMaterial;
-pub use shader_material::{ComputePass, ShaderCompute, ShaderLive, ShaderMaterial};
+pub use shader_material::{
+    ComputePass, ShaderCompute, ShaderLive, ShaderMaterial, USER_DATA_SLOTS,
+};
 pub use shader_uniforms::{UniformField, UniformKind, UniformLayout, UniformLayoutError};
 pub use shared_shader::SharedShader;
 pub use sprite_mat::SpriteMaterial;

@@ -33,6 +33,7 @@
 
 mod drawing;
 mod dxf;
+pub mod exr;
 mod fbx;
 mod fonts;
 mod gcode;

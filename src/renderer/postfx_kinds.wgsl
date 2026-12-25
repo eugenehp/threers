@@ -3830,6 +3830,76 @@ fn fx_lens_vignette(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
     return fx_raw(vec4<f32>(c.rgb * fall, c.a));
 }
 
+// ---- 156-159: threers's own: GlarePass's FFT ---------------------------------
+
+// The convolution `GlarePass` runs through its own pipelines on wgpu, as
+// post-fx draws for a backend without them (Metal). `input_tex` is the grid
+// (32-bit, two complex values a texel, read by texel), `normal_tex` the
+// kernel. params2: n, stage, axis (0 rows, 1 columns), sign (-1 forward,
+// +1 inverse); params3: the frame's region of the grid (x, y), the unpack's
+// scale and the pack's.
+
+fn fx_glare_cmul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+// 156: the frame (`input_tex`, filtered) into the grid's corner, R + iG and
+// B + i0 a texel; zeros around it.
+fn fx_glare_pack(pos: vec2<f32>) -> vec4<f32> {
+    let region = u.params3.xy;
+    if (pos.x > region.x || pos.y > region.y) {
+        return vec4<f32>(0.0);
+    }
+    let c = textureSampleLevel(input_tex, input_sampler, pos / region, 0.0);
+    return vec4<f32>(c.rgb * u.params3.w, 0.0);
+}
+
+// 157: one radix-2 Stockham stage along a row or a column.
+fn fx_glare_stage(pos: vec2<f32>) -> vec4<f32> {
+    let n = u32(u.params2.x);
+    let ns = 1u << u32(u.params2.y);
+    let c = vec2<u32>(pos);
+    let o = select(c.x, c.y, u.params2.z > 0.5);
+    let jmod = o % (2u * ns);
+    let k = jmod % ns;
+    let j = (o / (2u * ns)) * ns + k;
+    var c0 = c;
+    var c1 = c;
+    if (u.params2.z < 0.5) {
+        c0.x = j;
+        c1.x = j + n / 2u;
+    } else {
+        c0.y = j;
+        c1.y = j + n / 2u;
+    }
+    let v0 = textureLoad(input_tex, vec2<i32>(c0), 0);
+    let v1 = textureLoad(input_tex, vec2<i32>(c1), 0);
+    let a = u.params2.w * 6.283185307 * f32(k) / f32(2u * ns);
+    let w = vec2<f32>(cos(a), sin(a));
+    let t = vec4<f32>(fx_glare_cmul(v1.xy, w), fx_glare_cmul(v1.zw, w));
+    return select(v0 - t, v0 + t, jmod < ns);
+}
+
+// 158: times the kernel, each channel by its own (R's and G's transforms
+// separated from R + iG by its symmetry, Z(k) and conj Z(-k)).
+fn fx_glare_multiply(pos: vec2<f32>) -> vec4<f32> {
+    let n = i32(u.params2.x);
+    let c = vec2<i32>(pos);
+    let m = (vec2<i32>(n) - c) % vec2<i32>(n);
+    let z = textureLoad(input_tex, c, 0);
+    let zm = textureLoad(input_tex, m, 0);
+    let k = textureLoad(normal_tex, c, 0);
+    let zc = vec2<f32>(zm.x, -zm.y);
+    let rg = k.r * 0.5 * (z.xy + zc) + k.g * 0.5 * (z.xy - zc);
+    return vec4<f32>(rg, z.zw * k.b);
+}
+
+// 159: the grid's corner back out as RGB, scaled.
+fn fx_glare_unpack(pos: vec2<f32>) -> vec4<f32> {
+    let v = textureLoad(input_tex, vec2<i32>(pos), 0) * u.params3.z;
+    return vec4<f32>(max(v.xyz, vec3<f32>(0.0)), 1.0);
+}
+
 fn postfx_fragment_ext(
     frag: Out,
     kind: u32,
@@ -3933,6 +4003,10 @@ fn postfx_fragment_ext(
     } else {
         switch kind {
             case 155u: { return fx_taa_gather(uv); }
+            case 156u: { return fx_glare_pack(frag.pos.xy); }
+            case 157u: { return fx_glare_stage(frag.pos.xy); }
+            case 158u: { return fx_glare_multiply(frag.pos.xy); }
+            case 159u: { return fx_glare_unpack(frag.pos.xy); }
             case 120u: { return fx_luminance_histogram(frag.pos.xy, res); }
             case 121u: { return fx_exposure_adapt(); }
             case 122u: { return fx_apply_exposure(uv); }

@@ -232,6 +232,12 @@ pub mod kinds {
     pub const TAA_RESOLVE: u32 = 114;
     /// The learned temporal resolve's history and depth cue (`TemporalAaPass` `learned`).
     pub const TAA_GATHER: u32 = 155;
+    /// `GlarePass`'s FFT as post-fx draws, for the Metal backend: the frame
+    /// into the grid, a Stockham stage, the kernel product, the grid out.
+    pub const GLARE_PACK: u32 = 156;
+    pub const GLARE_STAGE: u32 = 157;
+    pub const GLARE_MULTIPLY: u32 = 158;
+    pub const GLARE_UNPACK: u32 = 159;
     pub const STRUCTURE_TENSOR: u32 = 115;
     pub const ANISO_KUWAHARA: u32 = 116;
     pub const PIXEL_SORT: u32 = 117;

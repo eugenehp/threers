@@ -688,6 +688,30 @@ impl WebScene {
     /// per kind `materials` (array length), `instances`, `instanceColors`,
     /// `bones`, `morphInfluences`, `drawRange` (`[start, count]`), `groups`,
     /// `lineMode`. For tests that compare the mirror with the JS graph.
+    /// Whether `node` is the node a JS object of mirror kind `kind` needs
+    /// (`'mesh'`, `'group:g'`, `'line:2'` …): what `GLTFLoader` checks
+    /// before adopting the node the parser made.
+    #[wasm_bindgen(js_name = nodeIsKind)]
+    pub fn node_is_kind(&self, node: &WebObjectHandle, kind: &str) -> bool {
+        let Some(o) = self.inner.get(node.id) else {
+            return false;
+        };
+        let line_mode = match &o.kind {
+            ObjectKind::LineSegments(l) => Some(match &l.strip {
+                None => 0.0,
+                Some(s) if s.closed => 2.0,
+                Some(_) => 1.0,
+            }),
+            _ => None,
+        };
+        crate::three_shim::loaders::node_is_kind(
+            kind,
+            node_kind_name(&o.kind),
+            o.is_group,
+            line_mode,
+        )
+    }
+
     #[wasm_bindgen(js_name = nodeInfo)]
     pub fn node_info(&self, node: &WebObjectHandle) -> JsValue {
         let Some(o) = self.inner.get(node.id) else {
@@ -695,19 +719,7 @@ impl WebScene {
         };
         let out = js_sys::Object::new();
         let set = |k: &str, v: JsValue| js_set(&out, k, &v);
-        let kind = match &o.kind {
-            ObjectKind::Group => "group",
-            ObjectKind::Mesh(_) => "mesh",
-            ObjectKind::Light(_) => "light",
-            ObjectKind::LineSegments(_) => "line",
-            ObjectKind::Points(_) => "points",
-            ObjectKind::Sprite(_) => "sprite",
-            ObjectKind::InstancedMesh(_) => "instanced",
-            ObjectKind::SkinnedMesh(_) => "skinned",
-            #[cfg(feature = "audio")]
-            ObjectKind::Audio(_) => "audio",
-        };
-        set("kind", JsValue::from_str(kind));
+        set("kind", JsValue::from_str(node_kind_name(&o.kind)));
         if let Some(p) = o.parent {
             set("parent", object_id_to_f64(p).into());
         }
@@ -1428,5 +1440,21 @@ impl WebDragControls {
     #[wasm_bindgen(js_name = pointerCancel)]
     pub fn pointer_cancel(&mut self) -> JsValue {
         outcome_to_js(&self.inner.pointer_cancel(), None, self.inner.mode)
+    }
+}
+
+/// A node's kind as `nodeInfo` names it.
+fn node_kind_name(kind: &ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Group => "group",
+        ObjectKind::Mesh(_) => "mesh",
+        ObjectKind::Light(_) => "light",
+        ObjectKind::LineSegments(_) => "line",
+        ObjectKind::Points(_) => "points",
+        ObjectKind::Sprite(_) => "sprite",
+        ObjectKind::InstancedMesh(_) => "instanced",
+        ObjectKind::SkinnedMesh(_) => "skinned",
+        #[cfg(feature = "audio")]
+        ObjectKind::Audio(_) => "audio",
     }
 }

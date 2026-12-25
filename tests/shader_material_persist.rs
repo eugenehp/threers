@@ -191,7 +191,7 @@ fn both(test: impl Fn(Rig, bool)) {
     }
 }
 
-/// Changing the uniform block every frame writes 256 bytes a frame and builds
+/// Changing the uniform block every frame writes 512 bytes a frame and builds
 /// nothing — and the picture follows it.
 #[test]
 fn a_uniform_change_reuses_the_buffers_and_bind_group() {
@@ -236,7 +236,38 @@ fn a_uniform_change_reuses_the_buffers_and_bind_group() {
         assert_eq!(after.buffers_created, first.buffers_created);
         assert_eq!(after.textures_created, first.textures_created);
         assert_eq!(after.bind_groups_created, first.bind_groups_created);
-        assert_eq!(after.bytes_uploaded - first.bytes_uploaded, 5 * 256);
+        assert_eq!(after.bytes_uploaded - first.bytes_uploaded, 5 * 512);
+    });
+}
+
+/// The block's last slot reaches the shader, through `set_uniform` and as a
+/// named uniform placed past the old sixty-four floats.
+#[test]
+fn the_last_uniform_slot_is_drawn() {
+    const LAST: &str = "@fragment\n\
+        fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
+        return vec4<f32>(u_data.data[31].rgb, 1.0);\n\
+        }\n";
+    both(|mut rig, storage| {
+        let m = Arc::new(Material::Shader(ShaderMaterial::new(LAST)));
+        let mut scene = Scene::new();
+        scene.background = Color::from_hex(0x000000);
+        backdrop(&mut scene, &m);
+        assert_eq!(threers::USER_DATA_SLOTS, 32);
+        shader(&m).set_uniform(31, [0.3, 0.7, 0.1, 1.0]);
+        let px = rig.render(&mut scene);
+        assert!(
+            near(centre(&px), [0.3, 0.7, 0.1]),
+            "slot 31 (storage {storage}) drew {:?}",
+            centre(&px)
+        );
+        shader(&m).set_data_floats(124, &[0.9, 0.2, 0.5]);
+        let px = rig.render(&mut scene);
+        assert!(
+            near(centre(&px), [0.9, 0.2, 0.5]),
+            "floats 124-126 drew {:?}",
+            centre(&px)
+        );
     });
 }
 
@@ -400,7 +431,7 @@ fn meshes_sharing_a_material_share_its_buffers() {
         }
         assert_eq!(first.bind_groups_created, 3, "one bind group per draw");
         assert_eq!(first.materials_cached, 1);
-        let full = (100_000 * 4 + 2 * 4 + 256) as u64;
+        let full = (100_000 * 4 + 2 * 4 + 512) as u64;
         if storage {
             assert_eq!(
                 first.bytes_uploaded, full,
@@ -418,7 +449,7 @@ fn meshes_sharing_a_material_share_its_buffers() {
             );
         }
         let after = rig.stats();
-        assert_eq!(after.bytes_uploaded - first.bytes_uploaded, 256);
+        assert_eq!(after.bytes_uploaded - first.bytes_uploaded, 512);
         assert_eq!(after.bind_groups_created, first.bind_groups_created);
         assert_eq!(after.buffers_created, first.buffers_created);
     });

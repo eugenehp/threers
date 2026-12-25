@@ -2455,7 +2455,7 @@ pub(crate) fn custom_shader_module_source(
     // User data lives in @group(1) alongside the mesh uniform (binding 0), to
     // stay within WebGPU's 4-bind-group limit.
     let user_bindings = "\n\
-struct ThreersUserData { data: array<vec4<f32>, 16>, };\n\
+struct ThreersUserData { data: array<vec4<f32>, 32>, };\n\
 @group(1) @binding(1) var<uniform> u_data: ThreersUserData;\n\
 @group(1) @binding(5) var u_tex0: texture_2d<f32>;\n\
 @group(1) @binding(6) var u_tex1: texture_2d<f32>;\n\
@@ -2576,9 +2576,8 @@ fn threers_sample_offset(i : u32) -> vec2<f32> {{\n\
     return select(select(select(vec2<f32>(0.125, 0.375), vec2<f32>(-0.375, 0.125), i == 2u), vec2<f32>(0.375, -0.125), i == 1u), vec2<f32>(-0.125, -0.375), i == 0u);\n\
 }}\n"
     );
-    // Only the `threers_*` helpers the shader calls, after its own source:
-    // all of them in every module made each one longer to compile (18.2 s
-    // against 21.8 s for a ShaderMaterial test on WebGL2 under SwiftShader),
+    // Only the `threers_*` helpers the shader calls, after its own source: a
+    // shader that calls none compiles exactly what it did before they existed,
     // and after rather than before keeps the preamble the same length for every
     // shader, which is what error lines are counted from.
     let helpers = shader_helpers_for(&format!("{}\n{fragment}", vertex.unwrap_or("")));
@@ -3461,7 +3460,7 @@ impl Renderer {
 
     /// What the `ShaderMaterial` path has created and uploaded so far. An
     /// unchanged material drawn again creates nothing and uploads nothing; a
-    /// changed uniform uploads 256 bytes.
+    /// changed uniform uploads 512 bytes.
     pub fn custom_shader_stats(&self) -> super::CustomShaderStats {
         self.custom_cache.stats()
     }

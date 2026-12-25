@@ -386,3 +386,101 @@ pub fn write_gcode(
     };
     Ok(crate::exporters::write_gcode(&polylines, &options))
 }
+
+/// three.js `EXRExporter`'s writer: `names` the layers (`""` the plain
+/// `R`, `G`, `B`, `A` a viewer shows), `data` each one's RGBA as a
+/// `Float32Array` or a `Uint16Array` of half floats (`width × height × 4`,
+/// top row first; `flip_y` when bottom first, as a `DataTexture`'s is).
+/// `full_float` writes FLOAT channels rather than HALF; `compression` is
+/// three.js's code (0 none, 2 ZIPS, 3 ZIP). With `acescg`, the layers whose
+/// `color` flag is set are converted from linear sRGB to ACEScg and the
+/// file says so (its `chromaticities`); the others — depths, redshifts,
+/// IDs — are written as they are.
+#[wasm_bindgen(js_name = encodeExr)]
+#[allow(clippy::too_many_arguments)]
+pub fn encode_exr(
+    width: u32,
+    height: u32,
+    names: Vec<String>,
+    color: Vec<u8>,
+    data: js_sys::Array,
+    full_float: bool,
+    compression: u8,
+    acescg: bool,
+    flip_y: bool,
+) -> Result<Vec<u8>, JsValue> {
+    use crate::exporters::exr::{
+        encode_exr_with, linear_srgb_to_acescg, ExrChannel, ExrCompression, ExrOptions,
+        ACESCG_CHROMATICITIES,
+    };
+    let (w, h) = (width as usize, height as usize);
+    if names.len() != data.length() as usize {
+        return Err(JsValue::from_str(
+            "encodeExr: one data array per layer name",
+        ));
+    }
+    let mut layers: Vec<Vec<f32>> = Vec::with_capacity(names.len());
+    for (i, v) in data.iter().enumerate() {
+        let mut values: Vec<f32> = if let Some(a) = v.dyn_ref::<js_sys::Float32Array>() {
+            a.to_vec()
+        } else if let Some(a) = v.dyn_ref::<js_sys::Uint16Array>() {
+            a.to_vec()
+                .into_iter()
+                .map(crate::math::float::f16_to_f32)
+                .collect()
+        } else {
+            return Err(JsValue::from_str(&format!(
+                "encodeExr: layer {:?} is neither a Float32Array nor a Uint16Array",
+                names[i]
+            )));
+        };
+        if values.len() < w * h * 4 {
+            return Err(JsValue::from_str(&format!(
+                "encodeExr: layer {:?} has {} values, {width}×{height} RGBA needs {}",
+                names[i],
+                values.len(),
+                w * h * 4
+            )));
+        }
+        values.truncate(w * h * 4);
+        if flip_y {
+            let row = w * 4;
+            for y in 0..h / 2 {
+                let (top, bottom) = values.split_at_mut((h - 1 - y) * row);
+                top[y * row..(y + 1) * row].swap_with_slice(&mut bottom[..row]);
+            }
+        }
+        if acescg && color.get(i).copied().unwrap_or(1) != 0 {
+            for px in values.chunks_mut(4) {
+                let c = linear_srgb_to_acescg([px[0], px[1], px[2]]);
+                px[..3].copy_from_slice(&c);
+            }
+        }
+        layers.push(values);
+    }
+    let mut channels = Vec::new();
+    for (name, values) in names.iter().zip(&layers) {
+        for (ci, c) in ["R", "G", "B", "A"].iter().enumerate() {
+            channels.push(ExrChannel {
+                name: if name.is_empty() {
+                    c.to_string()
+                } else {
+                    format!("{name}.{c}")
+                },
+                data: values,
+                stride: 4,
+                offset: ci,
+                float: full_float,
+            });
+        }
+    }
+    let options = ExrOptions {
+        compression: match compression {
+            0 => ExrCompression::None,
+            2 => ExrCompression::Zips,
+            _ => ExrCompression::Zip,
+        },
+        chromaticities: acescg.then_some(ACESCG_CHROMATICITIES),
+    };
+    encode_exr_with(width, height, &channels, &[], &options).map_err(|e| JsValue::from_str(&e))
+}

@@ -2604,6 +2604,111 @@ fn starburst_spikes_along_the_blades() {
     assert_eq!(differ(&plain, &off), 0, "intensity 0 changed the frame");
 }
 
+/// GlarePass: four blades with a vertex up the x axis have edges facing
+/// the diagonals, and diffract spikes along them — lit on the diagonal,
+/// darker on the axis at the same distance; intensity 0 changes nothing.
+#[test]
+fn glare_diffracts_along_the_aperture() {
+    let Some(mut r) = rig("glare") else {
+        return;
+    };
+    let mut scene = patch(
+        Color::BLACK,
+        Color::new(400.0, 400.0, 400.0),
+        0.06,
+        Vector3::ZERO,
+    );
+    let plain = r.frame(&mut scene, &front(), vec![Box::new(ShaderPass::copy())]);
+    let mut p = GlarePass::new();
+    p.set("blades", ParamValue::Int(4));
+    p.set("intensity", ParamValue::Float(20.0));
+    p.set("resolution", ParamValue::Int(64));
+    let glare = r.frame(&mut scene, &front(), vec![Box::new(p)]);
+    let diagonal = px(&glare, 32 + 9, 32 + 9)[1];
+    let axis = px(&glare, 32 + 13, 32)[1];
+    assert!(
+        diagonal > 30 && diagonal > axis + 20,
+        "diagonal {diagonal}, axis {axis}"
+    );
+    assert_eq!(
+        px(&plain, 32 + 9, 32 + 9)[1],
+        0,
+        "the patch reaches the diagonal"
+    );
+    let mut off = GlarePass::new();
+    off.set("intensity", ParamValue::Float(0.0));
+    let off = r.frame(&mut scene, &front(), vec![Box::new(off)]);
+    assert_eq!(differ(&plain, &off), 0, "intensity 0 changed the frame");
+}
+
+/// AccumulatePass: sixteen jittered frames of a quad whose edges fall
+/// mid-pixel leave those pixels part-covered — grey, where one frame is
+/// black or white; `samples` counts them, stops at `maxSamples`, and
+/// starts over when the camera moves.
+#[test]
+fn accumulate_converges_and_resets() {
+    let Some(mut r) = rig("accumulate") else {
+        return;
+    };
+    let mut scene = patch(Color::BLACK, Color::WHITE, 1.03, Vector3::ZERO);
+    let screen = Target::new(&mut r.renderer, W, H, FORMAT);
+    let mut composer = EffectComposer::with_size(W, H);
+    let mut p = AccumulatePass::new(0, 0);
+    p.set("maxSamples", ParamValue::Int(24));
+    composer.add_pass(p);
+    let mut camera = front();
+    let mut frames = |composer: &mut EffectComposer, camera: &OrthographicCamera, n: usize| {
+        for _ in 0..n {
+            composer.render_frame(
+                &mut r.renderer,
+                &mut [&mut scene],
+                &[camera],
+                &Screen::Target(screen.clone()),
+                Some(1.0 / 60.0),
+            );
+        }
+        readback::texture_bytes(
+            &r.gpu.device,
+            &r.gpu.queue,
+            &screen.render_target().color_texture,
+        )
+    };
+    let samples =
+        |composer: &EffectComposer| composer.passes()[0].get("samples").and_then(|v| v.as_f32());
+    let one = frames(&mut composer, &camera, 1);
+    let grey = |b: &[u8]| {
+        b.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 40 && p[0] < 215)
+            .count()
+    };
+    assert_eq!(samples(&composer), Some(1.0));
+    let sixteen = frames(&mut composer, &camera, 15);
+    assert_eq!(samples(&composer), Some(16.0));
+    assert!(
+        grey(&sixteen) > grey(&one) + 40,
+        "edges: {} grey after one frame, {} after sixteen",
+        grey(&one),
+        grey(&sixteen)
+    );
+    frames(&mut composer, &camera, 20);
+    assert_eq!(samples(&composer), Some(24.0), "past maxSamples");
+    // A creep far below a pixel, as damped controls leave, does not start
+    // over; a real move does.
+    camera.position = Vector3::new(1e-7, 0.0, 5.0);
+    frames(&mut composer, &camera, 1);
+    assert_eq!(
+        samples(&composer),
+        Some(24.0),
+        "a 1e-7 creep reset the still"
+    );
+    camera.position = Vector3::new(0.1, 0.0, 5.0);
+    camera.look_at(Vector3::new(0.1, 0.0, 0.0));
+    frames(&mut composer, &camera, 1);
+    assert_eq!(samples(&composer), Some(1.0), "camera moved");
+}
+
 /// ScopesPass: false colour paints middle grey green and clipped white red;
 /// zebra stripes only what is over the threshold; with no mode and no
 /// panels it changes nothing; the panels draw over their corners only.

@@ -16,5 +16,16 @@
   "FileLoader.load": "browser API: fetch",
   "ImageLoader.load": "browser API: Image element loading",
   "TrackballControls.constructor": "browser API: attaches the DOM pointer / wheel listeners and reads event coordinates",
-  "QuadView.connect": "browser API: attaches the DOM pointer / wheel listeners and reads event coordinates"
+  "QuadView.connect": "browser API: attaches the DOM pointer / wheel listeners and reads event coordinates",
+  "filterWebGpuRequiredLimits": "browser API: drops limits from the WebGPU device request's descriptor",
+  "_forEachRenderer": "renderer registry: calls a JS callback on each live renderer, catching its errors",
+  "captureSceneFrames": "browser API: drives the render / async readback loop and its promises, events and abort signal; the option rules are Rust (shimCaptureFrames, shimCaptureConcurrency, shimCornerPunchSize, shimPunchCorner)",
+  "LoadingManager.itemStart": "loader bookkeeping: three.js's in-flight counters around the JS progress callbacks",
+  "LoadingManager.itemEnd": "loader bookkeeping: three.js's in-flight counters around the JS progress callbacks",
+  "_parseObjectJson": "ObjectLoader: builds three.js JS objects by the JSON's type names, recursively over its children",
+  "_GLTFState": "glTF: wraps what the Rust parser made (src/wasm/gltf.rs) in three.js JS objects and fetches the buffers and images it asks for; the parsing is Rust",
+  "_gltfParse": "glTF: the JS plugin hooks, fetching and the result object around the Rust parser",
+  "_cloneObject": "scene graph: SkeletonUtils.clone copies the JS objects recursively",
+  "_exportScene": "exporters: walks the JS scene graph, handing each object's geometry, transforms and material to the Rust writer (src/exporters)",
+  "_cloneShimMaterial": "material clone: copies a JS object's own properties through its setters"
 }

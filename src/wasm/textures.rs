@@ -321,6 +321,34 @@ impl WebDataTexture {
         }
     }
 
+    /// three.js `DataTexture(data, w, h, RGBAFormat, HalfFloatType)`: RGBA
+    /// half floats (a `Uint16Array`'s bits), linear, kept as `Rgba16Float` —
+    /// HDR values filtered and mipmapped by every GPU.
+    #[wasm_bindgen(js_name = newHalfFloat)]
+    pub fn new_half_float(width: u32, height: u32, halves: Vec<u16>) -> WebDataTexture {
+        let bytes = halves.iter().flat_map(|h| h.to_le_bytes()).collect();
+        WebDataTexture {
+            inner: Arc::new(crate::DataTexture::new(
+                width,
+                height,
+                crate::TextureFormat::Rgba16Float,
+                bytes,
+            )),
+        }
+    }
+
+    /// three.js `DataTexture(data, w, h, RGBAFormat, FloatType)`: RGBA
+    /// floats, stored as half floats (what every GPU filters; full floats
+    /// filter only with an optional feature).
+    #[wasm_bindgen(js_name = newFloat)]
+    pub fn new_float(width: u32, height: u32, values: Vec<f32>) -> WebDataTexture {
+        let halves: Vec<u16> = values
+            .iter()
+            .map(|&v| crate::math::float::f32_to_f16(v))
+            .collect();
+        Self::new_half_float(width, height, halves)
+    }
+
     /// A texture fed with frames, as three.js's `VideoTexture` is: it stays
     /// the same texture whatever is written, so the renderer copies each frame
     /// into the GPU texture it already has. Oriented and formatted as the

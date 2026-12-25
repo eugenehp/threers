@@ -317,8 +317,9 @@ cfg_metal! {
     pub(crate) fn metal_bytes(material: &ShaderMaterial) -> Box<[f32; METAL_FLOATS]> {
         let mut out = Box::new([0.0f32; METAL_FLOATS]);
         let mut at = 0;
-        for slot in material.data_slots() {
-            out[at..at + 4].copy_from_slice(&slot);
+        // The surface's own layout: its sixteen slots, then the storage.
+        for slot in material.data_slots().iter().take(16) {
+            out[at..at + 4].copy_from_slice(slot);
             at += 4;
         }
         for (src, len) in [

@@ -1441,7 +1441,7 @@ struct VsOut {
     float4 uv12;
     float2 uv3;
 };
-struct ThreersUserData { float4 data[16]; };
+struct ThreersUserData { float4 data[32]; };
 /// The opaque scene behind a screen-space material: the capture's colour
 /// (one slice per view, mipped) and its depth.
 struct ThreersScreen {

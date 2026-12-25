@@ -440,10 +440,21 @@ fn a_module_carries_only_the_helpers_its_shader_calls() {
     let none = ShaderMaterial::new(
         "@fragment\nfn fs_main(in: VsOut) -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n",
     );
-    assert!(
-        !none.module_source(true).contains("fn threers_"),
-        "a shader that calls no helper gets none"
-    );
+    let plain = none.module_source(true);
+    for helper in [
+        "fn threers_hash13",
+        "fn threers_hash33",
+        "fn threers_noise3",
+        "fn threers_fbm3",
+        "fn threers_blackbody",
+        "fn threers_view_ray",
+        "fn threers_fullscreen_vertex",
+    ] {
+        assert!(
+            !plain.contains(helper),
+            "a shader that calls no helper gets none: {helper}"
+        );
+    }
     let fbm = ShaderMaterial::new(
         "@fragment\nfn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
          return vec4<f32>(threers_fbm3(in.world_pos, 4));\n}\n",

@@ -11,7 +11,10 @@
 
 use super::shim_abi::scratch;
 use super::WebBufferGeometry;
-use crate::three_shim::geometry::{self as g, primitives, ArrayKind, Layout, Transform};
+use crate::three_shim::geometry::{
+    self as g, primitives, utils as gu, ArrayKind, Layout, Transform,
+};
+use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
 fn err(e: &str) -> JsError {
@@ -231,4 +234,113 @@ pub fn shimGeomRoundedBoxDivisions(segments: f64) -> f64 {
 #[wasm_bindgen]
 pub fn shimGeomRoundedBoxSegments(segments: f64) -> f64 {
     primitives::rounded_box_segments(segments)
+}
+
+// ---- the add-ons' array work (`three_shim::geometry::utils`) ----
+
+fn put3(v: [f64; 3]) {
+    scratch()[..3].copy_from_slice(&v);
+}
+
+/// `ParametricGeometries.klein(u, v)`, at scratch 0..3.
+#[wasm_bindgen]
+pub fn shimGeomKlein(u: f64, v: f64) {
+    put3(gu::klein(u, v));
+}
+
+/// `ParametricGeometries.mobius(u, t)`, at scratch 0..3.
+#[wasm_bindgen]
+pub fn shimGeomMobius(u: f64, t: f64) {
+    put3(gu::mobius(u, t));
+}
+
+/// `ParametricGeometries.plane(width, height)(u, v)`, at scratch 0..3.
+#[wasm_bindgen]
+pub fn shimGeomPlane(width: f64, height: f64, u: f64, v: f64) {
+    put3(gu::plane(width, height, u, v));
+}
+
+/// Entry `i` of a JS array of typed arrays (or undefined), as `f32`s.
+fn f32s(a: &Array, i: u32) -> Option<Vec<f32>> {
+    let v = a.get(i);
+    (!v.is_undefined() && !v.is_null()).then(|| js_sys::Float32Array::new(&v).to_vec())
+}
+
+fn f64s(v: &JsValue) -> Option<Vec<f64>> {
+    (!v.is_undefined() && !v.is_null()).then(|| js_sys::Float64Array::new(v).to_vec())
+}
+
+/// `BufferGeometryUtils.mergeGeometries`: per geometry its packed position,
+/// normal and uv arrays and its index (each undefined where it has none);
+/// back come `[position, normal, uv, index]`.
+#[wasm_bindgen]
+pub fn shimGeomMerge(positions: Array, normals: Array, uvs: Array, indices: Array) -> Array {
+    let parts: Vec<gu::MergePart> = (0..positions.length())
+        .map(|i| gu::MergePart {
+            position: f32s(&positions, i).unwrap_or_default(),
+            normal: f32s(&normals, i),
+            uv: f32s(&uvs, i),
+            index: f64s(&indices.get(i)),
+        })
+        .collect();
+    let m = gu::merge_geometries(&parts);
+    let out = Array::new();
+    out.push(&js_sys::Float32Array::from(&m.position[..]));
+    out.push(&js_sys::Float32Array::from(&m.normal[..]));
+    out.push(&js_sys::Float32Array::from(&m.uv[..]));
+    out.push(&js_sys::Float64Array::from(&m.index[..]));
+    out
+}
+
+/// `mergeAttributes`: the arrays end to end.
+#[wasm_bindgen]
+pub fn shimGeomConcat(parts: Array) -> Vec<f64> {
+    let parts: Vec<Vec<f64>> = parts.iter().map(|p| f64s(&p).unwrap_or_default()).collect();
+    gu::concat(&parts)
+}
+
+/// `interleaveAttributes`: each attribute's packed elements and item size;
+/// back come an offset per attribute, the stride, then the buffer.
+#[wasm_bindgen]
+pub fn shimGeomInterleave(parts: Array, item_sizes: &[u32]) -> Vec<f64> {
+    let parts: Vec<Vec<f64>> = parts.iter().map(|p| f64s(&p).unwrap_or_default()).collect();
+    let sizes: Vec<usize> = item_sizes.iter().map(|&s| s as usize).collect();
+    gu::interleave(&parts, &sizes)
+}
+
+/// `estimateBytesUsed`: per attribute its count, item size, element bytes,
+/// array bytes and whether it is interleaved; then the index's bytes.
+#[wasm_bindgen]
+pub fn shimGeomEstimateBytes(
+    counts: &[f64],
+    item_sizes: &[f64],
+    element_bytes: &[f64],
+    byte_lengths: &[f64],
+    interleaved: &[u8],
+    index_bytes: f64,
+) -> f64 {
+    gu::estimate_bytes(
+        counts,
+        item_sizes,
+        element_bytes,
+        byte_lengths,
+        interleaved,
+        index_bytes,
+    )
+}
+
+/// `LineGeometry.setPositions`: a strip as segment pairs.
+#[wasm_bindgen]
+pub fn shimGeomStripToSegments(src: &[f32]) -> Vec<f32> {
+    gu::strip_to_segments(src)
+}
+
+/// `ConvexHull`'s half-edges from `faceVertexIndices()`: five numbers an
+/// edge (head vertex, face, next, previous, twin or -1).
+#[wasm_bindgen]
+pub fn shimGeomHalfEdges(loops: &[u32]) -> Vec<i32> {
+    gu::half_edges(loops)
+        .into_iter()
+        .map(|v| v as i32)
+        .collect()
 }

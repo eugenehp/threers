@@ -199,82 +199,188 @@ impl GpuMesh {
             .collect()
     }
 
-    /// `geom` in the compact layout, as bytes.
-    pub(crate) fn build_compact(geom: &BufferGeometry) -> Vec<u8> {
-        let full = Self::build_interleaved(geom);
-        let n = full.len() / 16;
-        let mut out = Vec::with_capacity(n * Self::COMPACT_STRIDE as usize);
-        let snorm16 = |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes();
-        let snorm8 = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
-        let unorm8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        for v in full.as_chunks::<16>().0 {
-            for f in &v[0..3] {
-                out.extend_from_slice(&f.to_le_bytes());
+    /// `geom` in the compact layout, as its 32-bit words: written one attribute at a
+    /// time straight from the geometry, not through the full layout (which
+    /// cost a 64-byte-a-vertex buffer and a byte-by-byte pass, and made the
+    /// compact upload slower than the full one).
+    pub(crate) fn build_compact(geom: &BufferGeometry) -> Vec<u32> {
+        // Nine little-endian 32-bit words a vertex, stored as words: byte
+        // slices copied per component were calls each in the size-tuned wasm
+        // build, and cost more than the bytes the layout saves.
+        const W: usize = GpuMesh::COMPACT_STRIDE as usize / 4;
+        let positions = geom
+            .get_attribute("position")
+            .expect("geometry needs position attribute");
+        let n = positions.count();
+        let mut out = vec![0u32; n * W];
+        // `round_ties_even`: wasm's `nearest` instruction, where `round` (ties
+        // away from zero) is a libm call per component; they differ only on an
+        // exact half step
+        // (functions marked inline: closures can stay calls in that build)
+        #[inline(always)]
+        fn snorm16(v: f32) -> u32 {
+            (v.clamp(-1.0, 1.0) * 32767.0).round_ties_even() as i16 as u16 as u32
+        }
+        #[inline(always)]
+        fn snorm8(v: f32) -> u32 {
+            (v.clamp(-1.0, 1.0) * 127.0).round_ties_even() as i8 as u8 as u32
+        }
+        #[inline(always)]
+        fn unorm8(v: f32) -> u32 {
+            (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8 as u32
+        }
+        #[inline(always)]
+        fn bytes4(a: u32, b: u32, c: u32, d: u32) -> u32 {
+            a | b << 8 | c << 16 | d << 24
+        }
+        // position f32 × 3 (words 0–2)
+        for (v, p) in out.chunks_exact_mut(W).zip(positions.array.chunks_exact(3)) {
+            v[0] = p[0].to_bits();
+            v[1] = p[1].to_bits();
+            v[2] = p[2].to_bits();
+        }
+        // normal snorm16 × 4 (words 3–4, w 0); +z when absent
+        match geom.get_attribute("normal") {
+            Some(nm) => {
+                for (v, c) in out.chunks_exact_mut(W).zip(nm.array.chunks_exact(3)) {
+                    v[3] = snorm16(c[0]) | snorm16(c[1]) << 16;
+                    v[4] = snorm16(c[2]);
+                }
             }
-            for f in [v[3], v[4], v[5], 0.0] {
-                out.extend_from_slice(&snorm16(f));
+            None => out.chunks_exact_mut(W).for_each(|v| v[4] = snorm16(1.0)),
+        }
+        // uv f32 × 2 (words 5–6), or a line's distance in u
+        if let Some(u) = geom.get_attribute("uv") {
+            for (v, c) in out.chunks_exact_mut(W).zip(u.array.chunks_exact(2)) {
+                v[5] = c[0].to_bits();
+                v[6] = c[1].to_bits();
             }
-            for f in &v[6..8] {
-                out.extend_from_slice(&f.to_le_bytes());
+        } else if let Some(ld) = geom.get_attribute("lineDistance") {
+            for (v, &d) in out.chunks_exact_mut(W).zip(&ld.array) {
+                v[5] = d.to_bits();
             }
-            out.extend(v[8..12].iter().map(|&f| unorm8(f)));
-            out.extend(v[12..16].iter().map(|&f| snorm8(f)));
+        }
+        // colour unorm8 × 4 (word 7); white when absent
+        match geom.get_attribute("color") {
+            Some(c) if c.item_size == 3 => {
+                for (v, c) in out.chunks_exact_mut(W).zip(c.array.chunks_exact(3)) {
+                    v[7] = bytes4(unorm8(c[0]), unorm8(c[1]), unorm8(c[2]), 255);
+                }
+            }
+            Some(c) if c.item_size == 4 => {
+                for (v, c) in out.chunks_exact_mut(W).zip(c.array.chunks_exact(4)) {
+                    v[7] = bytes4(unorm8(c[0]), unorm8(c[1]), unorm8(c[2]), unorm8(c[3]));
+                }
+            }
+            _ => out.chunks_exact_mut(W).for_each(|v| v[7] = u32::MAX),
+        }
+        // tangent snorm8 × 4 (word 8); zero (absent) when there is none
+        match geom.get_attribute("tangent") {
+            Some(t) if t.item_size == 4 => {
+                for (v, c) in out.chunks_exact_mut(W).zip(t.array.chunks_exact(4)) {
+                    v[8] = bytes4(snorm8(c[0]), snorm8(c[1]), snorm8(c[2]), snorm8(c[3]));
+                }
+            }
+            Some(t) if t.item_size == 3 => {
+                for (v, c) in out.chunks_exact_mut(W).zip(t.array.chunks_exact(3)) {
+                    v[8] = bytes4(snorm8(c[0]), snorm8(c[1]), snorm8(c[2]), 127);
+                }
+            }
+            _ => {}
         }
         out
     }
 
+    /// `geom` in the full layout: filled one attribute at a time into a
+    /// buffer of its final size (a vertex assembled with pushes, every
+    /// attribute's presence tested once a vertex, was the slow part of a
+    /// large mesh's first draw). Components assigned one by one: a
+    /// short slice copy is a call in the size-tuned wasm build.
     pub(crate) fn build_interleaved(geom: &BufferGeometry) -> Vec<f32> {
         let positions = geom
             .get_attribute("position")
             .expect("geometry needs position attribute");
-        let normals = geom.get_attribute("normal");
-        let uvs = geom.get_attribute("uv");
-        let line_distances = geom.get_attribute("lineDistance");
-        let colors = geom.get_attribute("color");
-        let tangents = geom.get_attribute("tangent");
-
-        let vert_count = positions.count();
-        let mut interleaved = Vec::with_capacity(vert_count * 16);
-        for i in 0..vert_count {
-            interleaved.extend_from_slice(&positions.array[i * 3..i * 3 + 3]);
-            if let Some(n) = normals {
-                interleaved.extend_from_slice(&n.array[i * 3..i * 3 + 3]);
-            } else {
-                interleaved.extend_from_slice(&[0.0, 0.0, 1.0]);
-            }
-            if let Some(u) = uvs {
-                interleaved.extend_from_slice(&u.array[i * 2..i * 2 + 2]);
-            } else if let Some(ld) = line_distances {
-                interleaved.extend_from_slice(&[ld.array[i], 0.0]);
-            } else {
-                interleaved.extend_from_slice(&[0.0, 0.0]);
-            }
-            if let Some(c) = colors {
-                let s = c.item_size;
-                if s == 3 {
-                    interleaved.extend_from_slice(&c.array[i * 3..i * 3 + 3]);
-                    interleaved.push(1.0);
-                } else if s == 4 {
-                    interleaved.extend_from_slice(&c.array[i * 4..i * 4 + 4]);
-                } else {
-                    interleaved.extend_from_slice(&[1.0, 1.0, 1.0, 1.0]);
+        let n = positions.count();
+        let mut out = vec![0.0f32; n * 16];
+        for (v, p) in out
+            .chunks_exact_mut(16)
+            .zip(positions.array.chunks_exact(3))
+        {
+            v[0] = p[0];
+            v[1] = p[1];
+            v[2] = p[2];
+        }
+        match geom.get_attribute("normal") {
+            Some(nm) => {
+                for (v, c) in out.chunks_exact_mut(16).zip(nm.array.chunks_exact(3)) {
+                    v[3] = c[0];
+                    v[4] = c[1];
+                    v[5] = c[2];
                 }
-            } else {
-                interleaved.extend_from_slice(&[1.0, 1.0, 1.0, 1.0]);
             }
-            // Tangent (glTF TANGENT / `compute_tangents`). Zero = absent.
-            match tangents {
-                Some(t) if t.item_size == 4 => {
-                    interleaved.extend_from_slice(&t.array[i * 4..i * 4 + 4]);
-                }
-                Some(t) if t.item_size == 3 => {
-                    interleaved.extend_from_slice(&t.array[i * 3..i * 3 + 3]);
-                    interleaved.push(1.0);
-                }
-                _ => interleaved.extend_from_slice(&[0.0, 0.0, 0.0, 0.0]),
+            None => out.chunks_exact_mut(16).for_each(|v| v[5] = 1.0),
+        }
+        if let Some(u) = geom.get_attribute("uv") {
+            for (v, c) in out.chunks_exact_mut(16).zip(u.array.chunks_exact(2)) {
+                v[6] = c[0];
+                v[7] = c[1];
+            }
+        } else if let Some(ld) = geom.get_attribute("lineDistance") {
+            for (v, &d) in out.chunks_exact_mut(16).zip(&ld.array) {
+                v[6] = d;
             }
         }
-        interleaved
+        match geom.get_attribute("color") {
+            Some(c) if c.item_size == 3 => {
+                for (v, c) in out.chunks_exact_mut(16).zip(c.array.chunks_exact(3)) {
+                    v[8] = c[0];
+                    v[9] = c[1];
+                    v[10] = c[2];
+                    v[11] = 1.0;
+                }
+            }
+            Some(c) if c.item_size == 4 => {
+                for (v, c) in out.chunks_exact_mut(16).zip(c.array.chunks_exact(4)) {
+                    v[8] = c[0];
+                    v[9] = c[1];
+                    v[10] = c[2];
+                    v[11] = c[3];
+                }
+            }
+            _ => out.chunks_exact_mut(16).for_each(|v| v[8..12].fill(1.0)),
+        }
+        // Tangent (glTF TANGENT / `compute_tangents`). Zero = absent.
+        match geom.get_attribute("tangent") {
+            Some(t) if t.item_size == 4 => {
+                for (v, c) in out.chunks_exact_mut(16).zip(t.array.chunks_exact(4)) {
+                    v[12] = c[0];
+                    v[13] = c[1];
+                    v[14] = c[2];
+                    v[15] = c[3];
+                }
+            }
+            Some(t) if t.item_size == 3 => {
+                for (v, c) in out.chunks_exact_mut(16).zip(t.array.chunks_exact(3)) {
+                    v[12] = c[0];
+                    v[13] = c[1];
+                    v[14] = c[2];
+                    v[15] = 1.0;
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// `f` given `geom`'s vertices as bytes, in the compact or the full
+    /// layout, cast in place (not copied into a byte vector).
+    fn with_vertex_bytes<R>(geom: &BufferGeometry, compact: bool, f: impl FnOnce(&[u8]) -> R) -> R {
+        // (little-endian hosts, as the vertex buffer is)
+        if compact {
+            f(bytemuck::cast_slice(&Self::build_compact(geom)))
+        } else {
+            f(bytemuck::cast_slice(&Self::build_interleaved(geom)))
+        }
     }
 
     /// Give this mesh's vertex and index buffers to `pool`, each unless a
@@ -305,11 +411,6 @@ impl GpuMesh {
         geom: &BufferGeometry,
     ) -> Self {
         let compact = geom.compact_vertices && !geom.gpu_writable;
-        let interleaved: Vec<u8> = if compact {
-            Self::build_compact(geom)
-        } else {
-            bytemuck::cast_slice(&Self::build_interleaved(geom)).to_vec()
-        };
         let vert_count = geom
             .get_attribute("position")
             .map(|p| p.count())
@@ -323,14 +424,16 @@ impl GpuMesh {
             // `BufferGeometry::gpu_writable`.
             vertex_usage |= wgpu::BufferUsages::STORAGE;
         }
-        let vertex_buffer = BufferPool::buffer(
-            pool,
-            device,
-            queue,
-            "threers vertex buffer",
-            &interleaved,
-            vertex_usage,
-        );
+        let vertex_buffer = Self::with_vertex_bytes(geom, compact, |bytes| {
+            BufferPool::buffer(
+                pool,
+                device,
+                queue,
+                "threers vertex buffer",
+                bytes,
+                vertex_usage,
+            )
+        });
 
         let (index_buffer, index_count) = if let Some(idx) = &geom.index {
             let buf = BufferPool::buffer(
@@ -380,19 +483,16 @@ impl GpuMesh {
         {
             return None;
         }
-        let bytes: Vec<u8> = if compact {
-            Self::build_compact(geom)
-        } else {
-            bytemuck::cast_slice(&Self::build_interleaved(geom)).to_vec()
-        };
-        let vertex_buffer = BufferPool::buffer(
-            pool,
-            device,
-            Some(queue),
-            "threers vertex buffer",
-            &bytes,
-            self.vertex_usage,
-        );
+        let vertex_buffer = Self::with_vertex_bytes(geom, compact, |bytes| {
+            BufferPool::buffer(
+                pool,
+                device,
+                Some(queue),
+                "threers vertex buffer",
+                bytes,
+                self.vertex_usage,
+            )
+        });
         Some(Self {
             vertex_buffer: Arc::new(vertex_buffer),
             has_vertex_colors: geom.get_attribute("color").is_some(),
@@ -563,5 +663,73 @@ mod tests {
         g.set_attribute("lineDistance", BufferAttribute::new(vec![0., 1.8], 1));
         g.set_attribute("uv", BufferAttribute::new(vec![0., 0., 1.8, 0.], 2));
         assert!((interleaved_uv_x(&g, 1) - 1.8).abs() < 1e-5);
+    }
+
+    /// The compact layout, written straight from the attributes, is the full
+    /// layout converted byte for byte (as it was built before, rounding ties to
+    /// even): with every attribute, with none, and with RGB colours, a line
+    /// distance and 3-component tangents.
+    #[test]
+    fn compact_is_the_full_layout_converted() {
+        let reference = |g: &BufferGeometry| -> Vec<u8> {
+            let snorm16 =
+                |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0).round_ties_even() as i16).to_le_bytes();
+            let snorm8 = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round_ties_even() as i8 as u8;
+            let unorm8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+            let mut out = Vec::new();
+            for v in GpuMesh::build_interleaved(g).as_chunks::<16>().0 {
+                v[0..3]
+                    .iter()
+                    .for_each(|f| out.extend_from_slice(&f.to_le_bytes()));
+                [v[3], v[4], v[5], 0.0]
+                    .iter()
+                    .for_each(|&f| out.extend_from_slice(&snorm16(f)));
+                v[6..8]
+                    .iter()
+                    .for_each(|f| out.extend_from_slice(&f.to_le_bytes()));
+                out.extend(v[8..12].iter().map(|&f| unorm8(f)));
+                out.extend(v[12..16].iter().map(|&f| snorm8(f)));
+            }
+            out
+        };
+        let pos = vec![0., 0., 0., 1.5, -2., 3., 4., 5., -6.];
+        let mut bare = BufferGeometry::new();
+        bare.set_attribute("position", BufferAttribute::new(pos.clone(), 3));
+        let mut full = bare.clone();
+        full.set_attribute(
+            "normal",
+            BufferAttribute::new(vec![0., 0., 1., 0.6, 0.8, 0., -1., 0., 0.], 3),
+        );
+        full.set_attribute(
+            "uv",
+            BufferAttribute::new(vec![0., 1., 0.25, 0.5, 2., -1.], 2),
+        );
+        full.set_attribute(
+            "color",
+            BufferAttribute::new(
+                vec![1., 0., 0., 0.5, 0.2, 0.9, 1.4, 0., 1., 0.3, -0.1, 0.7],
+                4,
+            ),
+        );
+        full.set_attribute(
+            "tangent",
+            BufferAttribute::new(vec![1., 0., 0., 1., 0., 1., 0., -1., 0., 0., 1., 1.], 4),
+        );
+        let mut other = bare.clone();
+        other.set_attribute("lineDistance", BufferAttribute::new(vec![0., 1.8, 3.2], 1));
+        other.set_attribute(
+            "color",
+            BufferAttribute::new(vec![0.1, 0.2, 0.3, 1., 1., 1., 0., 0., 0.], 3),
+        );
+        other.set_attribute(
+            "tangent",
+            BufferAttribute::new(vec![1., 0., 0., 0., -1., 0., 0., 0., 1.], 3),
+        );
+        for g in [&bare, &full, &other] {
+            let words = GpuMesh::build_compact(g);
+            let c: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            assert_eq!(c.len(), 3 * GpuMesh::COMPACT_STRIDE as usize);
+            assert_eq!(c, reference(g));
+        }
     }
 }

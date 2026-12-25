@@ -13,7 +13,7 @@
 //! - and a **user data group** at `@group(1)`:
 //!
 //! ```wgsl
-//! struct ThreersUserData { data: array<vec4<f32>, 16>, };
+//! struct ThreersUserData { data: array<vec4<f32>, 32>, };
 //! @group(1) @binding(1) var<uniform> u_data: ThreersUserData;
 //! @group(1) @binding(2) var<storage, read> u_s0: array<f32>;
 //! @group(1) @binding(3) var<storage, read> u_s1: array<f32>;
@@ -71,6 +71,11 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// The `vec4` slots in a [`ShaderMaterial`]'s uniform block,
+/// `u_data.data[0..USER_DATA_SLOTS]`: 128 floats, 512 bytes. Named uniforms
+/// ([`UniformLayout`](super::UniformLayout)) are packed into the same block.
+pub const USER_DATA_SLOTS: usize = 32;
+
 /// A custom-shader material. See the module docs for the WGSL contract.
 #[derive(Debug, Clone)]
 pub struct ShaderMaterial {
@@ -115,7 +120,8 @@ pub struct ShaderMaterial {
     /// or the user textures, indexed by `@builtin(vertex_index)` or
     /// `@builtin(instance_index)`.
     pub vertex: Option<String>,
-    /// Up to 16 `vec4<f32>` uniform slots, exposed as `u_data.data[i]`.
+    /// Up to [`USER_DATA_SLOTS`] `vec4<f32>` uniform slots, exposed as
+    /// `u_data.data[i]`.
     pub data: Vec<[f32; 4]>,
     /// Read-only `array<f32>` storage buffers, exposed as `u_s0`/`u_s1`/`u_s2`
     /// and, on every backend, read through `s0(i)`… (one float) and
@@ -348,7 +354,7 @@ struct LiveShared {
 
 #[derive(Default)]
 pub(crate) struct LiveState {
-    pub(crate) data: Option<[[f32; 4]; 16]>,
+    pub(crate) data: Option<[[f32; 4]; USER_DATA_SLOTS]>,
     pub(crate) storage: [Option<LiveSlot>; 3],
 }
 
@@ -594,31 +600,6 @@ fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut { return threers
     pub const VALIDATION_AVAILABLE: bool =
         !cfg!(any(target_arch = "wasm32", feature = "precompiled-shaders"));
 
-    /// Compile-check this material without a GPU, or even a renderer.
-    ///
-    /// The shader is assembled exactly as the renderer assembles it, then
-    /// parsed and validated. That makes a broken `ShaderMaterial` a unit test
-    /// rather than a runtime failure in a draw loop — which matters more here
-    /// than for most shaders, because the module the error refers to is mostly
-    /// built-in preamble the caller never sees.
-    ///
-    /// `storage_buffers` says which backend to check against: `true` for
-    /// WebGPU, Metal, Vulkan and the rest, `false` for WebGL2, where there are
-    /// none and the storage arrays are read from a texture instead. Check both
-    /// if the material has to run in a browser.
-    ///
-    /// ```no_run
-    /// # use threers::ShaderMaterial;
-    /// let m = ShaderMaterial::new(
-    ///     "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
-    ///      return vec4<f32>(1.0); }",
-    /// );
-    /// assert!(m.validate(true).is_ok());
-    /// ```
-    /// The module the renderer builds from this material, single-sampled —
-    /// the text [`validate`](Self::validate) checks, with the preamble, the
-    /// bindings and the user's code in one string. `storage_buffers` as for
-    /// `validate`: `false` is the WebGL2 shape.
     #[cfg(feature = "render")]
     /// Where line `line` (1-based) of [`module_source`](Self::module_source)
     /// comes from, in the caller's terms: `"fragment line 12"`, `"vertex
@@ -666,6 +647,11 @@ fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut { return threers
         }
     }
 
+    /// The module the renderer builds from this material, single-sampled —
+    /// the text [`validate`](Self::validate) checks, with the preamble, the
+    /// bindings and the user's code in one string. `storage_buffers` as for
+    /// `validate`: `false` is the WebGL2 shape.
+    #[cfg(feature = "render")]
     pub fn module_source(&self, storage_buffers: bool) -> String {
         crate::renderer::custom_shader_module_source(
             &self.fragment,
@@ -676,6 +662,27 @@ fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut { return threers
         )
     }
 
+    /// Compile-check this material without a GPU, or even a renderer.
+    ///
+    /// The shader is assembled exactly as the renderer assembles it, then
+    /// parsed and validated. That makes a broken `ShaderMaterial` a unit test
+    /// rather than a runtime failure in a draw loop — which matters more here
+    /// than for most shaders, because the module the error refers to is mostly
+    /// built-in preamble the caller never sees.
+    ///
+    /// `storage_buffers` says which backend to check against: `true` for
+    /// WebGPU, Metal, Vulkan and the rest, `false` for WebGL2, where there are
+    /// none and the storage arrays are read from a texture instead. Check both
+    /// if the material has to run in a browser.
+    ///
+    /// ```no_run
+    /// # use threers::ShaderMaterial;
+    /// let m = ShaderMaterial::new(
+    ///     "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
+    ///      return vec4<f32>(1.0); }",
+    /// );
+    /// assert!(m.validate(true).is_ok());
+    /// ```
     #[cfg(feature = "render")]
     pub fn validate(&self, storage_buffers: bool) -> Result<(), String> {
         // As drawn single-sampled, and multisampled — where the module gains
@@ -764,39 +771,39 @@ fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut { return threers
         self
     }
 
-    /// The 16 uniform slots as a flat `[[f32; 4]; 16]`, zero-padded/truncated.
+    /// The uniform slots, zero-padded/truncated to [`USER_DATA_SLOTS`].
     ///
     /// The live block if one was set through [`set_data`](Self::set_data) or
     /// [`set_uniform`](Self::set_uniform), otherwise the `data` field.
-    pub fn data_slots(&self) -> [[f32; 4]; 16] {
+    pub fn data_slots(&self) -> [[f32; 4]; USER_DATA_SLOTS] {
         if let Some(d) = self.live.lock().data {
             return d;
         }
         self.field_slots()
     }
 
-    pub(crate) fn field_slots(&self) -> [[f32; 4]; 16] {
-        let mut out = [[0.0f32; 4]; 16];
-        for (i, v) in self.data.iter().take(16).enumerate() {
+    pub(crate) fn field_slots(&self) -> [[f32; 4]; USER_DATA_SLOTS] {
+        let mut out = [[0.0f32; 4]; USER_DATA_SLOTS];
+        for (i, v) in self.data.iter().take(USER_DATA_SLOTS).enumerate() {
             out[i] = *v;
         }
         out
     }
 
     /// Replace the uniform block in place, for this material and every clone
-    /// of it. Seen by the next frame; costs a 256-byte write.
+    /// of it. Seen by the next frame; costs one 512-byte write.
     pub fn set_data(&self, data: &[[f32; 4]]) {
-        let mut out = [[0.0f32; 4]; 16];
-        for (i, v) in data.iter().take(16).enumerate() {
+        let mut out = [[0.0f32; 4]; USER_DATA_SLOTS];
+        for (i, v) in data.iter().take(USER_DATA_SLOTS).enumerate() {
             out[i] = *v;
         }
         self.live.lock().data = Some(out);
     }
 
     /// Set one `vec4` uniform slot (`u_data.data[slot]`) in place. Slots past
-    /// 15 are ignored.
+    /// the last ([`USER_DATA_SLOTS`] − 1) are ignored.
     pub fn set_uniform(&self, slot: usize, value: [f32; 4]) {
-        if slot >= 16 {
+        if slot >= USER_DATA_SLOTS {
             return;
         }
         let base = self.field_slots();
@@ -806,14 +813,14 @@ fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut { return threers
 
     /// Write `values` into the uniform block as flat floats starting at float
     /// `offset` (so `offset` 5 is `u_data.data[1].y`). Anything past the
-    /// sixty-fourth float is ignored.
+    /// block's last float is ignored.
     pub fn set_data_floats(&self, offset: usize, values: &[f32]) {
         let base = self.field_slots();
         let mut st = self.live.lock();
         let d = st.data.get_or_insert(base);
         for (k, v) in values.iter().enumerate() {
             let i = offset + k;
-            if i >= 64 {
+            if i >= USER_DATA_SLOTS * 4 {
                 break;
             }
             d[i / 4][i % 4] = *v;

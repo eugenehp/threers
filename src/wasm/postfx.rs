@@ -475,6 +475,16 @@ impl WebPass {
         self.downcast::<pp::TemporalAaPass, _>(|p| p.reset());
         self.downcast::<pp::AutoExposurePass, _>(|p| p.reset());
         self.downcast::<pp::TemporalUpscalePass, _>(|p| p.reset());
+        self.downcast::<pp::AccumulatePass, _>(|p| p.reset());
+    }
+
+    /// AccumulatePass's mean as of the last frame (linear, half-float), as
+    /// a render target to read back or export; `undefined` before the first
+    /// frame and for any other pass.
+    #[wasm_bindgen(js_name = outputTarget)]
+    pub fn output_target(&self) -> Option<WebRenderTarget> {
+        self.downcast::<pp::AccumulatePass, _>(|p| p.output().map(expose))
+            .flatten()
     }
 
     /// GTAOPass's `setSceneClipBox`: `min`, `max` as `[x, y, z]`, or

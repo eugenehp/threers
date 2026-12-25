@@ -1,5 +1,6 @@
 //! Cameras: position/orientation in world space plus a projection matrix.
 
+pub mod exposure;
 mod orthographic;
 mod perspective;
 

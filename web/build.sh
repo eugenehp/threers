@@ -35,6 +35,9 @@ set -euo pipefail
 #                   SIMD instruction fails to load on engines without it (Safari
 #                   before 16.4), and there is no in-module feature detection.
 #
+#   NAMES=1       — keeps the function names in the wasm, for profiling in a
+#                   browser (larger; not for deployment).
+#
 #   SPLIT=1       — splits the wasm into a main module and chunks a page loads
 #                   only when it calls into them (OpenSCAD, the node editor,
 #                   the codecs, the WebGL2 fallback, …): see
@@ -231,9 +234,11 @@ echo "==> Generating JS bindings into web/pkg..."
 # The profile strips debug info only, so wasm-bindgen can still read the
 # `target_features` section; the symbol names and producers go here instead.
 # A split build keeps the names until it is split: they say what goes where.
+# NAMES=1 keeps them in the package, so a browser profile shows Rust function
+# names instead of `wasm-function[N]` (a larger download; for profiling).
 KEEP_NAMES="--remove-name-section"
 WASM_OPT_NAMES=""
-if [ "${SPLIT:-}" = "1" ]; then
+if [ "${SPLIT:-}" = "1" ] || [ "${NAMES:-}" = "1" ]; then
     KEEP_NAMES=""
     WASM_OPT_NAMES="--debuginfo"
 fi
