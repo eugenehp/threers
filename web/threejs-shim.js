@@ -299,6 +299,14 @@ function filterWebGpuRequiredLimits(requiredLimits) {
     return out;
 }
 
+// The WebGPU objects a live device came from, held from JavaScript. The wasm
+// keeps its own handles to the device, but not to `navigator.gpu` or the
+// adapter, and once the garbage collector took those Chrome lost the device
+// ("A valid external Instance reference no longer exists"): about a second in,
+// on 6 of 10 fresh loads of a page rendering in a worker. A device leaves the
+// set when it is lost or destroyed, and its adapter with it.
+const _gpuKeep = new Set();
+const _gpuAdapters = [];
 function patchWebGpuDeviceLimits() {
     if (globalThis.__threersWebGpuPatched) return true;
     const Adapter = globalThis.GPUAdapter;
@@ -311,8 +319,38 @@ function patchWebGpuDeviceLimits() {
                 requiredLimits: filterWebGpuRequiredLimits(descriptor.requiredLimits),
             };
         }
-        return orig.call(this, descriptor);
+        const adapter = this;
+        return orig.call(this, descriptor).then((device) => {
+            const held = { gpu: globalThis.navigator?.gpu, adapter, device };
+            _gpuKeep.add(held);
+            device?.lost?.then?.((info) => {
+                _gpuKeep.delete(held);
+                // not a `dispose`: the browser took the device (a GPU reset, a driver
+                // update, or a loss Chrome reports as "no external Instance
+                // reference"). Nothing renders on it again; a page can listen and
+                // start a new renderer (a new worker, if the old one is in use).
+                if (info?.reason !== 'destroyed') {
+                    console.warn('[threers] WebGPU device lost:', info?.message ?? info?.reason);
+                    globalThis.dispatchEvent?.(new CustomEvent('threers:devicelost', { detail: { reason: info?.reason, message: info?.message } }));
+                }
+            });
+            return device;
+        });
     };
+    // every adapter asked for, too (wgpu asks more than once): the last few
+    const Gpu = globalThis.GPU;
+    const requestAdapter = Gpu?.prototype?.requestAdapter;
+    if (requestAdapter) {
+        Gpu.prototype.requestAdapter = function (options) {
+            return requestAdapter.call(this, options).then((adapter) => {
+                if (adapter) {
+                    _gpuAdapters.push({ gpu: this, adapter });
+                    if (_gpuAdapters.length > 4) _gpuAdapters.shift();
+                }
+                return adapter;
+            });
+        };
+    }
     globalThis.__threersWebGpuPatched = true;
     return true;
 }
