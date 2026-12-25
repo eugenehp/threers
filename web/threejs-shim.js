@@ -12985,8 +12985,8 @@ export class WebGLRenderer {
     ///   has WebGPU, with no need to hide `navigator.gpu`).
     /// - `lazy`: build pipelines when first drawn, so `create` returns sooner;
     ///   `await renderer.compileAsync(scene, camera)` while a loading state shows.
-    ///   Unset: eager on WebGPU; on WebGL2, whose shader compiles block the
-    ///   thread, lazy, with the built-ins warmed in the background.
+    ///   Unset: eager on WebGPU; lazy on WebGL2, whose shader compiles block
+    ///   the thread.
     /// - `uploadBudget`: bytes of new geometry one render uploads (see the
     ///   `uploadBudget` property).
     /// - `trackTimestamp`: as three.js's WebGPU renderer, GPU time in
@@ -13007,10 +13007,11 @@ export class WebGLRenderer {
         if (!_wasmReady) await initThreers();
         const backend = parameters.backend ?? 'auto';
         // Eager (`lazy` false) builds every built-in pipeline inside `create`.
-        // WebGL2 compiles shaders synchronously, so there that held the page's
-        // thread for seconds (about 4 s in Safari). Unless `lazy` is given,
-        // WebGL2 starts lazy and warms the built-ins in the background instead,
-        // a few at a time; WebGPU builds them without blocking, so stays eager.
+        // WebGL2 compiles shaders synchronously and slowly: in Safari, building
+        // every built-in took 16-18 s, holding its thread. Unless `lazy` is
+        // given, WebGL2 starts lazy and builds only what is drawn (or what
+        // `compileAsync` finds in the scene); WebGPU builds without blocking,
+        // so stays eager.
         const lazyFor = (b) => parameters.lazy ?? (b === 'webgl2' || (b === 'auto' && !globalThis.navigator?.gpu));
         // older builds have no `newWith`: their constructors by `lazy`
         const make = (c, b) => {
@@ -13031,15 +13032,9 @@ export class WebGLRenderer {
             used = 'webgl2';
             w = await _untilPanic(make(canvas, 'webgl2'));
         }
-        let warming = null;
-        if (parameters.lazy === undefined && lazyFor(used)) {
-            // the background warm-up; a draw before it finishes builds what it needs
-            warming = _untilPanic(w.warmUp?.()?.run?.()).catch((err) => console.warn('[threers] pipeline warm-up:', err?.message ?? err));
-        }
         const r = Object.create(WebGLRenderer.prototype);
         r._w = w;
         r._canvas = canvas;
-        r._warming = warming;
         _liveRenderers.add(w);
         if (parameters.uploadBudget != null) w.setUploadBudget?.(parameters.uploadBudget);
         // three.js `shadowMap`; autoUpdate / needsUpdate live in wasm (a
@@ -13209,14 +13204,14 @@ export class WebGLRenderer {
         if (this._w.compile) this._w.compile(scene._w, camera._w);
         return materials;
     }
-    /// three.js `compileAsync(scene, camera)`: `compile`, and on a `lazy`
+    /// three.js `compileAsync(scene, camera)`: `compile`, and on a lazy WebGPU
     /// renderer the built-in pipelines too, with validation's verdict awaited
-    /// (a browser cannot block on it).
+    /// (a browser cannot block on it). On WebGL2 only what the scene draws
+    /// (`compile`): there every built-in is a synchronous shader compile, and
+    /// all of them took Safari 16 s.
     async compileAsync(scene, camera) {
-        // the background warm-up a WebGL2 renderer started in `create`, rather than a second one
         if (_panic) throw _panicError();
-        if (this._warming) await this._warming;
-        else {
+        if (this.backend !== 'gl') {
             const warm = this._w.warmUp?.();
             if (warm?.run) await _untilPanic(warm.run());
         }

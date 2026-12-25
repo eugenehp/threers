@@ -13,7 +13,10 @@
  * ```
  */
 
-import * as _wasm from './pkg/threers.js';
+import * as _wasmExports from './pkg/threers.js';
+// The encoders exist only in some builds, so are looked up at run time; a plain
+// copy, because bundlers warn about every namespace member a build lacks.
+const _wasm = { ..._wasmExports };
 
 /** @typedef {'gif' | 'apng' | 'webm' | 'mp4'} VideoFormatName */
 

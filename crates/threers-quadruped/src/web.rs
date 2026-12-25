@@ -57,6 +57,13 @@ pub async fn start(
     hierarchy: Option<String>,
 ) -> Result<Quadruped, JsValue> {
     console_error_panic_hook::set_once();
+    let mark = |what: &str| {
+        web_sys::console::log_1(&JsValue::from_str(&format!(
+            "TIMING {what} {}",
+            now() as u64
+        )))
+    };
+    mark("start entered");
 
     let width = canvas.width().max(1);
     let height = canvas.height().max(1);
@@ -116,12 +123,14 @@ pub async fn start(
     };
     surface.configure(&device, &config);
 
+    mark("device ready");
     let renderer = Renderer::new(device.clone(), queue.clone(), format, width, height);
     // No MSAA: Safari shades multisampled draws per sample, and this page
     // ran at 21 fps with it against 52-60 without.
     let mut robot = Robot::parse(&glb, meta.as_deref(), hierarchy.as_deref())
         .map_err(|e| JsValue::from_str(&e))?;
     drop(glb);
+    mark("parsed");
     for note in &robot.notes {
         web_sys::console::warn_1(&JsValue::from_str(note));
     }
@@ -137,6 +146,7 @@ pub async fn start(
             None
         }
     };
+    mark("sim built");
     let floor = add_floor(&mut scene, sim.as_ref().map_or(0.0, |s| s.floor));
 
     let camera = camera_for(&robot, width as f32 / height as f32, 1);
@@ -169,6 +179,7 @@ pub async fn start(
         last_frame: now(),
     }));
 
+    mark("app ready");
     install_input(&canvas, &app)?;
     start_frames(canvas, app.clone());
     Ok(Quadruped { app })

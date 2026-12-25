@@ -105,12 +105,14 @@ if (!navigator.gpu) {
       fetchBytes("./quadruped/quadruped-display.glb"),
       fetchText("./quadruped/quadruped-display.json"),
       fetchText("./quadruped/quadruped-hierarchy.json"),
-      init(),
+      init().then((x) => { console.log("TIMING init done", performance.now()|0); return x; }),
     ]);
+    console.log("TIMING all fetched", performance.now()|0);
     msg.textContent = "building the parts…";
     // Let the message paint before the parse holds the thread.
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     robot = await start(canvas, glb, meta, tree);
+    console.log("TIMING start resolved", performance.now()|0);
   } catch (e) {
     fail(`Failed to start:<br><br><code>${String(e)}</code>`);
     throw e;
