@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`THREERS_LEAN=1`, a smaller native build**: set in the environment (an application's `.cargo/config.toml` `[env]`), build.rs turns on `cfg(threers_lean)`, which leaves out modules an app that draws UI and simple scenes does not use: `geometry_nodes`, `three_shim` (kept with the Metal backend, whose composer uses it), `particles`, `kinematics`, `origami`, `ocio`, `icc`, `deformable`, `liquid`, `sculpt`, `time_smear` and `loaders::robot`, about 100k lines. Native targets only; wasm builds keep them, as the JavaScript bindings expose them. `--cfg threers_lean` in RUSTFLAGS does the same. Without it nothing changes.
+
 - **A `ShaderMaterial`'s uniform block is 128 floats** (`u_data.data[0..32]`, `threers::USER_DATA_SLOTS`), twice the 64 it was: a ray-marching shader with fifty named uniforms (a camera model, a physics model's parameters and a few vectors) had run out of room. A changed block is one 512-byte write; the block, the compute passes' binding and the Metal path all take the size from the one constant. `fx::Surface`'s Metal layout, which packs its storage after its own sixteen slots, is unchanged.
 
 - **`imageVisibility(values, width, height)`** in the shim (and `threers::utils::fft::image_visibility`): an image's visibility amplitude, `|V| / |V(0)|` on a zero-padded power-of-two grid with zero frequency at the centre — what each baseline of an interferometer samples of a sky image (van Cittert–Zernike). A thin ring's first null lands where the Bessel function puts it (2.405 / πd, to a grid cell). The radix-2 FFT it uses is the glare pass's, moved to `threers::utils::fft` (`fft`, `fft2`).

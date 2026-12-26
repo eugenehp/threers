@@ -1310,9 +1310,10 @@ required-features = ["openscad"]
 # (set through RUSTFLAGS, e.g. `--cfg threers_no_js_bindings`; see src/lib.rs
 # and renderer::upload_ltc), and the cfgs build.rs sets: `metal_backend` (the
 # `metal` feature on an Apple OS) and `winit_window` (the `sketch` feature where
-# winit builds). Declared here so rustc's check-cfg knows them.
+# winit builds), and `threers_lean` (`THREERS_LEAN=1`; build.rs). Declared here so
+# rustc's check-cfg knows them.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(threers_no_js_bindings)', 'cfg(threers_no_rect_area_light)', 'cfg(metal_backend)', 'cfg(metal_core)', 'cfg(winit_window)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(threers_no_js_bindings)', 'cfg(threers_no_rect_area_light)', 'cfg(metal_backend)', 'cfg(metal_core)', 'cfg(winit_window)', 'cfg(threers_lean)'] }
 
 [[test]]
 name = "glass_bounces"

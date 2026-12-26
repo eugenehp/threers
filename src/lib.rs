@@ -227,16 +227,21 @@ pub mod exporters;
 pub mod extras;
 pub mod fur;
 pub mod fx;
+#[cfg(not(threers_lean))]
 pub mod geometry_nodes;
 /// ICC press profiles: soft proofs and gamut checks for print.
+#[cfg(not(threers_lean))]
 pub mod icc;
 pub use fur::{FurGroom, FurMaterial};
+#[cfg(not(threers_lean))]
 pub mod deformable;
 pub mod geometries;
 pub mod grid_volume;
 pub mod helpers;
+#[cfg(not(threers_lean))]
 pub mod kinematics;
 pub mod lights;
+#[cfg(not(threers_lean))]
 pub mod liquid;
 pub mod loaders;
 #[cfg(feature = "render")]
@@ -245,8 +250,11 @@ pub mod materials;
 pub mod math;
 #[cfg(feature = "meshlet")]
 pub mod meshlet_lod;
+#[cfg(not(threers_lean))]
 pub mod ocio;
+#[cfg(not(threers_lean))]
 pub mod origami;
+#[cfg(not(threers_lean))]
 pub mod particles;
 #[cfg(feature = "render")]
 pub mod postprocessing;
@@ -255,6 +263,7 @@ pub mod probe_volume;
 pub mod profiler;
 pub mod renderers;
 pub mod scene;
+#[cfg(not(threers_lean))]
 pub mod sculpt;
 pub mod sdf;
 #[cfg(feature = "softbody")]
@@ -265,6 +274,8 @@ pub mod splats;
 pub mod stage;
 pub mod stats;
 pub mod textures;
+// The Metal composer reads half floats through it.
+#[cfg(any(not(threers_lean), metal_backend))]
 pub mod three_shim;
 pub mod utils;
 #[cfg(feature = "virtual_texture")]
@@ -499,6 +510,7 @@ pub use loaders::{
     GltfLoader, GltfScene, HdrError, HdrLoader, Ktx2, Ktx2Error, MeshoptError, ObjLoader,
     PlyLoader, PolyMesh, StlLoader, TtfError, TtfFont, TtfGlyph, TtfGlyphs,
 };
+#[cfg(not(threers_lean))]
 pub use origami::{
     book_cardinal_cp, book_cardinal_stages, classic_bird_cp, classic_bird_stages, eagle_cp,
     eagle_stages, frog_cp, frog_stages, giang_cardinal_cp, giang_cardinal_stages, AssembledBird,
@@ -580,7 +592,9 @@ pub use utils::png::{
 #[cfg(feature = "render")]
 pub use volume::Data3DTexture;
 
+#[cfg(not(threers_lean))]
 pub mod time_smear;
+#[cfg(not(threers_lean))]
 pub use time_smear::TimeSmear;
 pub use utils::{
     center as center_geometry, compute_tangents, compute_vertex_normals, merge_geometries,
