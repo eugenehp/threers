@@ -287,6 +287,37 @@ const usesShim = (html, dir) => {
   }
   return false;
 };
+// A page that draws in a worker (web/demo-host.js): whether it calls runDemo
+// (itself, or from a module script of its own), and whether what the worker
+// runs loads threers' own wasm. The Rust apps run their own wasm (pkg-<app>),
+// which a preload of threers' would only make them download for nothing.
+const SHIM = /threejs-shim\.js|pkg\/threers\.js/;
+const local = (spec, dir) => (spec.startsWith('/') ? path.join(out, spec) : path.join(dir, spec));
+const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+// The module, or one it imports (two deep), loads the shim or the glue.
+const loadsShim = (f, depth = 0) => {
+  const text = read(f);
+  if (SHIM.test(text)) return true;
+  if (depth >= 2) return false;
+  return [...text.matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+\.js|\/web\/[^'"]+\.js)['"]/g)]
+    .some((m) => !/demo-host\.js$/.test(m[1]) && loadsShim(local(m[1], path.dirname(f)), depth + 1));
+};
+const workerPage = (html, dir) => {
+  const sources = [[html, dir]];
+  for (const m of html.matchAll(/<script[^>]+src=["']([^"']+\.js)["']/g)) {
+    const f = local(m[1], dir);
+    sources.push([read(f), path.dirname(f)]);
+  }
+  let found = false, shim = false;
+  for (const [text, at] of sources) {
+    if (!/runDemo\(/.test(text)) continue;
+    found = true;
+    for (const m of text.matchAll(/runDemo\(\s*new URL\(\s*['"]([^'"]+)['"]/g)) {
+      if (loadsShim(local(m[1], at))) shim = true;
+    }
+  }
+  return found ? { shim } : null;
+};
 let preloaded = 0;
 if (main) {
   const wasmUrl = '/' + path.relative(out, main[2]).split(path.sep).join('/');
@@ -299,14 +330,14 @@ if (main) {
   // only demo-host.js; the wasm's preload fills the HTTP cache, where the
   // worker's fetch finds it (a page's preload cache is its own), and the
   // shim, not preloaded, is not parsed on the page for nothing.
-  const workerHints = [
+  const workerHints = (shim) => [
     '<link rel="modulepreload" href="/web/demo-host.js">',
-    `<link rel="preload" href="${wasmUrl}" as="fetch" type="application/wasm" crossorigin>`,
+    ...(shim ? [`<link rel="preload" href="${wasmUrl}" as="fetch" type="application/wasm" crossorigin>`] : []),
   ].join('\n    ');
   for (const f of walk(out).filter((f) => f.endsWith('.html'))) {
     const html = fs.readFileSync(f, 'utf8');
     if (html.includes('rel="preload"')) continue;
-    const inWorker = /runDemo\(/.test(html) && /demo-host\.js/.test(html);
+    const inWorker = workerPage(html, path.dirname(f));
     if (!inWorker && !usesShim(html, path.dirname(f))) continue;
     // After `<meta charset>` when there is one (it has to come first), else
     // straight after `<head>`.
@@ -314,7 +345,7 @@ if (main) {
     const at = charset >= 0 ? charset : html.search(/<head[^>]*>/i);
     if (at < 0) continue;
     const end = html.indexOf('>', at) + 1;
-    fs.writeFileSync(f, `${html.slice(0, end)}\n    ${inWorker ? workerHints : hints}${html.slice(end)}`);
+    fs.writeFileSync(f, `${html.slice(0, end)}\n    ${inWorker ? workerHints(inWorker.shim) : hints}${html.slice(end)}`);
     preloaded++;
   }
 }

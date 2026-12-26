@@ -138,15 +138,18 @@ example.addEventListener('change', async () => {
 
 const hash = new URLSearchParams(location.hash.slice(1));
 const asked = new URLSearchParams(location.search).get('example');
-try {
-    if (hash.get('code')) {
-        setCode(await unpack(hash.get('code')));
-    } else {
-        if (asked && [...example.options].some((o) => o.value === asked)) example.value = asked;
-        await loadExample(example.value);
+// (in a function: top-level await needs Safari 15)
+(async () => {
+    try {
+        if (hash.get('code')) {
+            setCode(await unpack(hash.get('code')));
+        } else {
+            if (asked && [...example.options].some((o) => o.value === asked)) example.value = asked;
+            await loadExample(example.value);
+        }
+    } catch (e) {
+        log('error', `Could not open that: ${e.message}`);
+        await loadExample('cube');
     }
-} catch (e) {
-    log('error', `Could not open that: ${e.message}`);
-    await loadExample('cube');
-}
-run();
+    run();
+})();

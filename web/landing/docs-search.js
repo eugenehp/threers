@@ -16,26 +16,29 @@ function loadScript(src) {
     });
 }
 
-if (boxes.length) {
-    try {
-        const css = document.createElement('link');
-        css.rel = 'stylesheet';
-        css.href = new URL('pagefind/pagefind-ui.css', root).href;
-        document.head.append(css);
-        await loadScript(new URL('pagefind/pagefind-ui.js', root).href);
-        boxes.forEach((el, i) => {
-            el.id ||= `search-${i}`;
-            // eslint-disable-next-line no-undef
-            new PagefindUI({
-                element: `#${el.id}`,
-                baseUrl: root.pathname,
-                showSubResults: true,
-                showImages: false,
-                resetStyles: false,
-                translations: { placeholder: 'Search the docs and demos' },
+// (in a function: top-level await needs Safari 15)
+(async () => {
+    if (boxes.length) {
+        try {
+            const css = document.createElement('link');
+            css.rel = 'stylesheet';
+            css.href = new URL('pagefind/pagefind-ui.css', root).href;
+            document.head.append(css);
+            await loadScript(new URL('pagefind/pagefind-ui.js', root).href);
+            boxes.forEach((el, i) => {
+                el.id ||= `search-${i}`;
+                // eslint-disable-next-line no-undef
+                new PagefindUI({
+                    element: `#${el.id}`,
+                    baseUrl: root.pathname,
+                    showSubResults: true,
+                    showImages: false,
+                    resetStyles: false,
+                    translations: { placeholder: 'Search the docs and demos' },
+                });
             });
-        });
-    } catch {
-        for (const el of boxes) el.remove();
+        } catch {
+            for (const el of boxes) el.remove();
+        }
     }
-}
+})();

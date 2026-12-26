@@ -1,61 +1,90 @@
-// Run an example in a worker: the page hands the worker its canvas
-// (OffscreenCanvas), and the example's own module runs there: the wasm, the
-// scene and every frame stay off the page's thread, so scrolling, clicks and
-// the page's own work never wait for the renderer, nor it for them.
+// Pages draw in a worker: the page hands its canvas to a worker
+// (OffscreenCanvas) and the page's own module runs there, so the wasm, the
+// scene and every frame stay off the page's thread. Scrolling, clicks and the
+// page's own work never wait for the renderer, nor it for them.
 //
-// Page (the example's HTML):
+// A new page: `node web/scripts/new-demo.mjs examples/<name>` writes both
+// halves. `node web/scripts/check-workers.mjs` (CI) fails on a page that draws
+// on the page's thread without a stated reason. docs/web.md, "Pages draw in a
+// worker", is the guide; this is the reference.
+//
+// ---- The two halves ----
+//
+// The page names the canvases the worker takes:
 //
 //   <script type="module">
 //     import { runDemo } from '../demo-host.js';
 //     runDemo(new URL('./materials-demo.js', import.meta.url), { canvas: '#canvas' });
 //   </script>
 //
-// Example module: the page's DOM through `host`, which is the real page when
-// the example runs on the page, and a bridge to it in a worker:
+// The module reaches the page's DOM through `host`: the real page when it runs
+// on the page, a bridge to it in a worker.
 //
 //   import { host } from '../demo-host.js';
 //   const { document, window } = host;
 //   const canvas = document.getElementById('canvas');   // the OffscreenCanvas in a worker
-//   document.getElementById('status').textContent = 'ready';
 //   document.getElementById('speed').addEventListener('input', (e) => speed = +e.target.value);
 //
-// What the bridge carries, in a worker:
+// A page script, or a Rust app's wasm (web_sys), that uses `window` and
+// `document` as globals: `runDemo(url, { canvas, globals: true })`, and the
+// worker has them (and the DOM classes wasm-bindgen's `instanceof` checks
+// need), standing in for the page as below.
+//
+// runDemo(url, options) options:
+//   canvas    selector, or an array of them: the canvases the worker draws in
+//   select    selectors whose matches the module reads, beyond the literal
+//             strings found in its source (querySelector('…') and the like)
+//   media     media queries for matchMedia, beyond the literal ones found
+//   handlers  { name: fn }: what only the page can do, for host.call/host.send
+//   globals   true: window and document are globals in the worker
+//   worker    false: run on the page (as `?worker=0` does)
+// It resolves with { inWorker, call(name, ...args) }: `call` runs what the
+// module registered with `host.handle(name, fn)`, and resolves with its result.
+//
+// ---- What the bridge carries, in a worker ----
 //
 // - The canvases named in `canvas`: drawn into from the worker, and standing
 //   in for the element too: their size on the page (clientWidth,
 //   getBoundingClientRect), style, pointer, wheel and key events (so the
-//   shim's controls work on them unchanged), and ownerDocument.
-// - Elements by id (and those found by the selectors named in `select`):
-//   reading what they held when the page started, or with the last event from
-//   them (value, checked, textContent, dataset, size …); setting properties,
+//   shim's controls work on them unchanged), focus, and ownerDocument.
+// - Elements by id, their neighbours, and those the selectors match: what they
+//   held when the page started, or with the last event from them (value,
+//   checked, textContent, dataset, selection, size …); setting properties,
 //   style, classes, attributes, children; listening to their events.
 // - `document.createElement`: an element made on the page; appended where you
 //   append it. A canvas is made in the worker (an OffscreenCanvas) to draw
 //   into; appending it shows a copy of what it held then, so draw, then append.
+//   `document.activeElement`, and `clipboardData` in copy, cut and paste.
 // - `window`: size, devicePixelRatio, events (resize, keys, pointer, hash),
-//   matchMedia (the queries named in `media`, and reduced motion and colour
-//   scheme), location and history; `localStorage` (a copy, written back).
+//   matchMedia (the queries found or named, plus reduced motion and colour
+//   scheme), location and history; `localStorage` (a copy, written back);
+//   `getComputedStyle` for the root's CSS custom properties.
 // - `ResizeObserver` and `IntersectionObserver` on those elements;
 //   `requestAnimationFrame` is the worker's own.
-// - `host.download(blob, name)`, `host.copyText(text)`: saving a file and the
-//   clipboard, which a worker has neither of; `await host.cssVar('--x')`: a
-//   CSS custom property's value, which needs the page's styles.
+// - `host.sound(channels, sampleRate)`: a sound buffer played on the page.
+// - `host.download(blob, name)`, `host.copyText(text)`, `host.readText()`:
+//   saving a file and the clipboard, which a worker has neither of;
+//   `await host.cssVar('--x')`: a CSS custom property's value.
 // - `host.call(name, ...args)`: a function the page gave `runDemo` in
-//   `handlers`, for what only the page can do (sound, a file picker, the
-//   clipboard, fullscreen); resolves with what it returns. On the page it is
-//   called directly. `host.send(name, ...args)`: the same, with no answer.
+//   `handlers` (sound, a file picker, fullscreen); resolves with what it
+//   returns. `host.send(name, ...args)`: the same, with no answer. On the page
+//   both call it directly.
+// - `host.handle(name, fn)`: the other way, a function the page runs with
+//   `call` (geometry-nodes/editor.js sends its graph to its 3D view so).
+// - `host.inWorker`: which this is.
+//
+// The module has started (and the page's fallback no longer applies) once it
+// has run, including its top-level awaits. A module that avoids top-level
+// await (Safari 14 cannot parse it) can export `ready`, a promise, instead.
 //
 // What it does not carry throws, naming the element and property, rather than
 // quietly reading undefined. Reads are of the page as it was last told: there
 // is no waiting on the page from a worker.
 //
-// A page script, or a Rust app's wasm (web_sys), that uses `window` and
-// `document` as globals: `runDemo(url, { globals: true })`, and the worker has
-// them, standing in for the page as above.
-//
 // Where a worker cannot draw (no OffscreenCanvas, or the module fails while
 // starting in one: a browser without WebGL in workers), the module runs on
 // the page instead, on a fresh canvas, with `host` the real page.
+// `globalThis.__threersDemo` says which ran; `?gl=1` gives the worker WebGL2.
 
 const OP = '__threersDemo';
 const inWorker = typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope;
@@ -84,6 +113,7 @@ const SNAP_KEYS = [
     'clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight', 'offsetLeft', 'offsetTop',
     'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft', 'naturalWidth', 'naturalHeight',
     'currentTime', 'duration', 'paused', 'videoWidth', 'videoHeight', 'readyState',
+    'selectionStart', 'selectionEnd', 'selectionDirection',
 ];
 // Default prevented on the page for the worker, where preventDefault comes
 // too late: the browser has acted on the event by then.
@@ -93,6 +123,22 @@ const PREVENT_ALWAYS = new Set(['submit', 'dragover', 'drop']);
 // ===========================================================================
 // The page
 // ===========================================================================
+
+const SOUNDS = new Map();
+let nextSound = 1;
+
+/** `host.sound(channels, sampleRate)`: a buffer of Float32Array channels,
+ * played on the page by Web Audio from either side. Returns
+ * `{ play(offset), stop(), close() }`. */
+const soundWith = (send) => (channels, rate) => {
+    const id = nextSound++;
+    send('__soundLoad', id, channels, rate);
+    return {
+        play: (offset = 0) => send('__soundPlay', id, offset),
+        stop: () => send('__soundStop', id),
+        close: () => send('__soundClose', id),
+    };
+};
 
 // What the page does for an example in a worker, without it giving a handler.
 const BUILTIN = {
@@ -106,15 +152,49 @@ const BUILTIN = {
     },
     /** Put `text` on the clipboard. */
     __copyText: (text) => navigator.clipboard.writeText(text),
+    /** The clipboard's text. */
+    __readText: () => navigator.clipboard.readText(),
+    // A sound buffer, played on the page (Web Audio is the page's alone).
+    __soundLoad(id, channels, rate) {
+        const ctx = new AudioContext();
+        const buffer = ctx.createBuffer(channels.length, channels[0].length, rate);
+        channels.forEach((c, i) => buffer.copyToChannel(c, i));
+        SOUNDS.set(id, { ctx, buffer, source: null });
+    },
+    __soundPlay(id, offset = 0, onEnded = false) {
+        const s = SOUNDS.get(id);
+        if (!s) return;
+        BUILTIN.__soundStop(id);
+        const source = s.ctx.createBufferSource();
+        source.buffer = s.buffer;
+        source.connect(s.ctx.destination);
+        source.start(0, Math.min(offset, s.buffer.duration));
+        s.source = source;
+    },
+    __soundStop(id) {
+        const s = SOUNDS.get(id);
+        if (s?.source) { s.source.onended = null; s.source.stop(); s.source = null; }
+    },
+    __soundClose(id) {
+        BUILTIN.__soundStop(id);
+        SOUNDS.get(id)?.ctx.close();
+        SOUNDS.delete(id);
+    },
     /** A CSS custom property's value on the root element (or `selector`'s). */
     __cssVar: (name, selector) => getComputedStyle(selector ? document.querySelector(selector) : document.documentElement).getPropertyValue(name).trim(),
 };
 
+// What a module on the page registered with `host.handle`.
+const pageHandles = new Map();
+
 function pageHost(handlers = {}) {
     return {
+        handle: (name, fn) => { pageHandles.set(name, fn); },
         download: BUILTIN.__download,
         copyText: BUILTIN.__copyText,
+        readText: BUILTIN.__readText,
         cssVar: async (name, selector) => BUILTIN.__cssVar(name, selector),
+        sound: soundWith((name, ...a) => BUILTIN[name](...a)),
         inWorker: false,
         document: globalThis.document,
         window: globalThis.window,
@@ -171,12 +251,34 @@ export async function runDemo(url, options = {}) {
     if (options.onEvent) host.emit = (name, data) => options.onEvent(name, data);
     // where it ran, for tests and the console
     globalThis.__threersDemo = { inWorker: false, why };
-    await import(String(url));
-    return { inWorker: false };
+    await (await import(String(url))).ready;
+    return {
+        inWorker: false,
+        call: async (name, ...args) => {
+            const fn = pageHandles.get(name);
+            if (!fn) throw new Error(`call: the module registered no handler '${name}' (host.handle)`);
+            return fn(...args);
+        },
+    };
 }
 
-function startInWorker(url, sels, canvases, options) {
-    const { handlers = {}, select = [], media = [], onEvent, globals = false } = options;
+// The selectors and media queries a module's source names as literals, so the
+// page answers them ahead and they need no declaring.
+async function literalQueries(url) {
+    const found = { select: [], media: [] };
+    try {
+        const src = await (await fetch(url)).text();
+        for (const m of src.matchAll(/querySelector(?:All)?\(\s*(['"`])((?:(?!\1)[^\\$])+)\1\s*\)/g)) found.select.push(m[2]);
+        for (const m of src.matchAll(/matchMedia\(\s*(['"`])((?:(?!\1)[^\\$])+)\1\s*\)/g)) found.media.push(m[2]);
+    } catch (_) { /* declared ones only */ }
+    return found;
+}
+
+async function startInWorker(url, sels, canvases, options) {
+    const { handlers = {}, onEvent, globals = false } = options;
+    const literal = await literalQueries(url);
+    const select = [...new Set([...(options.select ?? []), ...literal.select])];
+    const media = [...new Set([...(options.media ?? []), ...literal.media])];
     const worker = new Worker(new URL('./demo-host.js', import.meta.url), { type: 'module' });
     // handle -> element: '#id' for elements with an id, '@…' for the rest
     const elements = new Map();
@@ -239,10 +341,28 @@ function startInWorker(url, sels, canvases, options) {
     const canvasHandles = canvases.map((c) => handle(c));
     const parents = canvases.map((c) => c.parentElement && handle(c.parentElement));
     const queries = {};
-    for (const s of select) queries[s] = [...document.querySelectorAll(s)].map((el) => handle(el));
+    for (const s of select) { try { queries[s] = [...document.querySelectorAll(s)].map((el) => handle(el)); } catch (_) { /* not a selector */ } }
     const mediaAll = [...new Set([...DEFAULT_MEDIA, ...media])];
     const mqs = Object.fromEntries(mediaAll.map((q) => [q, matchMedia(q)]));
+    // The root's CSS custom properties (`--scene`, `--muted` …), by name from
+    // the page's stylesheets, for getComputedStyle in the worker.
+    let varNames = null;
+    const rootVars = () => {
+        if (!varNames) {
+            varNames = new Set();
+            const walk = (rules) => {
+                for (const r of rules) {
+                    if (r.style) for (const n of r.style) if (n.startsWith('--')) varNames.add(n);
+                    if (r.cssRules) walk(r.cssRules);
+                }
+            };
+            for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch (_) { /* another origin's */ } }
+        }
+        const cs = getComputedStyle(document.documentElement);
+        return Object.fromEntries([...varNames].map((n) => [n, cs.getPropertyValue(n)]));
+    };
     const winState = () => ({
+        vars: rootVars(),
         innerWidth, innerHeight, devicePixelRatio, outerWidth, outerHeight, scrollX, scrollY,
         hidden: document.hidden, visibilityState: document.visibilityState,
         fullscreen: !!document.fullscreenElement, href: location.href,
@@ -301,7 +421,14 @@ function startInWorker(url, sels, canvases, options) {
             if (t.files) o.targetSnap.files = [...t.files];
         }
         if (e.dataTransfer) o.dataTransfer = { files: [...(e.dataTransfer.files ?? [])], types: [...(e.dataTransfer.types ?? [])] };
-        if (e.clipboardData) o.clipboardText = e.clipboardData.getData('text');
+        if (e.clipboardData) {
+            o.clipboard = {
+                text: e.clipboardData.getData('text/plain'),
+                files: [...(e.clipboardData.items ?? [])].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter(Boolean),
+            };
+        }
+        // what has focus, for document.activeElement in the worker
+        o.active = document.activeElement && document.activeElement !== document.body ? handle(document.activeElement) : null;
         if (e.error) o.error = String(e.error?.stack ?? e.error);
         if (e.reason !== undefined) o.reason = String(e.reason?.stack ?? e.reason);
         const cur = currentHandle && elements.get(currentHandle);
@@ -319,8 +446,13 @@ function startInWorker(url, sels, canvases, options) {
         const target = resolve(h);
         const isCanvas = canvasHandles.includes(h);
         const prevent = opts.prevent ?? (PREVENT_ALWAYS.has(type) || (isCanvas && PREVENT_ON_CANVAS.has(type)));
+        // copy and cut: the worker's text goes on the clipboard after the event
+        // (it cannot set the event's data in time), so the browser's own copy
+        // is held back, unless a field of the page's has the focus
+        const editable = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName));
+        const clip = type === 'copy' || type === 'cut';
         target.addEventListener(type, (e) => {
-            if (prevent) e.preventDefault();
+            if (prevent || (clip && !editable(document.activeElement))) e.preventDefault();
             // drags on a canvas keep reaching it outside it, as they would
             // after the worker's setPointerCapture, which comes too late
             if (isCanvas && type === 'pointerdown') { try { target.setPointerCapture(e.pointerId); } catch (_) { /* gone */ } }
@@ -350,6 +482,9 @@ function startInWorker(url, sels, canvases, options) {
     addEventListener('resize', sendSizes, { passive: true });
     addEventListener('scroll', sendSizes, { passive: true, capture: true });
     document.addEventListener('visibilitychange', () => post({ op: 'win', win: winState() }));
+    // a theme switched on the root changes its custom properties
+    new MutationObserver(() => post({ op: 'win', win: winState() }))
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-ui', 'style'] });
     document.addEventListener('fullscreenchange', () => post({ op: 'win', win: winState(), sizes: sizes() }));
     addEventListener('hashchange', () => post({ op: 'win', win: winState() }));
     addEventListener('popstate', () => post({ op: 'win', win: winState() }));
@@ -430,7 +565,19 @@ function startInWorker(url, sels, canvases, options) {
         worker.onerror = (e) => { if (!started) { worker.terminate(); fail(new Error(e.message || 'the worker failed to load')); } else console.error('threers worker:', e.message); };
         worker.onmessage = ({ data }) => {
             if (!data || data[OP] === undefined) return;
-            if (data[OP] === 'started') { started = true; ok({ inWorker: true, worker }); return; }
+            if (data[OP] === 'started') {
+                started = true;
+                ok({
+                    inWorker: true, worker,
+                    /** Run what the module registered with `host.handle(name, fn)`; resolves with its result. */
+                    call: (name, ...args) => new Promise((res, rej) => {
+                        const id = invokeId++;
+                        invokes.set(id, { ok: res, fail: rej });
+                        post({ op: 'invoke', id, k: name, args });
+                    }),
+                });
+                return;
+            }
             if (data[OP] === 'failed') {
                 if (!started) { worker.terminate(); fail(new Error(data.error)); }
                 return;
@@ -455,7 +602,9 @@ if (inWorker && !globalThis.__threersHostListening) {
         if (!data || data[OP] !== 'init') return;
         removeEventListener('message', init);
         workerHost(data);
-        import(data.module).then(
+        // started once the module has run, top-level awaits and an exported
+        // `ready` promise included
+        import(data.module).then((m) => m.ready).then(
             () => { host._exposeGlobals(); postMessage({ [OP]: 'started' }); },
             (e) => { console.error(e); postMessage({ [OP]: 'failed', error: String(e?.stack ?? e) }); },
         );
@@ -507,7 +656,9 @@ function workerHost(init) {
         'indeterminate', 'scrollTop', 'scrollLeft', 'type', 'name', 'htmlFor', 'alt', 'target', 'rel', 'width', 'height',
         'currentTime', 'playbackRate', 'muted', 'loop', 'autoplay', 'controls', 'volume', 'readOnly', 'accept', 'multiple',
         'colSpan', 'rowSpan', 'label', 'selected', 'draggable', 'contentEditable', 'spellcheck', 'role', 'ariaLabel',
-        'ariaPressed', 'ariaExpanded', 'ariaHidden', 'ariaChecked', 'ariaSelected', 'ariaValueNow', 'ariaCurrent', 'lang', 'dir', 'onclick']);
+        'ariaPressed', 'ariaExpanded', 'ariaHidden', 'ariaChecked', 'ariaSelected', 'ariaValueNow', 'ariaCurrent', 'lang', 'dir', 'onclick',
+        'content', 'srcdoc', 'action', 'method', 'poster', 'preload', 'crossOrigin', 'size', 'cols', 'rows', 'wrap', 'maxLength',
+        'pattern', 'required', 'autofocus', 'inputMode', 'enterKeyHint', 'autocomplete', 'autocapitalize', 'defaultValue', 'media']);
     // An element as the page knows it. A canvas made here (an OffscreenCanvas)
     // goes as a copy of what it holds now: draw it, then append it.
     const refOf = (v, transfer) => {
@@ -606,7 +757,11 @@ function workerHost(init) {
             insertAdjacentElement: (where, el) => { call('insertAdjacentElement', [where, el]); return el; },
             insertAdjacentText: (where, t) => call('insertAdjacentText', [where, t]),
             click: () => call('click'), focus: (o) => call('focus', o ? [o] : []), blur: () => call('blur'),
-            select: () => call('select'), scrollIntoView: (o) => call('scrollIntoView', o === undefined ? [] : [o]),
+            select: () => call('select'),
+            setSelectionRange: (a, b, dir = 'none') => {
+                Object.assign(snap, { selectionStart: a, selectionEnd: b, selectionDirection: dir });
+                call('setSelectionRange', [a, b, dir]);
+            }, scrollIntoView: (o) => call('scrollIntoView', o === undefined ? [] : [o]),
             showModal: () => { snap.open = true; call('showModal'); }, show: () => { snap.open = true; call('show'); }, close: (v) => { snap.open = false; call('close', v === undefined ? [] : [v]); },
             play: () => { snap.paused = false; return ask({ op: 'call', ...ident, method: 'play', args: [] }); },
             pause: () => { snap.paused = true; call('pause'); }, load: () => call('load'),
@@ -689,8 +844,11 @@ function workerHost(init) {
         const off = init.offs[i];
         const snap = snaps[h];
         const el = remote(h);
-        const forward = ['style', 'classList', 'dataset', 'setAttribute', 'getAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'focus', 'blur', 'requestFullscreen', 'remove', 'click'];
-        for (const k of forward) Object.defineProperty(off, k, { get: () => el[k], configurable: true });
+        for (const k of ['style', 'classList', 'dataset']) Object.defineProperty(off, k, { get: () => el[k], configurable: true });
+        // methods: plain properties, so a page may wrap them (canvas.focus = …)
+        for (const k of ['setAttribute', 'getAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'focus', 'blur', 'requestFullscreen', 'remove', 'click']) {
+            Object.defineProperty(off, k, { value: el[k], writable: true, configurable: true });
+        }
         const nativeAdd = off.addEventListener.bind(off), nativeRemove = off.removeEventListener.bind(off);
         Object.assign(off, {
             addEventListener(type, fn, opts) { if (type === 'contextlost' || type === 'contextrestored') return nativeAdd(type, fn, opts); addListener(h, type, fn, opts); },
@@ -734,6 +892,7 @@ function workerHost(init) {
     };
 
     // ---- the event as the example sees it ------------------------------------
+    let activeHandle = null;
     const makeEvent = (h, e, thisEl) => {
         const ev = { ...e };
         let stopped = false;
@@ -754,6 +913,17 @@ function workerHost(init) {
             ev.target = element(e.target);
         } else ev.target = thisEl;
         if (e.currentSnap && snaps[h]) Object.assign(snaps[h], e.currentSnap);
+        if ('active' in e) activeHandle = e.active;
+        if (e.clipboard) {
+            const items = e.clipboard.files.map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f }));
+            if (e.clipboard.text) items.push({ kind: 'string', type: 'text/plain', getAsString: (cb) => cb(e.clipboard.text), getAsFile: () => null });
+            ev.clipboardData = {
+                getData: (t) => (t === 'text/plain' || t === 'text' ? e.clipboard.text : ''),
+                // written after the handlers, by the clipboard API
+                setData: (t, v) => { if (t === 'text/plain' || t === 'text') ev._copied = String(v); },
+                items, files: e.clipboard.files, types: e.clipboard.text ? ['text/plain'] : [],
+            };
+        }
         if (e.error !== undefined) ev.error = new Error(e.error);
         if (e.reason !== undefined) ev.reason = e.reason;
         Object.defineProperty(ev, '_stopped', { get: () => stopped });
@@ -807,6 +977,14 @@ function workerHost(init) {
         mediaLists.set(q, m);
         return m;
     };
+    // The root's custom properties, as the page last sent them (they follow a
+    // theme set on the root a moment later). Nothing else: layout is the page's.
+    const getComputedStyle = (el) => ({
+        getPropertyValue(n) {
+            if (!String(n).startsWith('--')) throw new Error(`getComputedStyle(…).getPropertyValue('${n}'): only CSS custom properties are known in a worker; use host.call`);
+            return win.vars?.[n] ?? '';
+        },
+    });
     const selfTypes = new Set(['error', 'unhandledrejection', 'rejectionhandled', 'message', 'messageerror', 'languagechange', 'online', 'offline']);
     const windowProps = {
         get innerWidth() { return win.innerWidth; }, get innerHeight() { return win.innerHeight; },
@@ -826,7 +1004,7 @@ function workerHost(init) {
         scrollBy: (...a) => post({ op: 'call', h: 'window', method: 'scrollBy', args: a }),
         open: (...a) => { post({ op: 'call', h: 'window', method: 'open', args: a.map(String) }); return null; },
         alert: (m) => post({ op: 'call', h: 'window', method: 'alert', args: [String(m)] }),
-        getComputedStyle: () => { throw new Error('getComputedStyle is not available in a worker: compute it on the page and send it with host.call'); },
+        getComputedStyle,
     };
     const windowProxy = new Proxy(globalThis, {
         get(t, k) {
@@ -869,7 +1047,7 @@ function workerHost(init) {
         get visibilityState() { return win.visibilityState; },
         get fullscreenElement() { return win.fullscreen ? element(init.canvases[0]) : null; },
         get pointerLockElement() { return null; },
-        get activeElement() { return null; },
+        get activeElement() { return activeHandle ? element(activeHandle) : element('@body'); },
         get readyState() { return 'complete'; },
         get location() { return pageLocation(); },
         get defaultView() { return windowProxy; },
@@ -913,7 +1091,9 @@ function workerHost(init) {
             case 'event': {
                 const h = data.h;
                 const thisEl = h === 'window' ? windowProxy : h === 'document' ? documentProxy : element(h);
-                dispatch(h, makeEvent(h, data.event, thisEl), thisEl);
+                const ev = makeEvent(h, data.event, thisEl);
+                dispatch(h, ev, thisEl);
+                if (ev._copied !== undefined) post({ op: 'handler', name: '__copyText', args: [ev._copied] });
                 break;
             }
             case 'win': {
@@ -951,6 +1131,7 @@ function workerHost(init) {
     define('innerWidth', () => win.innerWidth);
     define('innerHeight', () => win.innerHeight);
     define('screen', () => win.screen);
+    if (typeof globalThis.getComputedStyle !== 'function') globalThis.getComputedStyle = getComputedStyle;
     define('history', () => history);
     // `new Option(text, value)`: an option made on the page
     globalThis.Option = function Option(text = '', value, defaultSelected = false, selected = false) {
@@ -972,11 +1153,12 @@ function workerHost(init) {
     // Relative URLs mean the page's, as they do in the example on the page
     // (a worker's own are relative to this file).
     const nativeFetch = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = (input, opts) => nativeFetch(typeof input === 'string' || input instanceof URL ? new URL(input, win.href) : input, opts);
+    const rebase = (u) => (/^https?:/.test(win.href) ? new URL(u, win.href) : u);
+    globalThis.fetch = (input, opts) => nativeFetch(typeof input === 'string' || input instanceof URL ? rebase(input) : input, opts);
     const NativeWorker = globalThis.Worker;
     if (NativeWorker) {
         globalThis.Worker = class extends NativeWorker {
-            constructor(u, o) { super(typeof u === 'string' && !u.startsWith('blob:') && !u.startsWith('data:') ? new URL(u, win.href) : u, o); }
+            constructor(u, o) { super(typeof u === 'string' && !u.startsWith('blob:') && !u.startsWith('data:') ? rebase(u) : u, o); }
         };
     }
 
@@ -994,7 +1176,11 @@ function workerHost(init) {
     };
     addEventListener('message', ({ data }) => {
         if (data?.[OP] !== 'invoke') return;
-        Promise.resolve().then(() => exposed.get(data.k)(...data.args))
+        Promise.resolve().then(() => {
+            const fn = exposed.get(data.k);
+            if (!fn) throw new Error(`call: the module registered no handler '${data.k}' (host.handle)`);
+            return fn(...data.args);
+        })
             .then((r) => post({ op: 'invoked', id: data.id, result: r }), (e) => post({ op: 'invoked', id: data.id, error: String(e?.message ?? e) }));
     });
 
@@ -1021,6 +1207,7 @@ function workerHost(init) {
         like('HTMLDocument', (o) => o === documentProxy);
         for (const n of ['Node', 'Element', 'HTMLElement', 'SVGElement']) like(n, isEl);
         like('HTMLCanvasElement', (o) => isOff(o) || tagIs('CANVAS')(o));
+        if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') like('CanvasRenderingContext2D', (o) => o instanceof OffscreenCanvasRenderingContext2D);
         const tags = { HTMLInputElement: 'INPUT', HTMLSelectElement: 'SELECT', HTMLButtonElement: 'BUTTON', HTMLTextAreaElement: 'TEXTAREA',
             HTMLDivElement: 'DIV', HTMLSpanElement: 'SPAN', HTMLAnchorElement: 'A', HTMLImageElement: 'IMG', HTMLVideoElement: 'VIDEO',
             HTMLOptionElement: 'OPTION', HTMLLabelElement: 'LABEL', HTMLOutputElement: 'OUTPUT', HTMLDetailsElement: 'DETAILS',
@@ -1031,6 +1218,7 @@ function workerHost(init) {
     }
 
     Object.assign(host, {
+        handle: (name, fn) => { exposed.set(name, fn); },
         inWorker: true,
         document: documentProxy,
         window: windowProxy,
@@ -1040,7 +1228,9 @@ function workerHost(init) {
         send: (name, ...args) => post({ op: 'handler', name, args }),
         download: (blob, name) => post({ op: 'handler', name: '__download', args: [blob, name] }),
         copyText: (text) => ask({ op: 'handler', name: '__copyText', args: [String(text)] }),
+        readText: () => ask({ op: 'handler', name: '__readText', args: [] }),
         cssVar: (name, selector) => ask({ op: 'handler', name: '__cssVar', args: [name, selector] }),
+        sound: soundWith((name, ...a) => post({ op: 'handler', name, args: a })),
         emit: (name, data) => post({ op: 'emit', name, data }),
     });
 }

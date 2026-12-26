@@ -281,45 +281,96 @@ serveRenderer(async ({ canvas, width, height }) => {
 });
 ```
 
-**An example's own module in a worker.** `demo-host.js` runs a page's
-existing module in a worker with few changes, which is how the gallery's
-examples and the landing page's scene draw: the wasm, the scene and every
-frame stay off the page's thread.
+**Pages draw in a worker.** Every page on the site that draws hands its canvas
+to a worker (`web/demo-host.js`). The wasm, the scene and every frame stay off
+the page's thread, so scrolling, clicks and the page's own work never wait on
+the renderer. A new page starts from the scaffold:
 
-```html
-<script type="module">
-  import { runDemo } from '/web/demo-host.js';
-  runDemo(new URL('./materials-demo.js', import.meta.url), { canvas: '#canvas' });
-</script>
+```sh
+node web/scripts/new-demo.mjs examples/spinning-box   # web/examples/spinning-box.html + spinning-box-demo.js
+node web/scripts/new-demo.mjs my-app/                 # web/my-app/index.html + app.js
 ```
 
-```js
-// materials-demo.js: the page's DOM through `host`
-import { host } from '../demo-host.js';
-const { document, window } = host;
-```
+Each page has two parts:
 
-The page's canvases go to the worker. There they stand in for the elements
-too: size, style, pointer, wheel and key events. So `OrbitControls` and the
-other controls work on them unchanged. The bridge to the page carries:
+- **The page** is HTML and CSS plus one call. It names the canvases the worker
+  takes:
 
-- elements by id: what they held when the page started or with their last
-  event, property and style writes, classes, children and listeners;
-- `document.createElement`, `window` events, `matchMedia`, `location`,
-  `history` and `localStorage`;
-- `ResizeObserver` and `IntersectionObserver`;
-- `host.download`, `host.copyText` and `host.cssVar`.
+  ```html
+  <canvas id="c"></canvas>
+  <script type="module">
+    import { runDemo } from '../demo-host.js';
+    runDemo(new URL('./spinning-box-demo.js', import.meta.url), { canvas: '#c' });
+  </script>
+  ```
 
-Selector lists (`select`) and media queries (`media`) are declared to
-`runDemo`. What only the page can do, such as Web Audio, goes through
-`handlers` and `host.send`/`host.call` (`jelly.html` plays its sounds that way).
+- **The module** holds the scene. It reaches the page through `host`, which is
+  the real page when the module runs there and a bridge to it in a worker:
+
+  ```js
+  import THREE, { initThreers } from '../threejs-shim.js';
+  import { host } from '../demo-host.js';
+  const { document, window } = host;
+  const canvas = document.getElementById('c');      // an OffscreenCanvas in a worker
+  document.getElementById('speed').addEventListener('input', (e) => { speed = +e.target.value; });
+  ```
+
+A page script, or a Rust app whose wasm uses `web_sys`, can keep `window` and
+`document` as globals. Move the inline script into a module of its own, then
+call `runDemo(url, { canvas: '#c', globals: true })`. The worker then has
+`window`, `document` and the DOM classes wasm-bindgen checks against, all
+standing in for the page. Most of the Rust apps run this way unchanged: the
+ocean, pool, FEM, whiteboard, ui-demo, swipe and OpenSCAD pages.
+
+In the worker, a canvas also stands in for its element. It keeps its size,
+style, pointer, wheel and key events, so `OrbitControls` and the other
+controls work on it unchanged. The bridge carries:
+
+- **Elements by id:** what they held when the page started or with their last
+  event (value, checked, text, dataset, selection, size), property and style
+  writes, classes, attributes, children and listeners. Selectors and media
+  queries written as string literals in the module are found in its source.
+  Pass others in `select` and `media`.
+- **Window and document APIs:** `document.createElement`, `window` events,
+  `matchMedia`, `location`, `history` and `localStorage` (a copy, written
+  back). `getComputedStyle` returns the root's CSS custom properties.
+  `document.activeElement`, and `clipboardData` in copy, cut and paste events.
+- **`ResizeObserver` and `IntersectionObserver`.**
+- **Things a worker cannot do for itself:**
+  - `host.download(blob, name)`
+  - `host.copyText(text)` and `host.readText()`
+  - `await host.cssVar('--x')`
+  - `host.sound(channels, rate)`, a buffer the page plays (motion-reel)
+- **What only the page can do:**
+  - the page's `handlers`, reached with `host.send`/`host.call` (jelly plays
+    its sounds this way);
+  - in the other direction, a function the module registers with
+    `host.handle(name, fn)`, which the page runs with
+    `(await runDemo(…)).call(name, …args)`.
+
+  The node editor (`geometry-nodes/`) works this way. Its DOM-heavy editor
+  stays on the page and sends each graph to its 3D view, which runs in the
+  worker.
+
 A read the bridge does not carry throws, naming the element and property.
-Without OffscreenCanvas, or when the module fails while starting in the worker,
-the same module runs on the page, with `host` the real page. `?worker=0`
-forces that, and `?gl=1` gives the worker WebGL2.
-`globalThis.__threersDemo` says which ran (`{ inWorker, why }`). Test hooks
-set on `window.__…` in the worker are set on the page too, with functions as
-async stand-ins.
+Reads are of the page as it was last told: a worker cannot wait on the page.
+
+The module counts as started, so the page no longer falls back, once it has
+run, including its top-level awaits. To avoid top-level await (Safari 14
+cannot parse it), a module can export `ready`, a promise, instead. The Rust
+apps' page scripts do this.
+
+Without OffscreenCanvas, or when the module fails while starting in the
+worker, the same module runs on the page, with `host` the real page.
+`?worker=0` forces that, and `?gl=1` gives the worker WebGL2.
+`globalThis.__threersDemo` reports which one ran (`{ inWorker, why }`). Test
+hooks the worker sets on `window.__…` are also set on the page, with functions
+as async stand-ins.
+
+`node web/scripts/check-workers.mjs` (run in CI) fails when a page draws on
+the page's thread without a reason recorded in its `ON_PAGE` list. The list
+holds WebXR, SVG output, video frames, real three.js through an import map,
+and test pages.
 
 Over plain http, Safari has no WebGPU but draws WebGL2 in the worker. Over
 https or localhost, Safari and Chrome use WebGPU there.

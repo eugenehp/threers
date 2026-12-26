@@ -46,11 +46,20 @@ What the staging does to its copy (`web/` is not changed):
   (`web/scripts/split-wasm.mjs` says what goes where and why). Serve them as
   the main module: `application/wasm`, cached for a year. Without WebGPU, a
   page fetches the WebGL2 chunks beside the main module.
-- **Preload hints** in every page that loads the shim: `modulepreload` for the
-  shim and the glue, and `<link rel="preload" as="fetch" type="application/wasm"
-  crossorigin>` for the wasm. The wasm download starts with the HTML instead of
-  after two module round trips, and the page's own fetch reuses it (checked in
-  Chrome: one request for the wasm, started by the preload).
+- **Preload hints.** Most pages draw in a worker (`web/demo-host.js`; see
+  [web.md](web.md), "Pages draw in a worker"). Such a page gets a
+  `modulepreload` for `demo-host.js`. When the module it runs uses threers'
+  own wasm, it also gets `<link rel="preload" as="fetch"
+  type="application/wasm" crossorigin>` for that wasm. The preload fills the
+  HTTP cache, and the worker's fetch finds the wasm there. The shim is not
+  preloaded, because it is parsed in the worker and not on the page. The Rust
+  apps that run their own wasm (`pkg-<app>`) get no wasm preload, so they
+  never download threers' wasm for nothing. A page that loads the shim
+  itself gets `modulepreload` for the shim and the glue, plus the wasm
+  preload. Either way the wasm download starts with the HTML instead of
+  after two module round trips, and the page's or the worker's own fetch
+  reuses it (checked in Chrome: one request for the wasm, started by the
+  preload).
 - **Minified JavaScript**, with source maps beside it (esbuild, fetched through
   npx; `MINIFY=0` skips it). The shim goes from 0.70 MB to 0.37 MB, 0.09 MB
   over brotli.
@@ -141,6 +150,16 @@ repository changes.
 The workflow stages with `STRICT=1`: a page that names a file the build did
 not produce fails the deploy instead of going out broken. Only literal URLs
 can be checked; one built at run time (`${ASSETS}/…`) is not.
+
+The demos draw in workers on the hosted site too (`web/demo-host.js`). A
+worker's `fetch` and `new Worker` resolve against the page's address, so
+`BASE` reaches them as it reaches the page. They also work over plain http
+and https, on WebGPU and on WebGL2. When the `site-media` release has the
+WebGL2 shader recording (`threers_glsl.bin`, made by
+`web/scripts/record-glsl.mjs`), the build fetches it with the clips and ships
+it with the wasm, and WebGL2 pages skip naga at start-up. A page that cannot
+draw in a worker is listed, with the reason, in
+`web/scripts/check-workers.mjs`, which CI runs.
 
 What the hosted gallery cannot do: the Earth demo's photographic maps are not
 shipped (it falls back to its procedural ones), the parity compare has no

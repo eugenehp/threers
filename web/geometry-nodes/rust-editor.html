@@ -30,6 +30,10 @@
   <canvas id="editor" tabindex="0"></canvas>
   <div id="view"><canvas id="canvas"></canvas><div id="status"></div></div>
 </div>
-<script type="module" src="/web/geometry-nodes/rust-editor.js"></script>
+<script type="module">
+    // in a worker where the browser can draw in one (web/demo-host.js)
+    import { runDemo } from '/web/demo-host.js';
+    runDemo(new URL('/web/geometry-nodes/rust-editor.js', import.meta.url), {'canvas': ['#editor', '#canvas'], 'globals': true});
+</script>
 </body>
 </html>

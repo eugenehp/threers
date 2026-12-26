@@ -4,7 +4,8 @@
 // is the tree's JSON, the same NodeTree::from_json reads, so a tree saved
 // here loads in Rust and in `THREE.GeometryNodesGeometry`.
 
-import THREE, { initThreers } from '/web/threejs-shim.js';
+// The 3D view draws in a worker where it can (editor-view.js).
+import { runDemo } from '/web/demo-host.js';
 
 const $ = (s) => document.querySelector(s);
 const graph = $('#graph'), world = $('#world'), wires = $('#wires');
@@ -507,73 +508,24 @@ async function main() {
   try { saved = localStorage.getItem(STORE); } catch (_) { /* private mode */ }
   try { load(saved ? JSON.parse(saved) : EXAMPLES['VEX spiral of blocks']); } catch (_) { load(EXAMPLES['VEX spiral of blocks']); }
 
-  await initThreers({ module_or_path: '/web/pkg/threers_bg.wasm' });
-  const canvas = $('#canvas');
-  const size = () => {
-    const r = canvas.parentElement.getBoundingClientRect();
-    const k = Math.min(devicePixelRatio || 1, 2);
-    return [Math.max(1, Math.round(r.width * k)), Math.max(1, Math.round(canvas.clientHeight * k))];
-  };
-  let [w, h] = size();
-  canvas.width = w; canvas.height = h;
-  const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
-  renderer.setSize(w, h, false);
-  const camera = new THREE.PerspectiveCamera(40, w / h, 0.01, 1000);
-  camera.position.set(3, 2.4, 3.6);
-  camera.lookAt(0, 0, 0);
-  const controls = new THREE.OrbitControls(camera, renderer.domElement);
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x14161c);
-  scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x2a241c, 1.1));
-  const sun = new THREE.DirectionalLight(0xfff2e0, 2.4);
-  sun.position.set(-4, 8, 5);
-  scene.add(sun);
-  const plain = new THREE.MeshStandardMaterial({ color: 0xd8dce4, roughness: 0.55 });
-  const painted = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, vertexColors: true });
-  let mesh = null, framed = false;
+  const view = await runDemo(new URL('./editor-view.js', import.meta.url), { canvas: '#canvas' });
 
-  evaluate = () => {
+  evaluate = async () => {
     world.querySelectorAll('.node.failed').forEach((e) => e.classList.remove('failed'));
-    if (!tree.output) { setStatus('no output: ★ a node to see it'); if (mesh) { scene.remove(mesh); mesh = null; } return; }
-    const t0 = performance.now();
-    let g;
-    try {
-      g = new THREE.GeometryNodesGeometry(toJSON());
-    } catch (err) {
-      const msg = String(err?.message ?? err);
-      setStatus(msg, true);
-      window.__gnEditor = { triangles: 0, ms: 0, error: msg };
+    if (!tree.output) { setStatus('no output: ★ a node to see it'); await view.call('show', null); return; }
+    const r = await view.call('show', toJSON());
+    window.__gnEditor = r;
+    if (r.error) {
+      setStatus(r.error, true);
       // Errors start with the failing node's id: mark it.
-      const id = msg.match(/^(\S+) \(/)?.[1];
+      const id = r.error.match(/^(\S+) \(/)?.[1];
       world.querySelector(`.node[data-id="${CSS.escape(id || '')}"]`)?.classList.add('failed');
       return;
     }
-    const ms = performance.now() - t0;
-    if (mesh) { scene.remove(mesh); mesh.geometry.dispose?.(); }
-    mesh = new THREE.Mesh(g, g.getAttribute('color') ? painted : plain);
-    scene.add(mesh);
-    const verts = g.getAttribute('position')?.count ?? 0;
-    setStatus(`${(verts / 3) | 0} triangles · ${ms.toFixed(1)} ms`);
-    window.__gnEditor = { triangles: (verts / 3) | 0, ms, error: null };
-    if (!framed && g.boundingSphere && g.boundingSphere.radius > 0) {
-      framed = true;
-      const c = g.boundingSphere.center, r = g.boundingSphere.radius;
-      camera.position.set(c.x + r * 1.6, c.y + r * 1.2, c.z + r * 2.0);
-      camera.lookAt(c.x, c.y, c.z);
-      controls.target?.set?.(c.x, c.y, c.z);
-      controls.update?.();
-    }
+    setStatus(`${r.triangles} triangles · ${r.ms.toFixed(1)} ms`);
   };
   window.__gnEditor = { triangles: 0, ms: 0, error: null };
   evaluate();
-  new ResizeObserver(() => {
-    [w, h] = size();
-    canvas.width = w; canvas.height = h;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  }).observe(canvas.parentElement);
-  renderer.setAnimationLoop(() => { controls.update?.(); renderer.render(scene, camera); });
 }
 
 main().catch((err) => setStatus('could not start: ' + (err?.message ?? err), true));

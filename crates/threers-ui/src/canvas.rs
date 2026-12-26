@@ -415,6 +415,12 @@ impl CanvasPainter {
         probe.set_text_content(Some(&format!("{a}{b}")));
         let pair = probe.get_bounding_client_rect().width();
         probe.set_text_content(None);
+        // No layout to measure (drawing in a worker, the span a stand-in for
+        // the page's): no kerning, rather than minus both glyphs' widths.
+        if pair <= 0.0 {
+            self.space_kerns.insert(key, 0.0);
+            return 0.0;
+        }
         self.first.set_font(&big);
         let alone = |c: char| {
             self.first

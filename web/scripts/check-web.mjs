@@ -38,14 +38,16 @@ let failures = 0;
  * Every `.js` under web/ that a browser actually loads.
  *
  * `scripts/` is excluded: it is build tooling that runs in Node, where the
- * floor is whatever Node is, and this file itself uses top-level await.
+ * floor is whatever Node is, and this file itself uses top-level await. So is
+ * `playground/examples/`: the playground fetches those as text, code for the
+ * reader to edit, written as three.js code is (top-level await included).
  */
 function sources(dir = WEB, out = []) {
     for (const name of readdirSync(dir)) {
         if (name === 'node_modules' || name === 'scripts' || name.startsWith('.')) continue;
         const path = join(dir, name);
         if (statSync(path).isDirectory()) sources(path, out);
-        else if (name.endsWith('.js') || name.endsWith('.mjs')) out.push(path);
+        else if ((name.endsWith('.js') || name.endsWith('.mjs')) && !relative(WEB, path).startsWith(join('playground', 'examples'))) out.push(path);
     }
     return out;
 }

@@ -315,6 +315,9 @@ jobs:
       # clippy --all-targets, Python by tests/test_landing.py.
       - name: Landing page snippets
         run: node web/scripts/landing-snippets.mjs
+      # Every page that draws does it in a worker, or says why it cannot.
+      - name: Pages draw in workers
+        run: node web/scripts/check-workers.mjs
       - name: JS tests
         working-directory: crates/threers-js
         run: THREERS_PKG_DIR=${{ github.workspace }}/js-pkg node --test test/*.mjs

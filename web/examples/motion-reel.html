@@ -91,6 +91,10 @@
                 unscrambling as its spacing closes (text animators).</li>
         </ul>
     </main>
-    <script type="module" src="./motion-reel-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('./motion-reel-demo.js', import.meta.url), {'canvas': '#c', 'globals': true});
+    </script>
 </body>
 </html>
