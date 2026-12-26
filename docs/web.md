@@ -130,20 +130,40 @@ work only through `web/build.sh`. `GLSL_RECORD=1 GLSL=1` records only what
 the recording lacked: run the script with `APPEND=1` to add to it.
 `build-dual.sh` applies `GLSL=1` to the WebGL2 half only.
 
+A program made only of recorded stages is also compiled and linked without
+waiting for either. Its status checks and uniform lookups happen when it is
+first drawn. Meanwhile the browser compiles programs in parallel
+(`KHR_parallel_shader_compile`, which Safari and Chrome both have). Recorded GLSL
+compiled when it was recorded, so failure there is unlikely. If it does fail, the
+error is logged at first draw instead of rejecting the pipeline, and the draw
+shows nothing. Programs with any translated stage are checked when they are
+made, as before.
+
+With a recording, an eager renderer becomes the quick start on WebGL2:
+`create` only starts the built-ins compiling, and `await
+renderer.compileAsync(scene, camera)` waits for the browser to finish them by
+polling between frames (`glslPendingCompiles()`), then builds the scene's own.
+The page keeps animating meanwhile. A recording build (`GLSL_RECORD=1`) starts
+WebGL2 renderers eager by default, so the recording covers the built-ins as
+well as what each page draws.
+
 Measured on an M4 Pro (mini, a lit scene with shadows, recorded in the same
-browser), the frames were identical byte for byte and no stage missed the
-recording:
+browser). The frames were identical byte for byte, and no stage missed the
+recording. Times are in ms; "held" is the longest the page's thread was
+blocked during `compileAsync`:
 
-| WebGL2 `create`            | without | with    |
-| -------------------------- | ------- | ------- |
-| Safari 27.2, `lazy`        | 88 ms   | 30 ms   |
-| Safari 27.2, eager         | 2.69 s  | 2.02 s  |
-| Chrome (headless), `lazy`  | 91 ms   | 29 ms   |
-| Chrome (headless), eager   | ~4.0 s  | ~3.3 s  |
+| WebGL2                                     | without          | with           |
+| ------------------------------------------ | ---------------- | -------------- |
+| Safari 27.2, eager, `compileAsync` (held)  | 2730 + 104 (104) | 45 + 384 (59)  |
+| Safari 27.2, eager, then render            | 2730 + 65        | 44 + 298       |
+| Safari 27.2, `lazy`, `compileAsync` (held) | 90 + 75 (75)     | 32 + 54 (54)   |
+| Chrome (headless), eager, `compileAsync`   | 2850 + 102 (102) | 48 + 578 (210) |
+| Chrome (headless), `lazy`, `compileAsync`  | 84 + 77 (77)     | 25 + 58 (58)   |
 
-With the recording, an eager `create` in Safari is the browser's GL compile and
-nothing else: of its 2.02 s, 1.9 s is spent waiting in `getShaderParameter`
-for 86 programs. `lazy` is still what keeps a WebGL2 start short.
+An eager first render without `compileAsync` waits only for the programs it
+draws; the rest keep compiling on the browser's threads. In Chrome, the first
+uniform lookup after the compiles waits for its GPU process to catch up, which
+is the one 200 ms hold.
 
 **Spreading uploads over frames.** A mesh's GPU buffers are made the first
 time it is drawn. Many new meshes in one frame stall that frame.

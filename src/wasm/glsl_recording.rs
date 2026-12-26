@@ -24,3 +24,23 @@ pub fn glsl_install_recording(bytes: &[u8]) -> Result<u32, JsValue> {
 pub fn glsl_take_recording() -> Vec<u8> {
     wgpu_hal::recorded::take_recording()
 }
+
+#[cfg(feature = "glsl-replay")]
+use super::WebRenderer;
+
+#[cfg(feature = "glsl-replay")]
+#[wasm_bindgen]
+impl WebRenderer {
+    /// WebGL2 programs of recorded GLSL the browser is still compiling
+    /// (`KHR_parallel_shader_compile`), finishing those it has done; 0 on
+    /// WebGPU, or where the browser cannot tell. `compileAsync` polls it
+    /// between frames: an eager renderer's built-ins, started in `create`,
+    /// are then ready before anything draws.
+    #[wasm_bindgen(js_name = glslPendingCompiles)]
+    pub fn glsl_pending_compiles(&self) -> u32 {
+        // SAFETY: only reads the device's program cache and queries programs
+        let device = self.renderer.device_arc();
+        let hal = unsafe { device.as_hal::<wgpu_hal::api::Gles>() };
+        hal.map_or(0, |d| d.finish_compiled_links() as u32)
+    }
+}

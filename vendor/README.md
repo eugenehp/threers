@@ -32,7 +32,8 @@ lengths, the primitive class, the pipeline constants and the runtime checks.
 The change is in `wgpu-hal/src/recorded.rs` (new), `wgpu-hal/src/lib.rs`
 (`ShaderInput::Recorded`, `NagaShader::source_hash`),
 `wgpu-hal/src/metal/{device,mod}.rs`, `wgpu-hal/src/gles/{device,mod}.rs`
-(`Reflected`, `gl_stage_key`, `ShaderModuleSource::Recorded`), one match arm
+(`Reflected`, `gl_stage_key`, `ShaderModuleSource::Recorded`, `DeferredLink`),
+`wgpu-hal/src/gles/{command,queue}.rs` (`FirstInstance`), one match arm
 in each other backend, `wgpu-core/src/pipeline.rs` (`ShaderModule::source_hash`)
 and `wgpu-core/src/device/resource.rs` (`create_recorded_shader_module`,
 `create_replayed_shader_module`), with the two internal passes switched off in
@@ -55,6 +56,14 @@ The same for WebGL2's GLSL, behind two more features, neither on by default:
   passthrough module, unparsed, and the GL backend compiles each stage's
   recorded GLSL. A stage the recording lacks has its WGSL parsed and
   translated then, as without a recording.
+  A GL program made only of recorded stages is compiled and linked
+  without waiting: its link status, uniform-block bindings and the
+  `first_instance` uniform are looked up at its first use in the queue
+  (`PipelineInner::finish_link`; draws carry the pipeline, `FirstInstance`,
+  instead of a location), so the browser can compile programs in parallel.
+  `gles::Device::finish_compiled_links` finishes those the browser has
+  compiled (`KHR_parallel_shader_compile`) and counts the rest, without
+  waiting, for a page to poll (threers' `glslPendingCompiles`).
 
 A GL stage's key hashes the WGSL source, the entry point and stage, the GLSL
 version and writer flags (which follow the context's capabilities), the

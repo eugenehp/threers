@@ -752,9 +752,34 @@ type SamplerBindMap = [Option<u8>; MAX_TEXTURE_SLOTS];
 struct PipelineInner {
     program: glow::Program,
     sampler_map: SamplerBindMap,
-    first_instance_location: Option<glow::UniformLocation>,
+    /// Set when the link is finished: at creation, or for a deferred link
+    /// at the program's first use (`first_instance_location()`).
+    first_instance_location: MaybeMutex<Option<glow::UniformLocation>>,
     immediates_descs: ArrayVec<ImmediateDesc, MAX_IMMEDIATES_COMMANDS>,
     clip_distance_count: u32,
+    /// A program of recorded GLSL (`crate::recorded`) is compiled and linked
+    /// without waiting for either, so the browser can compile many at once
+    /// (`KHR_parallel_shader_compile`): what is left to do after the link,
+    /// done at the program's first use.
+    deferred: MaybeMutex<Option<device::DeferredLink>>,
+}
+
+impl PipelineInner {
+    /// Finishes a deferred link: checks it and looks up what the program's
+    /// uniforms are bound to. A no-op after the first call, and for a
+    /// program linked at creation.
+    fn finish_link(&self, gl: &glow::Context) {
+        let Some(deferred) = lock(&self.deferred).take() else {
+            return;
+        };
+        let location = deferred.finish(gl, self.program);
+        *lock(&self.first_instance_location) = location;
+    }
+
+    fn first_instance_location(&self, gl: &glow::Context) -> Option<glow::UniformLocation> {
+        self.finish_link(gl);
+        lock(&self.first_instance_location).clone()
+    }
 }
 
 #[cfg(send_sync)]
@@ -909,6 +934,18 @@ struct PrimitiveState {
 
 type InvalidatedAttachments = ArrayVec<u32, { crate::MAX_COLOR_ATTACHMENTS + 2 }>;
 
+/// The program whose `naga_vs_first_instance` uniform a draw sets, resolved
+/// when the draw runs: a deferred link has not looked it up when the draw is
+/// recorded.
+#[derive(Clone, Debug, Default)]
+struct FirstInstance(Option<Arc<PipelineInner>>);
+
+impl FirstInstance {
+    fn location(&self, gl: &glow::Context) -> Option<glow::UniformLocation> {
+        self.0.as_ref()?.first_instance_location(gl)
+    }
+}
+
 #[derive(Debug)]
 enum Command {
     Draw {
@@ -917,7 +954,7 @@ enum Command {
         vertex_count: u32,
         first_instance: u32,
         instance_count: u32,
-        first_instance_location: Option<glow::UniformLocation>,
+        first_instance_location: FirstInstance,
     },
     DrawIndexed {
         topology: u32,
@@ -927,20 +964,20 @@ enum Command {
         base_vertex: i32,
         first_instance: u32,
         instance_count: u32,
-        first_instance_location: Option<glow::UniformLocation>,
+        first_instance_location: FirstInstance,
     },
     DrawIndirect {
         topology: u32,
         indirect_buf: glow::Buffer,
         indirect_offset: wgt::BufferAddress,
-        first_instance_location: Option<glow::UniformLocation>,
+        first_instance_location: FirstInstance,
     },
     DrawIndexedIndirect {
         topology: u32,
         index_type: u32,
         indirect_buf: glow::Buffer,
         indirect_offset: wgt::BufferAddress,
-        first_instance_location: Option<glow::UniformLocation>,
+        first_instance_location: FirstInstance,
     },
     Dispatch([u32; 3]),
     DispatchIndirect {
@@ -1066,7 +1103,7 @@ enum Command {
         buffer: BufferBinding,
         buffer_desc: VertexBufferDesc,
     },
-    SetProgram(glow::Program),
+    SetProgram(Arc<PipelineInner>),
     SetPrimitive(PrimitiveState),
     SetBlendConstant([f32; 4]),
     SetColorTarget {

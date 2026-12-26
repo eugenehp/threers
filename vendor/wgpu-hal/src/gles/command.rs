@@ -1,4 +1,4 @@
-use alloc::string::String;
+use alloc::{string::String, sync::Arc};
 use core::{mem, ops::Range};
 
 use arrayvec::ArrayVec;
@@ -34,7 +34,7 @@ pub(super) struct State {
     instance_vbuf_mask: usize,
     dirty_vbuf_mask: usize,
     active_first_instance: u32,
-    first_instance_location: Option<glow::UniformLocation>,
+    first_instance_location: super::FirstInstance,
     immediates_descs: ArrayVec<super::ImmediateDesc, { super::MAX_IMMEDIATES_COMMANDS }>,
     // The current state of the immediate data block.
     current_immediates_data: [u32; super::MAX_IMMEDIATES],
@@ -229,12 +229,12 @@ impl super::CommandEncoder {
         }
     }
 
-    fn set_pipeline_inner(&mut self, inner: &super::PipelineInner) {
-        self.cmd_buffer.commands.push(C::SetProgram(inner.program));
+    fn set_pipeline_inner(&mut self, inner: &Arc<super::PipelineInner>) {
+        self.cmd_buffer
+            .commands
+            .push(C::SetProgram(Arc::clone(inner)));
 
-        self.state
-            .first_instance_location
-            .clone_from(&inner.first_instance_location);
+        self.state.first_instance_location = super::FirstInstance(Some(Arc::clone(inner)));
         self.state
             .immediates_descs
             .clone_from(&inner.immediates_descs);

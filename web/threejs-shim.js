@@ -471,7 +471,7 @@ export async function initThreers(wasmUrl) {
 /// The GLSL recording of a build that installs one (`glslInstallRecording`):
 /// `initThreers`'s `glsl` option, the wasm's URL, and the fetch and install,
 /// each made once.
-const _glsl = { url: undefined, wasm: undefined, fetched: null, installed: null };
+const _glsl = { url: undefined, wasm: undefined, fetched: null, installed: null, stages: 0 };
 /// The recording's bytes, or `null`: at `glsl`, else beside the wasm.
 function _glslFetch() {
     if (_glsl.fetched) return _glsl.fetched;
@@ -488,6 +488,14 @@ function _glslFetch() {
     _glsl.fetched = fetch(at).then((r) => r.ok ? r.arrayBuffer() : null, () => null);
     return _glsl.fetched;
 }
+/// Resolves when renderer `w` has no WebGL2 program left compiling
+/// (`glslPendingCompiles`), checking every few milliseconds.
+function _glslCompiled(w) {
+    return new Promise((resolve) => {
+        const check = () => (w.glslPendingCompiles() > 0 ? setTimeout(check, 4) : resolve());
+        check();
+    });
+}
 /// Installs the recording, once the wasm is ready and before a WebGL2
 /// renderer is made.
 function _glslReady() {
@@ -498,7 +506,7 @@ async function _glslInstall() {
     const bytes = await _glslFetch();
     if (!bytes) return;
     try {
-        _optional.glslInstallRecording(new Uint8Array(bytes));
+        _glsl.stages = _optional.glslInstallRecording(new Uint8Array(bytes));
     } catch (e) {
         console.warn(`threers: the GLSL recording was not installed (${e?.message ?? e}); WebGL2 translates every shader`);
     }
@@ -13128,7 +13136,10 @@ export class WebGLRenderer {
         // given, WebGL2 starts lazy and builds only what is drawn (or what
         // `compileAsync` finds in the scene); WebGPU builds without blocking,
         // so stays eager.
-        const lazyFor = (b) => parameters.lazy ?? (b === 'webgl2' || (b === 'auto' && !globalThis.navigator?.gpu));
+        // A build that records WebGL2's GLSL (web/scripts/record-glsl.mjs)
+        // starts eager, so the recording has the built-ins as well as what
+        // the page draws.
+        const lazyFor = (b) => parameters.lazy ?? (!_optional.glslTakeRecording && (b === 'webgl2' || (b === 'auto' && !globalThis.navigator?.gpu)));
         // older builds have no `newWith`: their constructors by `lazy`
         const make = (c, b) => {
             const lazy = lazyFor(b);
@@ -13326,12 +13337,20 @@ export class WebGLRenderer {
     /// renderer the built-in pipelines too, with validation's verdict awaited
     /// (a browser cannot block on it). On WebGL2 only what the scene draws
     /// (`compile`): there every built-in is a synchronous shader compile, and
-    /// all of them took Safari 16 s.
+    /// all of them took Safari 16 s. With WebGL2's GLSL recorded (`GLSL=1`),
+    /// an eager renderer's built-ins are compiled by the browser in parallel
+    /// from `create` on, and this waits for them without holding the page.
     async compileAsync(scene, camera) {
         if (_panic) throw _panicError();
         if (this.backend !== 'gl') {
             const warm = this._w.warmUp?.();
             if (warm?.run) await _untilPanic(warm.run());
+        }
+        // With WebGL2's GLSL recorded, the programs made so far (an eager
+        // renderer's built-ins) only started the browser compiling, in
+        // parallel: wait for them between frames, not in the draw below.
+        if (this.backend === 'gl' && _glsl.stages > 0 && this._w.glslPendingCompiles) {
+            await _untilPanic(_glslCompiled(this._w));
         }
         if (_panic) throw _panicError();
         const materials = this.compile(scene, camera);

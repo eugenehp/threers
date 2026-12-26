@@ -281,6 +281,47 @@ fn parse_recorded(source_hash: u64, wgsl: &str) -> Result<crate::NagaShader, Str
 }
 
 impl super::Device {
+    /// Finishes the deferred links of programs the browser has compiled (a
+    /// few a call), and returns how many are left, without waiting for any: a page
+    /// polls it between frames before drawing what they are for. Only
+    /// programs of recorded GLSL (`crate::recorded`) are deferred. 0 where
+    /// the context cannot tell (no `KHR_parallel_shader_compile`): their
+    /// first use waits then, as it would have.
+    pub fn finish_compiled_links(&self) -> usize {
+        let gl = &self.shared.context.lock();
+        if !gl
+            .supported_extensions()
+            .contains("KHR_parallel_shader_compile")
+        {
+            return 0;
+        }
+        let pending: Vec<_> = self
+            .shared
+            .program_cache
+            .lock()
+            .values()
+            .filter_map(|p| p.as_ref().ok())
+            .filter(|p| lock(&p.deferred).is_some())
+            .cloned()
+            .collect();
+        // Finishing a link looks up its uniforms, a round trip to the GPU
+        // process each in Chrome: a few links a call keeps each call short.
+        const FINISH_PER_CALL: usize = 8;
+        let mut finished = 0;
+        let mut compiling = 0;
+        for program in pending {
+            if finished < FINISH_PER_CALL
+                && unsafe { gl.get_program_completion_status(program.program) }
+            {
+                program.finish_link(gl);
+                finished += 1;
+            } else {
+                compiling += 1;
+            }
+        }
+        compiling
+    }
+
     /// # Safety
     ///
     /// - `name` must be created respecting `desc`
@@ -404,6 +445,17 @@ impl super::Device {
         gl: &glow::Context,
         shader: &str,
         naga_stage: naga::ShaderStage,
+        label: Option<&str>,
+    ) -> Result<glow::Shader, crate::PipelineError> {
+        let raw = unsafe { Self::start_shader(gl, shader, naga_stage, label) }?;
+        unsafe { Self::check_shader(gl, raw, naga_stage) }
+    }
+
+    /// Starts compiling a shader, without waiting for it.
+    unsafe fn start_shader(
+        gl: &glow::Context,
+        shader: &str,
+        naga_stage: naga::ShaderStage,
         #[cfg_attr(target_arch = "wasm32", allow(unused))] label: Option<&str>,
     ) -> Result<glow::Shader, crate::PipelineError> {
         let target = match naga_stage {
@@ -429,7 +481,15 @@ impl super::Device {
         unsafe { gl.compile_shader(raw) };
 
         log::debug!("\tCompiled shader {raw:?}");
+        Ok(raw)
+    }
 
+    /// Waits for a shader's compile and returns it, or its log as an error.
+    unsafe fn check_shader(
+        gl: &glow::Context,
+        raw: glow::Shader,
+        naga_stage: naga::ShaderStage,
+    ) -> Result<glow::Shader, crate::PipelineError> {
         let compiled_ok = unsafe { gl.get_shader_compile_status(raw) };
         let msg = unsafe { gl.get_shader_info_log(raw) };
         if compiled_ok {
@@ -453,7 +513,7 @@ impl super::Device {
         stage: &crate::ProgrammableStage<super::ShaderModule>,
         context: CompilationContext,
         program: glow::Program,
-    ) -> Result<glow::Shader, crate::PipelineError> {
+    ) -> Result<(glow::Shader, bool), crate::PipelineError> {
         let source = 'outer: {
             use naga::back::glsl;
             let pipeline_options = glsl::PipelineOptions {
@@ -516,7 +576,12 @@ impl super::Device {
                     );
                     if let Some(recorded) = crate::recorded::gl_stage(key) {
                         context.apply(gl, Reflected::from_recorded(recorded), naga_stage, program);
-                        break 'outer Cow::Borrowed(&recorded.glsl);
+                        // GLSL that compiled when it was recorded: started
+                        // here and checked when the program is first used
+                        let label = stage.module.label.as_deref();
+                        let raw =
+                            unsafe { Self::start_shader(gl, &recorded.glsl, naga_stage, label) }?;
+                        return Ok((raw, true));
                     }
                     log::info!(
                         "{}: GL stage {key:016x} ({naga_stage:?} {}) is not in the recording; translating it",
@@ -599,7 +664,9 @@ impl super::Device {
             Cow::Owned(output)
         };
 
-        unsafe { Self::compile_shader(gl, &source, naga_stage, stage.module.label.as_deref()) }
+        let label = stage.module.label.as_deref();
+        let raw = unsafe { Self::compile_shader(gl, &source, naga_stage, label) }?;
+        Ok((raw, false))
     }
 
     unsafe fn create_pipeline<'a>(
@@ -693,6 +760,8 @@ impl super::Device {
         let mut has_stages = wgt::ShaderStages::empty();
         let mut shaders_to_delete = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut clip_distance_count = 0;
+        // every stage recorded: the link is left to finish at first use
+        let mut deferred = true;
 
         for &(naga_stage, stage) in &shaders {
             has_stages |= map_naga_stage(naga_stage);
@@ -709,7 +778,8 @@ impl super::Device {
                 clip_distance_count: &mut clip_distance_count,
             };
 
-            let shader = Self::create_shader(gl, naga_stage, stage, context, program)?;
+            let (shader, recorded) = Self::create_shader(gl, naga_stage, stage, context, program)?;
+            deferred &= recorded;
             shaders_to_delete.push(shader);
         }
 
@@ -717,13 +787,11 @@ impl super::Device {
         if has_stages == wgt::ShaderStages::VERTEX {
             let shader_src = format!("#version {glsl_version}\n void main(void) {{}}",);
             log::debug!("Only vertex shader is present. Creating an empty fragment shader",);
-            let shader = unsafe {
-                Self::compile_shader(
-                    gl,
-                    &shader_src,
-                    naga::ShaderStage::Fragment,
-                    Some("(wgpu internal) dummy fragment shader"),
-                )
+            let label = Some("(wgpu internal) dummy fragment shader");
+            let shader = if deferred {
+                unsafe { Self::start_shader(gl, &shader_src, naga::ShaderStage::Fragment, label) }
+            } else {
+                unsafe { Self::compile_shader(gl, &shader_src, naga::ShaderStage::Fragment, label) }
             }?;
             shaders_to_delete.push(shader);
         }
@@ -733,46 +801,39 @@ impl super::Device {
         }
         unsafe { gl.link_program(program) };
 
-        for shader in shaders_to_delete {
-            unsafe { gl.delete_shader(shader) };
-        }
-
         log::debug!("\tLinked program {program:?}");
 
-        let linked_ok = unsafe { gl.get_program_link_status(program) };
-        let msg = unsafe { gl.get_program_info_log(program) };
-        if !linked_ok {
-            return Err(crate::PipelineError::Linkage(has_stages, msg));
-        }
-        if !msg.is_empty() {
-            log::debug!("\tLink message: {msg}");
-        }
-
-        if !private_caps.contains(PrivateCapabilities::SHADER_BINDING_LAYOUT) {
-            // This remapping is only needed if we aren't able to put the binding layout
-            // in the shader. We can't remap storage buffers this way.
-            unsafe { gl.use_program(Some(program)) };
-            for (ref name, (register, slot)) in name_binding_map {
-                log::trace!("Get binding {name:?} from program {program:?}");
-                match register {
-                    super::BindingRegister::UniformBuffers => {
-                        let index = unsafe { gl.get_uniform_block_index(program, name) }.unwrap();
-                        log::trace!("\tBinding slot {slot} to block index {index}");
-                        unsafe { gl.uniform_block_binding(program, index, slot as _) };
-                    }
-                    super::BindingRegister::StorageBuffers => {
-                        let index =
-                            unsafe { gl.get_shader_storage_block_index(program, name) }.unwrap();
-                        log::error!("Unable to re-map shader storage block {name} to {index}");
-                        return Err(crate::DeviceError::Lost.into());
-                    }
-                    super::BindingRegister::Textures | super::BindingRegister::Images => {
-                        let location = unsafe { gl.get_uniform_location(program, name) };
-                        unsafe { gl.uniform_1_i32(location.as_ref(), slot as _) };
-                    }
-                }
+        // A deferred link keeps its shaders until it is finished, to read
+        // their logs if it failed (glow's WebGL context forgets a deleted
+        // shader); these were checked as they compiled.
+        let mut shaders = ArrayVec::new();
+        for shader in shaders_to_delete {
+            if deferred {
+                shaders.push(shader);
+            } else {
+                unsafe { gl.delete_shader(shader) };
             }
         }
+
+        let link = DeferredLink {
+            name_binding_map,
+            has_stages,
+            shaders,
+            remap: !private_caps.contains(PrivateCapabilities::SHADER_BINDING_LAYOUT),
+        };
+        if deferred {
+            // recorded stages carry no immediates
+            debug_assert!(immediates_items.iter().all(Vec::is_empty));
+            return Ok(Arc::new(super::PipelineInner {
+                program,
+                sampler_map,
+                first_instance_location: MaybeMutex::new(None),
+                immediates_descs: ArrayVec::new(),
+                clip_distance_count,
+                deferred: MaybeMutex::new(Some(link)),
+            }));
+        }
+        let first_instance_location = unsafe { link.finish_checked(gl, program) }?;
 
         let mut uniforms = ArrayVec::new();
 
@@ -799,20 +860,113 @@ impl super::Device {
             }
         }
 
-        let first_instance_location = if has_stages.contains(wgt::ShaderStages::VERTEX) {
+        Ok(Arc::new(super::PipelineInner {
+            program,
+            sampler_map,
+            first_instance_location: MaybeMutex::new(first_instance_location),
+            immediates_descs: uniforms,
+            clip_distance_count,
+            deferred: MaybeMutex::new(None),
+        }))
+    }
+}
+
+/// What is left of making a program once `glLinkProgram` is called: waiting
+/// for it, and binding its uniforms. Done at once for translated shaders, and
+/// at first use for recorded ones (`super::PipelineInner::deferred`).
+#[derive(Debug)]
+pub(super) struct DeferredLink {
+    name_binding_map: NameBindingMap,
+    has_stages: wgt::ShaderStages,
+    shaders: ArrayVec<glow::Shader, { crate::MAX_CONCURRENT_SHADER_STAGES }>,
+    remap: bool,
+}
+
+impl DeferredLink {
+    /// For a deferred link: an error can only be logged by now, as the
+    /// pipeline was made. Recorded GLSL linked when it was recorded.
+    pub(super) fn finish(
+        self,
+        gl: &glow::Context,
+        program: glow::Program,
+    ) -> Option<glow::UniformLocation> {
+        match unsafe { self.finish_checked(gl, program) } {
+            Ok(location) => location,
+            Err(e) => {
+                log::error!("recorded GLSL program {program:?} failed: {e:?}");
+                None
+            }
+        }
+    }
+
+    /// Deletes the shaders a deferred link kept: when it is finished, or
+    /// when its pipeline is destroyed unused.
+    pub(super) fn discard(&mut self, gl: &glow::Context) {
+        for shader in self.shaders.drain(..) {
+            unsafe { gl.delete_shader(shader) };
+        }
+    }
+
+    unsafe fn finish_checked(
+        mut self,
+        gl: &glow::Context,
+        program: glow::Program,
+    ) -> Result<Option<glow::UniformLocation>, crate::PipelineError> {
+        let linked_ok = unsafe { gl.get_program_link_status(program) };
+        if !linked_ok {
+            // a shader that did not compile says why in its own log
+            let mut error = unsafe { gl.get_program_info_log(program) };
+            for &shader in &self.shaders {
+                if !unsafe { gl.get_shader_compile_status(shader) } {
+                    error = unsafe { gl.get_shader_info_log(shader) };
+                    break;
+                }
+            }
+            self.discard(gl);
+            return Err(crate::PipelineError::Linkage(self.has_stages, error));
+        }
+        self.discard(gl);
+        // only when it is shown: Chrome held its thread 219 ms in one call,
+        // waiting on programs still compiling
+        if log::log_enabled!(log::Level::Debug) {
+            let msg = unsafe { gl.get_program_info_log(program) };
+            if !msg.is_empty() {
+                log::debug!("\tLink message: {msg}");
+            }
+        }
+
+        if self.remap {
+            // This remapping is only needed if we aren't able to put the binding layout
+            // in the shader. We can't remap storage buffers this way.
+            unsafe { gl.use_program(Some(program)) };
+            for (ref name, (register, slot)) in self.name_binding_map {
+                log::trace!("Get binding {name:?} from program {program:?}");
+                match register {
+                    super::BindingRegister::UniformBuffers => {
+                        let index = unsafe { gl.get_uniform_block_index(program, name) }.unwrap();
+                        log::trace!("\tBinding slot {slot} to block index {index}");
+                        unsafe { gl.uniform_block_binding(program, index, slot as _) };
+                    }
+                    super::BindingRegister::StorageBuffers => {
+                        let index =
+                            unsafe { gl.get_shader_storage_block_index(program, name) }.unwrap();
+                        log::error!("Unable to re-map shader storage block {name} to {index}");
+                        return Err(crate::DeviceError::Lost.into());
+                    }
+                    super::BindingRegister::Textures | super::BindingRegister::Images => {
+                        let location = unsafe { gl.get_uniform_location(program, name) };
+                        unsafe { gl.uniform_1_i32(location.as_ref(), slot as _) };
+                    }
+                }
+            }
+        }
+
+        Ok(if self.has_stages.contains(wgt::ShaderStages::VERTEX) {
             // If this returns none (the uniform isn't active), that's fine, we just won't set it.
             unsafe { gl.get_uniform_location(program, naga::back::glsl::FIRST_INSTANCE_BINDING) }
         } else {
             None
-        };
-
-        Ok(Arc::new(super::PipelineInner {
-            program,
-            sampler_map,
-            first_instance_location,
-            immediates_descs: uniforms,
-            clip_distance_count,
-        }))
+        })
     }
 }
 
@@ -1823,6 +1977,9 @@ impl crate::Device for super::Device {
                 Ok(ref p) => p.program != pipeline.inner.program,
                 Err(_) => false,
             });
+            if let Some(mut link) = lock(&pipeline.inner.deferred).take() {
+                link.discard(gl);
+            }
             unsafe { gl.delete_program(pipeline.inner.program) };
         }
 
@@ -1859,6 +2016,9 @@ impl crate::Device for super::Device {
                 Ok(ref p) => p.program != pipeline.inner.program,
                 Err(_) => false,
             });
+            if let Some(mut link) = lock(&pipeline.inner.deferred).take() {
+                link.discard(gl);
+            }
             unsafe { gl.delete_program(pipeline.inner.program) };
         }
 
