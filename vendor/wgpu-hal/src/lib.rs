@@ -243,7 +243,14 @@ extern crate alloc;
 extern crate naga_types as nt;
 extern crate wgpu_types as wgt;
 // Each of these backends needs `std` in some fashion; usually `std::thread` functions.
-#[cfg(any(dx12, gles_with_std, metal, vulkan))]
+#[cfg(any(
+    dx12,
+    gles_with_std,
+    metal,
+    vulkan,
+    feature = "glsl-record",
+    feature = "glsl-replay"
+))]
 #[macro_use]
 extern crate std;
 
@@ -264,8 +271,14 @@ pub mod noop;
 pub mod vulkan;
 
 pub mod auxil;
-/// Metal shaders recorded and replayed without naga (a local change).
-#[cfg(any(feature = "msl-record", feature = "msl-replay"))]
+/// Metal and WebGL2 shaders recorded and replayed without naga (a local
+/// change).
+#[cfg(any(
+    feature = "msl-record",
+    feature = "msl-replay",
+    feature = "glsl-record",
+    feature = "glsl-replay"
+))]
 pub mod recorded;
 pub mod api {
     #[cfg(dx12)]
@@ -2531,9 +2544,12 @@ impl fmt::Debug for NagaShader {
 pub enum ShaderInput<'a> {
     Naga(NagaShader),
     /// A WGSL source, by its hash, whose stages were recorded (see
-    /// `recorded`): Metal only.
+    /// `recorded`): Metal and GL.
     Recorded {
         source_hash: u64,
+        /// The WGSL itself, which the GL backend parses for a stage the
+        /// recording lacks. Empty from an `msl-replay` build.
+        source: &'a str,
     },
     MetalLib {
         file: &'a [u8],
@@ -2561,7 +2577,9 @@ impl fmt::Debug for ShaderInput<'_> {
             // Don't include the entire shader source, especially for binary formats, because it
             // would be spammy.
             Self::Naga { .. } => f.debug_tuple("Naga").finish_non_exhaustive(),
-            Self::Recorded { source_hash } => f.debug_tuple("Recorded").field(source_hash).finish(),
+            Self::Recorded { source_hash, .. } => {
+                f.debug_tuple("Recorded").field(source_hash).finish()
+            }
             Self::MetalLib { .. } => f.debug_tuple("MetalLib").finish_non_exhaustive(),
             Self::Msl { .. } => f.debug_tuple("Msl").finish_non_exhaustive(),
             Self::SpirV { .. } => f.debug_tuple("SpirV").finish_non_exhaustive(),

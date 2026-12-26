@@ -85,7 +85,65 @@ drawing the scene once off screen, in the canvas's format and MSAA, with
 frustum culling off. Nothing reaches the canvas. With `create(canvas, { lazy:
 true })` the renderer returns sooner and builds even its built-in pipelines on
 first use. `await renderer.compileAsync(scene, camera)` builds them all and
-waits for validation.
+waits for validation. Without `lazy`, WebGL2 starts lazy anyway, because there
+every shader compiles synchronously, and slowly in Safari: building all the
+built-ins took 16 s there. On WebGL2 `compileAsync` builds only what the scene
+draws.
+
+**When something breaks.** A Rust panic makes every pending `create`, loader
+parse and `compileAsync` reject (the error has `panic: true`), and later calls
+throw at once. `threersPanic()` returns the trap, or `null`. The wasm cannot run
+again in that page or worker: start a new worker, or reload. If the browser
+takes the WebGPU device (a GPU reset, a driver update), the shim logs it and
+dispatches `threers:devicelost` on `globalThis`, with `{ reason, message }` as
+`detail`. Nothing draws on that device again, so start a new renderer, in a new
+worker if the old one is in use.
+
+**Safari.** Safari gives a page WebGPU only in a secure context (https, or
+`localhost`). On plain http on a LAN address it falls back to WebGL2, which
+starts far more slowly there. A worker's `OffscreenCanvas` works in Safari.
+Playwright's WebKit build draws nothing from one, so test workers in Safari
+itself (`safaridriver`).
+
+**WebGL2 shaders translated ahead (optional).** On WebGL2, naga parses each
+WGSL module and writes GLSL for each pipeline stage at run time. That was most
+of a WebGL2 `create`, and slow in Safari. A build can ship that GLSL instead:
+
+```sh
+GLSL_RECORD=1 ./web/build.sh            # a build that records what it translates
+node web/scripts/record-glsl.mjs        # each example page, in WebGL2 → web/glsl/threers_glsl.bin
+GLSL=1 ./web/build.sh                   # ships it as pkg/threers_glsl.bin
+```
+
+`initThreers` fetches `threers_glsl.bin` from beside the wasm, in parallel
+with the wasm, and installs it before any renderer is made. `{ glsl: url }`
+names another file and `{ glsl: false }` skips it. A WGSL module in the
+recording is never parsed, and each recorded stage goes straight to the
+browser's GL compiler. Anything not recorded is translated at run time, as
+without a recording. That covers a module the pages never made, a stage with
+another pipeline layout or other constants, a browser whose GL reports other
+capabilities, and a shader changed since the recording. Record again after
+changing shaders. The recording is a per-build artifact, kept out of git
+(`/web/glsl/`). Both builds turn on features of the patched wgpu in `vendor/`
+(see vendor/README.md), so the `glsl-record` and `glsl-replay` Cargo features
+work only through `web/build.sh`. `GLSL_RECORD=1 GLSL=1` records only what
+the recording lacked: run the script with `APPEND=1` to add to it.
+`build-dual.sh` applies `GLSL=1` to the WebGL2 half only.
+
+Measured on an M4 Pro (mini, a lit scene with shadows, recorded in the same
+browser), the frames were identical byte for byte and no stage missed the
+recording:
+
+| WebGL2 `create`            | without | with    |
+| -------------------------- | ------- | ------- |
+| Safari 27.2, `lazy`        | 88 ms   | 30 ms   |
+| Safari 27.2, eager         | 2.69 s  | 2.02 s  |
+| Chrome (headless), `lazy`  | 91 ms   | 29 ms   |
+| Chrome (headless), eager   | ~4.0 s  | ~3.3 s  |
+
+With the recording, an eager `create` in Safari is the browser's GL compile and
+nothing else: of its 2.02 s, 1.9 s is spent waiting in `getShaderParameter`
+for 86 programs. `lazy` is still what keeps a WebGL2 start short.
 
 **Spreading uploads over frames.** A mesh's GPU buffers are made the first
 time it is drawn. Many new meshes in one frame stall that frame.

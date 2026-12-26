@@ -337,6 +337,31 @@ function patchWebGpuDeviceLimits() {
             return device;
         });
     };
+    // wgpu's surface query probes `rgba16float` by configuring a throwaway 1x1
+    // OffscreenCanvas with the live device, and drops it. Chrome lost the device
+    // when that canvas was collected, about a second in ("A valid external
+    // Instance reference no longer exists"): on 13 of 34 fresh loads, and on
+    // none of 20 with the probe answered here. threers never draws to an fp16 canvas, so the
+    // probe is answered without touching the device (it reads as supported,
+    // which only keeps `Rgba16Float` in the advertised formats).
+    const Ctx = globalThis.GPUCanvasContext;
+    const configure = Ctx?.prototype?.configure;
+    const unconfigure = Ctx?.prototype?.unconfigure;
+    if (configure) {
+        const probes = new WeakSet();
+        Ctx.prototype.configure = function (config) {
+            const c = this.canvas;
+            if (c?.width === 1 && c?.height === 1 && config?.format === 'rgba16float' && typeof OffscreenCanvas !== 'undefined' && c instanceof OffscreenCanvas) {
+                probes.add(this);
+                return undefined;
+            }
+            return configure.call(this, config);
+        };
+        Ctx.prototype.unconfigure = function () {
+            if (probes.has(this)) return undefined;
+            return unconfigure.call(this);
+        };
+    }
     // every adapter asked for, too (wgpu asks more than once): the last few
     const Gpu = globalThis.GPU;
     const requestAdapter = Gpu?.prototype?.requestAdapter;
@@ -405,9 +430,18 @@ export function threersPanic() { return _panic; }
 /// wasm served as plain bytes (a static host that will not set
 /// `Content-Encoding`): it is unpacked as it streams in, and still compiled
 /// while it downloads.
+///
+/// A build with WebGL2's shaders translated ahead (`GLSL=1 ./web/build.sh`)
+/// also fetches `threers_glsl.bin` beside the wasm, in parallel with it, and
+/// installs it before any renderer is made; `{ glsl: url }` names another
+/// file, `{ glsl: false }` skips it. A missing file only means every shader
+/// is translated at run time, as in a build without it.
 export async function initThreers(wasmUrl) {
     if (_panic) throw _panicError();
-    if (!patchWebGpuDeviceLimits()) {
+    // Waits for `GPUAdapter` only where there is WebGPU to wait for: without
+    // it (Firefox, Safari on plain http, older browsers) the global never
+    // appears, and this loop held every start for its full second or more.
+    if (!patchWebGpuDeviceLimits() && globalThis.navigator?.gpu) {
         for (let i = 0; i < 100 && !patchWebGpuDeviceLimits(); i++) {
             await new Promise((r) => setTimeout(r, 10));
         }
@@ -422,8 +456,52 @@ export async function initThreers(wasmUrl) {
         opts.module_or_path = _gunzipWasm(src);
     }
     delete opts.gzip;
-    _wasmReady = init(opts);
+    // WebGL2's GLSL recording: fetched beside the wasm where WebGL2 is all
+    // there is, else when `create` turns to WebGL2 (`_glslReady`)
+    _glsl.url = opts.glsl;
+    _glsl.wasm = isUrl ? src : undefined;
+    delete opts.glsl;
+    const glFirst = !globalThis.navigator?.gpu;
+    if (glFirst) _glslFetch();
+    _wasmReady = glFirst ? init(opts).then(async (w) => { await _glslReady(); return w; }) : init(opts);
+    // a recording build's GLSL, for web/scripts/record-glsl.mjs to collect
+    if (_optional.glslTakeRecording) globalThis.__threersGlslTakeRecording = _optional.glslTakeRecording;
     return _wasmReady;
+}
+/// The GLSL recording of a build that installs one (`glslInstallRecording`):
+/// `initThreers`'s `glsl` option, the wasm's URL, and the fetch and install,
+/// each made once.
+const _glsl = { url: undefined, wasm: undefined, fetched: null, installed: null };
+/// The recording's bytes, or `null`: at `glsl`, else beside the wasm.
+function _glslFetch() {
+    if (_glsl.fetched) return _glsl.fetched;
+    if (!_optional.glslInstallRecording || _glsl.url === false) {
+        _glsl.fetched = Promise.resolve(null);
+        return _glsl.fetched;
+    }
+    let at = _glsl.url;
+    if (at == null) {
+        at = _glsl.wasm != null
+            ? new URL('threers_glsl.bin', new URL(String(_glsl.wasm), globalThis.location?.href))
+            : new URL('./pkg/threers_glsl.bin', import.meta.url);
+    }
+    _glsl.fetched = fetch(at).then((r) => r.ok ? r.arrayBuffer() : null, () => null);
+    return _glsl.fetched;
+}
+/// Installs the recording, once the wasm is ready and before a WebGL2
+/// renderer is made.
+function _glslReady() {
+    if (!_glsl.installed) _glsl.installed = _glslInstall();
+    return _glsl.installed;
+}
+async function _glslInstall() {
+    const bytes = await _glslFetch();
+    if (!bytes) return;
+    try {
+        _optional.glslInstallRecording(new Uint8Array(bytes));
+    } catch (e) {
+        console.warn(`threers: the GLSL recording was not installed (${e?.message ?? e}); WebGL2 translates every shader`);
+    }
 }
 /// A gzipped wasm at `url` as a streaming `application/wasm` Response.
 async function _gunzipWasm(url) {
@@ -13061,6 +13139,7 @@ export class WebGLRenderer {
         let w;
         let used = backend;
         try {
+            if (backend === 'webgl2') await _glslReady();
             w = await _untilPanic(make(canvas, backend));
         } catch (e) {
             const fresh = backend === 'auto' && parameters.fallback !== false && WebRenderer.newWith ? _replaceCanvas(canvas) : null;
@@ -13068,6 +13147,7 @@ export class WebGLRenderer {
             console.warn('[threers] WebGPU failed, falling back to WebGL2:', e?.message ?? e);
             canvas = fresh;
             used = 'webgl2';
+            await _glslReady();
             w = await _untilPanic(make(canvas, 'webgl2'));
         }
         const r = Object.create(WebGLRenderer.prototype);

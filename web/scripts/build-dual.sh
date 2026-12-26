@@ -16,6 +16,7 @@
 # and `WebGLRenderer.create(canvas, { backend })`.
 #
 # Every other build flag (VARIANT, SIMD, SPLATS, ...) applies to both halves.
+# GLSL=1 (WebGL2's shaders translated ahead) applies to the WebGL2 half only.
 # Also writes OUT_DIR/*/pkg/threers_bg.wasm.gz for hosts that will not gzip.
 #
 # MINIFY=1 minifies the JavaScript each half ships (the shim, the wasm-bindgen
@@ -32,7 +33,7 @@ OUT="$(cd "$OUT" && pwd)"
 for v in webgpu webgl; do
   dst="$OUT/threers"; [ "$v" = webgl ] && dst="$OUT/threers-gl"
   echo "==> building threers $VARIANT ($v)"
-  if [ "$v" = webgl ]; then (cd "$ROOT" && WEBGL=1 bash ./web/build.sh); else (cd "$ROOT" && WEBGL= bash ./web/build.sh); fi
+  if [ "$v" = webgl ]; then (cd "$ROOT" && WEBGL=1 bash ./web/build.sh); else (cd "$ROOT" && WEBGL= GLSL= GLSL_RECORD= bash ./web/build.sh); fi
   rm -rf "$dst" && mkdir -p "$dst/deps" "$dst/pkg"
   cp "$WEB/threejs-shim.js" "$WEB/video-export.js" "$dst/"
   [ -f "$WEB/features.js" ] && cp "$WEB/features.js" "$dst/"

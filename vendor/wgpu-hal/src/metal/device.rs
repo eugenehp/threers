@@ -229,7 +229,9 @@ impl super::Device {
                         &NSString::from_str(&recorded.msl),
                         Some(&options),
                     )
-                    .map_err(|err| crate::PipelineError::Linkage(stage_bit, format!("Metal: {err}")))?;
+                    .map_err(|err| {
+                        crate::PipelineError::Linkage(stage_bit, format!("Metal: {err}"))
+                    })?;
                 let function = library
                     .newFunctionWithName(&NSString::from_str(&recorded.function))
                     .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
@@ -1400,7 +1402,7 @@ impl crate::Device for super::Device {
                 "naga is compiled out of this build (msl-replay): only recorded shaders".into(),
             )),
             #[cfg(feature = "msl-replay")]
-            crate::ShaderInput::Recorded { source_hash } => Ok(super::ShaderModule {
+            crate::ShaderInput::Recorded { source_hash, .. } => Ok(super::ShaderModule {
                 source: ShaderModuleSource::Recorded { source_hash },
                 runtime_checks: desc.runtime_checks,
             }),

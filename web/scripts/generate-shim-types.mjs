@@ -52,6 +52,8 @@ export interface ThreersInitOptions {
     module_or_path?: string | URL | Request | Response | Promise<Response>;
     /** The wasm at \`module_or_path\` is gzipped (implied by a \`.gz\` URL); unpacked as it streams. */
     gzip?: boolean;
+    /** A build with WebGL2's shaders translated ahead: the GLSL recording to install (default \`threers_glsl.bin\` beside the wasm), or \`false\` for none. */
+    glsl?: string | URL | false;
 }
 
 /** three.js event listener shape, for \`dispose\` and friends. */

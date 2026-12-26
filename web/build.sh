@@ -24,6 +24,16 @@ set -euo pipefail
 #                   deployment should not pay it, and mini in particular exists
 #                   to be small.
 #
+#   GLSL=1        — WebGL2 compiles shaders translated ahead: ships the GLSL
+#                   recording (GLSL_RECORDING, default web/glsl/threers_glsl.bin)
+#                   as pkg/threers_glsl.bin, which the shim installs at start.
+#                   A recorded module is never parsed by naga, and a recorded
+#                   stage costs about what the browser's GL compile does;
+#                   anything else is translated as before. Implies WEBGL=1.
+#   GLSL_RECORD=1 — a build that records that GLSL for
+#                   web/scripts/record-glsl.mjs. Implies WEBGL=1; with GLSL=1
+#                   as well it records only what the recording lacked.
+#
 #   THREADS=1     — threads in the browser: frames, tiles and loop filters of
 #                   `decodeVideo` run in parallel. Off by default: it needs a
 #                   nightly toolchain, `initThreadPool(n)` called once, blocking
@@ -111,6 +121,20 @@ fi
 if [ "${WEBGL:-}" = "1" ]; then
     FEATURE_LIST+=("webgl")
     echo "    (webgl feature enabled — WebGL2 fallback for browsers without WebGPU)"
+fi
+
+# WebGL2's shaders translated ahead, composable with any variant: the patched
+# wgpu in vendor/ records each GL pipeline stage's GLSL (GLSL_RECORD=1) or
+# compiles a recording's (GLSL=1). Their wgpu-core features go on the command
+# line, beside threers' own: the published manifest cannot name them, as
+# crates.io's wgpu has no such features.
+if [ "${GLSL_RECORD:-}" = "1" ]; then
+    FEATURE_LIST+=("glsl-record" "wgpu-core/glsl-record")
+    echo "    (glsl-record — WebGL2 keeps the GLSL it translates; web/scripts/record-glsl.mjs)"
+fi
+if [ "${GLSL:-}" = "1" ]; then
+    FEATURE_LIST+=("glsl-replay" "wgpu-core/glsl-replay")
+    echo "    (glsl-replay — WebGL2 compiles the recorded GLSL, ships pkg/threers_glsl.bin)"
 fi
 
 # The node editor, composable with any variant: UI=1 ./web/build.sh — threers-ui
@@ -321,6 +345,25 @@ if [ "${SPLIT:-}" = "1" ]; then
         node "$WEB/scripts/split-wasm.mjs" web/pkg
 else
     rm -f web/pkg/threers_chunks.js web/pkg/threers_chunk_*_bg.wasm*
+fi
+
+# --- GLSL recording ----------------------------------------------------------
+rm -f web/pkg/threers_glsl.bin web/pkg/threers_glsl.bin.br web/pkg/threers_glsl.bin.gz
+if [ "${GLSL:-}" = "1" ]; then
+    GLSL_RECORDING="${GLSL_RECORDING:-$WEB/glsl/threers_glsl.bin}"
+    if [ -f "$GLSL_RECORDING" ]; then
+        cp "$GLSL_RECORDING" web/pkg/threers_glsl.bin
+        echo "==> pkg/threers_glsl.bin ($(wc -c < web/pkg/threers_glsl.bin | tr -d ' ') bytes, from $GLSL_RECORDING)"
+        if command -v brotli >/dev/null 2>&1; then
+            brotli -q 11 -f -o web/pkg/threers_glsl.bin.br web/pkg/threers_glsl.bin
+        fi
+        if command -v gzip >/dev/null 2>&1; then
+            gzip -9 -c web/pkg/threers_glsl.bin > web/pkg/threers_glsl.bin.gz
+        fi
+    else
+        echo "    WARNING: no GLSL recording at $GLSL_RECORDING: WebGL2 translates every shader."
+        echo "    Record one: GLSL_RECORD=1 ./web/build.sh && node web/scripts/record-glsl.mjs"
+    fi
 fi
 
 # Pre-compressed copies, so a static host can serve them with

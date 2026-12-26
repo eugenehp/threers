@@ -3990,6 +3990,8 @@ dependencies = [
  "web-sys",
  "web-time",
  "wgpu",
+ "wgpu-core",
+ "wgpu-hal",
  "winit",
  "zune-jpeg",
 ]

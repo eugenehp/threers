@@ -634,7 +634,7 @@ impl PipelineLayout {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum BindingRegister {
     UniformBuffers,
     StorageBuffers,
@@ -672,7 +672,18 @@ type ShaderId = u32;
 #[derive(Debug)]
 pub enum ShaderModuleSource {
     Naga(crate::NagaShader),
-    Passthrough { source: String },
+    Passthrough {
+        source: String,
+    },
+    /// A WGSL module in the installed recording (`crate::recorded`): its
+    /// stages are looked up by key, and the WGSL is parsed only for one the
+    /// recording lacks.
+    #[cfg(feature = "glsl-replay")]
+    Recorded {
+        source_hash: u64,
+        wgsl: String,
+        parsed: std::sync::OnceLock<Result<crate::NagaShader, String>>,
+    },
 }
 
 #[derive(Debug)]

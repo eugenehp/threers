@@ -50,6 +50,10 @@ ignored = ["cfg_aliases"]
 # or translation. See wgpu-hal's src/recorded.rs.
 msl-record = ["wgpu-hal/msl-record", "metal"]
 msl-replay = ["wgpu-hal/msl-replay", "metal"]
+# The same for WebGL2's GLSL, in memory and with naga kept for what a
+# recording lacks; neither turns the GL backend on.
+glsl-record = ["wgpu-hal/glsl-record"]
+glsl-replay = ["wgpu-hal/glsl-replay", "wgsl"]
 angle = ["wgpu-core-deps-apple/angle"]
 api_log_info = []
 counters = ["wgpu-types/counters"]

@@ -6,7 +6,7 @@ crates.io builds against the released versions.
 
 ## wgpu-core, wgpu-hal (30.0.1)
 
-As released, plus one change behind two features, neither on by default:
+As released, plus one change behind four features, none on by default:
 
 - **`msl-record`**: when `WGPU_MSL_RECORD` names a file, every WGSL module's
   entry points and the MSL naga writes for every Metal pipeline stage are
@@ -31,12 +31,37 @@ lengths, the primitive class, the pipeline constants and the runtime checks.
 
 The change is in `wgpu-hal/src/recorded.rs` (new), `wgpu-hal/src/lib.rs`
 (`ShaderInput::Recorded`, `NagaShader::source_hash`),
-`wgpu-hal/src/metal/{device,mod}.rs`, one match arm in each other backend,
-and `wgpu-core/src/device/resource.rs` (`create_recorded_shader_module`), with
-the two internal passes switched off in `msl-replay`.
+`wgpu-hal/src/metal/{device,mod}.rs`, `wgpu-hal/src/gles/{device,mod}.rs`
+(`Reflected`, `gl_stage_key`, `ShaderModuleSource::Recorded`), one match arm
+in each other backend, `wgpu-core/src/pipeline.rs` (`ShaderModule::source_hash`)
+and `wgpu-core/src/device/resource.rs` (`create_recorded_shader_module`,
+`create_replayed_shader_module`), with the two internal passes switched off in
+`msl-replay`.
 
 threers-ios's `precompiled-shaders` and `record-shaders` features turn them
 on, and pack recordings small (`threers_ios::shaders`).
+
+The same for WebGL2's GLSL, behind two more features, neither on by default:
+
+- **`glsl-record`**: every WGSL module's entry points and, for every GL
+  pipeline stage, the GLSL naga writes and what the GL backend takes from
+  naga's reflection (each uniform block's and texture's slot, sampler
+  pairs, attribute locations) are kept in memory; `recorded::take_recording`
+  hands them over (threers' `glslTakeRecording`). A module that goes into a
+  pipeline with an implicit layout is marked, and a replay leaves it to
+  naga.
+- **`glsl-replay`**: naga stays. wgpu-core hashes each WGSL source a GL
+  device is given; one the installed recording holds is made as a
+  passthrough module, unparsed, and the GL backend compiles each stage's
+  recorded GLSL. A stage the recording lacks has its WGSL parsed and
+  translated then, as without a recording.
+
+A GL stage's key hashes the WGSL source, the entry point and stage, the GLSL
+version and writer flags (which follow the context's capabilities), the
+pipeline layout's binding slots, the pipeline constants, the multiview count,
+workgroup zeroing and the bounds-check policy. Stages with immediates are not
+recorded. threers' `glsl-record` and `glsl-replay` features, through
+`web/build.sh` (GLSL_RECORD=1, GLSL=1), turn them on; docs/web.md.
 
 To move to a newer wgpu: copy the new release's `wgpu-core` and `wgpu-hal`
 from the registry here and carry the change over; `diff -r` against the

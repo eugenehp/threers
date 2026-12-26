@@ -72,6 +72,10 @@ pub struct ShaderModule {
     pub(crate) interface: ShaderMetaData,
     /// The `label` from the descriptor used to create the resource.
     pub(crate) label: String,
+    /// wgpu-hal's `recorded::hash` of the WGSL, or 0: a GLSL recording
+    /// marks a module that meets an implicit layout.
+    #[cfg(feature = "glsl-record")]
+    pub(crate) source_hash: u64,
 }
 
 impl Drop for ShaderModule {

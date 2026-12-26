@@ -54,6 +54,12 @@ ignored = ["cfg_aliases"]
 # replay it without naga.
 msl-record = ["metal"]
 msl-replay = ["metal"]
+# The same for WebGL2's GLSL (src/recorded.rs): record it in memory, and
+# replay it where a recording has the stage, parsing WGSL where it has not.
+# They take effect where the GL backend builds (`gles`, or `webgl` on wasm)
+# and turn neither on.
+glsl-record = []
+glsl-replay = ["naga/wgsl-in"]
 device_lost_panic = []
 dx12 = [
     "dep:arrayvec",

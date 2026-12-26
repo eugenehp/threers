@@ -1,4 +1,5 @@
-//! Metal shaders recorded once and replayed without naga.
+//! Shaders recorded once and replayed without naga: Metal's MSL, and the
+//! GLSL of WebGL2.
 //!
 //! Not part of wgpu: a local change carried in threers' `vendor/` copy.
 //!
@@ -18,6 +19,24 @@
 //! pipeline constants and the runtime checks. The MSL is recorded for
 //! language version 3.1 (`WGPU_MSL_RECORD_VERSION=major.minor` changes it),
 //! the newest that iOS 17 compiles, so one recording serves every device.
+//!
+//! The GL backend's counterpart is for WebGL2, where naga's WGSL parser is
+//! most of the cost of making a pipeline. A build with `glsl-record` keeps
+//! in memory every module's entry points and, for every GL pipeline stage,
+//! the GLSL naga writes and what the backend reads from naga's reflection
+//! (each uniform block's and texture's slot, which sampler goes with which
+//! texture, attribute locations); [`take_recording`] hands them over. A
+//! build with `glsl-replay` keeps naga: wgpu-core passes a WGSL module whose
+//! hash the [`install`]ed recording holds on to the GL backend unparsed,
+//! and the backend compiles each stage's recorded GLSL. A stage the
+//! recording lacks (another pipeline layout, other constants, a browser
+//! whose GL reports other capabilities) is parsed and translated then, as
+//! without a recording. Its key hashes the WGSL source, the entry point and
+//! stage, the GLSL version and writer flags, the layout's binding slots, the
+//! pipeline constants, the multiview count and the bounds-check policy.
+//! Stages with immediates are not recorded. A module that met an implicit
+//! pipeline layout is dropped from the recording, as wgpu-core cannot derive
+//! a layout from a module it did not parse.
 
 use alloc::{string::String, vec::Vec};
 
@@ -54,12 +73,54 @@ pub struct Stage {
     pub msl: String,
 }
 
+/// The GL slot class of a binding (the GL backend's `BindingRegister`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlRegister {
+    UniformBuffers = 0,
+    StorageBuffers = 1,
+    Textures = 2,
+    Images = 3,
+}
+
+impl GlRegister {
+    #[cfg(any(feature = "msl-replay", feature = "glsl-replay"))]
+    fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0 => Self::UniformBuffers,
+            1 => Self::StorageBuffers,
+            2 => Self::Textures,
+            3 => Self::Images,
+            _ => return None,
+        })
+    }
+}
+
+/// A GL pipeline stage: the GLSL, and what the backend took from naga's
+/// reflection of it, with the pipeline layout's slots already applied.
+#[derive(Clone, Debug, Default)]
+pub struct GlStage {
+    pub glsl: String,
+    /// GLSL name, slot class and slot of each uniform block and texture.
+    pub bindings: Vec<(String, GlRegister, u8)>,
+    /// (texture slot, sampler slot) pairs.
+    pub samplers: Vec<(u8, u8)>,
+    /// GLSL name and location of each vertex input or fragment output.
+    pub varyings: Vec<(String, u32)>,
+    pub clip_distance_count: u32,
+}
+
 const MODULE: u8 = b'M';
 const STAGE: u8 = b'S';
+// unused by a build with only the MSL features
+#[allow(dead_code)]
+const GL_STAGE: u8 = b'G';
+#[allow(dead_code)]
+const IMPLICIT: u8 = b'U';
 
-#[cfg(feature = "msl-record")]
+#[cfg(any(feature = "msl-record", feature = "glsl-record"))]
 mod record {
     use super::*;
+    #[cfg(feature = "msl-record")]
     use std::io::Write as _;
 
     fn put_u32(out: &mut Vec<u8>, v: u32) {
@@ -70,7 +131,8 @@ mod record {
         out.extend_from_slice(s.as_bytes());
     }
 
-    fn append(bytes: &[u8]) {
+    #[cfg(feature = "msl-record")]
+    fn append_file(bytes: &[u8]) {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let Some(path) = std::env::var_os("WGPU_MSL_RECORD") else {
             return;
@@ -86,7 +148,55 @@ mod record {
         }
     }
 
+    /// The GLSL recording, in memory (a browser has no file to append to),
+    /// and the records already in it, by tag and key, so a module made by
+    /// every renderer is kept once.
+    #[cfg(feature = "glsl-record")]
+    struct Memory {
+        bytes: Vec<u8>,
+        seen: std::collections::HashSet<(u8, u64)>,
+    }
+    #[cfg(feature = "glsl-record")]
+    static MEMORY: std::sync::Mutex<Option<Memory>> = std::sync::Mutex::new(None);
+
+    #[cfg(feature = "glsl-record")]
+    fn append_memory(tag: u8, key: u64, bytes: &[u8]) {
+        let mut held = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        let memory = held.get_or_insert_with(|| Memory {
+            bytes: Vec::new(),
+            seen: Default::default(),
+        });
+        if memory.seen.insert((tag, key)) {
+            memory.bytes.extend_from_slice(bytes);
+        }
+    }
+
+    /// The GLSL recorded since the last call (module entry points, GL
+    /// stages, modules met with implicit layouts), ready for [`install`] or
+    /// to be appended to an earlier recording. Each record is kept once per
+    /// process, so a second call returns only what is new.
+    ///
+    /// [`install`]: super::install
+    #[cfg(feature = "glsl-record")]
+    pub fn take_recording() -> Vec<u8> {
+        let mut held = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        held.as_mut()
+            .map(|m| core::mem::take(&mut m.bytes))
+            .unwrap_or_default()
+    }
+
+    #[cfg_attr(not(feature = "glsl-record"), allow(unused_variables))]
+    fn append(tag: u8, key: u64, bytes: &[u8]) {
+        #[cfg(feature = "msl-record")]
+        append_file(bytes);
+        #[cfg(feature = "glsl-record")]
+        if tag != STAGE {
+            append_memory(tag, key, bytes);
+        }
+    }
+
     /// The MSL language version recordings are written for.
+    #[cfg(feature = "msl-record")]
     pub fn version() -> (u8, u8) {
         std::env::var("WGPU_MSL_RECORD_VERSION")
             .ok()
@@ -108,9 +218,10 @@ mod record {
                 put_u32(&mut out, v);
             }
         }
-        append(&out);
+        append(MODULE, source_hash, &out);
     }
 
+    #[cfg(feature = "msl-record")]
     pub fn stage(key: u64, stage: &Stage) {
         let mut out = vec![STAGE];
         out.extend_from_slice(&key.to_le_bytes());
@@ -130,13 +241,51 @@ mod record {
         }
         out.extend_from_slice(&stage.immutable_buffer_mask.to_le_bytes());
         put_str(&mut out, &stage.msl);
-        append(&out);
+        append(STAGE, key, &out);
+    }
+
+    #[cfg(feature = "glsl-record")]
+    pub fn gl_stage(key: u64, stage: &GlStage) {
+        let mut out = vec![GL_STAGE];
+        out.extend_from_slice(&key.to_le_bytes());
+        put_str(&mut out, &stage.glsl);
+        put_u32(&mut out, stage.bindings.len() as u32);
+        for (name, register, slot) in &stage.bindings {
+            put_str(&mut out, name);
+            out.push(*register as u8);
+            out.push(*slot);
+        }
+        put_u32(&mut out, stage.samplers.len() as u32);
+        for &(texture, sampler) in &stage.samplers {
+            out.push(texture);
+            out.push(sampler);
+        }
+        put_u32(&mut out, stage.varyings.len() as u32);
+        for (name, location) in &stage.varyings {
+            put_str(&mut out, name);
+            put_u32(&mut out, *location);
+        }
+        put_u32(&mut out, stage.clip_distance_count);
+        append(GL_STAGE, key, &out);
+    }
+
+    /// The module with this source hash went into a pipeline with an
+    /// implicit layout, which needs the parsed module: a replay parses it.
+    #[cfg(feature = "glsl-record")]
+    pub fn implicit(source_hash: u64) {
+        let mut out = vec![IMPLICIT];
+        out.extend_from_slice(&source_hash.to_le_bytes());
+        append(IMPLICIT, source_hash, &out);
     }
 }
+#[cfg(any(feature = "msl-record", feature = "glsl-record"))]
+pub use record::module as record_module;
+#[cfg(feature = "glsl-record")]
+pub use record::{gl_stage as record_gl_stage, implicit as record_implicit, take_recording};
 #[cfg(feature = "msl-record")]
-pub use record::{module as record_module, stage as record_stage, version as record_version};
+pub use record::{stage as record_stage, version as record_version};
 
-#[cfg(feature = "msl-replay")]
+#[cfg(any(feature = "msl-replay", feature = "glsl-replay"))]
 mod replay {
     use super::*;
     use std::{collections::HashMap, sync::OnceLock};
@@ -144,6 +293,7 @@ mod replay {
     struct Tables {
         modules: HashMap<u64, Vec<EntryPoint>>,
         stages: HashMap<u64, Stage>,
+        gl_stages: HashMap<u64, GlStage>,
     }
     static TABLES: OnceLock<Tables> = OnceLock::new();
 
@@ -184,7 +334,9 @@ mod replay {
         let mut t = Tables {
             modules: HashMap::new(),
             stages: HashMap::new(),
+            gl_stages: HashMap::new(),
         };
+        let mut implicit = std::collections::HashSet::new();
         while !r.0.is_empty() {
             match r.u8()? {
                 MODULE => {
@@ -224,19 +376,57 @@ mod replay {
                         },
                     );
                 }
+                GL_STAGE => {
+                    let key = r.u64()?;
+                    let glsl = r.string()?;
+                    let n = r.u32()?;
+                    let bindings = (0..n)
+                        .map(|_| Some((r.string()?, GlRegister::from_u8(r.u8()?)?, r.u8()?)))
+                        .collect::<Option<_>>()?;
+                    let n = r.u32()?;
+                    let samplers = (0..n)
+                        .map(|_| Some((r.u8()?, r.u8()?)))
+                        .collect::<Option<_>>()?;
+                    let n = r.u32()?;
+                    let varyings = (0..n)
+                        .map(|_| Some((r.string()?, r.u32()?)))
+                        .collect::<Option<_>>()?;
+                    let clip_distance_count = r.u32()?;
+                    t.gl_stages.insert(
+                        key,
+                        GlStage {
+                            glsl,
+                            bindings,
+                            samplers,
+                            varyings,
+                            clip_distance_count,
+                        },
+                    );
+                }
+                IMPLICIT => {
+                    implicit.insert(r.u64()?);
+                }
                 _ => return None,
             }
         }
+        // recordings are concatenated, so a module may be marked in one
+        // and recorded in another
+        t.modules.retain(|hash, _| !implicit.contains(hash));
         Some(t)
     }
 
-    /// Takes a recording (the `WGPU_MSL_RECORD` file's bytes) for every
-    /// device made afterwards. Returns the number of pipeline stages in it.
-    /// Once per process: a second call is an error.
+    /// Takes a recording (the `WGPU_MSL_RECORD` file's bytes, or GLSL
+    /// recordings from [`take_recording`] concatenated) for every device
+    /// made afterwards. Returns the number of pipeline stages in it. Once
+    /// per process: a second call is an error.
+    ///
+    /// [`take_recording`]: super::take_recording
     pub fn install(bytes: &[u8]) -> Result<usize, &'static str> {
-        let tables = parse(bytes).ok_or("not a WGPU_MSL_RECORD recording")?;
-        let n = tables.stages.len();
-        TABLES.set(tables).map_err(|_| "a recording is already installed")?;
+        let tables = parse(bytes).ok_or("not a shader recording")?;
+        let n = tables.stages.len() + tables.gl_stages.len();
+        TABLES
+            .set(tables)
+            .map_err(|_| "a recording is already installed")?;
         Ok(n)
     }
 
@@ -247,6 +437,10 @@ mod replay {
     pub fn stage(key: u64) -> Option<&'static Stage> {
         TABLES.get()?.stages.get(&key)
     }
+
+    pub fn gl_stage(key: u64) -> Option<&'static GlStage> {
+        TABLES.get()?.gl_stages.get(&key)
+    }
 }
-#[cfg(feature = "msl-replay")]
-pub use replay::{install, module, stage};
+#[cfg(any(feature = "msl-replay", feature = "glsl-replay"))]
+pub use replay::{gl_stage, install, module, stage};

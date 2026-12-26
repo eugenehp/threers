@@ -2371,7 +2371,25 @@ impl Device {
         #[cfg(feature = "msl-replay")]
         return self.create_recorded_shader_module(desc, source);
         #[cfg(not(feature = "msl-replay"))]
-        return self.create_naga_shader_module(desc, source);
+        {
+            // a WGSL module the installed GLSL recording holds goes to the GL
+            // backend unparsed; any other module, as without a recording
+            #[cfg(feature = "glsl-replay")]
+            if self.backend() == wgt::Backend::Gl {
+                if let pipeline::ShaderModuleSource::Wgsl(ref code) = source {
+                    let source_hash = hal::recorded::hash(code.as_bytes());
+                    if let Some(entry_points) = hal::recorded::module(source_hash) {
+                        return self.create_replayed_shader_module(
+                            desc,
+                            code,
+                            source_hash,
+                            entry_points,
+                        );
+                    }
+                }
+            }
+            self.create_naga_shader_module(desc, source)
+        }
     }
 
     /// A WGSL module whose pipeline stages were recorded (wgpu-hal's
@@ -2396,18 +2414,35 @@ impl Device {
         };
         let source_hash = hal::recorded::hash(code.as_bytes());
         let Some(entry_points) = hal::recorded::module(source_hash) else {
-            log::error!(
-                "{label}: shader {source_hash:x} was not recorded (WGPU_MSL_RECORD)"
-            );
+            log::error!("{label}: shader {source_hash:x} was not recorded (WGPU_MSL_RECORD)");
             return Err(pipeline::CreateShaderModuleError::Generation);
         };
+        // the MSL backend never parses: it needs no source
+        self.create_replayed_shader_module(desc, "", source_hash, entry_points)
+    }
+
+    /// A module whose stages a recording holds, made as a passthrough
+    /// module: `source` goes to the backend for a stage it lacks (GL only).
+    #[cfg(any(feature = "msl-replay", feature = "glsl-replay"))]
+    fn create_replayed_shader_module(
+        self: &Arc<Self>,
+        desc: &pipeline::ShaderModuleDescriptor<'_>,
+        source: &str,
+        source_hash: u64,
+        entry_points: &[hal::recorded::EntryPoint],
+    ) -> Result<Arc<pipeline::ShaderModule>, pipeline::CreateShaderModuleError> {
         let hal_desc = hal::ShaderModuleDescriptor {
             label: desc.label.to_hal(self.instance_flags),
             runtime_checks: desc.runtime_checks,
         };
         let raw = match unsafe {
-            self.raw()
-                .create_shader_module(&hal_desc, hal::ShaderInput::Recorded { source_hash })
+            self.raw().create_shader_module(
+                &hal_desc,
+                hal::ShaderInput::Recorded {
+                    source_hash,
+                    source,
+                },
+            )
         } {
             Ok(raw) => raw,
             Err(hal::ShaderError::Device(error)) => {
@@ -2427,6 +2462,9 @@ impl Device {
                 entry_point_names: entry_points.iter().map(|e| e.name.clone()).collect(),
             }),
             label: desc.label.to_string(),
+            // a replayed module was recorded with an explicit layout
+            #[cfg(feature = "glsl-record")]
+            source_hash: 0,
         }))
     }
 
@@ -2513,13 +2551,13 @@ impl Device {
                 None
             };
 
-        #[cfg(feature = "msl-record")]
+        #[cfg(any(feature = "msl-record", feature = "glsl-record"))]
         let source_hash = if source.is_empty() {
             0
         } else {
             hal::recorded::hash(source.as_bytes())
         };
-        #[cfg(not(feature = "msl-record"))]
+        #[cfg(not(any(feature = "msl-record", feature = "glsl-record")))]
         let source_hash = 0;
 
         let info = create_validator(
@@ -2537,7 +2575,7 @@ impl Device {
         })?;
 
         let interface = validation::Interface::new(&module, &info, self.limits.clone());
-        #[cfg(feature = "msl-record")]
+        #[cfg(any(feature = "msl-record", feature = "glsl-record"))]
         if source_hash != 0 {
             let entry_points: Vec<_> = module
                 .entry_points
@@ -2587,6 +2625,8 @@ impl Device {
             device: self.clone(),
             interface: ShaderMetaData::Interface(interface),
             label: desc.label.to_string(),
+            #[cfg(feature = "glsl-record")]
+            source_hash,
         };
 
         let module = Arc::new(module);
@@ -2693,6 +2733,8 @@ impl Device {
                     .collect(),
             }),
             label: descriptor.label.to_string(),
+            #[cfg(feature = "glsl-record")]
+            source_hash: 0,
         };
 
         Ok(Arc::new(module))
@@ -4147,6 +4189,10 @@ impl Device {
         shader_module.same_device(self)?;
 
         let is_auto_layout = desc.layout.is_none();
+        #[cfg(feature = "glsl-record")]
+        if is_auto_layout && shader_module.source_hash != 0 {
+            hal::recorded::record_implicit(shader_module.source_hash);
+        }
 
         // Get the pipeline layout from the desc if it is provided.
         let pipeline_layout = match desc.layout {
@@ -5155,6 +5201,12 @@ impl Device {
             shader_modules.extend(desc.fragment.map(|f| f.stage.module));
             shader_modules
         };
+        #[cfg(feature = "glsl-record")]
+        if is_auto_layout {
+            for module in shader_modules.iter().filter(|m| m.source_hash != 0) {
+                hal::recorded::record_implicit(module.source_hash);
+            }
+        }
 
         let pipeline = pipeline::RenderPipeline {
             state: ResourceState::Valid(pipeline::RenderPipelineState {

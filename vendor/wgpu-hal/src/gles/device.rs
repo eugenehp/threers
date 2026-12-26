@@ -32,16 +32,28 @@ struct CompilationContext<'a> {
     clip_distance_count: &'a mut u32,
 }
 
-impl CompilationContext<'_> {
-    fn consume_reflection(
-        self,
-        gl: &glow::Context,
+/// What the backend takes from naga's reflection of a stage, with the
+/// pipeline layout's slots applied: all it needs beside the GLSL, so a
+/// recorded stage (`crate::recorded`) carries it.
+struct Reflected {
+    bindings: Vec<(String, super::BindingRegister, u8)>,
+    /// (texture slot, sampler slot)
+    samplers: Vec<(u8, u8)>,
+    varyings: Vec<(String, u32)>,
+    immediates_items: Vec<naga::back::glsl::ImmediateItem>,
+    clip_distance_count: u32,
+}
+
+impl Reflected {
+    fn new(
+        layout: &super::PipelineLayout,
         module: &naga::Module,
         ep_info: &naga::valid::FunctionInfo,
         reflection_info: naga::back::glsl::ReflectionInfo,
         naga_stage: naga::ShaderStage,
-        program: glow::Program,
-    ) {
+    ) -> Self {
+        let mut bindings = Vec::new();
+        let mut samplers = Vec::new();
         for (handle, var) in module.global_variables.iter() {
             if ep_info[handle].is_empty() {
                 continue;
@@ -53,7 +65,7 @@ impl CompilationContext<'_> {
             };
 
             let br = var.binding.as_ref().unwrap();
-            let slot = self.layout.get_slot(br);
+            let slot = layout.get_slot(br);
 
             let name = match reflection_info.uniforms.get(&handle) {
                 Some(name) => name.clone(),
@@ -66,7 +78,7 @@ impl CompilationContext<'_> {
                 register,
                 slot
             );
-            self.name_binding_map.insert(name, (register, slot));
+            bindings.push((name, register, slot));
         }
 
         for (name, mapping) in reflection_info.texture_mapping {
@@ -80,30 +92,110 @@ impl CompilationContext<'_> {
             };
 
             let tex_br = var.binding.as_ref().unwrap();
-            let texture_linear_index = self.layout.get_slot(tex_br);
+            let texture_linear_index = layout.get_slot(tex_br);
 
-            self.name_binding_map
-                .insert(name, (register, texture_linear_index));
+            bindings.push((name, register, texture_linear_index));
             if let Some(sampler_handle) = mapping.sampler {
                 let sam_br = module.global_variables[sampler_handle]
                     .binding
                     .as_ref()
                     .unwrap();
-                let sampler_linear_index = self.layout.get_slot(sam_br);
-                self.sampler_map[texture_linear_index as usize] = Some(sampler_linear_index);
+                let sampler_linear_index = layout.get_slot(sam_br);
+                samplers.push((texture_linear_index, sampler_linear_index));
             }
         }
 
+        let mut varyings = Vec::new();
         for (name, location) in reflection_info.varying {
+            assert_eq!(location.index, 0);
+            varyings.push((name, location.location));
+        }
+
+        Self {
+            bindings,
+            samplers,
+            varyings,
+            immediates_items: reflection_info.immediates_items,
+            clip_distance_count: if naga_stage == naga::ShaderStage::Vertex {
+                reflection_info.clip_distance_count
+            } else {
+                0
+            },
+        }
+    }
+
+    #[cfg(feature = "glsl-record")]
+    fn to_recorded(&self, glsl: &str) -> crate::recorded::GlStage {
+        use crate::recorded::GlRegister;
+        crate::recorded::GlStage {
+            glsl: glsl.to_owned(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|(name, register, slot)| {
+                    let register = match register {
+                        super::BindingRegister::UniformBuffers => GlRegister::UniformBuffers,
+                        super::BindingRegister::StorageBuffers => GlRegister::StorageBuffers,
+                        super::BindingRegister::Textures => GlRegister::Textures,
+                        super::BindingRegister::Images => GlRegister::Images,
+                    };
+                    (name.clone(), register, *slot)
+                })
+                .collect(),
+            samplers: self.samplers.clone(),
+            varyings: self.varyings.clone(),
+            clip_distance_count: self.clip_distance_count,
+        }
+    }
+
+    #[cfg(feature = "glsl-replay")]
+    fn from_recorded(stage: &crate::recorded::GlStage) -> Self {
+        use crate::recorded::GlRegister;
+        Self {
+            bindings: stage
+                .bindings
+                .iter()
+                .map(|(name, register, slot)| {
+                    let register = match register {
+                        GlRegister::UniformBuffers => super::BindingRegister::UniformBuffers,
+                        GlRegister::StorageBuffers => super::BindingRegister::StorageBuffers,
+                        GlRegister::Textures => super::BindingRegister::Textures,
+                        GlRegister::Images => super::BindingRegister::Images,
+                    };
+                    (name.clone(), register, *slot)
+                })
+                .collect(),
+            samplers: stage.samplers.clone(),
+            varyings: stage.varyings.clone(),
+            immediates_items: Vec::new(),
+            clip_distance_count: stage.clip_distance_count,
+        }
+    }
+}
+
+impl CompilationContext<'_> {
+    fn apply(
+        self,
+        gl: &glow::Context,
+        reflected: Reflected,
+        naga_stage: naga::ShaderStage,
+        program: glow::Program,
+    ) {
+        for (name, register, slot) in reflected.bindings {
+            self.name_binding_map.insert(name, (register, slot));
+        }
+        for (texture, sampler) in reflected.samplers {
+            self.sampler_map[texture as usize] = Some(sampler);
+        }
+
+        for (name, location) in reflected.varyings {
             match naga_stage {
-                naga::ShaderStage::Vertex => {
-                    assert_eq!(location.index, 0);
-                    unsafe { gl.bind_attrib_location(program, location.location, &name) }
-                }
-                naga::ShaderStage::Fragment => {
-                    assert_eq!(location.index, 0);
-                    unsafe { gl.bind_frag_data_location(program, location.location, &name) }
-                }
+                naga::ShaderStage::Vertex => unsafe {
+                    gl.bind_attrib_location(program, location, &name)
+                },
+                naga::ShaderStage::Fragment => unsafe {
+                    gl.bind_frag_data_location(program, location, &name)
+                },
                 naga::ShaderStage::Compute => {}
                 naga::ShaderStage::Task
                 | naga::ShaderStage::Mesh
@@ -114,12 +206,78 @@ impl CompilationContext<'_> {
             }
         }
 
-        *self.immediates_items = reflection_info.immediates_items;
+        *self.immediates_items = reflected.immediates_items;
 
         if naga_stage == naga::ShaderStage::Vertex {
-            *self.clip_distance_count = reflection_info.clip_distance_count;
+            *self.clip_distance_count = reflected.clip_distance_count;
         }
     }
+}
+
+/// The key of a GL pipeline stage in a recording (`crate::recorded`): a
+/// hash of everything naga's GLSL and reflection depend on beside the
+/// module itself.
+#[cfg(any(feature = "glsl-record", feature = "glsl-replay"))]
+fn gl_stage_key(
+    source_hash: u64,
+    naga_stage: naga::ShaderStage,
+    stage: &crate::ProgrammableStage<super::ShaderModule>,
+    options: &naga::back::glsl::Options,
+    multiview_mask: Option<NonZeroU32>,
+    policies: &naga::proc::BoundsCheckPolicies,
+) -> u64 {
+    let mut bytes = Vec::with_capacity(256);
+    bytes.extend_from_slice(b"gl1");
+    bytes.extend_from_slice(&source_hash.to_le_bytes());
+    bytes.extend_from_slice(format!("{naga_stage:?}").as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(stage.entry_point.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(format!("{:?}", options.version).as_bytes());
+    bytes.extend_from_slice(&options.writer_flags.bits().to_le_bytes());
+    let mut slots: Vec<_> = options
+        .binding_map
+        .iter()
+        .map(|(br, slot)| (br.group, br.binding, *slot))
+        .collect();
+    slots.sort_unstable();
+    bytes.extend_from_slice(&(slots.len() as u32).to_le_bytes());
+    for (group, binding, slot) in slots {
+        bytes.extend_from_slice(&group.to_le_bytes());
+        bytes.extend_from_slice(&binding.to_le_bytes());
+        bytes.push(slot);
+    }
+    bytes.push(options.zero_initialize_workgroup_memory as u8);
+    bytes.extend_from_slice(&multiview_mask.map_or(0, |m| m.get()).to_le_bytes());
+    let mut constants: Vec<_> = stage.constants.iter().collect();
+    constants.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    bytes.extend_from_slice(&(constants.len() as u32).to_le_bytes());
+    for (name, value) in constants {
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+    }
+    bytes.extend_from_slice(format!("{policies:?}").as_bytes());
+    crate::recorded::hash(&bytes)
+}
+
+/// A recorded module's WGSL, parsed and validated for a stage the
+/// recording lacks, as wgpu-core would have.
+#[cfg(feature = "glsl-replay")]
+fn parse_recorded(source_hash: u64, wgsl: &str) -> Result<crate::NagaShader, String> {
+    let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .map_err(|e| e.emit_to_string(wgsl))?;
+    Ok(crate::NagaShader {
+        module: Cow::Owned(module),
+        info,
+        debug_source: None,
+        source_hash,
+    })
 }
 
 impl super::Device {
@@ -306,10 +464,74 @@ impl super::Device {
                     .map(|a| NonZeroU32::new(a.get().count_ones()).unwrap()),
             };
 
+            use naga::proc::BoundsCheckPolicy;
+            // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
+            let version = gl.version();
+            let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
+                BoundsCheckPolicy::ReadZeroSkipWrite
+            } else {
+                BoundsCheckPolicy::Unchecked
+            };
+
+            // Other bounds check are either provided by glsl or not implemented yet.
+            let policies = naga::proc::BoundsCheckPolicies {
+                index: BoundsCheckPolicy::Unchecked,
+                buffer: BoundsCheckPolicy::Unchecked,
+                image_load: image_check,
+                binding_array: BoundsCheckPolicy::Unchecked,
+            };
+
+            let needs_temp_options = stage.zero_initialize_workgroup_memory
+                != context.layout.naga_options.zero_initialize_workgroup_memory;
+            let mut temp_options;
+            let naga_options = if needs_temp_options {
+                // We use a conditional here, as cloning the naga_options could be expensive
+                // That is, we want to avoid doing that unless we cannot avoid it
+                temp_options = context.layout.naga_options.clone();
+                temp_options.zero_initialize_workgroup_memory =
+                    stage.zero_initialize_workgroup_memory;
+                &temp_options
+            } else {
+                &context.layout.naga_options
+            };
+
             let naga = match stage.module.source {
                 super::ShaderModuleSource::Naga(ref naga) => naga,
                 super::ShaderModuleSource::Passthrough { ref source } => {
                     break 'outer Cow::Borrowed(source);
+                }
+                #[cfg(feature = "glsl-replay")]
+                super::ShaderModuleSource::Recorded {
+                    source_hash,
+                    ref wgsl,
+                    ref parsed,
+                } => {
+                    let key = gl_stage_key(
+                        source_hash,
+                        naga_stage,
+                        stage,
+                        naga_options,
+                        context.multiview_mask,
+                        &policies,
+                    );
+                    if let Some(recorded) = crate::recorded::gl_stage(key) {
+                        context.apply(gl, Reflected::from_recorded(recorded), naga_stage, program);
+                        break 'outer Cow::Borrowed(&recorded.glsl);
+                    }
+                    log::info!(
+                        "{}: GL stage {key:016x} ({naga_stage:?} {}) is not in the recording; translating it",
+                        stage.module.label.as_deref().unwrap_or("shader"),
+                        stage.entry_point,
+                    );
+                    match parsed.get_or_init(|| parse_recorded(source_hash, wgsl)) {
+                        Ok(naga) => naga,
+                        Err(msg) => {
+                            return Err(crate::PipelineError::Linkage(
+                                map_naga_stage(naga_stage),
+                                msg.clone(),
+                            ))
+                        }
+                    }
                 }
             };
 
@@ -330,37 +552,7 @@ impl super::Device {
                 .position(|ep| ep.name.as_str() == stage.entry_point)
                 .ok_or(crate::PipelineError::EntryPoint(naga_stage))?;
 
-            use naga::proc::BoundsCheckPolicy;
-            // The image bounds checks require the TEXTURE_LEVELS feature available in GL core 4.3+.
-            let version = gl.version();
-            let image_check = if !version.is_embedded && (version.major, version.minor) >= (4, 3) {
-                BoundsCheckPolicy::ReadZeroSkipWrite
-            } else {
-                BoundsCheckPolicy::Unchecked
-            };
-
-            // Other bounds check are either provided by glsl or not implemented yet.
-            let policies = naga::proc::BoundsCheckPolicies {
-                index: BoundsCheckPolicy::Unchecked,
-                buffer: BoundsCheckPolicy::Unchecked,
-                image_load: image_check,
-                binding_array: BoundsCheckPolicy::Unchecked,
-            };
-
             let mut output = String::new();
-            let needs_temp_options = stage.zero_initialize_workgroup_memory
-                != context.layout.naga_options.zero_initialize_workgroup_memory;
-            let mut temp_options;
-            let naga_options = if needs_temp_options {
-                // We use a conditional here, as cloning the naga_options could be expensive
-                // That is, we want to avoid doing that unless we cannot avoid it
-                temp_options = context.layout.naga_options.clone();
-                temp_options.zero_initialize_workgroup_memory =
-                    stage.zero_initialize_workgroup_memory;
-                &temp_options
-            } else {
-                &context.layout.naga_options
-            };
             let mut writer = glsl::Writer::new(
                 &mut output,
                 &module,
@@ -381,14 +573,29 @@ impl super::Device {
 
             log::debug!("Naga generated shader:\n{output}");
 
-            context.consume_reflection(
-                gl,
+            let reflected = Reflected::new(
+                context.layout,
                 &module,
                 info.get_entry_point(entry_point_index),
                 reflection_info,
                 naga_stage,
-                program,
             );
+            // immediates are set by uniform location and typed by naga's
+            // IR, which a recording does not carry: such stages are
+            // translated every time
+            #[cfg(feature = "glsl-record")]
+            if naga.source_hash != 0 && reflected.immediates_items.is_empty() {
+                let key = gl_stage_key(
+                    naga.source_hash,
+                    naga_stage,
+                    stage,
+                    naga_options,
+                    context.multiview_mask,
+                    &policies,
+                );
+                crate::recorded::record_gl_stage(key, &reflected.to_recorded(&output));
+            }
+            context.apply(gl, reflected, naga_stage, program);
             Cow::Owned(output)
         };
 
@@ -1487,8 +1694,18 @@ impl crate::Device for super::Device {
                 crate::ShaderInput::Glsl { shader, .. } => super::ShaderModuleSource::Passthrough {
                     source: shader.to_owned(),
                 },
+                #[cfg(feature = "glsl-replay")]
+                crate::ShaderInput::Recorded {
+                    source_hash,
+                    source,
+                } => super::ShaderModuleSource::Recorded {
+                    source_hash,
+                    wgsl: source.to_owned(),
+                    parsed: std::sync::OnceLock::new(),
+                },
+                #[cfg(not(feature = "glsl-replay"))]
+                crate::ShaderInput::Recorded { .. } => unreachable!(),
                 crate::ShaderInput::SpirV(_)
-                | crate::ShaderInput::Recorded { .. }
                 | crate::ShaderInput::MetalLib { .. }
                 | crate::ShaderInput::Msl { .. }
                 | crate::ShaderInput::Dxil { .. }

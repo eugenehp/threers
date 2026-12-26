@@ -118,6 +118,11 @@ pub use mesh_bvh::*;
 mod stream_export;
 #[cfg(feature = "native-codec")]
 pub use stream_export::*;
+// WebGL2's GLSL recorded ahead and installed at start.
+#[cfg(any(feature = "glsl-record", feature = "glsl-replay"))]
+mod glsl_recording;
+#[cfg(any(feature = "glsl-record", feature = "glsl-replay"))]
+pub use glsl_recording::*;
 // WebXR: the session, its frame loop, and both eyes drawn into it.
 #[cfg(feature = "splats")]
 mod splats;
