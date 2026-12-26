@@ -20,11 +20,28 @@
 // frames (for the verification harness) and carries on. `window.__jelly`
 // holds the simulation's handle, the scene and the state for the console.
 import THREE, { initThreers } from '../threejs-shim.js';
-import { JellySound } from './jelly-sound.js';
+import { JellySound as LocalSound } from './jelly-sound.js';
 import { CREATURES } from './creatures.js';
 import { createView, FINISHES, TABLES } from './jelly-scene.js';
 import { createStage } from './jelly-stage.js';
 import { startSim } from './jelly-client.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
+
+// Web Audio is the page's alone: in a worker every sound call goes to the
+// page too (jelly.html plays it), and the local copy keeps the state (on or
+// off, slow) that the demo reads back.
+const JellySound = host.inWorker
+    ? new Proxy(LocalSound, {
+        get(t, k) {
+            const v = t[k];
+            return typeof v === 'function' ? (...a) => { host.send('sound', k, a); return v.apply(t, a); } : v;
+        },
+    })
+    : LocalSound;
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);

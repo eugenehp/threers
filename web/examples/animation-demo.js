@@ -1,5 +1,10 @@
 // Mixer cross-fade + Tween + ObjectSpring + PoseBlend demo.
 import THREE, { initThreers } from '../threejs-shim.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const statusEl = document.getElementById('status');
 const infoEl = document.getElementById('info');

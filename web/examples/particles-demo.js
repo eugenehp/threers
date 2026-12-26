@@ -2,6 +2,11 @@
 // THREE.SnowCover and THREE.SandBed (threers extensions), stepped by the
 // renderer at every render.
 import THREE, { initThreers } from '../threejs-shim.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const params = new URLSearchParams(location.search);
 const statusEl = document.getElementById('status');

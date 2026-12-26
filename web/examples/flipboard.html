@@ -439,6 +439,10 @@
       </div>
     </aside>
   </div>
-  <script type="module" src="/web/examples/flipboard-demo.js"></script>
+  <script type="module">
+      // in a worker where the browser can draw in one (web/demo-host.js)
+      import { runDemo } from '/web/demo-host.js';
+      runDemo(new URL('/web/examples/flipboard-demo.js', import.meta.url), {'canvas': ['#canvas', '#grain'], 'select': ['#inspector output', '#inspector details', '#ed-inks .swatch', '#ed-papers .swatch', '.ed-format [data-align]', '.ed-format [data-valign]', '#font option[value=file]'], 'media': ['(prefers-color-scheme: dark)']});
+  </script>
 </body>
 </html>

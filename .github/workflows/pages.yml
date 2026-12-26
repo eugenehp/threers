@@ -72,7 +72,8 @@ jobs:
           echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
       - id: pages
         uses: actions/configure-pages@v5
-      # The video cards' clips, from the site-media release when there is one.
+      # The video cards' clips, the quadruped's model and the WebGL2 shader
+      # recording, from the site-media release when it has them.
       - name: Fetch the clips
         run: bash web/scripts/site-media.sh fetch
         env:

@@ -83,6 +83,10 @@
 
         <pre id="snippet"></pre>
     </main>
-    <script type="module" src="/web/examples/camera-shots-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('/web/examples/camera-shots-demo.js', import.meta.url), {'canvas': '#c'});
+    </script>
 </body>
 </html>

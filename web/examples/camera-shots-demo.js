@@ -1,5 +1,10 @@
 // Shot timeline: hold → ramp fly → path crane, applied via wasm setView.
 import THREE, { initThreers } from '../threejs-shim.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const errEl = document.getElementById('err');
 const statusEl = document.getElementById('status');
@@ -120,6 +125,11 @@ async function main() {
         seekEl.value = '0';
         last = performance.now();
     });
+    // held while the slider is dragged, so playback does not move it under the pointer
+    let seeking = false;
+    seekEl.addEventListener('pointerdown', () => { seeking = true; });
+    seekEl.addEventListener('pointerup', () => { seeking = false; });
+    seekEl.addEventListener('pointercancel', () => { seeking = false; });
     seekEl.addEventListener('input', () => {
         timeline.seek(Number(seekEl.value));
         last = performance.now();
@@ -145,7 +155,7 @@ async function main() {
         subject.rotation.y += dt * 0.35;
         timeEl.textContent = `${timeline.time.toFixed(1)} s`;
         shotEl.textContent = pose.shotName ? `shot · ${pose.shotName}` : '—';
-        if (!seekEl.matches(':active')) seekEl.value = String(timeline.time);
+        if (!seeking) seekEl.value = String(timeline.time);
         renderer.render(scene, camera);
     }
     requestAnimationFrame(frame);

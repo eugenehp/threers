@@ -85,6 +85,10 @@
     look's own default.
   </p>
   <canvas id="gpu" width="480" height="270"></canvas>
-  <script type="module" src="/web/examples/time-smear-demo.js"></script>
+  <script type="module">
+      // in a worker where the browser can draw in one (web/demo-host.js)
+      import { runDemo } from '/web/demo-host.js';
+      runDemo(new URL('/web/examples/time-smear-demo.js', import.meta.url), {'canvas': ['#gpu', '#source', '#out']});
+  </script>
 </body>
 </html>

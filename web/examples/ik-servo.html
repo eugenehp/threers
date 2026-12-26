@@ -108,6 +108,10 @@
         <p class="hint">drag to orbit · scroll to zoom · path loops a fast transit then settle</p>
         <div id="err"></div>
     </main>
-    <script type="module" src="./ik-servo-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('./ik-servo-demo.js', import.meta.url), {'canvas': '#c'});
+    </script>
 </body>
 </html>

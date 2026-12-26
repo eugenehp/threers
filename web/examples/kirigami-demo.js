@@ -2,6 +2,11 @@
 
 import THREE, { initThreers } from '../threejs-shim.js';
 import { WebGeometry } from '../pkg/threers.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const statusEl = document.getElementById('status');
 const errEl = document.getElementById('err');
@@ -37,9 +42,14 @@ function wrapGeom(webGeom) {
     return { _w: webGeom };
 }
 
+// the buttons made here, kept rather than queried back (in a worker the
+// page's DOM is not there to query)
+const variantButtons = [];
+
 function buildControls(onSelect) {
     for (const item of VARIANTS) {
         const btn = document.createElement('button');
+        variantButtons.push(btn);
         btn.type = 'button';
         btn.dataset.v = String(item.v);
         btn.textContent = item.label;
@@ -86,7 +96,7 @@ async function main() {
     function show(variant) {
         if (building) return;
         const spec = VARIANTS.find((x) => x.v === variant) ?? VARIANTS[0];
-        document.querySelectorAll('#controls button').forEach((b) => {
+        variantButtons.forEach((b) => {
             b.classList.toggle('active', Number(b.dataset.v) === variant);
         });
         const slow = spec.v === 16 || spec.v === 17 || spec.v === 18;

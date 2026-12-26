@@ -14,7 +14,8 @@
 //   build is a new name. The JS and HTML that name it stay revalidated on
 //   every load, which costs a 304, not a download.
 // - **Preload hints.** A page that loads the shim gets `modulepreload` for
-//   the shim and the glue, and a `preload` for the wasm, so the 1–3 MB
+//   the shim and the glue (a page drawing in a worker, demo-host.js instead),
+//   and a `preload` for the wasm, so the 1–3 MB
 //   download starts with the HTML instead of after two module round trips.
 // - **Minified JS** (esbuild via npx, as `web/build.sh` fetches wasm-opt;
 //   `MINIFY=0` skips it). The shim is 0.7 MB as written and well under half
@@ -294,16 +295,26 @@ if (main) {
     '<link rel="modulepreload" href="/web/pkg/threers.js">',
     `<link rel="preload" href="${wasmUrl}" as="fetch" type="application/wasm" crossorigin>`,
   ].join('\n    ');
+  // A page whose example draws in a worker (web/demo-host.js): the page needs
+  // only demo-host.js; the wasm's preload fills the HTTP cache, where the
+  // worker's fetch finds it (a page's preload cache is its own), and the
+  // shim, not preloaded, is not parsed on the page for nothing.
+  const workerHints = [
+    '<link rel="modulepreload" href="/web/demo-host.js">',
+    `<link rel="preload" href="${wasmUrl}" as="fetch" type="application/wasm" crossorigin>`,
+  ].join('\n    ');
   for (const f of walk(out).filter((f) => f.endsWith('.html'))) {
     const html = fs.readFileSync(f, 'utf8');
-    if (html.includes('rel="preload"') || !usesShim(html, path.dirname(f))) continue;
+    if (html.includes('rel="preload"')) continue;
+    const inWorker = /runDemo\(/.test(html) && /demo-host\.js/.test(html);
+    if (!inWorker && !usesShim(html, path.dirname(f))) continue;
     // After `<meta charset>` when there is one (it has to come first), else
     // straight after `<head>`.
     const charset = html.search(/<meta[^>]+charset[^>]*>/i);
     const at = charset >= 0 ? charset : html.search(/<head[^>]*>/i);
     if (at < 0) continue;
     const end = html.indexOf('>', at) + 1;
-    fs.writeFileSync(f, `${html.slice(0, end)}\n    ${hints}${html.slice(end)}`);
+    fs.writeFileSync(f, `${html.slice(0, end)}\n    ${inWorker ? workerHints : hints}${html.slice(end)}`);
     preloaded++;
   }
 }

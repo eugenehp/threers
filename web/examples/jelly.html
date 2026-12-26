@@ -5,8 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>gummy jelly — threers</title>
     <link rel="preload" href="/web/pkg/threers_bg.wasm" as="fetch" type="application/wasm" crossorigin>
-    <link rel="modulepreload" href="/web/threejs-shim.js">
-    <link rel="modulepreload" href="/web/pkg/threers.js">
+    <link rel="modulepreload" href="/web/demo-host.js">
     <style>
         :root { color-scheme: dark; --paper: #e4e1dc; }
         * { box-sizing: border-box; }
@@ -208,6 +207,16 @@
             <p id="err"></p>
         </aside>
     </div>
-    <script type="module" src="./jelly-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        import { JellySound } from './jelly-sound.js';
+        runDemo(new URL('./jelly-demo.js', import.meta.url), {
+            canvas: '#c',
+            select: ['.solver', '.swatch', '.finish', '.table', '.creature'],
+            // the worker's sounds, played here: Web Audio is the page's alone
+            handlers: { sound: (k, a) => JellySound[k](...a) },
+        });
+    </script>
 </body>
 </html>

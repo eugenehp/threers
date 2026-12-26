@@ -6,6 +6,11 @@
 
 // Relative path so the page works under any static server root.
 import THREE, { initThreers, CaptionTrack, CaptionOverlay } from '../threejs-shim.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const errEl = document.getElementById('err');
 const statusEl = document.getElementById('status');

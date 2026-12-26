@@ -65,6 +65,10 @@
         <div id="net"></div>
         <div id="err"></div>
     </main>
-    <script type="module" src="./kirigami-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('./kirigami-demo.js', import.meta.url), {'canvas': '#c'});
+    </script>
 </body>
 </html>

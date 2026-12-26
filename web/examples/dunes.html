@@ -4,10 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>dunes — threers</title>
-    <!-- Fetch the 1.4 MB wasm (brotli) and the shim while the page parses. -->
+    <!-- Fetch the 1.4 MB wasm (brotli) while the page parses: into the HTTP
+         cache, where the worker the demo draws in finds it. -->
     <link rel="preload" href="/web/pkg/threers_bg.wasm" as="fetch" type="application/wasm" crossorigin>
-    <link rel="modulepreload" href="/web/threejs-shim.js">
-    <link rel="modulepreload" href="/web/pkg/threers.js">
+    <link rel="modulepreload" href="/web/demo-host.js">
     <style>
         :root { color-scheme: dark; }
         * { box-sizing: border-box; }
@@ -62,6 +62,10 @@
         </div>
         <div id="err"></div>
     </main>
-    <script type="module" src="./dunes-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('./dunes-demo.js', import.meta.url), {'canvas': '#c'});
+    </script>
 </body>
 </html>

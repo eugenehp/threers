@@ -2,6 +2,11 @@
 // (THREE.SandBed.dunes), shaded after Journey's sand, under a desert sky at
 // four times of day, sand blowing off the crests (THREE.Spindrift).
 import THREE, { initThreers } from '../threejs-shim.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const params = new URLSearchParams(location.search);
 const statusEl = document.getElementById('status');
@@ -61,6 +66,9 @@ async function main() {
     const times = ['dawn', 'day', 'sunset', 'night'];
     const timesEl = document.getElementById('times');
     const rgb = (c) => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace);
+    // the buttons made below, kept rather than queried back (in a worker the
+    // page's DOM is not there to query)
+    const timeButtons = new Map();
     function setTime(name) {
         current = name;
         const t = THREE.desertTime(name);
@@ -77,10 +85,11 @@ async function main() {
             color: t.sand, shadowColor: t.shadow, ripples: 0.6, rippleWavelength: 0.35,
             streaks: 1, stylize: 0.25, fogGlow: t.glow,
         });
-        for (const b of timesEl.children) b.classList.toggle('on', b.textContent === name);
+        for (const [n, b] of timeButtons) b.classList.toggle('on', n === name);
     }
     for (const name of times) {
         const b = document.createElement('button');
+        timeButtons.set(name, b);
         b.textContent = name;
         b.addEventListener('click', () => setTime(name));
         timesEl.appendChild(b);

@@ -8,6 +8,11 @@ import {
     getOpsForScenario,
     evaluateScenario,
 } from '/web/examples/bvh-csg-scenes.js';
+import { host } from '/web/demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const errEl = document.getElementById('err');
 const statusEl = document.getElementById('status');
@@ -68,21 +73,25 @@ function rebuildOpButtons() {
         opsEl.appendChild(hint);
         return;
     }
+    // the buttons made here, kept rather than queried back (in a worker the
+    // page's DOM is not there to query)
+    const opButtons = [];
     for (const op of ops) {
         const btn = document.createElement('button');
+        opButtons.push(btn);
         btn.type = 'button';
         btn.textContent = op.label;
         btn.dataset.op = op.id;
         btn.addEventListener('click', () => {
             currentOp = op.value;
-            for (const b of opsEl.querySelectorAll('button')) {
+            for (const b of opButtons) {
                 b.classList.toggle('active', b === btn);
             }
             runScenario();
         });
         opsEl.appendChild(btn);
     }
-    opsEl.querySelector('button')?.classList.add('active');
+    opButtons[0]?.classList.add('active');
 }
 
 function runScenario() {
@@ -130,8 +139,10 @@ function runScenario() {
         mat = new THREE.MeshStandardMaterial({ color: 0x4488cc, roughness: 0.45, metalness: 0.1 });
 
         if (scenariosEl) {
+            const scenarioButtons = new Map();
             for (const sc of SCENARIOS) {
                 const btn = document.createElement('button');
+                scenarioButtons.set(sc.id, btn);
                 btn.type = 'button';
                 btn.textContent = sc.label;
                 btn.dataset.scenario = sc.id;
@@ -139,7 +150,7 @@ function runScenario() {
                     currentScenario = sc.id;
                     const ops = getOpsForScenario(currentScenario);
                     currentOp = ops[0]?.value ?? 0;
-                    for (const b of scenariosEl.querySelectorAll('button')) {
+                    for (const b of scenarioButtons.values()) {
                         b.classList.toggle('active', b === btn);
                     }
                     rebuildOpButtons();
@@ -147,7 +158,7 @@ function runScenario() {
                 });
                 scenariosEl.appendChild(btn);
             }
-            scenariosEl.querySelector('[data-scenario="simple"]')?.classList.add('active');
+            scenarioButtons.get('simple')?.classList.add('active');
         }
 
         rebuildOpButtons();

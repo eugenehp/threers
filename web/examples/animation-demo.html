@@ -61,6 +61,10 @@
         </div>
         <div id="err"></div>
     </main>
-    <script type="module" src="/web/examples/animation-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('/web/examples/animation-demo.js', import.meta.url), {'canvas': '#c'});
+    </script>
 </body>
 </html>

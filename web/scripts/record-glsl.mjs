@@ -110,17 +110,20 @@ try {
   for (const href of hrefs) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1200, height: 750 });
+    // WebGL2: no navigator.gpu on the page, and ?gl=1 for an example that
+    // draws in a worker (web/demo-host.js hides it there).
     await page.evaluateOnNewDocument(() => {
       Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true });
     });
     let line = `${nameOf(href).padEnd(36)}`;
     try {
-      await page.goto(origin + href, { waitUntil: 'load', timeout: 30000 });
+      await page.goto(origin + href + (href.includes('?') ? '&' : '?') + 'gl=1', { waitUntil: 'load', timeout: 30000 });
       await new Promise((r) => setTimeout(r, WAIT_MS));
-      const b64 = await page.evaluate(() => {
+      const b64 = await page.evaluate(async () => {
+        // in a worker, the page has a stand-in that asks it (a promise)
         const take = globalThis.__threersGlslTakeRecording;
         if (!take) return null;
-        const bytes = take();
+        const bytes = await take();
         let s = '';
         for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         return btoa(s);

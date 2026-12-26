@@ -26,6 +26,11 @@ import {
 // The same module instance the shim initialises; the streaming writers are
 // only there in builds with the encoders, so they are looked up, not imported.
 import * as wasm from '/web/pkg/threers.js';
+import { host } from '/web/demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -2124,9 +2129,11 @@ async function main() {
             b.className = i === slides.at ? 'slide on' : 'slide';
             const first = text.split('\n').map((l) => l.replace(/\[[lcr]\]|\{[^}]*\}|\|/gi, ' ').trim()).find((l) => l) ?? '';
             const picture = /\{i(mage)?(:\d+)?\}/i.test(text);
-            b.innerHTML = '<b></b><span></span>';
-            b.firstChild.textContent = String(i + 1);
-            b.lastChild.textContent = first.slice(0, 16) || (picture ? '▦ picture' : 'blank');
+            const num = document.createElement('b');
+            num.textContent = String(i + 1);
+            const line = document.createElement('span');
+            line.textContent = first.slice(0, 16) || (picture ? '▦ picture' : 'blank');
+            b.append(num, line);
             b.title = `slide ${i + 1}`;
             b.addEventListener('click', () => goSlide(i));
             return b;
@@ -2244,19 +2251,23 @@ async function main() {
         board.events = [];
     };
 
-    /** The view's backdrop, from the page's light or dark look. */
-    const sceneColor = () => getComputedStyle(document.documentElement).getPropertyValue('--scene').trim() || '#16181d';
+    /** The view's backdrop, from the page's light or dark look (the page's
+     * styles, so asked of it: this may run in a worker). */
+    const setBackdrop = async () => {
+        const c = (await host.cssVar('--scene')) || '#16181d';
+        if (scene) scene.background = new THREE.Color(c);
+    };
     const uiEl = $('ui');
     uiEl.value = document.documentElement.dataset.ui;
     const applyUi = () => {
         document.documentElement.dataset.ui = uiEl.value;
         localStorage.setItem('flipboard-ui', uiEl.value);
-        if (scene) scene.background = new THREE.Color(sceneColor());
+        setBackdrop();
     };
     uiEl.addEventListener('change', applyUi);
     // "System" follows the OS as it changes.
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-        if (scene) scene.background = new THREE.Color(sceneColor());
+        setBackdrop();
     });
     let ambient;
     let key;
@@ -2333,7 +2344,8 @@ async function main() {
         };
         const refit = !board || board.rows !== options.rows || board.cols !== options.cols;
         scene = new THREE.Scene();
-        scene.background = new THREE.Color(sceneColor());
+        scene.background = new THREE.Color('#16181d');
+        setBackdrop();
         ambient = new THREE.AmbientLight(0xffffff, 0.35);
         key = new THREE.DirectionalLight(0xffffff, 2.2);
         // Soft shadows: a falling flap's on the half below it, the drums' on

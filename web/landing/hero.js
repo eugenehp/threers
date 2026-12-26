@@ -1,5 +1,7 @@
 // The landing page's live scene: the threers wasm drawing in the hero, faded
-// in over the grid of demo pictures once its first frame is up. The wasm is
+// in over the grid of demo pictures once its first frame is up. It draws in a
+// worker (hero-worker.js) where the browser can hand one the canvas, and on
+// the page otherwise. The wasm is
 // 3–4 MB over the wire, so it loads only once the page is idle and the hero
 // is on screen, and not at all for reduced motion, Save-Data, a slow
 // connection, a phone or a narrow window; the pictures stay then.
@@ -57,17 +59,66 @@ export function startHero(box, builds = BUILDS) {
     }
     const canvas = box.querySelector('canvas');
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
+    const go = () => {
+        if (leaving) return;
+        start(box, canvas, builds).catch((e) => {
+            if (!(e instanceof Left)) console.info('threers hero: staying on the pictures —', e);
+        });
+    };
     const seen = new IntersectionObserver((entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         seen.disconnect();
-        idle(() => {
-            if (leaving) return;
-            run(box, canvas, builds).catch((e) => {
-                if (!(e instanceof Left)) console.info('threers hero: staying on the pictures —', e);
-            });
-        }, { timeout: 4000 });
+        // A worker takes nothing from the page's thread, so it starts at
+        // once; on the page, once the page is idle. (Safari has no
+        // requestIdleCallback: its stand-in timer held the start 1.2 s.)
+        if (workerCapable(canvas)) go();
+        else idle(go, { timeout: 4000 });
     });
     seen.observe(box);
+}
+
+/// In a worker where the browser can hand it the canvas (OffscreenCanvas):
+/// the wasm, the renderer's start and the frames all stay off the page's
+/// thread. Otherwise, or if the worker fails, on the page, in steps.
+function workerCapable(canvas) {
+    return typeof OffscreenCanvas !== 'undefined' && !!canvas?.transferControlToOffscreen && typeof Worker !== 'undefined';
+}
+
+async function start(box, canvas, builds) {
+    if (workerCapable(canvas)) {
+        const worker = new Worker(new URL('./hero-worker.js', import.meta.url), { type: 'module' });
+        try {
+            await runInWorker(box, canvas, builds, worker);
+            return;
+        } catch (e) {
+            worker.terminate();
+            if (leaving) throw new Left();
+            console.info('threers hero: the worker failed, drawing on the page —', e);
+            // the canvas belongs to the worker now: draw on a fresh one
+            const fresh = canvas.cloneNode(false);
+            canvas.replaceWith(fresh);
+            canvas = fresh;
+        }
+    }
+    await run(box, canvas, builds);
+}
+
+async function runInWorker(box, canvas, builds, worker) {
+    const t0 = performance.now();
+    const { startWorkerRenderer } = await import('/web/worker-renderer.js');
+    const view = await startWorkerRenderer(canvas, null, { worker, init: { wasm: builds[0].wasm }, timeoutMs: 30000 });
+    performance.measure?.('threers hero: worker ready', { start: t0 });
+    view.on('error', (e) => console.info('threers hero:', e));
+    // Pause while scrolled away or in a background tab.
+    let onScreen = true;
+    const tell = () => view.post('visible', [onScreen && !document.hidden]);
+    new IntersectionObserver((e) => { onScreen = e.some((x) => x.isIntersecting); tell(); }).observe(box);
+    document.addEventListener('visibilitychange', tell);
+    const steps = await new Promise((resolve) => view.on('shown', resolve));
+    const now = performance.now();
+    for (const [name, ms] of steps) performance.measure?.(`threers hero: ${name} (in the worker)`, { end: now, duration: ms });
+    performance.measure?.('threers hero: first frame', { start: 0 });
+    box.classList.add('live');
 }
 
 async function load(builds) {

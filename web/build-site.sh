@@ -26,7 +26,12 @@ if [ "${SKIP_BUILD:-}" != "1" ]; then
     # Through their interpreters: not every one is checked in executable.
     # Split into chunks a page loads only when it uses them
     # (web/scripts/split-wasm.mjs).
-    SPLIT=1 VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
+    # WebGL2 compiles shaders translated ahead where there is a recording
+    # (web/glsl/threers_glsl.bin, from the site-media release: see
+    # web/scripts/site-media.sh), and translates them in the browser otherwise.
+    GLSL_FLAG=
+    [ -f web/glsl/threers_glsl.bin ] && GLSL_FLAG=1
+    GLSL=$GLSL_FLAG SPLIT=1 VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
     bash web/build-probe.sh
     bash crates/threers-ocean/build.sh
     bash crates/threers-quadruped/build.sh

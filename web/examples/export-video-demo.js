@@ -7,6 +7,11 @@ import THREE, {
   assertVideoExportAvailable,
   parseVideoFormat,
 } from '/web/threejs-shim.js';
+import { host } from '/web/demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const canvas = document.getElementById('canvas');
 const errEl = document.getElementById('err');

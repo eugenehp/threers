@@ -5,6 +5,11 @@
 
 import THREE, { initThreers } from '../threejs-shim.js';
 import { WebFingerBox } from '../pkg/threers.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
@@ -405,12 +410,13 @@ async function main() {
         $('sheet').innerHTML = box.sheetSvg(sheet, true);
         $('sheet-info').textContent = `${Math.round(w)} × ${Math.round(h)} mm · ${Math.round(used * 100)}% wood`
             + (count > 1 ? ` · ${count} sheets` : '') + (oversize ? ' · larger than the bed' : '');
-        for (const path of $('sheet').querySelectorAll('path[id]')) {
-            const i = Number(path.id.replace('part-', ''));
-            path.addEventListener('pointerenter', () => highlight(i, true));
-            path.addEventListener('pointerleave', () => highlight(i, false));
-        }
     }
+    // The parts on the sheet light up their mesh: listened to on the sheet,
+    // which outlives the markup redrawn into it (and which a worker cannot
+    // query: web/demo-host.js).
+    const partOf = (e) => (/^part-(\d+)$/.exec(e.target?.id ?? '') ?? [])[1];
+    $('sheet').addEventListener('pointerover', (e) => { const i = partOf(e); if (i !== undefined) highlight(Number(i), true); });
+    $('sheet').addEventListener('pointerout', (e) => { const i = partOf(e); if (i !== undefined) highlight(Number(i), false); });
 
     function highlight(i, on) {
         const p = parts[i];
@@ -419,13 +425,7 @@ async function main() {
         statusEl.textContent = on ? box.partName(i) : `${parts.length} parts`;
     }
 
-    const save = (text, name) => {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    };
+    const save = (text, name) => host.download(new Blob([text], { type: 'image/svg+xml' }), name);
     const base = () => `box-${state.width}x${state.depth}x${state.height}-t${state.thickness}`;
     $('download').addEventListener('click', () => save(box.sheetSvg(sheet, false), `${base()}-sheet${sheet + 1}.svg`));
     $('download-all').addEventListener('click', () => {
@@ -435,7 +435,7 @@ async function main() {
     $('share').addEventListener('click', async () => {
         toHash(state);
         try {
-            await navigator.clipboard.writeText(location.href);
+            await host.copyText(location.href);
             $('share').textContent = 'Copied';
         } catch {
             $('share').textContent = 'Link is in the address bar';

@@ -8,6 +8,10 @@
 // Relative paths so the page works under any static server root — served
 // from the repo root, from web/, or from web/examples/ all resolve.
 import THREE, { initThreers } from '../threejs-shim.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a worker.
+const { document, window } = host;
 
 const errEl = document.getElementById('err');
 const statusEl = document.getElementById('status');
@@ -389,9 +393,12 @@ function tileSpecs(crinkle, cells) {
         // not guaranteed to survive past presentation, so a headless screenshot can
         // come back blank even though the frame drew fine; grabbing here instead
         // captures the real pixels.
-        window.__THREERS_GRAB__ = () => {
+        window.__THREERS_GRAB__ = async () => {
             renderer.render(scene, camera);
-            return canvas.toDataURL('image/png');
+            if (canvas.toDataURL) return canvas.toDataURL('image/png');
+            // an OffscreenCanvas, in a worker
+            const blob = await canvas.convertToBlob({ type: 'image/png' });
+            return `data:image/png;base64,${btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())))}`;
         };
 
         let frames = 0;

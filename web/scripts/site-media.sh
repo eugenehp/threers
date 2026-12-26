@@ -6,8 +6,16 @@
 #   would carry) → web/examples/clips/
 # - quadruped.tar: the quadruped robot page's model (a 6.5 MB GLB and its
 #   part list and tree) → web/quadruped/
+# - glsl.tar: the WebGL2 shader recording (threers_glsl.bin) → web/glsl/,
+#   which web/build-site.sh builds the site's wasm with (GLSL=1). Record it in
+#   a real browser, on a Mac (a runner's software GL would not match):
+#     GLSL_RECORD=1 SPLIT=1 VARIANT=full WEBGL=1 SPLATS=1 XR=1 UI=1 bash web/build.sh
+#     node web/scripts/record-glsl.mjs
+#   then upload it, and rebuild the wasm without GLSL_RECORD. Record again
+#   after shaders change: stages the recording lacks are translated in the
+#   browser, as without one.
 #
-#   bash web/scripts/site-media.sh upload [clips|quadruped]   # folders → the release
+#   bash web/scripts/site-media.sh upload [clips|quadruped|glsl]   # folders → the release
 #   bash web/scripts/site-media.sh fetch                      # the release → folders
 #
 # Upload sends the one named, or else each folder that has its files (and
@@ -23,13 +31,14 @@ TAG=site-media
 SETS=(
     "clips.tar web/examples/clips *.mp4"
     "quadruped.tar web/quadruped quadruped-display.glb"
+    "glsl.tar web/glsl threers_glsl.bin"
 )
 
 case "${1:-}" in
 upload)
     if ! gh release view "$TAG" >/dev/null 2>&1; then
         gh release create "$TAG" --title "Site media" --latest=false \
-            --notes "Media for https://threers.dev/ (the video cards' clips, demo models), fetched by the Pages build. Not a release of threers."
+            --notes "Media for https://threers.dev/ (the video cards' clips, demo models, the WebGL2 shader recording), fetched by the Pages build. Not a release of threers."
     fi
     tmp="$(mktemp -d)"
     for set in "${SETS[@]}"; do

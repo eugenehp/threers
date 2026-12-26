@@ -18,18 +18,9 @@
   <canvas id="table"></canvas>
   <div id="status">loading…</div>
   <script type="module">
-    import init, { start } from "../pkg-pool/threers_pool.js";
-
-    const status = document.getElementById("status");
-    try {
-      await init();
-      const backend = await start(document.getElementById("table"), "../pkg-pool/");
-      document.title = `threers — pool (${backend})`;
-      status.hidden = true;
-    } catch (e) {
-      status.textContent = "The table could not start: " + (e?.message ?? e);
-      console.error(e);
-    }
-  </script>
+// in a worker where the browser can draw in one (web/demo-host.js)
+import { runDemo } from '/web/demo-host.js';
+runDemo(new URL('./app.js', import.meta.url), {'canvas': '#table', 'globals': true});
+</script>
 </body>
 </html>

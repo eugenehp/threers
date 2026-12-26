@@ -15498,9 +15498,36 @@ export class FileLoader extends _Loader {
     }
 }
 
+/// A canvas to draw video frames through: the page's kind, or in a worker an
+/// OffscreenCanvas; null where there is neither.
+function _frameCanvas() {
+    if (typeof document !== 'undefined') return document.createElement('canvas');
+    if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(1, 1);
+    return null;
+}
+
+/// A 2D canvas for reading pixels back: an OffscreenCanvas where there is one
+/// (always, in a worker), else a detached <canvas>.
+function _scratchCanvas(width, height) {
+    return typeof OffscreenCanvas === 'function'
+        ? new OffscreenCanvas(width, height)
+        : Object.assign(document.createElement('canvas'), { width, height });
+}
+
 export class ImageLoader extends _Loader {
     load(url, onLoad, _onProgress, onError) {
         this.manager.itemStart(url);
+        // In a worker there is no Image: fetch and decode to an ImageBitmap,
+        // which drawImage and texture uploads take as they take an image.
+        if (typeof Image === 'undefined') {
+            const done = { src: this.path + url };
+            fetch(this.path + url, { mode: 'cors', credentials: this.crossOrigin === 'use-credentials' ? 'include' : 'same-origin' })
+                .then((r) => { if (!r.ok) throw new Error(`${r.status} ${r.statusText}: ${r.url}`); return r.blob(); })
+                .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+                .then((bmp) => { Object.defineProperty(bmp, 'naturalWidth', { value: bmp.width }); Object.defineProperty(bmp, 'naturalHeight', { value: bmp.height }); onLoad?.(bmp); this.manager.itemEnd(url); })
+                .catch((e) => { onError?.(e); this.manager.itemError(url); this.manager.itemEnd(url); });
+            return done;
+        }
         const img = new Image();
         img.crossOrigin = this.crossOrigin;
         img.onload = () => { onLoad?.(img); this.manager.itemEnd(url); };
@@ -15519,8 +15546,7 @@ export class TextureLoader extends _Loader {
         // works — the texture's bytes get populated asynchronously.
         new ImageLoader(this.manager).load(url, (img) => {
             try {
-                const c = document.createElement('canvas');
-                c.width = img.width; c.height = img.height;
+                const c = _scratchCanvas(img.width, img.height);
                 const ctx = c.getContext('2d');
                 ctx.drawImage(img, 0, 0);
                 const data = ctx.getImageData(0, 0, img.width, img.height).data;
@@ -17475,7 +17501,7 @@ export class VideoTexture extends Texture {
         // Frames are drawn through a canvas, top row first — see CanvasTexture.
         this.flipY = true;
         this._topRowFirst = true;
-        this._canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+        this._canvas = _frameCanvas();
         this._ctx = this._canvas ? this._canvas.getContext('2d') : null;
         this.needsUpdate = false;
     }

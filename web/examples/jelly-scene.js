@@ -30,7 +30,8 @@ const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b
 const colorOf = (rgb) => new THREE.Color().setRGB(...rgb);
 
 function tableTexture(name) {
-    const S = 1024, cv = document.createElement('canvas');
+    // an OffscreenCanvas where there is one: this also runs in a worker
+    const S = 1024, cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(S, S) : document.createElement('canvas');
     cv.width = cv.height = S;
     const g = cv.getContext('2d', { willReadFrequently: name === 'marble' });
     g.fillStyle = TABLES[name].color; g.fillRect(0, 0, S, S);

@@ -29,7 +29,11 @@
             </div>
         </section>
     </div>
-    <script type="module" src="/web/examples/controls-threers-demo.js"></script>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('/web/examples/controls-threers-demo.js', import.meta.url), {'canvas': '#canvas'});
+    </script>
     <script type="module">
     import { initCodePanel } from '/web/examples/controls-code-panel.js';
 

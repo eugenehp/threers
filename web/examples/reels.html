@@ -215,6 +215,10 @@
       </div>
     </aside>
   </div>
-  <script type="module" src="/web/examples/reels-demo.js"></script>
+  <script type="module">
+      // in a worker where the browser can draw in one (web/demo-host.js)
+      import { runDemo } from '/web/demo-host.js';
+      runDemo(new URL('/web/examples/reels-demo.js', import.meta.url), {'canvas': '#canvas', 'select': ['#inspector details', '#inspector output']});
+  </script>
 </body>
 </html>

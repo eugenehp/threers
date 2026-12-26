@@ -5,6 +5,11 @@ import initProbe, {
     probe_in_channels,
     cornell_orbit_camera,
 } from '../pkg-probe/threers_probe.js';
+import { host } from '../demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document } = host;
 
 const ASSETS = '../assets/probe';
 const FOV = 40;
@@ -57,10 +62,12 @@ function addTile(planar, side, label) {
     const canvas = document.createElement('canvas');
     const cap = document.createElement('figcaption');
     cap.textContent = label;
+    // drawn before it is appended: in a worker, what is shown is a copy of
+    // the canvas when appended (web/demo-host.js)
+    drawPlanarTo(canvas, planar, side);
     fig.appendChild(canvas);
     fig.appendChild(cap);
     tilesEl.appendChild(fig);
-    drawPlanarTo(canvas, planar, side);
 }
 
 function planarSlice(planar, side, ch0 = 0) {

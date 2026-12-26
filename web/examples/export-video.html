@@ -65,6 +65,10 @@
     Uses <code>VideoExporter.from(...).gif().frames(n).download('cube')</code>
     (<code>threers/video-export.js</code> for buffer-only encode).
   </p>
-  <script type="module" src="/web/examples/export-video-demo.js"></script>
+  <script type="module">
+      // in a worker where the browser can draw in one (web/demo-host.js)
+      import { runDemo } from '/web/demo-host.js';
+      runDemo(new URL('/web/examples/export-video-demo.js', import.meta.url), {'canvas': '#canvas'});
+  </script>
 </body>
 </html>

@@ -115,6 +115,14 @@ node web/scripts/record-glsl.mjs        # each example page, in WebGL2 → web/g
 GLSL=1 ./web/build.sh                   # ships it as pkg/threers_glsl.bin
 ```
 
+The site (`web/build-site.sh`) builds with the recording when
+`web/glsl/threers_glsl.bin` exists. The Pages build fetches it from the
+`site-media` release (`bash web/scripts/site-media.sh upload glsl` publishes
+it). Record it on a Mac in a real browser, not on a runner's software GL, and
+again after shaders change. Stages a recording lacks are translated in the
+browser, as with no recording at all. The examples draw in workers, so
+`record-glsl.mjs` opens them with `?gl=1`.
+
 `initThreers` fetches `threers_glsl.bin` from beside the wasm, in parallel
 with the wasm, and installs it before any renderer is made. `{ glsl: url }`
 names another file and `{ glsl: false }` skips it. A WGSL module in the
@@ -272,6 +280,49 @@ serveRenderer(async ({ canvas, width, height }) => {
   return { renderer, camera, frame() { renderer.render(scene, camera); }, handlers: { loadTile(id, bytes) { /* … */ } } };
 });
 ```
+
+**An example's own module in a worker.** `demo-host.js` runs a page's
+existing module in a worker with few changes, which is how the gallery's
+examples and the landing page's scene draw: the wasm, the scene and every
+frame stay off the page's thread.
+
+```html
+<script type="module">
+  import { runDemo } from '/web/demo-host.js';
+  runDemo(new URL('./materials-demo.js', import.meta.url), { canvas: '#canvas' });
+</script>
+```
+
+```js
+// materials-demo.js: the page's DOM through `host`
+import { host } from '../demo-host.js';
+const { document, window } = host;
+```
+
+The page's canvases go to the worker. There they stand in for the elements
+too: size, style, pointer, wheel and key events. So `OrbitControls` and the
+other controls work on them unchanged. The bridge to the page carries:
+
+- elements by id: what they held when the page started or with their last
+  event, property and style writes, classes, children and listeners;
+- `document.createElement`, `window` events, `matchMedia`, `location`,
+  `history` and `localStorage`;
+- `ResizeObserver` and `IntersectionObserver`;
+- `host.download`, `host.copyText` and `host.cssVar`.
+
+Selector lists (`select`) and media queries (`media`) are declared to
+`runDemo`. What only the page can do, such as Web Audio, goes through
+`handlers` and `host.send`/`host.call` (`jelly.html` plays its sounds that way).
+A read the bridge does not carry throws, naming the element and property.
+Without OffscreenCanvas, or when the module fails while starting in the worker,
+the same module runs on the page, with `host` the real page. `?worker=0`
+forces that, and `?gl=1` gives the worker WebGL2.
+`globalThis.__threersDemo` says which ran (`{ inWorker, why }`). Test hooks
+set on `window.__…` in the worker are set on the page too, with functions as
+async stand-ins.
+
+Over plain http, Safari has no WebGPU but draws WebGL2 in the worker. Over
+https or localhost, Safari and Chrome use WebGPU there.
 
 **A gzipped wasm.** A static host that serves `threers_bg.wasm.gz` as plain
 bytes (no `Content-Encoding`) can still be used directly:

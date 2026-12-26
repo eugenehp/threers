@@ -16,6 +16,11 @@ import THREE, { initThreers, captureSceneFrames, OrbitControls } from '/web/thre
 import { reelsUsda, usdzArchive } from '/web/examples/reels-usdz.js';
 // The streaming GIF writer is only in builds with the encoders, so it is looked up.
 import * as wasm from '/web/pkg/threers.js';
+import { host } from '/web/demo-host.js';
+
+// The page's DOM: the page itself, or a bridge to it when this runs in a
+// worker (web/demo-host.js).
+const { document, window } = host;
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
