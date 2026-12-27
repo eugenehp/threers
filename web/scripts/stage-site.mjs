@@ -110,15 +110,17 @@ function copyTree(src, dst, rel = '') {
       // CDN; and the Node tooling that builds and tests these pages.
       if (r === 'connectome' || r === 'scripts') continue;
       // Models and data from the site-media release (site-media.sh), fetched
-      // on the Pages runner too. Only the tables the chip floorplan page
-      // reads go in; the models and textures are for native examples (the
-      // page draws boxes without them) and stay out of the site.
+      // on the Pages runner too. What the chip floorplan page reads goes in:
+      // three tables and the package and die models (it draws boxes without
+      // them). The rest — the other models, the board textures — are for the
+      // native examples and stay out of the site.
       if (r === 'workstation') {
-        for (const name of ['floorplan.json', 'solids.json', 'wiring.json']) {
-          const table = path.join(src, ent.name, 'data', name);
-          if (!fs.existsSync(table)) continue;
-          fs.mkdirSync(path.join(dst, r, 'data'), { recursive: true });
-          fs.copyFileSync(table, path.join(dst, r, 'data', name));
+        const pageFiles = ['data/floorplan.json', 'data/solids.json', 'data/wiring.json', 'models/package.glb', 'models/die.glb'];
+        for (const name of pageFiles) {
+          const file = path.join(src, ent.name, name);
+          if (!fs.existsSync(file)) continue;
+          fs.mkdirSync(path.dirname(path.join(dst, r, name)), { recursive: true });
+          fs.copyFileSync(file, path.join(dst, r, name));
         }
         continue;
       }
