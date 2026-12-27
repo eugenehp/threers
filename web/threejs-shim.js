@@ -12967,6 +12967,16 @@ export class PerspectiveCamera extends Camera {
         if (typeof this._w.setShift === 'function') {
             this._w.setShift(m[32], 0);
         }
+        // A view offset moves and crops the frustum in ways fov, aspect and
+        // the lens shift don't carry: the wasm camera takes this matrix whole.
+        // Cleared only when set here (a Reflector sets its own).
+        if (this.view?.enabled && this._w.setProjectionOverride) {
+            this._w.setProjectionOverride(Float32Array.from(m.slice(0, 16)));
+            this._wholeProjection = true;
+        } else if (this._wholeProjection) {
+            this._w.clearProjectionOverride?.();
+            this._wholeProjection = false;
+        }
         return this;
     }
 }

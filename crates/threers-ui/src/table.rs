@@ -85,7 +85,8 @@
 //! input.set_focus(&mut ui, &mut s, Some(t.table));
 //! input.simulate_keystrokes(&mut ui, &mut s, "down shift-down shift-down").unwrap();
 //! assert_eq!(s.picked.rows().collect::<Vec<_>>(), [0, 1, 2]);
-//! input.simulate_keystrokes(&mut ui, &mut s, "f2 cmd-a x enter").unwrap();
+//! // `secondary-a`: select-all, Cmd-A on a Mac and Ctrl-A elsewhere
+//! input.simulate_keystrokes(&mut ui, &mut s, "f2 secondary-a x enter").unwrap();
 //! assert_eq!(s.rows[2][0], "x");
 //! ```
 

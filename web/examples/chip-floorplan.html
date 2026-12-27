@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>chip floorplan — threers</title>
+    <meta name="description" content="A two-die SoC package to scale: 138 measured function blocks on a CPU die and a GPU die, coloured by function, with silicon area per function. WebGPU or WebGL2.">
+    <link rel="modulepreload" href="../demo-host.js">
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: #020203; color: #e6e8ee;
+            font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        header {
+            display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+            padding: 14px 20px; border-bottom: 1px solid #1e2129;
+        }
+        h1 { font-size: 16px; margin: 0; font-weight: 650; }
+        h1 .tag { color: #7d879c; font-weight: 400; }
+        #status { color: #7d879c; font-size: 12px; }
+        nav { margin-left: auto; display: flex; gap: 14px; }
+        nav a { color: #6ea8fe; text-decoration: none; font-size: 13px; }
+        nav a:hover { text-decoration: underline; }
+        .stage { position: relative; }
+        #c { display: block; width: 100%; height: calc(100vh - 53px); min-height: 420px; touch-action: none; }
+        .panel {
+            position: absolute; top: 16px; left: 16px; width: 330px; max-width: calc(100% - 32px);
+            background: rgba(10, 11, 14, 0.78); border: 1px solid #1e2129; border-radius: 12px;
+            padding: 14px 16px; backdrop-filter: blur(6px);
+            max-height: calc(100% - 32px); overflow: auto; z-index: 3;
+        }
+        .panel p { margin: 0 0 10px; color: #a1a1a6; font-size: 12.5px; }
+        .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+        button, label {
+            font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: 6px;
+            border: 1px solid #2a2f3c; background: #161a23; color: #e6e8ee;
+        }
+        button { cursor: pointer; }
+        button:hover { background: #1d2230; }
+        button.active { border-color: #6ea8fe; background: #1a2740; }
+        label { display: inline-flex; gap: 8px; align-items: center; }
+        label input[type=range] { width: 110px; }
+        label input[type=checkbox] { margin: 0; }
+        #legend { display: flex; flex-direction: column; gap: 2px; margin: 0 -6px; }
+        #legend .row {
+            display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: center;
+            width: 100%; text-align: left; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px;
+            background: none; transition: opacity .2s, background .2s;
+        }
+        #legend .row:hover { background: #161a23; }
+        #legend .row.on { border-color: #2a2f3c; background: #161a23; }
+        #legend .row.off { opacity: .38; }
+        #legend .sw { width: 12px; height: 12px; border-radius: 3px; }
+        #legend .num { color: #a1a1a6; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+        #legend .num small { display: inline-block; width: 34px; color: #6b7385; font-size: 11px; }
+        .hint { margin: 10px 0 0; color: #6b7385; font-size: 11.5px; }
+        .modes { display: flex; gap: 6px; margin-bottom: 12px; }
+        .modes button { flex: 1; }
+        .controls.foot { margin: 12px 0 0; }
+        button:disabled { opacity: .4; cursor: default; }
+        #layers { display: flex; flex-direction: column; gap: 1px; margin: 0 -6px; max-height: 42vh; overflow: auto; }
+        #layers .row {
+            display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: center;
+            width: 100%; text-align: left; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px; background: none;
+        }
+        #layers .row:hover { background: #161a23; }
+        #layers .row.on { border-color: #2a2f3c; background: #161a23; }
+        #layers .row.off { opacity: .38; }
+        #layers .sw { width: 12px; height: 12px; border-radius: 3px; }
+        #layers .num { color: #a1a1a6; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        #layers .num small { display: inline-block; width: 30px; text-align: right; color: #6b7385; font-size: 11px; }
+        #tip .tag { color: #7d879c; font-size: 11px; margin-top: 3px; }
+        .lab.small { font-size: 10px; padding: 1px 5px; letter-spacing: .03em; text-transform: none; }
+        .lab.side { transform-origin: left center; }
+        #tip {
+            position: absolute; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 4;
+            display: flex; flex-direction: column; gap: 1px; max-width: 250px;
+            padding: 8px 10px; border-radius: 8px; border: 1px solid #2a2f3c;
+            background: rgba(12, 14, 19, 0.92); font-size: 12px; color: #a1a1a6; backdrop-filter: blur(6px);
+        }
+        #tip b { color: #e6e8ee; font-weight: 600; }
+        .lab {
+            position: absolute; top: 0; left: 0; pointer-events: none; transform: translate(-9999px, 0);
+            font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #c9d1e0;
+            padding: 2px 7px; border-radius: 4px; background: rgba(6, 7, 10, 0.6); border: 1px solid #252a35;
+            white-space: nowrap;
+        }
+        #err { color: #ff8080; white-space: pre-wrap; font-size: 12px; margin-top: 8px; }
+        @media (max-width: 640px) { .panel { position: static; width: auto; max-width: none; margin: 12px; } }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>threers <span class="tag">· chip floorplan</span></h1>
+        <span id="status">loading wasm…</span>
+        <nav>
+            <a href="./index.html">all examples</a>
+            <a href="../index.html">home</a>
+        </nav>
+    </header>
+    <div class="stage" id="stage">
+        <canvas id="c"></canvas>
+        <div id="tip"></div>
+        <div class="panel" id="panel">
+            <div class="modes">
+                <button id="mode-package" class="active">package · mm</button>
+                <button id="mode-nano">transistors · nm</button>
+            </div>
+            <div id="pane-package">
+                <p id="summary">A two-die SoC package to scale, in millimetres: substrate, interposer,
+                    a CPU die and a GPU die, four DRAM stacks and the function blocks on the dies.</p>
+                <div class="controls">
+                    <button id="view-orbit" class="active">3D</button>
+                    <button id="view-plan">plan</button>
+                    <button id="view-close">close up</button>
+                    <label>lift <input id="lift" type="range" min="0" max="3" step="0.05" value="0"></label>
+                </div>
+                <div class="controls" id="model-layers" style="display:none">
+                    <label><input id="show-tint" type="checkbox" checked> colour by function</label>
+                    <label><input id="show-backs" type="checkbox"> silicon backs</label>
+                    <label><input id="show-lid" type="checkbox"> lid</label>
+                </div>
+                <div id="legend"></div>
+            </div>
+            <div id="pane-nano" style="display:none">
+                <p id="nano-summary"></p>
+                <div class="controls">
+                    <button id="view-nano" class="active">3D</button>
+                    <button id="view-nanoTop">section</button>
+                </div>
+                <div id="layers"></div>
+                <p class="hint">Hover a layer for its sizes and how well each is known; click a row to show it alone. The tag beside each is how its numbers were found.</p>
+            </div>
+            <div class="controls foot">
+                <label><input id="labels" type="checkbox" checked> labels</label>
+            </div>
+            <div id="err"></div>
+        </div>
+    </div>
+    <script type="module">
+        // The canvas goes to a worker, where ./chip-floorplan-demo.js draws in it.
+        // ?gl=1 draws with WebGL2; ?worker=0 on the page.
+        import { runDemo } from '../demo-host.js';
+        runDemo(new URL('./chip-floorplan-demo.js', import.meta.url), { canvas: '#c' });
+    </script>
+</body>
+</html>

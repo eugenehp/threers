@@ -267,9 +267,10 @@ fn a_combo_box_offers_picks_and_takes_free_text() {
         "exactly what is typed: nothing to offer"
     );
     assert_eq!(input.focused(), Some(c.field));
-    // Anything can be typed.
+    // Anything can be typed. (`secondary`: select-all is Cmd-A on a Mac and
+    // Ctrl-A elsewhere, as the field reads it.)
     input
-        .simulate_keystrokes(&mut ui, &mut s, "cmd-a b e r n")
+        .simulate_keystrokes(&mut ui, &mut s, "secondary-a b e r n")
         .unwrap();
     assert_eq!(s.city, "bern");
     assert!(c.shown(&ui).is_empty());

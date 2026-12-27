@@ -2,7 +2,9 @@
 
 use crate::math::Color;
 use crate::postprocessing::context::{kinds, Dest, Fx, PassContext};
-use crate::postprocessing::params::{assign_array, assign_f32, ParamInfo, ParamKind, ParamValue};
+use crate::postprocessing::params::{
+    assign_array, assign_bool, assign_f32, ParamInfo, ParamKind, ParamValue,
+};
 use crate::postprocessing::pass::{pass_common, Pass, PassState};
 use crate::postprocessing::target::Target;
 use crate::renderer::PostFxBlend;
@@ -37,6 +39,12 @@ pub struct UnrealBloomPass {
     /// 0.5: half, a quarter of the fill for a blur that loses nothing
     /// visible). Kept across the composer's `setSize`.
     pub resolution_scale: f32,
+    /// Round glow: the separable blur samples its Gaussian out to 3σ instead of three.js's 1σ
+    /// (whose nearly flat weights blur a bright point into a square). Off: three.js.
+    pub gaussian: bool,
+    /// Keep the frame's alpha: add the glow with its own coverage as alpha, so a transparent
+    /// canvas stays transparent where nothing glows (three.js makes it opaque). Off: three.js.
+    pub preserve_alpha: bool,
     /// The size the composer last gave, before the scale.
     base: (u32, u32),
     width: u32,
@@ -57,6 +65,8 @@ impl UnrealBloomPass {
             clear_color: Color::BLACK,
             tint_colors: [[1.0; 3]; N_MIPS],
             resolution_scale: 1.0,
+            gaussian: false,
+            preserve_alpha: false,
             base: (width.max(1), height.max(1)),
             width: width.max(1),
             height: height.max(1),
@@ -148,6 +158,7 @@ impl Pass for UnrealBloomPass {
         // 2. Blur each mip from the last.
         let mut input = bright;
         let mut verticals = Vec::with_capacity(N_MIPS);
+        let reach = if self.gaussian { 3.0 } else { 1.0 };
         for i in 0..N_MIPS {
             let (w, h) = sizes[i];
             let k = KERNEL_SIZES[i] as f32;
@@ -155,7 +166,7 @@ impl Pass for UnrealBloomPass {
             ctx.fx(
                 Fx::new(kinds::BLOOM_BLUR)
                     .input(&input)
-                    .p2([k, 1.0, 0.0, 0.0])
+                    .p2([k, 1.0, 0.0, reach])
                     .clear_color(transparent),
                 Dest::Target(&hz),
             );
@@ -163,7 +174,7 @@ impl Pass for UnrealBloomPass {
             ctx.fx(
                 Fx::new(kinds::BLOOM_BLUR)
                     .input(&hz)
-                    .p2([k, 0.0, 1.0, 0.0])
+                    .p2([k, 0.0, 1.0, reach])
                     .clear_color(transparent),
                 Dest::Target(&vt),
             );
@@ -201,7 +212,14 @@ impl Pass for UnrealBloomPass {
         );
 
         // 4. Add it over the input — `AdditiveBlending`, straight alpha.
-        let add = Fx::copy(&composite, 1.0).blend(PostFxBlend::AddAlpha);
+        let add = if self.preserve_alpha {
+            Fx::new(kinds::BLOOM_COMPOSITE)
+                .input(&composite)
+                .p2([0.0, 0.0, 0.0, 0.0])
+                .blend(PostFxBlend::Add)
+        } else {
+            Fx::copy(&composite, 1.0).blend(PostFxBlend::AddAlpha)
+        };
         match stand_in {
             Some(s) => {
                 ctx.fx(add, Dest::StandIn(&s));
@@ -218,6 +236,8 @@ impl Pass for UnrealBloomPass {
             ParamInfo::prop("threshold", ParamKind::Float),
             ParamInfo::prop("resolution", ParamKind::Vec2),
             ParamInfo::prop("resolutionScale", ParamKind::Float),
+            ParamInfo::prop("gaussian", ParamKind::Bool),
+            ParamInfo::prop("preserveAlpha", ParamKind::Bool),
             ParamInfo::prop("clearColor", ParamKind::Color),
             ParamInfo::prop("bloomTintColors", ParamKind::Floats),
         ]
@@ -230,6 +250,8 @@ impl Pass for UnrealBloomPass {
             "threshold" => ParamValue::Float(self.threshold),
             "resolution" => ParamValue::Vec2(self.resolution),
             "resolutionScale" => ParamValue::Float(self.resolution_scale),
+            "gaussian" => ParamValue::Bool(self.gaussian),
+            "preserveAlpha" => ParamValue::Bool(self.preserve_alpha),
             "clearColor" => {
                 ParamValue::Color([self.clear_color.r, self.clear_color.g, self.clear_color.b])
             }
@@ -251,6 +273,8 @@ impl Pass for UnrealBloomPass {
                 self.apply_scale();
                 ok
             }
+            "gaussian" => assign_bool(&mut self.gaussian, &value),
+            "preserveAlpha" => assign_bool(&mut self.preserve_alpha, &value),
             "clearColor" => value
                 .as_array::<3>()
                 .map(|c| self.clear_color = Color::new(c[0], c[1], c[2]))

@@ -314,6 +314,88 @@ fn unreal_bloom_glows_round_bright_areas() {
     );
 }
 
+/// `gaussian`: a bright point's glow is round. With three.js's 1σ cut the blur is nearly a
+/// box, so at the same distance a diagonal neighbour glows clearly more than one straight
+/// across (square isolines); sampled out to 3σ the two come out close.
+#[test]
+fn unreal_bloom_gaussian_rounds_a_point() {
+    let Some(mut r) = rig("unreal bloom gaussian") else {
+        return;
+    };
+    let mut scene = Scene::new();
+    scene.background = Color::BLACK;
+    // a small, very bright source (HDR: far above the threshold) in the centre
+    let mut m = BasicMaterial::new(Color::new(40.0, 40.0, 40.0));
+    m.tone_mapped = false;
+    scene.add(Object3D::mesh(Mesh::new(
+        PlaneGeometry::new(0.1, 0.1),
+        m.into(),
+    )));
+    let mut run = |gaussian: bool| {
+        let mut p = UnrealBloomPass::new(W, H, 1.0, 1.0, 0.5);
+        assert!(p.set("gaussian", ParamValue::Bool(gaussian)));
+        r.frame(&mut scene, &front(), vec![Box::new(p)])
+    };
+    let (boxy, round) = (run(false), run(true));
+    // centre (32, 32): 8 px straight across vs (6, 6) diagonally (8.5 px, a little further,
+    // so a round glow gives the diagonal slightly *less*). Close to the source, before the
+    // wide mips' haze evens everything out.
+    let squareness = |b: &[u8]| {
+        let axial = (px(b, 40, 32)[0] as f32 + px(b, 32, 40)[0] as f32) / 2.0;
+        let diag = px(b, 38, 38)[0] as f32;
+        diag / axial.max(1.0)
+    };
+    let (sb, sr) = (squareness(&boxy), squareness(&round));
+    assert!(sr < sb, "gaussian is not rounder: {sr} vs {sb}");
+    assert!(
+        sr <= 1.05,
+        "gaussian glow is still square: diagonal/axial {sr}"
+    );
+}
+
+/// `preserveAlpha` changes only the alpha: on an opaque frame the colour is three.js's.
+#[test]
+fn unreal_bloom_preserve_alpha_keeps_the_colour() {
+    let Some(mut r) = rig("unreal bloom preserve alpha") else {
+        return;
+    };
+    let (mut scene, _) = square(Color::new(0.02, 0.02, 0.02));
+    let plain = r.frame(
+        &mut scene,
+        &front(),
+        vec![Box::new(UnrealBloomPass::new(W, H, 1.5, 0.0, 0.5))],
+    );
+    let mut p = UnrealBloomPass::new(W, H, 1.5, 0.0, 0.5);
+    assert!(p.set("preserveAlpha", ParamValue::Bool(true)));
+    let kept = r.frame(&mut scene, &front(), vec![Box::new(p)]);
+    let worst = plain
+        .chunks(4)
+        .zip(kept.chunks(4))
+        .map(|(a, b)| {
+            (0..3)
+                .map(|c| (a[c] as i32 - b[c] as i32).abs())
+                .max()
+                .unwrap()
+        })
+        .max()
+        .unwrap();
+    assert!(worst <= 3, "colour changed by up to {worst}");
+}
+
+/// `premultipliedAlpha` leaves an opaque frame exactly as three.js's OutputPass makes it.
+#[test]
+fn output_pass_premultiplied_alpha_keeps_opaque_frames() {
+    let Some(mut r) = rig("output premultiplied") else {
+        return;
+    };
+    let (mut scene, _) = square(Color::new(0.2, 0.1, 0.05));
+    let plain = r.frame(&mut scene, &front(), vec![Box::new(OutputPass::new())]);
+    let mut p = OutputPass::new();
+    assert!(p.set("premultipliedAlpha", ParamValue::Bool(true)));
+    let kept = r.frame(&mut scene, &front(), vec![Box::new(p)]);
+    assert_eq!(differ(&plain, &kept), 0, "an opaque frame changed");
+}
+
 /// Every SSAOPass output draws something of its own: Depth the linearised
 /// depth (it used to copy a target nothing rendered), Normal the normals,
 /// SSAO and Blur the occlusion, Default the beauty darkened in the crease.

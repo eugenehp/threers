@@ -615,6 +615,14 @@ name = "charts_3d"
 required-features = ["captions"]
 
 [[example]]
+name = "chip_floorplan"
+required-features = ["captions"]
+
+[[example]]
+name = "workstation_teardown"
+required-features = ["captions"]
+
+[[example]]
 name = "fluid_render"
 required-features = ["fluid"]
 

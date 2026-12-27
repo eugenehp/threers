@@ -156,7 +156,10 @@ fn fx_bloom_blur(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
     let inv_size = 1.0 / res;
     var weight_sum = 0.39894 / kf;
     var diffuse_sum = fx_tex(uv).rgb * weight_sum;
-    for (var i: i32 = 1; i < kernel; i = i + 1) {
+    // params2.w: tap reach in sigmas. 0/1 is three.js (cut at 1σ: nearly flat weights, so a
+    // bright point blurs into a square); 3 samples the same Gaussian out to 3σ, which is round.
+    let taps = kernel * max(1, i32(u.params2.w + 0.5));
+    for (var i: i32 = 1; i < taps; i = i + 1) {
         let x = f32(i);
         let w = 0.39894 * exp(-0.5 * x * x / (kf * kf)) / kf;
         // Symmetric, so the GL +y needs no flip.
@@ -176,6 +179,16 @@ fn fx_bloom_blur(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
 fn fx_bloom_composite(uv: vec2<f32>) -> vec4<f32> {
     let first = u32(u.params2.z + 0.5);
     let count = u32(u.params2.w + 0.5);
+    // count 0: `preserveAlpha`'s final add. The colour is what AddAlpha would add (rgb · a);
+    // the alpha is the glow's own coverage, so pixels without glow stay transparent. Drawn
+    // with plain additive blending.
+    if (count == 0u) {
+        // fx_raw first, as the default path's copy does: onto the display that clamps the
+        // composite (alpha included) before the blend multiplies by alpha
+        let c = fx_raw(fx_tex(uv));
+        let rgb = c.rgb * c.a;
+        return fx_raw(vec4<f32>(rgb, clamp(max(rgb.r, max(rgb.g, rgb.b)), 0.0, 1.0)));
+    }
     var acc = vec4<f32>(0.0);
     for (var j: u32 = 0u; j < 3u; j = j + 1u) {
         if (j >= count) {
@@ -919,15 +932,27 @@ fn fx_srgb_oetf(c: vec3<f32>) -> vec3<f32> {
     );
 }
 
-// 64: OutputShader. params2: toneMapping, toneMappingExposure, SRGB_TRANSFER.
+// 64: OutputShader. params2: toneMapping, toneMappingExposure, SRGB_TRANSFER,
+// premultipliedAlpha (threers). With it, a pixel of alpha a < 1 is un-premultiplied,
+// tone-mapped and encoded, then premultiplied again — tone mapping and the sRGB curve lift
+// faint colours, and done on premultiplied values they push colour above alpha. Opaque
+// pixels (a = 1) come out exactly as without it.
 fn fx_output(uv: vec2<f32>) -> vec4<f32> {
     var c = fx_tex(uv);
-    let rgb = fx_tone_map(c.rgb, u32(u.params2.x + 0.5), u.params2.y);
-    c = vec4<f32>(rgb, c.a);
-    if (u.params2.z > 0.5) {
-        c = vec4<f32>(fx_srgb_oetf(c.rgb), c.a);
+    let premul = u.params2.w > 0.5 && c.a < 1.0;
+    let a = clamp(c.a, 0.0, 1.0);
+    var base = c.rgb;
+    if (premul) {
+        base = c.rgb / max(a, 1e-4);
     }
-    return fx_raw(c);
+    var rgb = fx_tone_map(base, u32(u.params2.x + 0.5), u.params2.y);
+    if (u.params2.z > 0.5) {
+        rgb = fx_srgb_oetf(rgb);
+    }
+    if (premul) {
+        rgb = min(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * a, vec3<f32>(a));
+    }
+    return fx_raw(vec4<f32>(rgb, c.a));
 }
 
 // ---- 65: MaskPass --------------------------------------------------------
@@ -1502,13 +1527,21 @@ fn fx_god_rays(uv: vec2<f32>, frag: vec2<f32>) -> vec4<f32> {
 // added to `input_tex` in linear light — the last step of GodRaysPass,
 // LensFlarePass and HalationPass.
 // params2.w: how much a lens-dirt texture in `normal_tex` modulates it.
+// params3.x: alpha from what is added too (0 for the passes that leave it 0).
 fn fx_add_scaled(uv: vec2<f32>) -> vec4<f32> {
     let c = fx_tex(uv);
     var k = u.params2.rgb;
     if (u.params2.w > 0.0) {
         k = k * mix(vec3<f32>(1.0), fx_normal_tex(uv).rgb, u.params2.w);
     }
-    return fx_raw(vec4<f32>(c.rgb + k * fx_depth_tex(uv).rgb, c.a));
+    let add = k * fx_depth_tex(uv).rgb;
+    var a = c.a;
+    // params3.x (threers, GodRaysPass.preserveAlpha): what is added also covers, so it shows
+    // over a transparent frame and the pixel stays valid premultiplied (colour ≤ alpha)
+    if (u.params3.x > 0.5) {
+        a = clamp(max(a, max(add.r, max(add.g, add.b))), 0.0, 1.0);
+    }
+    return fx_raw(vec4<f32>(c.rgb + add, a));
 }
 
 // ---- 93-94: threers's own: LensFlarePass ---------------------------------

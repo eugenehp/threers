@@ -28,6 +28,14 @@ function extract(name) {
     assert.ok(from !== -1 && to > from, 'the Color section is missing from the shim');
     return shim.slice(from, to).replace(/^export /gm, '');
   }
+  // `WebGLRenderer.create` refuses to start after a wasm panic: the shim's
+  // panic state and the helpers around it, as one section.
+  if (name === '_panic') {
+    const from = shim.indexOf('\nlet _panic = null;');
+    const to = shim.indexOf('\nexport function threersPanic(');
+    assert.ok(from !== -1 && to > from, 'the panic section is missing from the shim');
+    return shim.slice(from, to);
+  }
   const heads = [`export class ${name} `, `class ${name} `, `export function ${name}(`,
     `function ${name}(`, `const ${name} =`];
   let start = -1;
@@ -63,6 +71,8 @@ class WebColor {
 }
 class WebRenderer {
   static async new(canvas) { const r = new WebRenderer(); r.canvas = canvas; return r; }
+  // WebGL2 (no navigator.gpu, as in Node) starts lazy: the same stand-in.
+  static async newLazy(canvas) { return WebRenderer.new(canvas); }
 }
 for (const m of ['setSize', 'setPixelRatio', 'setViewport', 'resetViewport', 'setScissor',
   'setScissorTest', 'setAutoClear', 'setMsaa', 'setToneMapping', 'render',
@@ -89,7 +99,7 @@ class Matrix4 {
   makeTranslation(x, y, z) { this.elements = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]; return this; }
 }
 const src = [
-  'Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
+  '_panic', 'Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
   '_clearColorHex', '_liveRenderers', '_forEachRenderer', '_lodReadBack', 'WebGLRenderer', ...ATTRIBUTE_HELPERS, '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry',
 ].map(extract).join('\n');
 // `Color` computes in Rust: the shim's kernels from a real wasm build.

@@ -109,6 +109,19 @@ function copyTree(src, dst, rel = '') {
       // Served by its own API server (`crates/threers-connectome`), not a
       // CDN; and the Node tooling that builds and tests these pages.
       if (r === 'connectome' || r === 'scripts') continue;
+      // Models and data from the site-media release (site-media.sh), fetched
+      // on the Pages runner too. Only the tables the chip floorplan page
+      // reads go in; the models and textures are for native examples (the
+      // page draws boxes without them) and stay out of the site.
+      if (r === 'workstation') {
+        for (const name of ['floorplan.json', 'solids.json', 'wiring.json']) {
+          const table = path.join(src, ent.name, 'data', name);
+          if (!fs.existsSync(table)) continue;
+          fs.mkdirSync(path.join(dst, r, 'data'), { recursive: true });
+          fs.copyFileSync(table, path.join(dst, r, 'data', name));
+        }
+        continue;
+      }
       if (r === 'assets/earth') {
         // Fetched imagery, not ours to ship; keep the attribution.
         const credits = path.join(src, ent.name, 'CREDITS');

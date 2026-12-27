@@ -25,6 +25,14 @@ function extract(name) {
     assert.ok(from !== -1 && to > from, 'the Color section is missing from the shim');
     return shim.slice(from, to).replace(/^export /gm, '');
   }
+  // `WebGLRenderer.create` refuses to start after a wasm panic: the shim's
+  // panic state and the helpers around it, as one section.
+  if (name === '_panic') {
+    const from = shim.indexOf('\nlet _panic = null;');
+    const to = shim.indexOf('\nexport function threersPanic(');
+    assert.ok(from !== -1 && to > from, 'the panic section is missing from the shim');
+    return shim.slice(from, to);
+  }
   const heads = [`export class ${name} `, `class ${name} `, `export function ${name}(`,
     `function ${name}(`, `const ${name} =`];
   let start = -1;
@@ -61,6 +69,8 @@ class WebColor { static fromHex(hex) { const c = new WebColor(); c.hex = hex; re
 class WebRenderer {
   constructor() { this.shadowMapAutoUpdate = true; this.shadowMapNeedsUpdate = false; }
   static async new(canvas) { const r = new WebRenderer(); r.canvas = canvas; return r; }
+  // WebGL2 (no navigator.gpu, as in Node) starts lazy: the same stand-in.
+  static async newLazy(canvas) { return WebRenderer.new(canvas); }
   setToneMapping() {} setSize() {} setPixelRatio() {}
 }
 class WebVector2 {} class WebVector3 {} class WebVector4 {} class WebBox3 {}
@@ -71,7 +81,7 @@ const _optional = { WebQuadView };
 // `renderer.xr`: a session that never starts, which is all these tests see of it.
 class WebXRManager { constructor() { this._x = null; this.isPresenting = false; } }
 
-const src = ['Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
+const src = ['_panic', 'Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
   '_clearColorHex', '_liveRenderers', '_forEachRenderer', 'WebGLRenderer', 'QuadView'].map(extract).join('\n');
 // `Color` computes in Rust: the shim's kernels from a real wasm build.
 const K = await shimKernels();

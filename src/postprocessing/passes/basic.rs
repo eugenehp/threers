@@ -491,6 +491,10 @@ impl ShaderKind {
                 ("toneMappingExposure", Float(1.0)),
                 ("toneMapping", Int(0)),
                 ("srgbTransfer", Bool(true)),
+                // threers: the frame is premultiplied (a transparent canvas): tone-map the
+                // un-premultiplied colour and premultiply again, so colour never exceeds alpha
+                // (an invalid premultiplied pixel, which Safari shows as garbage). Off: three.js.
+                ("premultipliedAlpha", Bool(false)),
             ],
             Self::Invert => vec![("amount", Float(1.0))],
             Self::BrightnessContrast => vec![("brightness", Float(0.0)), ("contrast", Float(0.0))],
@@ -801,7 +805,7 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             u.f("toneMapping"),
             u.f("toneMappingExposure"),
             if u.b("srgbTransfer") { 1.0 } else { 0.0 },
-            0.0,
+            if u.b("premultipliedAlpha") { 1.0 } else { 0.0 },
         ]),
         ShaderKind::Invert => Fx::new(kinds::INVERT)
             .input(read)

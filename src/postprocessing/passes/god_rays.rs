@@ -60,6 +60,10 @@ pub struct GodRaysPass {
     pub samples: u32,
     pub sun_size: f32,
     pub resolution: f32,
+    /// Keep the frame's alpha meaningful: where shafts are added, alpha becomes at least their
+    /// strength, so they show over a transparent canvas (and the pixel stays a valid
+    /// premultiplied one). Off: the frame's alpha passes through unchanged.
+    pub preserve_alpha: bool,
     open: Arc<Material>,
     blocked: Arc<Material>,
     mask_rt: Option<Target>,
@@ -90,6 +94,7 @@ impl GodRaysPass {
             samples: 64,
             sun_size: 0.3,
             resolution: 0.5,
+            preserve_alpha: false,
             open: flat(Color::WHITE),
             blocked: flat(Color::BLACK),
             mask_rt: None,
@@ -235,6 +240,7 @@ impl Pass for GodRaysPass {
                 .depth(&rays)
                 .linear_aux()
                 .p2([self.color.r * k, self.color.g * k, self.color.b * k, 0.0])
+                .p3([if self.preserve_alpha { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0])
                 .blend(PostFxBlend::Overwrite),
             dest,
         );
@@ -253,6 +259,7 @@ impl Pass for GodRaysPass {
             ("samples", ParamKind::Int),
             ("sunSize", ParamKind::Float),
             ("resolution", ParamKind::Float),
+            ("preserveAlpha", ParamKind::Bool),
         ]
         .into_iter()
         .map(|(n, k)| ParamInfo::prop(n, k))
@@ -272,6 +279,7 @@ impl Pass for GodRaysPass {
             "samples" => ParamValue::Int(self.samples as i32),
             "sunSize" => ParamValue::Float(self.sun_size),
             "resolution" => ParamValue::Float(self.resolution),
+            "preserveAlpha" => ParamValue::Bool(self.preserve_alpha),
             _ => return None,
         })
     }
@@ -304,6 +312,7 @@ impl Pass for GodRaysPass {
                 .is_some(),
             "sunSize" => assign_f32(&mut self.sun_size, &value),
             "resolution" => assign_f32(&mut self.resolution, &value),
+            "preserveAlpha" => assign_bool(&mut self.preserve_alpha, &value),
             _ => false,
         }
     }

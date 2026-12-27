@@ -413,7 +413,8 @@ fn cells_edit_in_place_by_keys_typing_and_double_click() {
     r.keys("tab");
     assert_eq!(r.s.rows[0][0], "z");
     assert_eq!(r.t.editing(), Some((0, 2)));
-    r.keys("cmd-a q enter");
+    // (select-all: Cmd-A on a Mac, Ctrl-A elsewhere, as the field reads it)
+    r.keys("secondary-a q enter");
     assert_eq!(r.s.rows[0][2], "q");
     // Right and left move between cells.
     r.keys("left left");
