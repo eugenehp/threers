@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>workstation teardown — threers</title>
+    <meta name="description" content="A compact desktop computer taken apart: seven glTF models, about 4.5 million triangles, pulled apart along an exploded-view table. Hover a part for its name, click to fly to it. WebGPU or WebGL2.">
+    <link rel="modulepreload" href="../demo-host.js">
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: #020203; color: #e6e8ee;
+            font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        header {
+            display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+            padding: 14px 20px; border-bottom: 1px solid #1e2129;
+        }
+        h1 { font-size: 16px; margin: 0; font-weight: 650; }
+        h1 .tag { color: #7d879c; font-weight: 400; }
+        #status { color: #7d879c; font-size: 12px; }
+        nav { margin-left: auto; display: flex; gap: 14px; }
+        nav a { color: #6ea8fe; text-decoration: none; font-size: 13px; }
+        nav a:hover { text-decoration: underline; }
+        .stage { position: relative; }
+        #c { display: block; width: 100%; height: calc(100vh - 53px); min-height: 420px; touch-action: none; }
+        .panel {
+            position: absolute; top: 16px; left: 16px; width: 330px; max-width: calc(100% - 32px);
+            background: rgba(10, 11, 14, 0.78); border: 1px solid #1e2129; border-radius: 12px;
+            padding: 14px 16px; backdrop-filter: blur(6px);
+            max-height: calc(100% - 32px); overflow: auto; z-index: 3;
+        }
+        .panel p { margin: 0 0 10px; color: #a1a1a6; font-size: 12.5px; }
+        .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+        button, label {
+            font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: 6px;
+            border: 1px solid #2a2f3c; background: #161a23; color: #e6e8ee;
+        }
+        button { cursor: pointer; }
+        button:hover { background: #1d2230; }
+        button.active { border-color: #6ea8fe; background: #1a2740; }
+        label { display: inline-flex; gap: 8px; align-items: center; }
+        label input[type=range] { width: 110px; }
+        label input[type=checkbox] { margin: 0; }
+        #parts { display: flex; flex-direction: column; margin: 8px -6px 0; }
+        #parts .group { display: flex; justify-content: space-between; align-items: baseline; margin: 10px 6px 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #8e97ab; }
+        #parts .group small { color: #5d6577; letter-spacing: 0; text-transform: none; }
+        #parts .row { display: flex; align-items: center; border-radius: 6px; }
+        #parts .row:hover, #parts .row.hot { background: #161a23; }
+        #parts .row.off .name { color: #5d6577; text-decoration: line-through; }
+        #parts .row.aside .name { color: #6b7385; font-style: italic; }
+        #parts .name { flex: 1; text-align: left; border: 0; background: none; padding: 3px 6px; font-size: 12.5px; }
+        #parts .eye { border: 0; background: none; color: #6b7385; font-size: 11px; padding: 3px 8px; }
+        #parts .eye:hover { color: #e6e8ee; }
+        #t-out { display: inline-block; width: 34px; text-align: right; color: #a1a1a6; font-variant-numeric: tabular-nums; }
+        label input[type=range] { width: 130px; }
+        #tip {
+            position: absolute; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 4;
+            display: flex; flex-direction: column; gap: 1px; max-width: 220px;
+            padding: 8px 10px; border-radius: 8px; border: 1px solid #2a2f3c;
+            background: rgba(12, 14, 19, 0.92); font-size: 12px; color: #a1a1a6; backdrop-filter: blur(6px);
+        }
+        #tip b { color: #e6e8ee; font-weight: 600; }
+        #tip .hint { color: #6b7385; font-size: 11px; margin-top: 2px; }
+        #err { color: #ff8080; white-space: pre-wrap; font-size: 12px; margin-top: 8px; }
+        @media (max-width: 640px) { .panel { position: static; width: auto; max-width: none; margin: 12px; max-height: none; } }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>threers <span class="tag">· workstation teardown</span></h1>
+        <span id="status">loading wasm…</span>
+        <nav>
+            <a href="./index.html">all examples</a>
+            <a href="../index.html">home</a>
+        </nav>
+    </header>
+    <div class="stage" id="stage">
+        <canvas id="c"></canvas>
+        <div id="tip"></div>
+        <div class="panel" id="panel">
+            <p id="summary">A compact desktop computer, every part a glTF model in one millimetre frame, pulled apart along an exploded-view table.</p>
+            <div class="controls">
+                <button id="view-three" class="active">3D</button>
+                <button id="view-front">front</button>
+                <button id="view-top">top</button>
+            </div>
+            <div class="controls">
+                <label>apart <input id="t" type="range" min="0" max="1" step="0.005" value="0.55"><span id="t-out">55%</span></label>
+                <button id="play">open / close</button>
+            </div>
+            <div id="parts"></div>
+            <div id="err"></div>
+        </div>
+    </div>
+    <script type="module">
+        // The canvas goes to a worker, where ./workstation-teardown-demo.js draws in it.
+        // ?gl=1 draws with WebGL2; ?worker=0 on the page.
+        import { runDemo } from '../demo-host.js';
+        runDemo(new URL('./workstation-teardown-demo.js', import.meta.url), { canvas: '#c' });
+    </script>
+</body>
+</html>

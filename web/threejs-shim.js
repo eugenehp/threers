@@ -10176,6 +10176,11 @@ export class OrbitControls {
         this.keyPanSpeed = 7.0;
         this._keyElement = null;
         this._w = null;
+        // The world `up` the orbit turns about: the camera's at construction,
+        // as three.js takes it. Kept here because the wasm camera's up follows
+        // its matrix whenever something syncs that (a render pass does), and
+        // from above that is a direction in the floor.
+        this._up = camera?.up ? camera.up.clone() : new Vector3(0, 1, 0);
         if (camera) {
             if (typeof camera._sync === 'function') camera._sync();
             // `_sync` carries the camera's matrix, whose y axis is not three.js's
@@ -10292,9 +10297,9 @@ export class OrbitControls {
         // moves the orbit: the pose as three.js holds it — position, target
         // and the world `up` the orbit turns about — not the camera's
         // matrix, whose own y axis is not `up` once it tilts.
+        const up = this._up;
+        this._camera._w.setUp?.(up.x, up.y, up.z);
         if (this._w.poseMoved(p.x, p.y, p.z, t.x, t.y, t.z)) {
-            const up = this._camera.up;
-            this._camera._w.setUp?.(up.x, up.y, up.z);
             this._camera._w.setPosition?.(p.x, p.y, p.z);
             this._camera._w.lookAt?.(t.x, t.y, t.z);
             this._camera._lookAt?.set(t.x, t.y, t.z);
@@ -10311,6 +10316,12 @@ export class OrbitControls {
     /// rotation that looks at the orbit target (its `lookAt`).
     _syncFromWasm() {
         _cameraFromWasm(this._camera);
+        // three.js's controls leave `camera.up` as it was
+        if (!this._camera.up.equals(this._up)) {
+            this._camera.up.copy(this._up);
+            const l = this._camera._w.readTarget();
+            this._camera.lookAt(l.x, l.y, l.z);
+        }
         const t = this._camera._w.readTarget();
         this.target.set(t.x, t.y, t.z);
     }
