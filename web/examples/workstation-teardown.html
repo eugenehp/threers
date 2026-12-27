@@ -53,8 +53,25 @@
         #parts .name { flex: 1; text-align: left; border: 0; background: none; padding: 3px 6px; font-size: 12.5px; }
         #parts .eye { border: 0; background: none; color: #6b7385; font-size: 11px; padding: 3px 8px; }
         #parts .eye:hover { color: #e6e8ee; }
+        #die-legend { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 2px; font-size: 12px; color: #c4c8d2; }
+        #die-legend .group { margin: 8px 0 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #8e97ab; }
+        .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; }
         #t-out { display: inline-block; width: 34px; text-align: right; color: #a1a1a6; font-variant-numeric: tabular-nums; }
         label input[type=range] { width: 130px; }
+        #callouts { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+        #callouts .leader {
+            position: absolute; top: 0; left: 0; height: 1px; transform-origin: 0 50%;
+            background: linear-gradient(90deg, rgba(156, 200, 255, .9), rgba(156, 200, 255, .35));
+        }
+        #callouts .leader::before {
+            content: ""; position: absolute; left: -2.5px; top: -2px; width: 5px; height: 5px; border-radius: 50%;
+            background: #9cc8ff; box-shadow: 0 0 0 2px rgba(10, 12, 16, .7);
+        }
+        #callouts .callout {
+            position: absolute; top: 0; left: 0; white-space: nowrap; font-size: 12px; line-height: 18px;
+            color: #dfe5ef; padding: 0 7px; border-radius: 4px; background: rgba(12, 14, 19, .72);
+            border: 1px solid rgba(156, 200, 255, .25);
+        }
         #tip {
             position: absolute; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 4;
             display: flex; flex-direction: column; gap: 1px; max-width: 220px;
@@ -78,6 +95,7 @@
     </header>
     <div class="stage" id="stage">
         <canvas id="c"></canvas>
+        <div id="callouts"></div>
         <div id="tip"></div>
         <div class="panel" id="panel">
             <p id="summary">A compact desktop computer, every part a glTF model in one millimetre frame, pulled apart along an exploded-view table.</p>
@@ -85,11 +103,13 @@
                 <button id="view-three" class="active">3D</button>
                 <button id="view-front">front</button>
                 <button id="view-top">top</button>
+                <button id="callouts-toggle">labels</button>
             </div>
             <div class="controls">
                 <label>apart <input id="t" type="range" min="0" max="1" step="0.005" value="0.55"><span id="t-out">55%</span></label>
                 <button id="play">open / close</button>
             </div>
+            <div id="die-legend"></div>
             <div id="parts"></div>
             <div id="err"></div>
         </div>

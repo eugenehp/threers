@@ -10,12 +10,19 @@
 // slides sideways last. The logic board's soldermask is painted from two
 // mask images (copper, silkscreen, gold pads) projected from above.
 //
-// Hover a part for its name; click it to fly to it; the list toggles parts.
+// Hover a part for its name and size; click it to fly to it, and whatever
+// is in the way steps aside; the list toggles parts. Flying to the CPU or GPU
+// die loads the dies' circuits (the chip floorplan page's model): the lid and
+// silicon back step aside, every function block shows in its function's
+// colour, and hovering names the block from the floorplan table.
+// Callouts name the main assemblies in the overview; the metals, plastics
+// and epoxies carry generated micro-surfaces (blasted, brushed, moulded).
 // The models and images are not in the repository: they ship in the
 // `site-media` release (`bash web/scripts/site-media.sh fetch`).
 //
 // Run by ../demo-host.js in a worker where the browser can draw in one;
-// `?gl=1` draws with WebGL2, `?t=0.5` starts half exploded.
+// `?gl=1` draws with WebGL2, `?t=0.5` starts half exploded, `?surfaces=0`
+// and `?callouts=0` leave those out.
 
 import THREE, { initThreers } from '../threejs-shim.js';
 import { host } from '../demo-host.js';
@@ -56,7 +63,42 @@ const NAMES = {
     dram_1: 'Memory stack 1', dram_2: 'Memory stack 2', dram_3: 'Memory stack 3', dram_4: 'Memory stack 4',
     filler: 'Spacer silicon', interposer: 'Interposer', lid: 'Package lid', package_caps: 'Package capacitors',
     silicon_cpu: 'CPU die', silicon_gpu: 'GPU die', substrate: 'Package substrate',
+    city_cpu: 'CPU die circuits', city_gpu: 'GPU die circuits',
 };
+// Callouts in the overview: an assembly, the part its leader points at.
+const CALLOUTS = [
+    ['housing', 'Aluminium shell'], ['fins', 'Heatsink'], ['fan_housing', 'Twin blowers'],
+    ['frame_plate', 'Frame plate'], ['pcb', 'Logic board'], ['ssd_module', 'SSD module'],
+    ['io_thunderbolt', 'Rear I/O'], ['psu', 'Power supply'], ['base', 'Base'],
+];
+// The dies' circuits (die.glb, the chip floorplan page's model) come in when
+// a die is flown to: the silicon back and the lid step aside and every
+// function block shows, coloured by what it does. The model tags each vertex
+// with its block kind, an index into DIE_KINDS.
+const DIE_KINDS = 'ground cpuSuper cpuPerf l2 l2ctl sme ane aneMem aneFront isp display phy io ssd tb sep dsp unknown gpu gpuL2 hub slc ddr media d2d d2dUltra fabric'.split(' ');
+const FUNCTIONS = [
+    ['cpu', 'CPU', 0x6df2b4], ['gpu', 'GPU', 0x8f7bff], ['ane', 'Neural Engine', 0xff63b8],
+    ['memory', 'Cache + memory interfaces', 0x4fd4ff], ['media', 'Media engines', 0xff6a5b],
+    ['display', 'Display', 0xe8f0ff], ['tb', 'Thunderbolt 5', 0x4b86ff], ['ssd', 'SSD controller', 0xff9f3d],
+    ['fabric', 'Fabric, die-to-die', 0xb9c8e6], ['misc', 'PCIe, Secure Enclave, DSP, other', 0x8a8f9c],
+];
+const KIND_FUNCTION = {
+    cpuSuper: 'cpu', cpuPerf: 'cpu', l2: 'cpu', l2ctl: 'cpu', sme: 'cpu',
+    gpu: 'gpu', gpuL2: 'gpu', hub: 'gpu', ane: 'ane', aneMem: 'ane', aneFront: 'ane',
+    slc: 'memory', ddr: 'memory', media: 'media', isp: 'media', display: 'display', phy: 'display',
+    tb: 'tb', ssd: 'ssd', d2d: 'fabric', d2dUltra: 'fabric', fabric: 'fabric',
+};
+const functionOf = (kind) => FUNCTIONS.findIndex(([k]) => k === (KIND_FUNCTION[kind] ?? 'misc'));
+const DIE_OF = { silicon_cpu: 'city_cpu', silicon_gpu: 'city_gpu' };
+// The circuits are drawn only this close (mm): under the silicon backs they
+// are out of sight, and they are 2.4 million triangles.
+const DIE_NEAR = 110, DIE_FAR = 130;
+// Layers the package model draws flush with one another, moved micrometres
+// apart so the depth test can tell them apart close up (as the chip page).
+// Parts scattered over the whole board: their box covers everything near
+// it, but they hide little, so flying to something never sets them aside.
+const SPREAD = new Set(['parts_top', 'parts_bottom', 'can_frames']);
+const NUDGE = { laser_mark: 0.003, gold: 0.002, ic_epoxy: -0.004 };
 // The maker's marks: the logo inlay on the shell is kept (without it the
 // shell has a hole in that shape) but drawn in the shell's own aluminium, and
 // left out of the part list.
@@ -70,6 +112,109 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const smooth = (t) => t * t * (3 - 2 * t);
 const smoother = (x) => x * x * x * (x * (x * 6 - 15) + 10);
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
+
+// ---- Micro-surfaces ----
+// The models' materials name a finish (data/materials.json `surface`):
+// bead-blasted and anodised aluminium, brushed steel and nickel, moulded
+// plastic, epoxy packages. Each gets a tiling normal map, made here, on UVs
+// projected from the mesh's own millimetres, so a close look shows grain,
+// brushing and stipple; from afar the mipmaps average it flat.
+const SURFACE_OF = {
+    alu_blasted: 'blasted', alu_silver: 'blasted', black_anodised: 'blasted', lid: 'blasted', alu_hole: 'blasted',
+    alu_machined: 'brushed', nickel: 'brushed', steel: 'brushed', copper: 'brushed',
+    black_plastic: 'moulded', foam: 'moulded', rubber: 'moulded',
+    ic_epoxy: 'epoxy', inductor_grey: 'epoxy', ferrite: 'epoxy', dram_epoxy: 'epoxy',
+};
+// mm a texture covers, and how strongly it bends the normal
+const SURFACES = {
+    blasted: { tile: 1.6, scale: 0.16 },
+    brushed: { tile: 10, scale: 0.22 },
+    moulded: { tile: 5, scale: 0.45 },
+    epoxy: { tile: 2.5, scale: 0.28 },
+};
+function surfaceHeights(kind, N) {
+    let seed = { blasted: 11, brushed: 23, moulded: 37, epoxy: 51 }[kind];
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const w = (i) => (i + N) % N;
+    const blur = (h, r, ax = true, ay = true) => {
+        const o = new Float32Array(N * N);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            let sum = 0, n = 0;
+            for (let d = -r; d <= r; d++) {
+                if (ax) { sum += h[y * N + w(x + d)]; n++; }
+                if (ay) { sum += h[w(y + d) * N + x]; n++; }
+            }
+            o[y * N + x] = sum / n;
+        }
+        return o;
+    };
+    let h = new Float32Array(N * N);
+    if (kind === 'brushed') {
+        // streaks along u: a value per row, wandering slowly along the row
+        const row = Array.from({ length: N }, () => rnd());
+        const wander = Array.from({ length: N }, () => rnd());
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const k = (x / N) * 8, i = Math.floor(k), f = k - i;
+            const a = wander[(y * 7 + i) % N], b = wander[(y * 7 + i + 1) % N];
+            h[y * N + x] = row[y] + 0.25 * (a + (b - a) * f * f * (3 - 2 * f));
+        }
+        h = blur(h, 1, false, true);
+    } else {
+        for (let i = 0; i < N * N; i++) h[i] = rnd();
+        if (kind === 'blasted') {
+            h = blur(h, 1);
+            // the odd deeper pit
+            for (let i = 0; i < N * N / 40; i++) h[Math.floor(rnd() * N * N)] -= 0.8;
+            h = blur(h, 1);
+        } else if (kind === 'moulded') {
+            h = blur(blur(h, 2), 2);
+            for (let i = 0; i < N * N; i++) h[i] = Math.tanh((h[i] - 0.5) * 18);
+            h = blur(h, 1);
+        } else {
+            h = blur(h, 1);
+        }
+    }
+    return h;
+}
+function surfaceNormalMap(THREE, kind, N = 256) {
+    const h = surfaceHeights(kind, N);
+    let lo = Infinity, hi = -Infinity;
+    for (const v of h) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const k = 6 / (hi - lo || 1);
+    const data = new Uint8Array(N * N * 4);
+    const at = (x, y) => h[((y + N) % N) * N + ((x + N) % N)];
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const dx = (at(x + 1, y) - at(x - 1, y)) * k, dy = (at(x, y + 1) - at(x, y - 1)) * k;
+        const l = Math.hypot(dx, dy, 1);
+        const i = (y * N + x) * 4;
+        data[i] = Math.round((-dx / l * 0.5 + 0.5) * 255);
+        data[i + 1] = Math.round((-dy / l * 0.5 + 0.5) * 255);
+        data[i + 2] = Math.round((1 / l * 0.5 + 0.5) * 255);
+        data[i + 3] = 255;
+    }
+    const tex = new THREE.DataTexture(data, N, N);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    return tex;
+}
+// UVs from the mesh's own positions, projected along each vertex normal's
+// main axis, in units of `tile` mm.
+function projectUvs(THREE, geometry, tile) {
+    if (geometry.getAttribute('uv')) return;
+    const pos = geometry.getAttribute('position')?.array, nrm = geometry.getAttribute('normal')?.array;
+    if (!pos || !nrm) return;
+    const n = pos.length / 3, uv = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+        const ax = Math.abs(nrm[i * 3]), ay = Math.abs(nrm[i * 3 + 1]), az = Math.abs(nrm[i * 3 + 2]);
+        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+        let u, v;
+        if (ay >= ax && ay >= az) { u = x; v = z; } else if (ax >= az) { u = z; v = y; } else { u = x; v = y; }
+        uv[i * 2] = u / tile;
+        uv[i * 2 + 1] = v / tile;
+    }
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
 
 function fail(msg) {
     statusEl.textContent = 'error';
@@ -198,10 +343,10 @@ async function main() {
         const gltf = await new THREE.GLTFLoader().parseAsync(bytes, '');
         const roots = [...gltf.scene.children];
         for (const root of roots) {
-            if (model === 'package') root.position.add(new THREE.Vector3(...SOC_ORIGIN));
+            if (model === 'package' || model === 'die') root.position.add(new THREE.Vector3(...SOC_ORIGIN));
             const name = root.name;
             const part = {
-                name, label: NAMES[name] ?? name.replace(/_/g, ' '), model, root,
+                name, label: NAMES[name] ?? name.replace(/_/g, ' '), model: model === 'die' ? 'package' : model, root,
                 base: root.position.clone(), move: moves[name] ?? null, meshes: [], tris: 0,
                 on: true,
             };
@@ -210,13 +355,19 @@ async function main() {
                 const m = (o.material?.name ?? '').replace(/^mst\./, '');
                 // the maker's marks on the package lid are left off too
                 if (name === 'lid' && m === 'black_anodised') { o.visible = false; return; }
+                if (model === 'package' && NUDGE[m]) o.position.y += NUDGE[m];
                 const isFine = FINE.has(m) && model !== 'chassis';
-                o.castShadow = !isFine;
+                o.castShadow = !isFine && model !== 'die';
                 o.receiveShadow = true;
+                if (microSurfaces && SURFACE_OF[m]) giveSurface(o, SURFACE_OF[m]);
                 o.userData.part = part;
                 part.meshes.push(o);
                 part.tris += (o.geometry.index?.count ?? o.geometry.getAttribute('position')?.count ?? 0) / 3;
-                if (isFine) fine.push({ mesh: o, part, box: null, near: true });
+                if (model === 'die') {
+                    paintDie(o, m);
+                    fine.push({ mesh: o, part, box: null, near: false, d0: DIE_NEAR, d1: DIE_FAR });
+                    o.visible = false;
+                } else if (isFine) fine.push({ mesh: o, part, box: null, near: true });
             });
             machine.add(root);
             root.updateMatrixWorld(true);
@@ -229,9 +380,96 @@ async function main() {
             const shell = parts.find((p) => p.name === 'housing')?.meshes[0]?.material;
             const logo = parts.find((p) => p.name === 'logo_top');
             const housing = parts.find((p) => p.name === 'housing');
-            if (shell && logo) for (const m of logo.meshes) { m.material = shell; m.userData.part = housing; }
+            if (shell && logo) for (const m of logo.meshes) { projectUvs(THREE, m.geometry, SURFACES.blasted.tile); m.material = shell; m.userData.part = housing; }
         }
         if (model === 'board') paintBoard(roots).catch((e) => console.warn('board masks:', e));
+    };
+
+    // A finish onto a mesh: projected UVs and the finish's normal map, the
+    // material copied once per (material, finish) so nothing else changes.
+    const microSurfaces = params.get('surfaces') !== '0';
+    const surfaceMaps = {}, surfaced = new Map();
+    const giveSurface = (o, kind) => {
+        const spec = SURFACES[kind];
+        try {
+            projectUvs(THREE, o.geometry, spec.tile);
+            if (!o.geometry.getAttribute('uv')) return;
+            let mat = surfaced.get(o.material);
+            if (!mat) {
+                surfaceMaps[kind] ??= surfaceNormalMap(THREE, kind);
+                mat = o.material.clone();
+                mat.normalMap = surfaceMaps[kind];
+                mat.normalScale = new THREE.Vector2(spec.scale, spec.scale);
+                surfaced.set(o.material, mat);
+            }
+            o.material = mat;
+        } catch (e) { console.warn('surface:', e); }
+    };
+    // A die surface's vertex colours from its block kinds: the function's
+    // colour, a block's arrays (caches, register files) darker than its logic.
+    const dieMats = new Map();
+    const dieLin = FUNCTIONS.map(([, , c]) => new THREE.Color(c));
+    const paintDie = (o, m) => {
+        if (m !== 'die_block' && m !== 'die_array') return;
+        const col = o.geometry.getAttribute('color');
+        if (!col?.array) return;
+        const n = col.count, src = col.array, stride = col.itemSize;
+        const sc = src instanceof Uint8Array ? 1 / 255 : src instanceof Uint16Array ? 1 / 65535 : 1;
+        const shade = m === 'die_array' ? 0.62 : 1;
+        const table = DIE_KINDS.map((k) => {
+            if (k === 'ground') return [0.02, 0.022, 0.03];
+            const c = dieLin[functionOf(k)];
+            return [c.r * shade, c.g * shade, c.b * shade];
+        });
+        const rgb = new Float32Array(n * 3);
+        const kinds = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+            const k = Math.min(DIE_KINDS.length - 1, Math.round(src[i * stride] * sc * 31));
+            kinds[i] = k;
+            rgb.set(table[k], i * 3);
+        }
+        o.geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+        o.userData.kinds = kinds;
+        if (!dieMats.has(m)) {
+            dieMats.set(m, new THREE.MeshStandardMaterial({
+                color: 0xffffff, vertexColors: true,
+                metalness: m === 'die_array' ? 0.55 : 0.35, roughness: m === 'die_array' ? 0.3 : 0.4,
+            }));
+        }
+        o.material = dieMats.get(m);
+    };
+    // die.glb and the floorplan table: downloaded once every model is in,
+    // parsed the first time a die is flown to.
+    let dieBytes = null, floorplan = null, diesIn = null;
+    const ensureDies = () => {
+        diesIn ??= (async () => {
+            dieBytes ??= fetchBytes('models/die.glb');
+            floorplan ??= fetch(assetUrl('data/floorplan.json')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+            setStatus(' · loading the dies’ circuits…');
+            const bytes = await dieBytes;
+            if (!bytes) { setStatus(''); return false; }
+            await addModel('die', bytes);
+            floorplan = await floorplan;
+            for (const f of fine) if (!f.box) f.box = new THREE.Box3().setFromObject(f.mesh);
+            buildList();
+            mark('dies in');
+            setStatus('');
+            return true;
+        })().catch((e) => { console.warn('die circuits:', e); setStatus(''); return false; });
+        return diesIn;
+    };
+    // The function block under a point on a die (package frame, mm).
+    const blockAt = (point, die) => {
+        const blocks = floorplan?.blocks;
+        if (!blocks) return null;
+        const x = point.x - SOC_ORIGIN[0], z = point.z - SOC_ORIGIN[2];
+        let best = null, area = Infinity;
+        for (const b of blocks) {
+            if (b.die !== die || x < b.x[0] || x > b.x[1] || z < b.z[0] || z > b.z[1]) continue;
+            const a = (b.x[1] - b.x[0]) * (b.z[1] - b.z[0]);
+            if (a < area) { best = b; area = a; }
+        }
+        return best ? { ...best, area } : null;
     };
 
     // The logic board's soldermask: two 8192² masks (red: copper under the
@@ -374,7 +612,7 @@ async function main() {
     const camera = new THREE.PerspectiveCamera(30, w / h, 1, 5000);
     const controls = new THREE.OrbitControls(camera, canvas);
     controls.enableDamping = true;
-    controls.minDistance = 20;
+    controls.minDistance = 4; // the dies are 9 and 15 mm across
     controls.maxDistance = 1500; // inside the backdrop
     const panel = $('panel');
     let free = { left: 0, width: 1, height: 1 };
@@ -454,6 +692,75 @@ async function main() {
         frameMachine(true);
     };
     for (const k of Object.keys(VIEWS)) $(`view-${k}`).addEventListener('click', () => setView(k));
+
+    // ---- Callouts ----
+    // A column of names beside the machine, each with a leader to its part,
+    // while the whole machine is in view (not flown to a part).
+    const calloutLayer = $('callouts');
+    const callouts = CALLOUTS.map(([name, label]) => {
+        const line = document.createElement('div');
+        line.className = 'leader';
+        const tag = document.createElement('div');
+        tag.className = 'callout';
+        tag.textContent = label;
+        calloutLayer.append(line, tag);
+        return { name, line, tag, part: null, shown: null, css: ['', ''] };
+    });
+    let calloutsOn = params.get('callouts') !== '0';
+    const calloutBtn = $('callouts-toggle');
+    calloutBtn.classList.toggle('active', calloutsOn);
+    calloutBtn.addEventListener('click', () => {
+        calloutsOn = !calloutsOn;
+        calloutBtn.classList.toggle('active', calloutsOn);
+        lastCallout = '';
+        poke(2);
+    });
+    let lastCallout = '';
+    const pv = new THREE.Vector3();
+    const placeCallouts = () => {
+        const cw = canvas.clientWidth, ch = canvas.clientHeight;
+        const dist = camera.position.distanceTo(controls.target);
+        const overview = calloutsOn && !setAside.length && !glide && dist > 300;
+        const key = overview ? `${camera.matrixWorld.elements.join()}|${tNow}|${cw}|${parts.length}` : 'off';
+        if (key === lastCallout) return;
+        lastCallout = key;
+        const live = [];
+        for (const c of callouts) {
+            c.part ??= parts.find((q) => q.name === c.name) ?? null;
+            let show = overview && !!c.part?.on;
+            if (show) {
+                const b = boxAt(c.part, tNow);
+                // the point on the part's right-hand face, a little forward
+                pv.set(b.max.x, (b.min.y + b.max.y) / 2, b.min.z * 0.35 + b.max.z * 0.65).project(camera);
+                const x = (pv.x + 1) / 2 * cw, y = (1 - pv.y) / 2 * ch;
+                show = pv.z < 1 && x > free.left && x < cw && y > 0 && y < ch;
+                if (show) live.push({ c, x, y, ly: y });
+            }
+            if (show !== c.shown) {
+                c.shown = show;
+                c.line.style.display = c.tag.style.display = show ? '' : 'none';
+            }
+        }
+        if (!live.length) return;
+        // the column right of the rightmost anchor, names at least 22 px apart
+        const col = Math.min(cw - 150, Math.max(...live.map((l) => l.x)) + 48);
+        live.sort((a, b) => a.y - b.y);
+        for (let i = 1; i < live.length; i++) live[i].ly = Math.max(live[i].ly, live[i - 1].ly + 22);
+        const over = live[live.length - 1].ly - (ch - 14);
+        if (over > 0) for (const l of live) l.ly -= over;
+        for (const l of live) {
+            const dx = col - 6 - l.x, dy = l.ly - l.y;
+            const len = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
+            const lineCss = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) rotate(${ang.toFixed(4)}rad)|${len.toFixed(1)}px`;
+            if (lineCss !== l.c.css[0]) {
+                l.c.css[0] = lineCss;
+                l.c.line.style.transform = lineCss.split('|')[0];
+                l.c.line.style.width = lineCss.split('|')[1];
+            }
+            const tagCss = `translate(${col.toFixed(1)}px, ${(l.ly - 9).toFixed(1)}px)`;
+            if (tagCss !== l.c.css[1]) { l.c.css[1] = tagCss; l.c.tag.style.transform = tagCss; }
+        }
+    };
     const stopFollow = () => { follow = false; glide = null; };
     canvas.addEventListener('pointerdown', stopFollow);
     canvas.addEventListener('wheel', stopFollow);
@@ -477,6 +784,21 @@ async function main() {
     // the part list: a group a model, a row a part (click: fly to it; the
     // eye: show or hide it)
     const list = $('parts');
+    const dieLegend = $('die-legend');
+    let legendShown = false;
+    dieLegend.style.display = 'none';
+    {
+        const head = document.createElement('div');
+        head.className = 'group';
+        head.innerHTML = '<span>Die circuits by function</span>';
+        dieLegend.appendChild(head);
+        for (const [, label, c] of FUNCTIONS) {
+            const row = document.createElement('div');
+            row.className = 'fn';
+            row.innerHTML = `<i class="sw" style="background:#${c.toString(16).padStart(6, '0')}"></i>${esc(label)}`;
+            dieLegend.appendChild(row);
+        }
+    }
     const rows = new Map();
     const buildList = () => {
         list.replaceChildren();
@@ -557,14 +879,22 @@ async function main() {
         return b;
     };
     const flyTo = (p) => {
+        if (DIE_OF[p.name]) {
+            const city = parts.find((q) => q.name === DIE_OF[p.name]);
+            if (city) { flyTo(city); return; }
+            ensureDies().then((ok) => {
+                const c = ok && parts.find((q) => q.name === DIE_OF[p.name]);
+                if (c) flyTo(c);
+            });
+        }
         restoreAside();
         const b = boxAt(p, t);
         sph.setFromVector3(camera.position.clone().sub(controls.target));
         const f = fitBox(b, sph.phi, sph.theta);
-        const r = Math.max(controls.minDistance * 1.5, f.r);
+        const r = Math.max(controls.minDistance * 1.2, f.r);
         // whatever the line of sight to the part's centre and its corners
-        // passes through goes, unless it contains the part (the board under
-        // a component on it)
+        // passes through goes; what the line only reaches at its end (the
+        // board under a component on it) stays
         const eyeAt = new THREE.Vector3().setFromSpherical(new THREE.Spherical(r, sph.phi, sph.theta)).add(f.center);
         const aims = [f.center];
         for (let i = 0; i < 8; i++) {
@@ -573,15 +903,14 @@ async function main() {
         const ray = new THREE.Ray();
         const hit = new THREE.Vector3();
         for (const q of parts) {
-            if (q === p || !q.on || q.model === p.model && q.box.containsBox(p.box)) continue;
+            if (q === p || !q.on || SPREAD.has(q.name)) continue;
             const qb = boxAt(q, t);
-            if (qb.containsBox(b) && q.model === p.model) continue;
             const blocks = aims.some((a) => {
                 ray.origin.copy(eyeAt);
                 ray.direction.copy(a).sub(eyeAt);
                 const len = ray.direction.length();
                 ray.direction.normalize();
-                return ray.intersectBox(qb, hit) && hit.distanceTo(eyeAt) < len - 0.5;
+                return ray.intersectBox(qb, hit) && hit.distanceTo(eyeAt) < len - Math.min(0.5, len * 0.004);
             });
             if (blocks) { setAside.push(q); q.root.visible = false; rows.get(q)?.classList.add('aside'); }
         }
@@ -595,7 +924,9 @@ async function main() {
     const raycaster = new THREE.Raycaster();
     raycaster.firstHitOnly = true;
     const ndc = new THREE.Vector2();
-    let hoverPart = null, tipShown = false, lastPick = 0, pending = null;
+    let hoverPart = null, tipShown = false, lastPick = 0, pending = null, lastHit = null, hoverBlock = null;
+    const mm = (v) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2));
+    const sizeOf = (p) => { const s = p.box.getSize(new THREE.Vector3()); return `${mm(s.x)} × ${mm(s.z)} × ${mm(s.y)} mm`; };
     const pickAt = (x, y) => {
         const r = canvas.getBoundingClientRect();
         ndc.set((x / r.width) * 2 - 1, -(y / r.height) * 2 + 1);
@@ -603,15 +934,33 @@ async function main() {
         const targets = [];
         for (const p of parts) if (p.on && p.root.visible) for (const m of p.meshes) if (m.visible) targets.push(m);
         const hit = raycaster.intersectObjects(targets, false)[0];
+        lastHit = hit ?? null;
         return hit?.object?.userData?.part ?? null;
     };
     const showTip = (p, x, y) => {
-        if (p !== hoverPart) {
+        // on a die's circuits: the function block under the pointer
+        const die = p?.name === 'city_cpu' ? 'cpu' : p?.name === 'city_gpu' ? 'gpu' : null;
+        const block = die && lastHit ? blockAt(lastHit.point, die) : null;
+        if (p !== hoverPart || block?.id !== hoverBlock?.id) {
             hoverPart = p;
-            outline(p);
-            if (p) {
+            hoverBlock = block;
+            outline(block ? null : p);
+            if (block) {
+                // the block's rectangle on the die
+                outlineBox.visible = true;
+                outlineBox.position.set((block.x[0] + block.x[1]) / 2 + SOC_ORIGIN[0], SOC_ORIGIN[1] + 0.18, (block.z[0] + block.z[1]) / 2 + SOC_ORIGIN[2]);
+                outlineBox.scale.set(block.x[1] - block.x[0], 0.12, block.z[1] - block.z[0]);
+                outlined = { block };
+                poke();
+            }
+            if (block) {
+                const fn = FUNCTIONS[functionOf(block.kind)];
+                tip.innerHTML = `<b>${esc(block.name)}</b><span><i class="sw" style="background:#${fn[2].toString(16).padStart(6, '0')}"></i>${esc(fn[1])}</span>` +
+                    `<span>${die.toUpperCase()} die · ${block.area.toFixed(2)} mm²</span>`;
+            } else if (p) {
                 tip.innerHTML = `<b>${esc(p.label)}</b><span>${esc(GROUP_LABEL[p.model])}</span>` +
-                    `<span>${(p.tris / 1000).toFixed(0)} k triangles</span><span class="hint">click to fly to it</span>`;
+                    `<span>${sizeOf(p)}</span><span>${(p.tris / 1000).toFixed(0)} k triangles</span>` +
+                    `<span class="hint">${DIE_OF[p.name] ? 'click to see its circuits' : 'click to fly to it'}</span>`;
             }
         }
         if (p) tip.style.transform = `translate(${Math.round(Math.min(x + 16, free.left + free.width - 220))}px, ${Math.round(y + 18)}px)`;
@@ -682,11 +1031,13 @@ async function main() {
             // let a frame show this one before parsing the next
             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         }
+        // the dies' circuits, ready for when a die is flown to
+        dieBytes ??= fetchBytes('models/die.glb');
         if (!parts.length) fail(`No models in ${assetUrl('models/').pathname}.\nRun: bash web/scripts/site-media.sh fetch`);
         const tris = parts.reduce((s, p) => s + p.tris, 0);
         $('summary').textContent = `${parts.filter((p) => !HIDDEN.has(p.name)).length} parts in ${loaded} models, ` +
             `${(tris / 1e6).toFixed(1)} million triangles, in one millimetre frame. Drag the slider to take it apart; ` +
-            'hover a part for its name, click it to fly to it.';
+            'hover a part for its name and size, click it to fly to it. Click the CPU or GPU die to see its circuits.';
     })();
 
     // ---- Frame loop ----
@@ -694,7 +1045,7 @@ async function main() {
     let stillFrames = 0, lastDraw = 0, frameMs = 16, lastScaleChange = 0, drawn = 0, fpsCount = 0, fpsT0 = performance.now();
     const fitDepth = () => {
         const d = camera.position.distanceTo(controls.target);
-        const near = Math.max(0.5, d * 0.01), far = d * 8 + 2000;
+        const near = Math.max(0.05, d * 0.01), far = d * 8 + 2600;
         if (Math.abs(near - camera.near) > camera.near * 0.05 || Math.abs(far - camera.far) > camera.far * 0.05) {
             camera.near = near;
             camera.far = far;
@@ -734,7 +1085,7 @@ async function main() {
                     place(controls.target.clone().lerp(f.center, 0.15), r, sph.phi, sph.theta);
                 }
             }
-            if (outlined) { const o = outlined; outlined = null; outline(o); }
+            if (outlined?.box) { const o = outlined; outlined = null; outline(o); }
         }
         // the shadow floor under the lowest part
         if (moving || drawn < 2) {
@@ -749,8 +1100,14 @@ async function main() {
             const off = f.part.move ? new THREE.Vector3(f.part.move.to[0] * k, f.part.move.to[1] * k, f.part.move.to[2] * k) : null;
             const b = off ? f.box.clone().translate(off) : f.box;
             const d = b.distanceToPoint(eye);
-            const near = f.near ? d < LOD_FAR : d < LOD_NEAR;
+            const near = f.near ? d < (f.d1 ?? LOD_FAR) : d < (f.d0 ?? LOD_NEAR);
             if (near !== f.near) { f.near = near; f.mesh.visible = near; moving = true; }
+        }
+        // the function legend while circuits are in sight
+        const diesNear = fine.some((f) => f.d0 && f.near && f.part.on);
+        if (diesNear !== legendShown) {
+            legendShown = diesNear;
+            dieLegend.style.display = diesNear ? '' : 'none';
         }
         // a pick, at most every 50 ms
         if (pending && now - lastPick > 50) {
@@ -802,6 +1159,7 @@ async function main() {
             renderer.render(scene, camera);
         }
         drawn++;
+        placeCallouts();
         const took = performance.now() - r0;
         if (drawn <= 2) mark(`frame ${drawn} (${Math.round(took)} ms)`);
         else if (took > 50) mark(`slow frame ${Math.round(took)} ms`);
