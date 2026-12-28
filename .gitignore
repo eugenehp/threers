@@ -153,3 +153,6 @@ webdriver.json
 MUJOCO_LOG.TXT
 # gitrub sync activity log.
 /.gitrub_activity
+
+# LLVM coverage output from instrumented runs
+*.profraw
