@@ -1,0 +1,17 @@
+[package]
+name = "threers-cloth"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
+documentation = "https://docs.rs/threers-cloth"
+readme = "README.md"
+description = "Woven and knitted fabric for real time: small-step XPBD with orthotropic stretch, discrete-shell bending, strain limits, aerodynamic wind, friction, self-collision and tearing, from measured fabric properties; threers' cloth core, usable on its own"
+keywords = ["cloth", "xpbd", "fabric", "physics", "simulation"]
+categories = ["simulation", "game-development", "wasm"]
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
+
+[dependencies]

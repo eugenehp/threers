@@ -20,6 +20,7 @@ members = [
     "crates/threers-ui-demo-visionos",
     "crates/threers-codec",
     "crates/threers-softbody",
+    "crates/threers-cloth",
     "crates/threers-splat-sort",
     "crates/threers-probe",
     "crates/threers-physics",
@@ -179,6 +180,11 @@ strip = "debuginfo"
 [profile.release-wasm.package.threers-softbody]
 opt-level = 3
 
+# The cloth solver is the same: constraint loops over every edge and hinge,
+# a dozen substeps a frame.
+[profile.release-wasm.package.threers-cloth]
+opt-level = 3
+
 # The video decoders are the same shape: `z` ran them 1.35–2.5x slower in wasm
 # (H.264/HEVC/VP9/AV1, 1080p, ms per frame: 35.6/38.2/19.2/40.7 against
 # 19.3/16.4/14.3/16.5 at 3). It is also what lets `SIMD=1` pay off, as `z` does
@@ -274,6 +280,10 @@ fluid = ["render"]
 # Soft bodies that tear and regrow: the `threers-softbody` solver and its
 # creatures, with a WebGPU compute solver.
 softbody = ["render", "dep:threers-softbody"]
+# Woven and knitted fabric (`threers::cloth`): the `threers-cloth` solver —
+# orthotropic stretch, measured bending, wind, friction, self-collision and
+# tearing — with the cloth demo's scenes. No dependencies of its own.
+cloth = ["dep:threers-cloth"]
 # 3D Gaussian splats (`threers::splats`): the reference trainer's PLY (plain
 # and chunk-compressed), Niantic's `.spz` and the `.splat` format, drawn
 # sorted through a `ShaderMaterial`. Opt-in: most scenes have none.
@@ -428,7 +438,7 @@ full = [
 ]
 # Browser / wasm kitchen sink — no native-only flags (video, metal, async, …).
 # Used by `VARIANT=full web/build.sh` and the npm `threers/full` package entry.
-wasm-full = ["captions", "openscad", "native-codec", "gif", "nurbs", "planet", "raytrace", "fluid", "usd", "softbody"]
+wasm-full = ["captions", "openscad", "native-codec", "gif", "nurbs", "planet", "raytrace", "fluid", "usd", "softbody", "cloth"]
 
 [dependencies]
 # Vectors, matrices, colours and the rest of `threers::math`; no dependencies.
@@ -451,6 +461,9 @@ threers-vt = { path = "crates/threers-vt", version = "0.1.8", optional = true }
 # Soft bodies that tear and regrow (`softbody`): the solver, on its own so the
 # wasm build can optimise it for speed (see `profile.release-wasm` below).
 threers-softbody = { path = "crates/threers-softbody", version = "0.1.8", features = ["gpu"], optional = true }
+# Cloth (`cloth`): the solver, on its own crate so the wasm build can
+# optimise it for speed (see `profile.release-wasm` below).
+threers-cloth = { path = "crates/threers-cloth", version = "0.1.8", optional = true }
 wgpu = { version = "30", optional = true }
 bytemuck = { version = "1.16", features = ["derive"], optional = true }
 # The 3D fluid's WGSL, translated to MSL for the Metal backend (`metal-fluid`):
@@ -589,6 +602,10 @@ required-features = ["softbody"]
 [[example]]
 name = "softbody_bench"
 required-features = ["softbody"]
+
+[[example]]
+name = "cloth"
+required-features = ["cloth"]
 
 [[example]]
 name = "usd_animation"

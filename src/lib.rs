@@ -55,6 +55,7 @@
 //! | `planet` | | Planets, moons, starfields, map generation | — |
 //! | `fluid` | | Interactive 2D and 3D fluids on the GPU, as render passes (runs on WebGL2; implies `render`) | — |
 //! | `softbody` | | Soft bodies that tear and regrow, with a WebGPU compute solver (implies `render`) | threers-softbody |
+//! | `cloth` | | Woven and knitted fabric: orthotropic stretch, measured bending, wind, friction, self-collision, tearing | threers-cloth |
 //! | `usd` | | Universal Scene Description — `.usda`, `.usdc`, `.usdz`, read and written | — |
 //! | `font` | | TrueType and OpenType fonts: tables, hinted outlines, shaping, rasterising (`threers::font`) | threers-font |
 //! | `native-codec` | | Pure-Rust video encoders, audio decoders and containers (wasm-safe) | threers-codec |
@@ -92,7 +93,7 @@
 //! | `gi` | `raytrace` + `learned-denoise` |
 //! | `apple` | `metal` + `videotoolbox` |
 //! | `full` | `cad` + `media` + `gi` + `planet` + `fluid` + `usd` + `rlx` + `rlx-geo` + `assembly-check` + `async` + `step` + `iges` + `brep-kernel` |
-//! | `wasm-full` | Browser kitchen sink: `captions` + `openscad` + `native-codec` + `nurbs` + `planet` + `raytrace` + `fluid` + `usd` + `softbody` |
+//! | `wasm-full` | Browser kitchen sink: `captions` + `openscad` + `native-codec` + `nurbs` + `planet` + `raytrace` + `fluid` + `usd` + `softbody` + `cloth` |
 //!
 //! ```toml
 //! # CAD stack in one flag
@@ -219,6 +220,8 @@ pub use tokio;
 pub mod cameras;
 #[cfg(feature = "captions")]
 pub mod captions;
+#[cfg(feature = "cloth")]
+pub mod cloth;
 pub mod compositing;
 pub mod controls;
 pub mod core;

@@ -4193,3 +4193,101 @@ fn rotation_attributes_survive_a_bake() {
     let g = Geometry::from_points(cloud);
     assert_eq!(bake::decode(&bake::encode(&g)).unwrap(), g);
 }
+
+/// Subdivision Surface against Blender's own modifier (OpenSubdiv), from
+/// `tests/subdivision_fixtures`: the creases given as fields on positions,
+/// as a node tree would give them, and the boundary rule as the node's menu.
+#[test]
+fn subdivision_surface_matches_blender() {
+    let root = crate::loaders::json::parse(include_str!(
+        "../../tests/subdivision_fixtures/blender.json"
+    ))
+    .unwrap();
+    let nums = |v: &crate::loaders::json::Value| -> Vec<f32> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_number().unwrap() as f32)
+            .collect()
+    };
+    let p = || Field::Position;
+    let near = |f: Field, v: f32| f.clone().gt(v - 0.01).mul(f.lt(v + 0.01));
+    // Each case's creases, as fields that pick out the same edges and points.
+    let creases = |name: &str| -> Option<(Field, Field)> {
+        let zero = || Field::from(0.0);
+        Some(match name {
+            "cube" | "grid_smooth_boundary" | "grid_keep_corners" | "sheet_ngon" => {
+                (zero(), zero())
+            }
+            // The top ring: edges whose middle is at z = 1.
+            "cube_half_ring" => (near(p().z(), 1.0).mul(0.5), zero()),
+            "house" => (near(p().z(), 1.0).mul(0.75), zero()),
+            // The edge (−1, −1, 1)–(1, −1, 1).
+            "cube_hard_edge" => (near(p().y(), -1.0).mul(near(p().z(), 1.0)), zero()),
+            // The three edges into (1, 1, 1): middles with coordinates summing to 2.
+            "cube_triple_crease" => (
+                near(p().x().add(p().y()).add(p().z()), 2.0).mul(0.7),
+                zero(),
+            ),
+            "cube_soft_corner" => (
+                zero(),
+                near(p().x().add(p().y()).add(p().z()), 3.0).mul(0.4),
+            ),
+            "cube_hard_corner" => (zero(), near(p().x().add(p().y()).add(p().z()), 3.0)),
+            _ => return None,
+        })
+    };
+    let mut checked = Vec::new();
+    for case in root.get("cases").unwrap().as_array().unwrap() {
+        let name = case.get("name").unwrap().as_str().unwrap();
+        let Some((edge, vertex)) = creases(name) else {
+            continue;
+        };
+        let pos = nums(case.get("positions").unwrap());
+        let counts = nums(case.get("counts").unwrap());
+        let indices = nums(case.get("indices").unwrap());
+        let mut faces = Vec::new();
+        let mut at = 0;
+        for &n in &counts {
+            faces.push(
+                indices[at..at + n as usize]
+                    .iter()
+                    .map(|&i| i as u32)
+                    .collect(),
+            );
+            at += n as usize;
+        }
+        let cage = Mesh::new(
+            pos.chunks(3)
+                .map(|c| Vector3::new(c[0], c[1], c[2]))
+                .collect(),
+            &faces,
+        );
+        let g = Geometry {
+            mesh: Some(cage),
+            ..Default::default()
+        };
+        let levels = case.get("levels").unwrap().as_number().unwrap() as u32;
+        let keep = case.get("keep_corners").unwrap().as_bool().unwrap();
+        let out = nodes::subdivision_surface_with(&g, levels, &edge, &vertex, keep);
+        let ours = &mesh(&out).positions;
+        let theirs: Vec<Vector3> = nums(case.get("points").unwrap())
+            .chunks(3)
+            .map(|c| Vector3::new(c[0], c[1], c[2]))
+            .collect();
+        let nearest = |a: Vector3, set: &[Vector3]| {
+            set.iter()
+                .map(|b| (a - *b).length())
+                .fold(f32::INFINITY, f32::min)
+        };
+        let worst = theirs
+            .iter()
+            .map(|&a| nearest(a, ours))
+            .chain(ours.iter().map(|&a| nearest(a, &theirs)))
+            .fold(0.0f32, f32::max);
+        assert_eq!(ours.len(), theirs.len(), "{name}: point count");
+        assert!(worst < 3e-5, "{name}: {worst} from Blender");
+        checked.push(name.to_string());
+    }
+    assert_eq!(checked.len(), 10, "{checked:?}");
+}

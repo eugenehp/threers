@@ -1850,6 +1850,12 @@ impl PyGeometry {
             .unwrap_or_default()
     }
 
+    /// A vertex attribute's flat values (``uv``: ``u, v`` per vertex), or
+    /// ``None`` if the geometry has no attribute of that name.
+    fn attribute(&self, name: &str) -> Option<Vec<f32>> {
+        self.inner.get_attribute(name).map(|a| a.array.clone())
+    }
+
     /// Triangle vertex indices, or ``None`` for a non-indexed geometry.
     fn index(&self) -> Option<Vec<u32>> {
         self.inner.index.clone()
@@ -1897,19 +1903,79 @@ impl PyGeometry {
     /// becomes quads (a quad → 4, a triangle → 3), as a new geometry with
     /// smooth normals and its quads grouped. The cage is this geometry's
     /// polygons (its triangles where there is no grouping), welded by
-    /// position. ``sharp_boundary`` holds open borders in place. UVs and
-    /// other attributes are not carried over.
-    #[pyo3(signature = (levels=1, sharp_boundary=true))]
-    fn subdivide(&self, levels: u32, sharp_boundary: bool) -> PyResult<PyGeometry> {
+    /// position. Open borders follow their own curve; ``sharp_boundary``
+    /// holds their corners. UVs, colours and other attributes are carried
+    /// per corner (linear within each face, seams kept); tangents and skin
+    /// data are dropped.
+    ///
+    /// ``creases`` are edges ``(a, b)`` or ``(a, b, sharpness)`` and
+    /// ``corners`` vertices ``v`` or ``(v, sharpness)``, by this geometry's
+    /// vertex indices. Sharpness 0 is smooth, 10 or more (the default) sharp
+    /// at every level, and between them semi-sharp: sharp for that many
+    /// levels, so 2 is a tight fillet and 0.5 a soft one (OpenSubdiv's
+    /// rules; Blender's crease ``c`` is sharpness ``10 * c**2``).
+    #[pyo3(signature = (levels=1, sharp_boundary=true, creases=None, corners=None))]
+    fn subdivide(
+        &self,
+        levels: u32,
+        sharp_boundary: bool,
+        creases: Option<Vec<Vec<f64>>>,
+        corners: Option<Vec<Bound<'_, PyAny>>>,
+    ) -> PyResult<PyGeometry> {
         if levels > MAX_SUBDIVISION_LEVELS {
             return Err(PyValueError::new_err(format!(
                 "subdivide: levels must be 0..={MAX_SUBDIVISION_LEVELS}, got {levels}"
             )));
         }
-        let options = threers::geometries::SubdivisionOptions {
-            sharp_boundary,
-            ..Default::default()
+        let index = |x: f64| -> PyResult<u32> {
+            if x >= 0.0 && x.fract() == 0.0 && x <= u32::MAX as f64 {
+                Ok(x as u32)
+            } else {
+                Err(PyValueError::new_err(format!(
+                    "subdivide: a vertex index must be a whole number >= 0, got {x}"
+                )))
+            }
         };
+        let mut edges = Vec::new();
+        for c in creases.unwrap_or_default() {
+            let s = match c.len() {
+                2 => threers::geometries::subdivision::SHARPNESS_INFINITE as f64,
+                3 => c[2],
+                n => {
+                    return Err(PyValueError::new_err(format!(
+                        "subdivide: a crease is (a, b) or (a, b, sharpness), got {n} values"
+                    )))
+                }
+            };
+            edges.push((index(c[0])?, index(c[1])?, s as f32));
+        }
+        let mut points = Vec::new();
+        for c in corners.unwrap_or_default() {
+            let (v, s) = if let Ok(v) = c.extract::<f64>() {
+                (
+                    v,
+                    threers::geometries::subdivision::SHARPNESS_INFINITE as f64,
+                )
+            } else {
+                match c.extract::<Vec<f64>>()?.as_slice() {
+                    [v] => (
+                        *v,
+                        threers::geometries::subdivision::SHARPNESS_INFINITE as f64,
+                    ),
+                    [v, s] => (*v, *s),
+                    other => {
+                        return Err(PyValueError::new_err(format!(
+                            "subdivide: a corner is v or (v, sharpness), got {} values",
+                            other.len()
+                        )))
+                    }
+                }
+            };
+            points.push((index(v)?, s as f32));
+        }
+        let options = self
+            .inner
+            .subdivision_options_by_vertex(sharp_boundary, &edges, &points);
         Ok(Self::of(
             self.inner.subdivide_with(levels as usize, &options),
         ))

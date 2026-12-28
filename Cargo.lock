@@ -3970,6 +3970,7 @@ dependencies = [
  "slotmap",
  "threers-audio",
  "threers-captions",
+ "threers-cloth",
  "threers-codec",
  "threers-cull",
  "threers-foam",
@@ -4037,6 +4038,10 @@ dependencies = [
 
 [[package]]
 name = "threers-captions"
+version = "0.1.8"
+
+[[package]]
+name = "threers-cloth"
 version = "0.1.8"
 
 [[package]]

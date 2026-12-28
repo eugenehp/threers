@@ -64,11 +64,12 @@ class WebBufferGeometry {
   attributeNames() { return Object.keys(this.attrs); }
   groupsArray() { return new Uint32Array(0); }
   // A canned "result": one quad, its two triangles and grouping.
-  subdivide(levels, sharpBoundary) {
-    wasmCalls.push(['subdivide', levels, sharpBoundary]);
+  subdivide(levels, sharpBoundary, creases, corners) {
+    wasmCalls.push(['subdivide', levels, sharpBoundary, Array.from(creases), Array.from(corners)]);
     const out = new WebBufferGeometry();
     out.setAttribute('position', new WebBufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3));
     out.setAttribute('normal', new WebBufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+    out.setAttribute('uv', new WebBufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
     out.setIndex([0, 1, 2, 0, 2, 3]);
     out.setPolygons([2]);
     return out;
@@ -152,18 +153,24 @@ describe('shim BufferGeometry.subdivide', () => {
     const g = strip({ grouped: true });
     const before = Array.from(g.index.array);
     const out = g.subdivide();
-    assert.deepEqual(wasmCalls, [['subdivide', 1, true]]);
+    assert.deepEqual(wasmCalls, [['subdivide', 1, true, [], []]]);
     assert.ok(out instanceof BufferGeometry);
     assert.notEqual(out, g);
     assert.deepEqual(Array.from(out.index.array), [0, 1, 2, 0, 2, 3]);
     assert.deepEqual(Array.from(out.polygons), [2]);
     assert.equal(out.attributes.position.array.length, 12);
     assert.equal(out.attributes.normal.array.length, 12);
+    // Whatever wasm carried through comes back: UVs are no longer dropped.
+    assert.deepEqual(Array.from(out.attributes.uv.array), [0, 0, 1, 0, 1, 1, 0, 1]);
     // The source keeps its own triangles and grouping.
     assert.deepEqual(Array.from(g.index.array), before);
     assert.deepEqual(Array.from(g.polygons), [2, 2, 2]);
     g.subdivide(3, { sharpBoundary: false });
-    assert.deepEqual(wasmCalls[1], ['subdivide', 3, false]);
+    assert.deepEqual(wasmCalls[1], ['subdivide', 3, false, [], []]);
+    // Creases as [a, b, sharpness] (sharp by default), corners as
+    // [v, sharpness] or a bare v, flattened for wasm.
+    g.subdivide(2, { creases: [[0, 1, 2.5], [1, 2]], corners: [[4, 0.5], 7] });
+    assert.deepEqual(wasmCalls[2], ['subdivide', 2, true, [0, 1, 2.5, 1, 2, 10], [4, 0.5, 7, 10]]);
   });
 
   it('throws on a wasm build without subdivision', () => {
@@ -249,6 +256,31 @@ describe('BufferGeometry.subdivide over the real wasm', { skip: skipReal }, () =
     // The source is untouched.
     assert.equal(g.polygons.length, 6);
     assert.throws(() => g.subdivide(7), /levels must be 0..=6/);
+  });
+  it('carries UVs, and creases by vertex index pull the surface out', () => {
+    const box = real.pkg.WebGeometry.box(2, 2, 2).toBufferGeometry();
+    const g = new S.BufferGeometry();
+    for (const name of ['position', 'uv']) {
+      g.setAttribute(name, new S.BufferAttribute(new Float32Array(box.getAttributeArray(name)), box.getAttributeItemSize(name)));
+    }
+    g.setIndex(new Uint32Array(box.getIndexArray()));
+    g.setPolygons(box.polygonCounts());
+    const smooth = g.subdivide(2);
+    const uv = smooth.attributes.uv.array;
+    assert.equal(uv.length / 2, smooth.attributes.position.array.length / 3);
+    assert.ok(uv.every((x) => x >= 0 && x <= 1 && (x * 4) % 1 === 0), 'linear UVs on the quarter grid');
+    // Crease every edge of the first quad sharp: its corners and the edge
+    // midpoints stay further out than the smooth surface's.
+    const idx = box.getIndexArray();
+    const [a, b, c, d] = [idx[0], idx[1], idx[2], idx[5]];
+    const creases = [[a, b], [b, c], [c, d], [d, a]];
+    const sharp = g.subdivide(2, { creases });
+    const reach = (geo) => Math.max(...geo.attributes.position.array.map(Math.abs));
+    assert.ok(reach(sharp) > reach(smooth) + 0.05, `${reach(sharp)} vs ${reach(smooth)}`);
+    // Semi-sharp lies between.
+    const soft = g.subdivide(2, { creases: creases.map(([x, y]) => [x, y, 0.5]) });
+    assert.ok(reach(soft) > reach(smooth) && reach(soft) < reach(sharp));
+    assert.throws(() => g.subdivide(1, { creases: [[-1, 2]] }), /whole numbers/);
   });
   it('without a grouping the cage is the 12 triangles: 36 quads', () => {
     const g = cube();

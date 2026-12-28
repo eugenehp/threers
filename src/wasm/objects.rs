@@ -773,15 +773,22 @@ impl WebBufferGeometry {
     /// threers extension: Catmull–Clark subdivision, `levels` rounds (default
     /// 1, at most 6 — each multiplies the face count by about 4). Returns a
     /// new geometry: indexed, every face a quad grouped as a polygon, with
-    /// `position` and smooth `normal` only (UVs and other attributes are
+    /// smooth `normal`, and UVs, colours and other attributes carried per
+    /// corner (linear within each face, seams kept; tangents and skin data
     /// dropped). The cage is this geometry's polygons — its triangles where
-    /// there is no grouping — welded by position. `sharpBoundary` (default
-    /// true) holds open borders in place. See `BufferGeometry::subdivide_with`.
+    /// there is no grouping — welded by position. Open borders follow their
+    /// own curve; `sharpBoundary` (default true) holds their corners.
+    /// `creases` is `[a, b, sharpness, …]` and `corners` `[v, sharpness, …]`,
+    /// by this geometry's vertex indices; sharpness 0 is smooth, 10 or more
+    /// sharp at every level, between them semi-sharp (OpenSubdiv's rules).
+    /// See `BufferGeometry::subdivide_with`.
     #[wasm_bindgen(js_name = subdivide)]
     pub fn subdivide(
         &self,
         levels: Option<u32>,
         sharp_boundary: Option<bool>,
+        creases: Option<Vec<f32>>,
+        corners: Option<Vec<f32>>,
     ) -> Result<WebBufferGeometry, JsValue> {
         const MAX_LEVELS: u32 = 6;
         let levels = levels.unwrap_or(1);
@@ -790,10 +797,31 @@ impl WebBufferGeometry {
                 "subdivide: levels must be 0..={MAX_LEVELS}, got {levels}"
             )));
         }
-        let options = crate::geometries::SubdivisionOptions {
-            sharp_boundary: sharp_boundary.unwrap_or(true),
-            ..Default::default()
+        let (creases, corners) = (creases.unwrap_or_default(), corners.unwrap_or_default());
+        if creases.len() % 3 != 0 || corners.len() % 2 != 0 {
+            return Err(JsValue::from_str(
+                "subdivide: creases are [a, b, sharpness, …] and corners [v, sharpness, …]",
+            ));
+        }
+        let index = |x: f32| (x >= 0.0 && x.fract() == 0.0).then_some(x as u32);
+        let edges: Option<Vec<(u32, u32, f32)>> = creases
+            .chunks(3)
+            .map(|c| Some((index(c[0])?, index(c[1])?, c[2])))
+            .collect();
+        let points: Option<Vec<(u32, f32)>> = corners
+            .chunks(2)
+            .map(|c| Some((index(c[0])?, c[1])))
+            .collect();
+        let (Some(edges), Some(points)) = (edges, points) else {
+            return Err(JsValue::from_str(
+                "subdivide: vertex indices must be whole numbers ≥ 0",
+            ));
         };
+        let options = self.inner.subdivision_options_by_vertex(
+            sharp_boundary.unwrap_or(true),
+            &edges,
+            &points,
+        );
         Ok(WebBufferGeometry {
             inner: Arc::new(self.inner.subdivide_with(levels as usize, &options)),
         })

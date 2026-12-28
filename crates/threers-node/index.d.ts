@@ -155,6 +155,11 @@ export declare class Geometry {
   static wireframe(source: Geometry): Geometry
   /** Flat vertex positions, `x, y, z` per vertex. */
   positions(): Array<number>
+  /**
+   * A vertex attribute's flat values (`uv`: `u, v` per vertex), or `null`
+   * if the geometry has no attribute of that name.
+   */
+  attribute(name: string): Array<number> | null
   /** Triangle vertex indices, or `null` for a non-indexed geometry. */
   index(): Array<number> | null
   /**
@@ -183,10 +188,19 @@ export declare class Geometry {
    * polygon becomes quads (a quad → 4, a triangle → 3), as a new geometry
    * with smooth normals and its quads grouped. The cage is this geometry's
    * polygons (its triangles where there is no grouping), welded by
-   * position. `sharpBoundary` (default true) holds open borders in place.
-   * UVs and other attributes are not carried over.
+   * position. Open borders follow their own curve; `sharpBoundary`
+   * (default true) holds their corners. UVs, colours and other attributes
+   * are carried per corner (linear within each face, seams kept); tangents
+   * and skin data are dropped.
+   *
+   * `creases` are edges `[a, b]` or `[a, b, sharpness]` and `corners`
+   * vertices `[v]` or `[v, sharpness]`, by this geometry's vertex indices.
+   * Sharpness 0 is smooth, 10 or more (the default) sharp at every level,
+   * and between them semi-sharp: sharp for that many levels, so 2 is a
+   * tight fillet and 0.5 a soft one (OpenSubdiv's rules; Blender's crease
+   * `c` is sharpness `10·c²`).
    */
-  subdivide(levels?: number | undefined | null, sharpBoundary?: boolean | undefined | null): Geometry
+  subdivide(levels?: number | undefined | null, sharpBoundary?: boolean | undefined | null, creases?: Array<Array<number>> | undefined | null, corners?: Array<Array<number>> | undefined | null): Geometry
   /** Number of polygons (the triangle count when there is no grouping). */
   polygonCount(): number
   /** Polygons with exactly four corners. */

@@ -7446,22 +7446,31 @@ export class BufferGeometry {
     /// the `SubdivisionModifier` addon, Loop and triangles only). `levels`
     /// rounds, 0–6, each multiplying the face count by about 4. Returns a new
     /// indexed BufferGeometry whose faces are all quads, carried as `polygons`
-    /// so wireframes, exporters and `polygonIndex` see them, with `position`
-    /// and smooth `normal` only (UVs and other attributes are dropped). The
-    /// cage is this geometry's polygons — its triangles where it has none —
-    /// welded by position. `options.sharpBoundary` (default true) holds open
-    /// borders in place. This geometry is untouched.
+    /// so wireframes, exporters and `polygonIndex` see them, with smooth
+    /// `normal`, and `uv`, `color` and other attributes carried per corner
+    /// (linear within each face, so UV seams stay seams; `tangent` and skin
+    /// data are dropped). The cage is this geometry's polygons — its
+    /// triangles where it has none — welded by position. Open borders follow
+    /// their own curve; `options.sharpBoundary` (default true) holds their
+    /// corners. `options.creases` is a list of `[a, b, sharpness]` edges and
+    /// `options.corners` of `[v, sharpness]` (or a bare `v`, sharp), by this
+    /// geometry's vertex indices: sharpness 0 is smooth, 10 or more sharp at
+    /// every level, between them semi-sharp — a crease of 2 is a tight
+    /// fillet, 0.5 a soft one (OpenSubdiv's rules, as Blender's crease 0–1
+    /// is sharpness 10·c²). This geometry is untouched.
     subdivide(levels = 1, options = {}) {
         const w = this._syncWasmFromJs();
         if (typeof w?.subdivide !== 'function') {
             throw new Error('BufferGeometry.subdivide: this wasm build has no subdivision');
         }
-        const sub = w.subdivide(levels, options?.sharpBoundary ?? true);
-        // Only position and normal: the result's other attributes are not
-        // meaningful after subdivision.
-        const out = _fillFromWasm(new BufferGeometry(), sub);
-        out.attributes = { position: out.attributes.position, normal: out.attributes.normal };
-        return out;
+        const creases = [];
+        for (const c of options?.creases ?? []) creases.push(c[0], c[1], c.length > 2 ? c[2] : 10);
+        const corners = [];
+        for (const c of options?.corners ?? []) {
+            if (typeof c === 'number') corners.push(c, 10); else corners.push(c[0], c.length > 1 ? c[1] : 10);
+        }
+        const sub = w.subdivide(levels, options?.sharpBoundary ?? true, new Float32Array(creases), new Float32Array(corners));
+        return _fillFromWasm(new BufferGeometry(), sub);
     }
     _triangleCount() {
         const p = this.attributes.position;

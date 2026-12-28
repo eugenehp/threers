@@ -23,11 +23,13 @@
 //!   `(F + 2R + (n-3)P) / n`, where `F` averages the touching face points and
 //!   `R` averages the touching edge midpoints.
 //!
-//! Creases and corners are honoured to the extent USD states them: a sharpness
-//! of zero is smooth, anything else holds the edge in place.
+//! Creases and corners are honoured as USD states them, sharpness and all: 0
+//! is smooth, 10 or more sharp at every level, and in between semi-sharp
+//! (sharp for that many levels, so a crease of 2 is a tight fillet). The rules
+//! are OpenSubdiv's, in [`crate::geometries::subdivision`].
 
 pub use crate::geometries::subdivision::{
-    catmull_clark as subdivide, Cage, SubdivisionOptions as Options,
+    catmull_clark as subdivide, Cage, SubdivisionOptions as Options, SHARPNESS_INFINITE,
 };
 
 /// Whether a mesh is a subdivision surface.
@@ -41,44 +43,67 @@ pub fn wanted(prim: &super::parse::UsdPrim) -> bool {
 }
 
 /// The creases and corners a mesh states, and how its boundary is treated.
+///
+/// `creaseSharpnesses` has one value per crease run or one per crease edge;
+/// `cornerSharpnesses` one per corner. Missing sharpness is infinite, and
+/// sharpness of [`SHARPNESS_INFINITE`] or more goes to
+/// [`creases`](Options::creases) / [`corners`](Options::corners), the rest to
+/// the semi-sharp lists.
 pub fn options_of(prim: &super::parse::UsdPrim) -> Options {
-    let corners = prim
-        .value("cornerIndices")
-        .map(|v| v.flat_u32())
-        .unwrap_or_default();
+    let list = |name: &str| prim.value(name).map(|v| v.flat_u32()).unwrap_or_default();
+    let sharp = |name: &str| prim.value(name).map(|v| v.flat_f32());
+    let mut options = Options {
+        // `edgeAndCorner` is USD's default: border edges follow their curve
+        // and border corners stay put. `edgeOnly` rounds the corners; `none`
+        // (borders left unrefined) is drawn as `edgeOnly`, the nearest a
+        // closed refinement comes.
+        sharp_boundary: matches!(
+            prim.value("interpolateBoundary").and_then(|v| v.as_str()),
+            None | Some("edgeAndCorner")
+        ),
+        ..Default::default()
+    };
+
+    let corner_sharpness = sharp("cornerSharpnesses").unwrap_or_default();
+    for (i, v) in list("cornerIndices").into_iter().enumerate() {
+        match corner_sharpness.get(i).copied() {
+            Some(s) if s < SHARPNESS_INFINITE => options.vertex_sharpness.push((v, s)),
+            _ => options.corners.push(v),
+        }
+    }
 
     // Creases are runs: `creaseLengths` says how many vertices each chain has,
     // and the chain is consecutive entries of `creaseIndices`.
-    let indices = prim
-        .value("creaseIndices")
-        .map(|v| v.flat_u32())
-        .unwrap_or_default();
-    let lengths = prim
-        .value("creaseLengths")
-        .map(|v| v.flat_u32())
-        .unwrap_or_default();
-    let mut creases = Vec::new();
+    let indices = list("creaseIndices");
+    let lengths = list("creaseLengths");
+    let edges_in_runs: usize = lengths
+        .iter()
+        .map(|&n| (n as usize).saturating_sub(1))
+        .sum();
+    let crease_sharpness = sharp("creaseSharpnesses").unwrap_or_default();
+    let per_edge =
+        crease_sharpness.len() == edges_in_runs && crease_sharpness.len() != lengths.len();
     let mut at = 0usize;
-    for length in &lengths {
+    let mut edge = 0usize;
+    for (run, length) in lengths.iter().enumerate() {
         let length = *length as usize;
         if at + length > indices.len() {
             break;
         }
         for i in at..at + length.saturating_sub(1) {
-            creases.push((indices[i], indices[i + 1]));
+            let s = crease_sharpness
+                .get(if per_edge { edge } else { run })
+                .copied();
+            let (a, b) = (indices[i], indices[i + 1]);
+            match s {
+                Some(s) if s < SHARPNESS_INFINITE => options.edge_sharpness.push((a, b, s)),
+                _ => options.creases.push((a, b)),
+            }
+            edge += 1;
         }
         at += length;
     }
-
-    Options {
-        corners,
-        creases,
-        // `edgeAndCorner` is USD's default, and it holds the boundary.
-        sharp_boundary: !matches!(
-            prim.value("interpolateBoundary").and_then(|v| v.as_str()),
-            Some("none")
-        ),
-    }
+    options
 }
 
 #[cfg(test)]
@@ -258,6 +283,35 @@ def Mesh "M"
         assert_eq!(options.creases, vec![(0, 1), (1, 2), (4, 5)]);
         assert_eq!(options.corners, vec![7]);
         assert!(options.sharp_boundary, "edgeAndCorner is the default");
+    }
+
+    /// Sharpness below 10 is semi-sharp, per run or per edge; corners carry
+    /// their own; `edgeOnly` lets border corners round.
+    #[test]
+    fn semi_sharp_creases_and_corners_are_read() {
+        use super::super::parse::parse;
+        let mesh = |body: &str| {
+            let text = format!(
+                "#usda 1.0\ndef Mesh \"M\"\n{{\n{body}\n    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]\n}}\n"
+            );
+            let layer = parse(&text).unwrap();
+            options_of(layer.prim_at("/M").unwrap())
+        };
+        let per_run = mesh(
+            "    int[] creaseIndices = [0, 1, 2, 4, 5]\n    int[] creaseLengths = [3, 2]\n    float[] creaseSharpnesses = [2.5, 10]\n    int[] cornerIndices = [7, 3]\n    float[] cornerSharpnesses = [0.5, 12]\n    token interpolateBoundary = \"edgeOnly\"",
+        );
+        assert_eq!(per_run.edge_sharpness, vec![(0, 1, 2.5), (1, 2, 2.5)]);
+        assert_eq!(per_run.creases, vec![(4, 5)]);
+        assert_eq!(per_run.vertex_sharpness, vec![(7, 0.5)]);
+        assert_eq!(per_run.corners, vec![3]);
+        assert!(!per_run.sharp_boundary, "edgeOnly rounds border corners");
+
+        let per_edge = mesh(
+            "    int[] creaseIndices = [0, 1, 2]\n    int[] creaseLengths = [3]\n    float[] creaseSharpnesses = [1, 3]",
+        );
+        // Two edges, two values: one each (a single run would have one).
+        assert_eq!(per_edge.edge_sharpness, vec![(0, 1, 1.0), (1, 2, 3.0)]);
+        assert!(per_edge.sharp_boundary);
     }
 
     /// End to end: a mesh loaded with a refinement level comes back with more

@@ -423,6 +423,22 @@
    {
     "name": "Level",
     "kind": "value"
+   },
+   {
+    "name": "Edge Crease",
+    "kind": "value"
+   },
+   {
+    "name": "Vertex Crease",
+    "kind": "value"
+   },
+   {
+    "name": "Boundary Smooth",
+    "kind": "value",
+    "choices": [
+     "All",
+     "Keep Corners"
+    ]
    }
   ],
   "outputs": [

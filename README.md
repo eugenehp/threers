@@ -108,6 +108,7 @@ self-contained subsystem; a Cargo feature it needs is in brackets.
 |---|---|
 | [Particles, snow and sand](docs/particles.md) | Emitters with drag, turbulence and buoyancy; snow and sand that pile up, drift and form dunes; black-body fire and smoke; GPU weather. `THREE.Particles`, `THREE.SandBed`, `THREE.DesertSky` |
 | [Soft bodies](docs/softbody.md) | Gummy creatures that tear and grow back: XPBD on tetrahedral lattices from SDF shapes, on the CPU or as WebGPU compute. `THREE.SoftBody` |
+| [Cloth](docs/cloth.md) | Woven and knitted fabric from measured properties: stiff along the yarns and soft on the bias, Peirce-calibrated bending, wind, friction, self-collision and tearing. Ten presets, chiffon to leather. `WebCloth` |
 | [Fluid](docs/fluid.md) (`fluid`, `metal-fluid`) | 2D and 3D fluids as render passes, so they run on WebGL2 too, and on Metal alone |
 | [Physics](docs/physics.md) | Rigid bodies in `threers-physics` |
 | [Pool](docs/pool.md) | Eight-ball with ball physics from Dr. Dave's technical proofs: squirt, throw, spin transfer, draw off the cushion, checked against the proofs' numbers; in a window or the browser, by mouse or touch |

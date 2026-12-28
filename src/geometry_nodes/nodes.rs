@@ -925,24 +925,78 @@ pub fn subdivide_mesh(geometry: &Geometry, level: u32) -> Geometry {
 }
 
 /// Subdivision Surface: Catmull–Clark `level` times — the smooth limit
-/// shape, boundaries kept as B-spline curves.
+/// shape, boundaries kept as B-spline curves, no creases. See
+/// [`subdivision_surface_with`].
 pub fn subdivision_surface(geometry: &Geometry, level: u32) -> Geometry {
-    subdivide(geometry, level, true)
+    subdivision_surface_with(geometry, level, &0.0.into(), &0.0.into(), false)
 }
 
-fn subdivide(geometry: &Geometry, level: u32, smooth: bool) -> Geometry {
+/// Subdivision Surface with Blender's inputs: `edge_crease` (on edges) and
+/// `vertex_crease` (on points), 0–1, become OpenSubdiv sharpness `10·c²`, as
+/// Blender converts them — 1 is sharp at every level, 0.5 for two and a half.
+/// `keep_corners` is Boundary Smooth *Keep Corners*: a border vertex on one
+/// face stays put (otherwise *All*: it rounds along the border).
+///
+/// The rules are [`crate::geometries::subdivision`]'s, which are checked
+/// against Blender's OpenSubdiv.
+pub fn subdivision_surface_with(
+    geometry: &Geometry,
+    level: u32,
+    edge_crease: &Field,
+    vertex_crease: &Field,
+    keep_corners: bool,
+) -> Geometry {
     let mut g = geometry.clone();
     let Some(mut m) = g.mesh.take() else {
         return g;
     };
+    let sharpness = |field: &Field, domain: Domain, m: &Mesh| -> Vec<f32> {
+        floats(field, &MeshContext { mesh: m, domain })
+            .into_iter()
+            .map(|c| {
+                let c = if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) };
+                10.0 * c * c
+            })
+            .collect()
+    };
+    let mut crease = Crease {
+        edges: sharpness(edge_crease, Domain::Edge, &m),
+        points: sharpness(vertex_crease, Domain::Point, &m),
+        keep_corners,
+    };
     for _ in 0..level.min(6) {
-        m = subdivide_once(&m, smooth);
+        m = subdivide_once(&m, Some(&mut crease));
     }
     g.mesh = Some(m);
     g
 }
 
-fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
+/// Sharpness per edge (in [`Mesh::edges`] order) and per point, carried from
+/// level to level.
+struct Crease {
+    edges: Vec<f32>,
+    points: Vec<f32>,
+    keep_corners: bool,
+}
+
+fn subdivide(geometry: &Geometry, level: u32, smooth: bool) -> Geometry {
+    if smooth {
+        return subdivision_surface(geometry, level);
+    }
+    let mut g = geometry.clone();
+    let Some(mut m) = g.mesh.take() else {
+        return g;
+    };
+    for _ in 0..level.min(6) {
+        m = subdivide_once(&m, None);
+    }
+    g.mesh = Some(m);
+    g
+}
+
+/// One level: linear without `crease`, Catmull–Clark with it.
+fn subdivide_once(m: &Mesh, crease: Option<&mut Crease>) -> Mesh {
+    use crate::geometries::subdivision::{decay, refine_points, Level, SHARPNESS_INFINITE};
     let np = m.positions.len();
     let edges = m.edges();
     let edge_index: std::collections::HashMap<[u32; 2], usize> =
@@ -955,64 +1009,39 @@ fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
             edge_faces[edge_index[&[a.min(b), a.max(b)]]].push(f);
         }
     }
-    let centres = m.face_centers();
-    let mut edge_points: Vec<Vector3> = edges
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let mid = (m.positions[e[0] as usize] + m.positions[e[1] as usize]) * 0.5;
-            if smooth && edge_faces[i].len() == 2 {
-                (m.positions[e[0] as usize]
-                    + m.positions[e[1] as usize]
-                    + centres[edge_faces[i][0]]
-                    + centres[edge_faces[i][1]])
-                    * 0.25
-            } else {
-                mid
-            }
-        })
-        .collect();
-    let mut points = m.positions.clone();
-    if smooth {
-        // Catmull–Clark's vertex rule; boundary points by the cubic B-spline
-        // rule along their boundary edges.
-        let mut vert_edges = vec![Vec::new(); np];
-        for (i, e) in edges.iter().enumerate() {
-            vert_edges[e[0] as usize].push(i);
-            vert_edges[e[1] as usize].push(i);
-        }
-        let vert_faces = m.point_faces();
-        for v in 0..np {
-            let boundary: Vec<usize> = vert_edges[v]
-                .iter()
-                .copied()
-                .filter(|&e| edge_faces[e].len() < 2)
-                .collect();
-            let p = m.positions[v];
-            if !boundary.is_empty() {
-                if boundary.len() == 2 {
-                    let other = |e: usize| {
-                        let [a, b] = edges[e];
-                        m.positions[if a as usize == v { b } else { a } as usize]
-                    };
-                    points[v] = p * 0.75 + (other(boundary[0]) + other(boundary[1])) * 0.125;
+    let (mut points, mut edge_points, centres) = match &crease {
+        Some(c) => {
+            let infinite = |s: &f32| {
+                if *s >= SHARPNESS_INFINITE {
+                    f32::INFINITY
+                } else {
+                    *s
                 }
-                continue;
-            }
-            let n = vert_faces[v].len() as f32;
-            if n == 0.0 {
-                continue;
-            }
-            let f_avg = vert_faces[v]
-                .iter()
-                .fold(Vector3::ZERO, |a, &f| a + centres[f])
-                * (1.0 / n);
-            let r_avg = vert_edges[v].iter().fold(Vector3::ZERO, |a, &e| {
-                a + (m.positions[edges[e][0] as usize] + m.positions[edges[e][1] as usize]) * 0.5
-            }) * (1.0 / vert_edges[v].len() as f32);
-            points[v] = (f_avg + r_avg * 2.0 + p * (n - 3.0)) * (1.0 / n);
+            };
+            let edge_sharpness: Vec<f32> = c.edges.iter().map(infinite).collect();
+            let vertex_sharpness: Vec<f32> = c.points.iter().map(infinite).collect();
+            let offsets: Vec<u32> = m.face_offsets.iter().map(|&o| o as u32).collect();
+            let r = refine_points(&Level {
+                positions: &m.positions,
+                offsets: &offsets,
+                corners: &m.corner_verts,
+                edges: &edges,
+                edge_faces: &edge_faces,
+                edge_sharpness: &edge_sharpness,
+                vertex_sharpness: &vertex_sharpness,
+                keep_corners: c.keep_corners,
+            });
+            (r.vertices, r.edges, r.faces)
         }
-    }
+        None => (
+            m.positions.to_vec(),
+            edges
+                .iter()
+                .map(|e| (m.positions[e[0] as usize] + m.positions[e[1] as usize]) * 0.5)
+                .collect(),
+            m.face_centers(),
+        ),
+    };
     let edge_base = np as u32;
     let face_base = (np + edges.len()) as u32;
     points.append(&mut edge_points);
@@ -1058,7 +1087,28 @@ fn subdivide_once(m: &Mesh, smooth: bool) -> Mesh {
                 .collect(),
         );
     }
-    let mut out = Mesh::new(points.into_vec(), &faces);
+    let mut out = Mesh::new(points, &faces);
+    if let Some(c) = crease {
+        // The children's sharpness: each half of an edge one level less, the
+        // inner edges smooth; each old point one level less, new ones smooth.
+        let mut halves = std::collections::HashMap::new();
+        for (e, &[a, b]) in edges.iter().enumerate() {
+            let s = c.edges.get(e).map_or(0.0, |&s| decay(s));
+            if s > 0.0 {
+                let ep = edge_base + e as u32;
+                halves.insert([a.min(ep), a.max(ep)], s);
+                halves.insert([b.min(ep), b.max(ep)], s);
+            }
+        }
+        c.edges = out
+            .edges()
+            .iter()
+            .map(|e| halves.get(e).copied().unwrap_or(0.0))
+            .collect();
+        c.points = (0..out.positions.len())
+            .map(|v| c.points.get(v).map_or(0.0, |&s| decay(s)))
+            .collect();
+    }
     out.face_attributes = m
         .face_attributes
         .iter()

@@ -1391,6 +1391,15 @@ impl JsGeometry {
             .unwrap_or_default()
     }
 
+    /// A vertex attribute's flat values (`uv`: `u, v` per vertex), or `null`
+    /// if the geometry has no attribute of that name.
+    #[napi]
+    pub fn attribute(&self, name: String) -> Option<Vec<f64>> {
+        self.inner
+            .get_attribute(&name)
+            .map(|a| a.array.iter().map(|v| *v as f64).collect())
+    }
+
     /// Triangle vertex indices, or `null` for a non-indexed geometry.
     #[napi]
     pub fn index(&self) -> Option<Vec<u32>> {
@@ -1445,13 +1454,24 @@ impl JsGeometry {
     /// polygon becomes quads (a quad → 4, a triangle → 3), as a new geometry
     /// with smooth normals and its quads grouped. The cage is this geometry's
     /// polygons (its triangles where there is no grouping), welded by
-    /// position. `sharpBoundary` (default true) holds open borders in place.
-    /// UVs and other attributes are not carried over.
+    /// position. Open borders follow their own curve; `sharpBoundary`
+    /// (default true) holds their corners. UVs, colours and other attributes
+    /// are carried per corner (linear within each face, seams kept); tangents
+    /// and skin data are dropped.
+    ///
+    /// `creases` are edges `[a, b]` or `[a, b, sharpness]` and `corners`
+    /// vertices `[v]` or `[v, sharpness]`, by this geometry's vertex indices.
+    /// Sharpness 0 is smooth, 10 or more (the default) sharp at every level,
+    /// and between them semi-sharp: sharp for that many levels, so 2 is a
+    /// tight fillet and 0.5 a soft one (OpenSubdiv's rules; Blender's crease
+    /// `c` is sharpness `10·c²`).
     #[napi]
     pub fn subdivide(
         &self,
         levels: Option<u32>,
         sharp_boundary: Option<bool>,
+        creases: Option<Vec<Vec<f64>>>,
+        corners: Option<Vec<Vec<f64>>>,
     ) -> Result<JsGeometry> {
         let levels = levels.unwrap_or(1);
         if levels > MAX_SUBDIVISION_LEVELS {
@@ -1459,10 +1479,47 @@ impl JsGeometry {
                 "subdivide: levels must be 0..={MAX_SUBDIVISION_LEVELS}, got {levels}"
             )));
         }
-        let options = threers::geometries::SubdivisionOptions {
-            sharp_boundary: sharp_boundary.unwrap_or(true),
-            ..Default::default()
+        let sharp = threers::geometries::subdivision::SHARPNESS_INFINITE as f64;
+        let index = |x: f64| -> Result<u32> {
+            if x >= 0.0 && x.fract() == 0.0 && x <= u32::MAX as f64 {
+                Ok(x as u32)
+            } else {
+                Err(bad(format!(
+                    "subdivide: a vertex index must be a whole number >= 0, got {x}"
+                )))
+            }
         };
+        let mut edges = Vec::new();
+        for c in creases.unwrap_or_default() {
+            let s = match c.len() {
+                2 => sharp,
+                3 => c[2],
+                n => {
+                    return Err(bad(format!(
+                        "subdivide: a crease is [a, b] or [a, b, sharpness], got {n} values"
+                    )))
+                }
+            };
+            edges.push((index(c[0])?, index(c[1])?, s as f32));
+        }
+        let mut points = Vec::new();
+        for c in corners.unwrap_or_default() {
+            let s = match c.len() {
+                1 => sharp,
+                2 => c[1],
+                n => {
+                    return Err(bad(format!(
+                        "subdivide: a corner is [v] or [v, sharpness], got {n} values"
+                    )))
+                }
+            };
+            points.push((index(c[0])?, s as f32));
+        }
+        let options = self.inner.subdivision_options_by_vertex(
+            sharp_boundary.unwrap_or(true),
+            &edges,
+            &points,
+        );
         Ok(Self::of(
             self.inner.subdivide_with(levels as usize, &options),
         ))

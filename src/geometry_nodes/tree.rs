@@ -1839,9 +1839,18 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         "SubdivisionSurface" => {
             let (level, g) = (i.count("Level", 1)?, i.geometry("Mesh"));
             subdivided(&g, level)?;
+            let edge = i.field("Edge Crease", 0.0.into());
+            let vertex = i.field("Vertex Crease", 0.0.into());
+            // Blender's menu, by label or by identifier.
+            let keep_corners = matches!(
+                i.name("Boundary Smooth", "All").as_str(),
+                "Keep Corners" | "PRESERVE_CORNERS"
+            );
             geo(
                 "Mesh",
-                nodes::on_instances(&g, &|g| nodes::subdivision_surface(g, level)),
+                nodes::on_instances(&g, &|g| {
+                    nodes::subdivision_surface_with(g, level, &edge, &vertex, keep_corners)
+                }),
             )
         }
         "Triangulate" => geo(

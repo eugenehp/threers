@@ -333,3 +333,32 @@ def test_subdivide_refines_polygons_into_quads():
     assert Geometry.plane(2, 2).subdivide(1, sharp_boundary=False).quad_count() == 4
     with pytest.raises(ValueError, match="levels"):
         box.subdivide(7)
+
+
+def test_subdivide_carries_uvs_and_takes_creases_by_vertex():
+    box = Geometry.box(2, 2, 2)
+    smooth = box.subdivide(2)
+    uv = smooth.attribute("uv")
+    assert len(uv) // 2 == len(smooth.positions()) // 3
+    assert all(0 <= x <= 1 and (x * 4) % 1 == 0 for x in uv), "linear UVs on the quarter grid"
+    assert box.attribute("nothing") is None
+
+    def reach(g):
+        return max(abs(v) for v in g.positions())
+
+    # Crease the first face's outline: the surface reaches further out, and a
+    # semi-sharp crease lies between.
+    i = box.index()
+    a, b, c, d = i[0], i[1], i[2], i[5]
+    ring = [(a, b), (b, c), (c, d), (d, a)]
+    sharp = box.subdivide(2, creases=ring)
+    soft = box.subdivide(2, creases=[(x, y, 0.5) for x, y in ring])
+    assert reach(sharp) > reach(smooth) + 0.05
+    assert reach(smooth) < reach(soft) < reach(sharp)
+    # A sharp corner stays exactly where the cage's was; a bare index is sharp.
+    assert reach(box.subdivide(2, corners=[a])) == 1
+    assert reach(box.subdivide(2, corners=[(a, 10)])) == 1
+    with pytest.raises(ValueError, match="whole number"):
+        box.subdivide(1, creases=[(0.5, 1)])
+    with pytest.raises(ValueError, match="crease is"):
+        box.subdivide(1, creases=[(0, 1, 2, 3)])

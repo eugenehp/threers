@@ -204,6 +204,10 @@ if [ -z "$VARIANT" ]; then
         FEATURE_LIST+=("fluid")
         echo "    (fluid feature enabled — fluidStart() for web/fluid.html)"
     fi
+    if [ "${CLOTH:-}" = "1" ]; then
+        FEATURE_LIST+=("cloth")
+        echo "    (cloth feature enabled — WebCloth for web/examples/cloth.html)"
+    fi
     if [ "${NATIVE_CODEC:-}" = "1" ]; then
         # `gif` too: native-codec alone leaves the GIF encoder out, and
         # encodeGifRgba then fails with "feature disabled".

@@ -249,6 +249,15 @@ discs), Grid a `uv` point attribute. Extrude, Subdivide, Subdivision
 Surface, Triangulate, Flip and Split keep corner attributes in step, and
 `to_buffer_geometry` emits `uv` for textured materials.
 
+**Subdivision Surface** is Catmull–Clark with OpenSubdiv's rules, the same
+kernel as `BufferGeometry::subdivide`, checked point for point against
+Blender's modifier. `Edge Crease` (an edge field) and `Vertex Crease` (a
+point field) take Blender's 0–1 crease and use it as Blender does, as
+sharpness `10·c²`: 1 is sharp at every level, 0.5 sharp for two and a half
+levels, a fillet that tightens as the crease rises. Borders follow their
+own B-spline; `Boundary Smooth` *Keep Corners* holds a border vertex that
+has one face, *All* (the default) rounds it.
+
 **Volumes** are sparse, laid out as OpenVDB lays them: 8³ leaf blocks over
 an unbounded voxel index space, only the blocks something was written to
 stored, every node walking the active voxels rather than a bounding box —
@@ -627,7 +636,7 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `MergeByDistance` | Geometry, Distance | Geometry |
 | | `ConvexHull` | Geometry | Convex Hull |
 | Mesh | `SubdivideMesh` | Mesh, Level | Mesh |
-| | `SubdivisionSurface` | Mesh, Level (Catmull–Clark) | Mesh |
+| | `SubdivisionSurface` | Mesh, Level, Edge Crease, Vertex Crease, Boundary Smooth (All, Keep Corners) | Mesh |
 | | `ExtrudeMesh` | Mesh, Selection, Offset, Offset Scale, Individual | Mesh, Top, Side |
 | | `Triangulate` | Mesh | Mesh |
 | | `FlipFaces` | Mesh, Selection | Mesh |

@@ -271,6 +271,7 @@ jobs:
           libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev
           mesa-vulkan-drivers xvfb ffmpeg
       - run: cargo test -p threers-physics --release
+      - run: cargo test -p threers-cloth --release
       - run: cargo test -p threers-physics --release --features mechanism
       - run: xvfb-run -a scripts/test-no-skips.py -p threers-ecs --release --features physics,window,gamepad,audio,parallel,ui,cook,nav,particles,anim-graph,script
       - name: Replays are exact

@@ -315,3 +315,25 @@ test('subdivide refines polygons into quads', () => {
   assert.equal(Geometry.plane(2, 2).subdivide(1, false).quadCount(), 4)
   assert.throws(() => box.subdivide(7), /levels/)
 })
+
+test('subdivide carries UVs and takes creases by vertex index', () => {
+  const box = Geometry.box(2, 2, 2)
+  const smooth = box.subdivide(2)
+  const uv = smooth.attribute('uv')
+  assert.equal(uv.length / 2, smooth.positions().length / 3)
+  assert.ok(uv.every((x) => x >= 0 && x <= 1 && (x * 4) % 1 === 0), 'linear UVs on the quarter grid')
+  assert.equal(box.attribute('nothing'), null)
+  // Crease the first face's outline: the surface reaches further out, and a
+  // semi-sharp crease lies between.
+  const [a, b, c, , , d] = box.index()
+  const ring = [[a, b], [b, c], [c, d], [d, a]]
+  const reach = (g) => Math.max(...g.positions().map(Math.abs))
+  const sharp = box.subdivide(2, true, ring)
+  const soft = box.subdivide(2, true, ring.map(([x, y]) => [x, y, 0.5]))
+  assert.ok(reach(sharp) > reach(smooth) + 0.05, `${reach(sharp)} vs ${reach(smooth)}`)
+  assert.ok(reach(soft) > reach(smooth) && reach(soft) < reach(sharp))
+  // A sharp corner stays exactly where the cage's was.
+  assert.equal(reach(box.subdivide(2, true, [], [[a]])), 1)
+  assert.throws(() => box.subdivide(1, true, [[0.5, 1]]), /whole number/)
+  assert.throws(() => box.subdivide(1, true, [[0, 1, 2, 3]]), /crease is/)
+})
