@@ -623,16 +623,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // scene draw with overridden materials (outline), the 8-bit screen.
     use threers::postprocessing::{
         AutoExposurePass, BokehPass, CelShadingPass, ContactShadowsPass, DatamoshPass,
-        DepthOfFieldPass, EffectComposer, FrameInterpolationPass, GodRaysPass, GrainPass, GtaoPass,
-        HalationPass, HeightFogPass, InkEdgesPass, InvertPass, LensFlarePass, LocalToneMapPass,
-        MotionBlurPass, OilPaintPass, OutlinePass, OutputPass, Pass, PencilSketchPass,
-        PixelSortPass, PrecipitationPass, RenderPass, RollingShutterPass, ScopesPass, ShaderKind,
-        ShaderPass, SharpenPass, SmaaPass, SsaoPass, SsgiPass, StarburstPass, StereoPass,
-        SubsurfacePass, TemporalAaPass, TemporalUpscalePass, UnderwaterPass, UnrealBloomPass,
-        WatercolorPass,
+        DepthOfFieldPass, EffectComposer, FormStudyPass, FrameInterpolationPass, GodRaysPass,
+        GrainPass, GtaoPass, HalationPass, HeightFogPass, InkEdgesPass, InvertPass, LensFlarePass,
+        LocalToneMapPass, MotionBlurPass, OilPaintPass, OutlinePass, OutputPass, Pass,
+        PencilSketchPass, PixelSortPass, PrecipitationPass, RenderPass, RollingShutterPass,
+        ScopesPass, ShaderKind, ShaderPass, SharpenPass, SmaaPass, SsaoPass, SsgiPass,
+        StarburstPass, StereoPass, SubsurfacePass, TemporalAaPass, TemporalUpscalePass,
+        UnderwaterPass, UnrealBloomPass, WatercolorPass,
     };
     type MakePass = fn(threers::core::ObjectId) -> Box<dyn Pass>;
-    let chains: [(&str, MakePass); 64] = [
+    let chains: [(&str, MakePass); 65] = [
         ("bloom", |_| {
             Box::new(UnrealBloomPass::new(W, H, 1.2, 0.4, 0.3))
         }),
@@ -712,6 +712,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }),
         ("watercolor", |_| Box::new(WatercolorPass::new())),
         ("cel shading", |_| Box::new(CelShadingPass::new(0, 0))),
+        ("form study", |_| Box::new(FormStudyPass::new(0, 0))),
         ("rolling shutter", |_| {
             Box::new(RollingShutterPass::new(0, 0))
         }),

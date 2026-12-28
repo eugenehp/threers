@@ -41,7 +41,7 @@ pub use god_rays::GodRaysPass;
 pub use ink::InkEdgesPass;
 pub use lighting::{SsgiPass, SubsurfacePass};
 pub use optics::{DepthOfFieldPass, HalationPass, LensFlarePass, StarburstPass};
-pub use painterly::{CelShadingPass, PencilSketchPass, WatercolorPass};
+pub use painterly::{CelShadingPass, FormStudyPass, PencilSketchPass, WatercolorPass};
 pub use render_variants::{
     AdaptiveToneMappingPass, RenderPixelatedPass, RenderTransitionPass, SsaaRenderPass,
     TaaRenderPass, JITTER_VECTORS,

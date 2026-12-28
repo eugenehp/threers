@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>form study, a white model — threers</title>
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: #08090d; color: #e6e8ee;
+            font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        header {
+            display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+            padding: 18px 24px 12px; border-bottom: 1px solid #1e2129;
+        }
+        h1 { font-size: 17px; margin: 0; font-weight: 650; }
+        h1 .tag { color: #7d879c; font-weight: 400; }
+        #status { color: #7d879c; font-size: 12px; }
+        nav { margin-left: auto; display: flex; gap: 14px; }
+        nav a { color: #6ea8fe; text-decoration: none; font-size: 13px; }
+        main { padding: 20px 24px 40px; max-width: 1240px; margin: 0 auto; }
+        .intro { color: #97a0b3; max-width: 86ch; margin: 0 0 18px; font-size: 13px; }
+        .intro code { color: #cfd6e6; background: #14161d; padding: 1px 5px; border-radius: 4px; }
+        canvas { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: 10px; background: #05060a; touch-action: none; }
+        .controls {
+            display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+            margin: 16px 0 8px; padding: 14px 16px;
+            background: #0e1016; border: 1px solid #1e2129; border-radius: 10px;
+        }
+        label { display: inline-flex; gap: 8px; align-items: center; color: #c3cad8; font-size: 13px; }
+        input[type=range] { width: 120px; }
+        output { color: #7d879c; font-variant-numeric: tabular-nums; min-width: 3ch; }
+        #info { color: #7d879c; font-variant-numeric: tabular-nums; margin-left: auto; }
+        #err { color: #ff8080; white-space: pre-wrap; font-size: 12px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>form study <span class="tag">· a white model of any scene</span></h1>
+        <span id="status">loading wasm…</span>
+        <nav><a href="/web/examples/">examples</a></nav>
+    </header>
+    <main>
+        <p class="intro">
+            The same coloured, glossy, metallic scene drawn as a white model through
+            <code>FormStudyPass</code>: every surface is shaded as the same near-white clay, whatever its
+            material, under one light that moves with the camera, in a few soft bands. Creases are darkened
+            and silhouettes and edges are inked, so only the shape shows. The scene's own lights and
+            materials are not used. Untick <b>white model</b> to see the scene as it is lit. Drag to
+            orbit, scroll to zoom. The pass draws at twice the canvas's size and filters down, which keeps
+            the ink lines and band edges smooth; <b>supersample</b> compares.
+        </p>
+        <canvas id="c" width="1280" height="720"></canvas>
+        <div class="controls">
+            <label><input id="on" type="checkbox" checked> white model</label>
+            <label>bands <input id="bands" type="range" min="1" max="6" step="1" value="3"> <output id="bandsv"></output></label>
+            <label>shadow <input id="shadow" type="range" min="0.3" max="0.95" step="0.01" value="0.62"> <output id="shadowv"></output></label>
+            <label>softness <input id="softness" type="range" min="0.005" max="0.5" step="0.005" value="0.08"> <output id="softnessv"></output></label>
+            <label>cavity <input id="cavity" type="range" min="0" max="1.5" step="0.05" value="0.5"> <output id="cavityv"></output></label>
+            <label>tint <input id="tint" type="range" min="0" max="1" step="0.05" value="0"> <output id="tintv"></output></label>
+            <label>background <input id="background" type="range" min="0.6" max="1" step="0.01" value="1"> <output id="backgroundv"></output></label>
+            <label><input id="outline" type="checkbox" checked> outline</label>
+            <label>thickness <input id="thickness" type="range" min="0.5" max="3" step="0.25" value="1"> <output id="thicknessv"></output></label>
+            <label>supersample <select id="supersample"><option value="1">1× (aliased)</option><option value="2" selected>2×</option><option value="4">4×</option></select></label>
+            <span id="info">—</span>
+        </div>
+        <div id="err"></div>
+    </main>
+    <script type="module">
+        import THREE, { initThreers } from '../threejs-shim.js';
+
+        const statusEl = document.getElementById('status');
+        const infoEl = document.getElementById('info');
+        const errEl = document.getElementById('err');
+        // Reports to a dev server, if one is listening.
+        const beacon = (p) => fetch('/__status?' + new URLSearchParams(p)).catch(() => {});
+        window.addEventListener('error', (e) => { errEl.textContent += `${e.message}\n`; beacon({ error: e.message }); });
+        window.addEventListener('unhandledrejection', (e) => { errEl.textContent += `${e.reason}\n`; beacon({ error: String(e.reason) }); });
+
+        await initThreers({ module_or_path: '/web/pkg/threers_bg.wasm' });
+        const canvas = document.getElementById('c');
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(canvas.clientWidth * dpr);
+        canvas.height = Math.round(canvas.clientWidth * dpr * 9 / 16);
+        const renderer = await THREE.WebGLRenderer.create(canvas, { antialias: true });
+        renderer.shadowMap.enabled = true;
+
+        // A coloured, lit scene: glossy, metallic and matte shapes on a floor.
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a2230);
+        scene.add(new THREE.HemisphereLight(0xa8c4ff, 0x2c241c, 0.8));
+        const sun = new THREE.DirectionalLight(0xfff2e0, 2.6);
+        sun.position.set(4, 7, 3);
+        sun.castShadow = true;
+        Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 30 });
+        scene.add(sun);
+
+        const floor = new THREE.Mesh(
+            new THREE.PlaneGeometry(40, 40),
+            new THREE.MeshStandardMaterial({ color: 0x5a5046, roughness: 0.85 }),
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        const add = (geometry, color, roughness, metalness, [x, y, z], yaw = 0) => {
+            const m = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+            m.position.set(x, y, z);
+            m.rotation.y = yaw;
+            m.castShadow = true;
+            m.receiveShadow = true;
+            scene.add(m);
+            return m;
+        };
+        add(new THREE.TeapotGeometry(0.9, 12), 0xc8553d, 0.35, 0, [0, 0.9, 0], 0.6);
+        add(new THREE.RoundedBoxGeometry(1.4, 1.4, 1.4, 4, 0.18), 0x3d7fc8, 0.5, 0, [-2.4, 0.7, -0.6], 0.5);
+        const knot = add(new THREE.TorusKnotGeometry(0.5, 0.16, 160, 24, 2, 3), 0xd8b050, 0.25, 1, [2.3, 1.0, -0.4]);
+        add(new THREE.CylinderGeometry(0.5, 0.5, 2.6, 48), 0x6a9a58, 0.6, 0, [-0.6, 1.3, -3.0]);
+        add(new THREE.SphereGeometry(0.55, 64, 32), 0xb070c8, 0.1, 0, [1.2, 0.55, 1.8]);
+        add(new THREE.BoxGeometry(1.0, 0.5, 1.0), 0xe0e0e0, 0.7, 0, [-1.6, 0.25, 1.6], 0.8);
+        add(new THREE.IcosahedronGeometry(0.6, 0), 0xe08a3c, 0.4, 0, [3.2, 0.6, 1.6], 0.3);
+        add(new THREE.TorusGeometry(0.55, 0.2, 24, 64), 0x48b8a8, 0.3, 0, [-3.4, 0.2, 2.2]).rotation.x = -Math.PI / 2;
+
+        const camera = new THREE.PerspectiveCamera(40, canvas.width / canvas.height, 0.1, 60);
+        camera.position.set(3.2, 3.6, 7.4);
+        const controls = new THREE.OrbitControls(camera, canvas);
+        controls.target.set(0, 0.8, -0.4);
+        controls.enableDamping = true;
+        controls.update();
+
+        const composer = new THREE.EffectComposer(renderer);
+        composer.addPass(new THREE.RenderPass(scene, camera));
+        const study = new THREE.FormStudyPass(scene, camera);
+        composer.addPass(study);
+        composer.addPass(new THREE.OutputPass());
+
+        // The controls, each straight onto the pass's parameter of the same name.
+        const $ = (id) => document.getElementById(id);
+        for (const name of ['bands', 'shadow', 'softness', 'cavity', 'tint', 'background', 'thickness']) {
+            const el = $(name);
+            const show = () => { $(name + 'v').textContent = el.value; study[name] = Number(el.value); };
+            el.addEventListener('input', show);
+            show();
+        }
+        $('outline').addEventListener('change', () => { study.outline = $('outline').checked; });
+        $('supersample').addEventListener('change', () => { study.supersample = Number($('supersample').value); });
+        $('on').addEventListener('change', () => { study.enabled = $('on').checked; });
+
+        statusEl.textContent = String(renderer._w.backend?.() ?? renderer._w.backend ?? 'running');
+        let frames = 0, last = performance.now(), drawn = 0;
+        function frame(now) {
+            knot.rotation.y += 0.004;
+            controls.update();
+            composer.render();
+            frames++;
+            if (++drawn === 30) beacon({ ok: 1, backend: statusEl.textContent });
+            if (now - last > 1000) {
+                infoEl.textContent = `${((frames * 1000) / (now - last)).toFixed(0)} fps`;
+                frames = 0;
+                last = now;
+            }
+            requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+    </script>
+</body>
+</html>

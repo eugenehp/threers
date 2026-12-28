@@ -278,6 +278,8 @@ pub mod kinds {
     pub const STEREO: u32 = 152;
     pub const FRAME_INTERP: u32 = 153;
     pub const LENS_VIGNETTE: u32 = 154;
+    /// `FormStudyPass`'s white-model shading.
+    pub const FORM_STUDY: u32 = 160;
 }
 
 /// Which objects a scene render draws.

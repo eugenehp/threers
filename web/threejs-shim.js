@@ -12061,6 +12061,19 @@ export class CelShadingPass extends _Pass {
     _sceneRefs() { return [[this.scene, this.camera]]; }
 }
 
+// threers's own: a white model — near-white clay in soft bands under a camera light, creases
+// darkened, edges inked (`light`, `bands`, `softness`, `shadow`, `cavity`, `tint`, `background`,
+// `keepBackground`, `outline`, `thickness`, `color`).
+export class FormStudyPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.formStudyPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
 // threers's own: a rolling shutter that leans what moves (`readout`).
 export class RollingShutterPass extends _Pass {
     constructor(scene, camera, options = {}) {
@@ -19528,7 +19541,7 @@ const THREE = {
     AdaptiveToneMappingPass, InvertPass, SharpenPass, GrainPass, MotionBlurPass, GodRaysPass, LensFlarePass, DepthOfFieldPass, InkEdgesPass, GTAOPass,
     HalationPass, HeightFogPass, ContactShadowsPass, SSGIPass, SubsurfacePass, TemporalAAPass,
     OilPaintPass, PixelSortPass, AutoExposurePass, LocalToneMapPass,
-    TemporalUpscalePass, StarburstPass, GlarePass, AccumulatePass, ScopesPass, WatercolorPass, CelShadingPass,
+    TemporalUpscalePass, StarburstPass, GlarePass, AccumulatePass, ScopesPass, WatercolorPass, CelShadingPass, FormStudyPass,
     RollingShutterPass, UnderwaterPass,
     DatamoshPass, FrameInterpolationPass, PrecipitationPass, StereoPass, PencilSketchPass,
     // Missing tail — final constants and aliases for full canonical coverage.

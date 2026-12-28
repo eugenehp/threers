@@ -457,6 +457,12 @@ impl WebPass {
         Self::of(pp::CelShadingPass::new(0, 0))
     }
 
+    /// `FormStudyPass(scene, camera)` — threers's own white model.
+    #[wasm_bindgen(js_name = formStudyPass)]
+    pub fn form_study_pass() -> WebPass {
+        Self::of(pp::FormStudyPass::new(0, 0))
+    }
+
     /// `RollingShutterPass(scene, camera)` — threers's own rolling shutter.
     #[wasm_bindgen(js_name = rollingShutterPass)]
     pub fn rolling_shutter_pass() -> WebPass {

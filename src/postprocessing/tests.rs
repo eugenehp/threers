@@ -2899,6 +2899,122 @@ fn watercolor_and_cel_shading() {
     assert!(darkened > 0, "no outline at the stripe's edge");
 }
 
+/// FormStudyPass: a dark red sphere with no light in the scene comes out
+/// near-white and grey on a white ground, lit from the upper left, in no
+/// more tones than its bands, its silhouette inked; `tint` brings the red
+/// back as a pastel and `keepBackground` the black ground.
+#[test]
+fn form_study_whitens_the_model() {
+    let Some(mut r) = rig("form study") else {
+        return;
+    };
+    let mut scene = Scene::new();
+    scene.background = Color::BLACK;
+    scene.add(Object3D::mesh(Mesh::new(
+        crate::SphereGeometry::new(0.8, 48, 32),
+        StandardMaterial::new(Color::new(0.3, 0.01, 0.01)).into(),
+    )));
+    let study = |set: &[(&str, ParamValue)]| -> Vec<Box<dyn Pass>> {
+        let mut p = FormStudyPass::new(0, 0);
+        for (k, v) in set {
+            assert!(p.set(k, v.clone()), "no param {k}");
+        }
+        // Linear out, as every pass in the chain: OutputPass encodes it.
+        vec![Box::new(p), Box::new(OutputPass::new())]
+    };
+    let f = ParamValue::Float;
+    let b = ParamValue::Bool;
+    let plain = r.frame(&mut scene, &front(), vec![Box::new(OutputPass::new())]);
+    assert!(px(&plain, 32, 32)[0] < 40, "the scene is not dark unlit");
+
+    let white = r.frame(&mut scene, &front(), study(&[]));
+    assert_eq!(&px(&white, 1, 1)[..3], &[255, 255, 255], "ground not white");
+    let c = px(&white, 32, 32);
+    assert!(c[0] > 190, "the sphere is not whitened: {c:?}");
+    assert!(
+        c[0].abs_diff(c[1]) < 4 && c[1].abs_diff(c[2]) < 4,
+        "colour left in the white model: {c:?}"
+    );
+    let (lit, unlit) = (px(&white, 22, 22)[0], px(&white, 44, 44)[0]);
+    assert!(
+        lit > unlit + 20,
+        "not lit from the upper left: {lit} vs {unlit}"
+    );
+    let rim = (0..8).map(|x| px(&white, x, 32)[0]).min().unwrap();
+    assert!(rim < 80, "no outline at the silhouette: {rim}");
+
+    let hard = r.frame(
+        &mut scene,
+        &front(),
+        study(&[
+            ("softness", f(0.001)),
+            // One sample a pixel: supersampled, a band edge blends two tones.
+            ("supersample", ParamValue::Int(1)),
+            ("outline", b(false)),
+            ("cavity", f(0.0)),
+        ]),
+    );
+    let mut tones: Vec<u8> = (12..52).map(|i| px(&hard, i, i)[0]).collect();
+    tones.sort();
+    tones.dedup_by(|a, b| a.abs_diff(*b) < 6);
+    assert!(tones.len() <= 3, "more tones than bands: {tones:?}");
+    assert!(
+        tones[0] >= (0.62f32 * 255.0) as u8 - 3,
+        "darker than the shadow tone: {tones:?}"
+    );
+
+    // The hue comes from the frame, so it needs a light to show; unlit, the
+    // tinted model stays white.
+    let untinted = r.frame(&mut scene, &front(), study(&[("tint", f(0.5))]));
+    assert_eq!(px(&untinted, 32, 32), c, "black frame tinted the model");
+    scene.add_light(AmbientLight::new(Color::WHITE, 2.0));
+    let tinted = r.frame(&mut scene, &front(), study(&[("tint", f(0.5))]));
+    let t = px(&tinted, 32, 32);
+    assert!(
+        t[0] > t[1] + 40 && t[1] > 60,
+        "tint is not a pastel red: {t:?}"
+    );
+    let kept = r.frame(&mut scene, &front(), study(&[("keepBackground", b(true))]));
+    assert!(px(&kept, 1, 1)[0] < 5, "background not kept");
+
+    // Supersampled, the ink line round the silhouette fades over partly
+    // covered pixels; at the frame's own size it is a staircase of ink and
+    // white with almost nothing between.
+    let mut ring = Scene::new();
+    ring.background = Color::BLACK;
+    ring.add(Object3D::mesh(Mesh::new(
+        crate::SphereGeometry::new(0.8, 48, 32),
+        StandardMaterial::new(Color::WHITE).into(),
+    )));
+    let partial = |img: &[u8]| {
+        (0..W)
+            .flat_map(|x| (0..H).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                let (dx, dy) = (x as f32 + 0.5 - 32.0, y as f32 + 0.5 - 32.0);
+                (22.0..30.0).contains(&(dx * dx + dy * dy).sqrt())
+            })
+            .filter(|&(x, y)| (90..=230).contains(&px(img, x, y)[0]))
+            .count()
+    };
+    let flat = |ss: i32| {
+        study(&[
+            ("shadow", f(1.0)),
+            ("cavity", f(0.0)),
+            ("supersample", ParamValue::Int(ss)),
+        ])
+    };
+    // White clay on white: the only greys are the ink's.
+    let aliased = r.frame(&mut ring, &front(), flat(1));
+    let smooth = r.frame(&mut ring, &front(), flat(2));
+    let (a, s) = (partial(&aliased), partial(&smooth));
+    assert!(
+        s > a * 2 + 10,
+        "supersampling did not soften the outline: {a} → {s}"
+    );
+    let four = r.frame(&mut ring, &front(), flat(4));
+    assert!(partial(&four) > a * 2 + 10, "4× did not soften the outline");
+}
+
 /// The third set's shaders on a red square on dark grey: print, vision,
 /// VHS, zoom blur, letterbox, light leak, lens frost and colour vision each
 /// leave the frame alone where their settings say so, and do what they say

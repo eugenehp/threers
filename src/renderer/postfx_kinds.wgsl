@@ -3106,6 +3106,56 @@ fn fx_cel(uv: vec2<f32>) -> vec4<f32> {
     return fx_raw(vec4<f32>(postfx_srgb_decode(out), c.a));
 }
 
+// 160: threers's own: FormStudyPass — a white model. Every surface shaded
+// as the same near-white clay under one light fixed to the camera, from the
+// normal prepass in `normal_tex` (view space) and its depth: Lambert's
+// `n·l` stepped into `bands` tones, edges `softness` wide, between `shadow`
+// (facing away, so nothing goes darker) and white, on the display scale. Cavity: where the normals converge across a few pixels (a valley,
+// a crease turning in) the tone darkens, and where they diverge (a ridge)
+// it lightens, by `cavity`. `tint` keeps that much of the frame's own hue
+// (its chroma only, at full brightness), 0 for pure white. Where the
+// prepass drew nothing, `params.z` grey, or below 0 the frame as it was.
+// params2: bands, softness, shadow, cavity; params3: light (view space),
+// tint. InkEdgesPass's lines go over this as a second draw.
+fn fx_form_study(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
+    let p = gl_uv(uv);
+    let frame = fx_tex(uv);
+    let bg = u.params.z;
+    if (fx_gtao_depth(p) >= 1.0) {
+        if (bg < 0.0) {
+            return fx_raw(frame);
+        }
+        return fx_raw(vec4<f32>(postfx_srgb_decode(vec3<f32>(bg)), 1.0));
+    }
+    let n = normalize(fx_gtao_normal(p));
+    let l = normalize(u.params3.xyz);
+    let w = clamp(dot(n, l), 0.0, 1.0);
+    let bands = max(floor(u.params2.x + 0.5), 1.0);
+    var q = w;
+    if (bands > 1.0) {
+        let x = w * bands;
+        let s = max(u.params2.y, 1e-3);
+        q = min((floor(x) + smoothstep(1.0 - s, 1.0, fract(x))) / (bands - 1.0), 1.0);
+    }
+    var tone = mix(u.params2.z, 1.0, q);
+    let r = 2.0 / res;
+    let dx = vec2<f32>(r.x, 0.0);
+    let dy = vec2<f32>(0.0, r.y);
+    let div = (fx_gtao_normal(p + dx).x - fx_gtao_normal(p - dx).x)
+        + (fx_gtao_normal(p + dy).y - fx_gtao_normal(p - dy).y);
+    let k = u.params2.w;
+    tone = tone * (1.0 - k * smoothstep(0.02, 0.4, -div))
+        + k * 0.5 * smoothstep(0.02, 0.4, div) * (1.0 - tone);
+    // The hue at full brightness; where the frame is black there is none to
+    // keep, and the clay stays white rather than going grey.
+    let e = fx_encode01(frame.rgb);
+    let peak = max(e.r, max(e.g, e.b));
+    let hue = mix(vec3<f32>(1.0), e / max(peak, 1e-4), smoothstep(0.0, 0.08, peak));
+    let albedo = mix(vec3<f32>(1.0), hue, clamp(u.params3.w, 0.0, 1.0));
+    let out = clamp(albedo * tone, vec3<f32>(0.0), vec3<f32>(1.0));
+    return fx_raw(vec4<f32>(postfx_srgb_decode(out), 1.0));
+}
+
 // 134: vision modes. 0, night vision: the luminance amplified by `gain`
 // onto green phosphor, with noise, scanlines and a round eyepiece. 1,
 // thermal: the log luminance on an iron palette (black, purple, red,
@@ -4036,6 +4086,7 @@ fn postfx_fragment_ext(
     } else {
         switch kind {
             case 155u: { return fx_taa_gather(uv); }
+            case 160u: { return fx_form_study(uv, res); }
             case 156u: { return fx_glare_pack(frag.pos.xy); }
             case 157u: { return fx_glare_stage(frag.pos.xy); }
             case 158u: { return fx_glare_multiply(frag.pos.xy); }
