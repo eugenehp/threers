@@ -398,7 +398,7 @@ pub(crate) fn wrap_rows(text: &str, width: f32, style: &crate::Style) -> Vec<Wra
 pub(crate) struct TextPress {
     pressed: Cell<bool>,
     /// The last press: when, where, and how many in a row.
-    last: Cell<Option<(std::time::Instant, f32, f32, u32)>>,
+    last: Cell<Option<(web_time::Instant, f32, f32, u32)>>,
 }
 
 impl TextPress {
@@ -430,13 +430,13 @@ impl TextPress {
         cx: &mut crate::input::EventCx,
         selection: (&mut usize, &mut usize),
     ) {
-        self.select_at(std::time::Instant::now(), point, i, chars, cx, selection);
+        self.select_at(web_time::Instant::now(), point, i, chars, cx, selection);
     }
 
     /// [`select`](Self::select), the press made at `at`.
     fn select_at(
         &self,
-        at: std::time::Instant,
+        at: web_time::Instant,
         (x, y, down): (f32, f32, bool),
         i: usize,
         chars: &[char],
@@ -1154,7 +1154,8 @@ mod press_tests {
     use super::TextPress;
     use crate::input::{Event, EventCx, PointerButton};
     use crate::tree::Ui;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     const TEXT: &str = "one two three";
 

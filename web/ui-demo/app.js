@@ -263,6 +263,13 @@ export const ready = (async () => {
     const [s, e] = [ime.selectionStart, ime.selectionEnd];
     demo.set_field(ime.value, back ? e : s, back ? s : e);
     mirrored = fieldKey();
+    // The control kept less than was typed (a one-time code takes letters and
+    // digits, so many): the input holds what it kept, or Backspace would
+    // delete what is not there.
+    if (!composing && demo.field_text() !== ime.value) {
+      mirrored = null;
+      mirror();
+    }
     kick();
   }
   // However it got focus, the input starts out holding the field as it is.

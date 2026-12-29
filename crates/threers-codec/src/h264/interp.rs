@@ -124,6 +124,7 @@ fn run_all<F: FnOnce() + Send>(threads: usize, jobs: impl Iterator<Item = F>) {
     } else {
         std::thread::scope(|scope| {
             for job in jobs {
+                #[allow(clippy::disallowed_methods, reason = "one thread on wasm32")]
                 scope.spawn(job);
             }
         });

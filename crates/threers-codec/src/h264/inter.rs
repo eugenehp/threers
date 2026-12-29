@@ -568,6 +568,7 @@ fn motion_search(
     std::thread::scope(|scope| {
         for (band, chunk) in out.chunks_mut(rows_each * mbw).enumerate() {
             let search_mb = &search_mb;
+            #[allow(clippy::disallowed_methods, reason = "one thread on wasm32")]
             scope.spawn(move || {
                 for (i, o) in chunk.iter_mut().enumerate() {
                     let idx = band * rows_each * mbw + i;

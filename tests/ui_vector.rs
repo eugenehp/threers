@@ -554,3 +554,35 @@ fn bold_italic_and_struck_text_draw_as_such() {
         "not slanted: its top starts at {leaning}, upright at {standing}"
     );
 }
+
+#[test]
+fn a_radius_too_big_for_the_box_makes_a_pill() {
+    // `border-radius: 9999px` on a wide, thin bar: both radii shrink to half
+    // its height together, as CSS has them, rather than each to its own
+    // half (which drew a needle tapering to the ends).
+    let mut ui = Ui::new();
+    let root = ui.root();
+    ui.set_style(root, style! { padding: 20px; background: #ffffff; });
+    let bar = ui.add_box(
+        root,
+        style! { width: 200px; height: 8px; border-radius: 9999px; background: #000000; },
+    );
+    let clip = ui.add_box(root, style! { margin-top: 20px; width: 200px; height: 8px; border-radius: 9999px; overflow: hidden; });
+    ui.add_box(
+        clip,
+        style! { width: 100%; height: 100%; background: #000000; },
+    );
+    let img = ui_to_image(&mut ui, 260.0, 80.0, 1.0, &DrawingFonts::new());
+    for node in [bar, clip] {
+        let r = ui.rect(node);
+        // 10 px in from the end, a pixel under the top edge: inside a pill,
+        // far outside a needle
+        assert!(
+            near(px(&img, r.x + 10.0, r.y + 1.5), [0, 0, 0], 60),
+            "{:?}",
+            px(&img, r.x + 10.0, r.y + 1.5)
+        );
+        // and the corner itself is cut
+        assert!(near(px(&img, r.x + 0.5, r.y + 0.5), [255, 255, 255], 60));
+    }
+}

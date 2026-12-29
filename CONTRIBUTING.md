@@ -103,6 +103,12 @@ Some changes need more:
   rejects, and a rejected module shows up only as a black canvas. WebGL2 has
   its own limits, such as 16 texture units counted across all bind groups and
   no reinterpreting views.
+- **Code that runs in a browser:** `scripts/check-browser-safe.sh`. std's
+  `Instant::now`, `SystemTime::now` and `thread::spawn` compile for wasm and
+  panic when called; use `web_time`'s clocks, and one thread on wasm32. For
+  the UI, press what you added: a control or page in the demo is covered by
+  `crates/threers-ui-demo/tests/press_everything.rs`, which also runs in
+  Chrome.
 - **Metal:** run the suite again with `MTL_DEBUG_LAYER=1`.
 - **A decoder or parser of untrusted input:** fuzz it, including spliced and
   truncated streams. In wasm, a panic or a failed allocation aborts the page.

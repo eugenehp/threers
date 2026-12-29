@@ -643,7 +643,7 @@ fn chrome(ui: &mut Ui, input: &mut Input<State>, state: &State, page: NodeId) {
     }
 }
 
-fn today() -> Day {
+pub(crate) fn today() -> Day {
     #[cfg(target_arch = "wasm32")]
     let days = (js_sys::Date::now() / 86_400_000.0).floor() as i64;
     #[cfg(not(target_arch = "wasm32"))]

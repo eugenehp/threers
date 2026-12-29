@@ -171,6 +171,7 @@ pub mod scrolling;
 pub mod search;
 #[cfg(feature = "text-touch")]
 pub mod selectable;
+pub mod shadcn;
 pub mod shader;
 pub mod shader_lib;
 pub mod sheet;

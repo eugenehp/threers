@@ -1,0 +1,13 @@
+# What a browser has no equal of: std's wasm32-unknown-unknown build has these
+# functions, so they compile, and each panics when it is called. Read by
+# scripts/check-browser-safe.sh only, which lints the wasm build, so native
+# code may use them freely.
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "panics in a browser: use `web_time::Instant` (std's own on native)" },
+    { path = "std::time::SystemTime::now", reason = "panics in a browser: use `web_time::SystemTime` (std's own on native)" },
+    { path = "std::thread::spawn", reason = "panics in a browser: spawn only off wasm32, or use a Web Worker" },
+    { path = "std::thread::Scope::spawn", reason = "panics in a browser: run it on this thread on wasm32" },
+    { path = "std::thread::sleep", reason = "panics in a browser: wait with a timer or the next frame" },
+    { path = "std::process::id", reason = "panics in a browser" },
+    { path = "std::env::temp_dir", reason = "panics in a browser: there are no files" },
+]

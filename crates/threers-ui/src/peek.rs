@@ -111,9 +111,9 @@ pub fn hover_card<S: 'static>(
         let over_node = input.is_hovered(node);
         let over_card = shown.is_some_and(|n| input.is_hovered(n));
         let focused = input.focus_visible()
-            && input
-                .focused()
-                .is_some_and(|f| f == node || ui.ancestors(f).any(|a| a == node));
+            && input.focused().is_some_and(|f| {
+                f == node || (ui.contains(f) && ui.ancestors(f).any(|a| a == node))
+            });
         let card_focused = shown.is_some_and(|n| {
             input
                 .focused()

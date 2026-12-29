@@ -1,8 +1,8 @@
-//! Mistakes in how the UI is used (CSS it doesn't support, a node id
-//! that's gone): a panic naming it in debug builds, so it's found and
+//! Mistakes in how the UI is used (CSS or a Tailwind class it doesn't
+//! support, a node id that's gone): a panic naming it in debug builds, so it's found and
 //! fixed; in a release build, reported and skipped (a property left as it
 //! was, a gone node's change dropped), so an app on someone's phone keeps
-//! running. Where reports go: [`set_hook`], else stderr; each once.
+//! running. Where reports go: [`set_hook`], else stderr (a page's console); each once.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -17,7 +17,7 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 /// How many distinct mistakes are reported (the rest only counted).
 const MOST: usize = 256;
 
-/// Where mistakes are reported (an app's log), in place of stderr.
+/// Where mistakes are reported (an app's log), in place of stderr or the console.
 pub fn set_hook(f: impl Fn(&str) + Send + Sync + 'static) {
     *HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
 }
@@ -66,6 +66,23 @@ pub(crate) fn report(what: impl std::fmt::Display) {
     }
     match &*HOOK.lock().unwrap_or_else(|e| e.into_inner()) {
         Some(f) => f(&line),
-        None => eprintln!("{line}"),
+        None => say(&line),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn say(line: &str) {
+    eprintln!("{line}");
+}
+
+/// A browser has no stderr: `eprintln!` there says nothing at all.
+#[cfg(target_arch = "wasm32")]
+fn say(line: &str) {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = console)]
+        fn error(s: &str);
+    }
+    error(line);
 }

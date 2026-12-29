@@ -965,7 +965,7 @@ impl RaytraceRenderer {
             return Ok(0);
         }
         let n = tiles.len() as u32;
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         self.accumulate_tile_regions(&tiles, samples)?;
         let elapsed_ms = t0.elapsed().as_secs_f32() * 1000.0;
         self.last_tile_ms = elapsed_ms / n.max(1) as f32;

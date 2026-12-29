@@ -174,7 +174,10 @@ pub(super) fn rem_text(v: &str, rem: f32) -> String {
 
 #[track_caller]
 pub(super) fn parse_color(css: &str) -> Rgba {
-    crate::css::color(css).unwrap_or_else(|| panic!("tailwind: `{css}` is not a colour"))
+    crate::css::color(css).unwrap_or_else(|| {
+        crate::mistake::report(format_args!("tailwind: `{css}` is not a colour"));
+        [0.0, 0.0, 0.0, 1.0]
+    })
 }
 
 impl Default for Tailwind {

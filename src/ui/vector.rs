@@ -245,8 +245,14 @@ fn fill(c: Rgba) -> SvgStyle {
 /// A rectangle with elliptical corners, clockwise from the top left's end.
 fn rounded(r: Rect, rx: f32, ry: f32) -> SvgPath {
     let (x, y, w, h) = (r.x as f64, r.y as f64, r.width as f64, r.height as f64);
-    let rx = (rx as f64).clamp(0.0, w / 2.0);
-    let ry = (ry as f64).clamp(0.0, h / 2.0);
+    // Radii too big for the box shrink together, as CSS has them: a
+    // `rounded-full` bar is a pill, not a box with elliptical ends.
+    let (rx, ry) = ((rx as f64).max(0.0), (ry as f64).max(0.0));
+    let fit = [1.0, w / (2.0 * rx), h / (2.0 * ry)]
+        .into_iter()
+        .filter(|f| f.is_finite())
+        .fold(1.0f64, f64::min);
+    let (rx, ry) = (rx * fit, ry * fit);
     let mut p = SvgPath::new();
     if rx <= 0.0 || ry <= 0.0 {
         return SvgPath::polygon(&[[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true);

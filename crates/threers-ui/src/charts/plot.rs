@@ -159,6 +159,8 @@ pub struct Series {
     /// Its own colour, in light and dark; else the accent for one series,
     /// and the categorical palette's next for more.
     pub color: Option<Rgba>,
+    /// Its own colour in the dark appearance, where that is not `color`.
+    pub dark: Option<Rgba>,
     /// Where each value is across a [`ChartKind::Scatter`].
     pub x: Option<Vec<f32>>,
     /// Each value's size, on a [`ChartKind::Scatter`]: a bubble chart.
@@ -183,6 +185,7 @@ impl Series {
             name: name.into(),
             values: values.into(),
             color: None,
+            dark: None,
             x: None,
             sizes: None,
             samples: None,
@@ -248,6 +251,14 @@ impl Series {
 
     pub fn color(mut self, c: Rgba) -> Self {
         self.color = Some(c);
+        self.dark = None;
+        self
+    }
+
+    /// Its own colour in each appearance.
+    pub fn colors(mut self, light: Rgba, dark: Rgba) -> Self {
+        self.color = Some(light);
+        self.dark = Some(dark);
         self
     }
 }
@@ -445,7 +456,7 @@ enum Paint {
 impl Paint {
     fn of(series: &[Series], i: usize) -> Paint {
         match series[i].color {
-            Some(c) => Paint::Pair(c, c),
+            Some(c) => Paint::Pair(c, series[i].dark.unwrap_or(c)),
             None if series.len() == 1 => Paint::Token(Token::Accent),
             None => {
                 let (l, d) = PALETTE[i % PALETTE.len()];

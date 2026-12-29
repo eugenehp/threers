@@ -99,6 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- threers-ui: pressing in a text field no longer crashes a wasm app (it timed double presses with `std::time::Instant`, which panics in a browser). The path tracer's time-budgeted tiles (`accumulate_unconverged_tiles_budgeted`) and `random_seed` had the same fault. `scripts/check-browser-safe.sh`, in CI, now fails on std clocks and threads in anything built for a browser.
+- threers-ui: a Tailwind class that cannot be read is a `mistake`, as bad CSS already was: `Ui::tw`, `set_tw`, `add_tw` and `tw` still panic on it in a debug build, and in a release build report it and apply the rest. `Tailwind::parse_lenient` returns both. In a browser, reports go to the console; they went nowhere before.
+- Demo pages (`web/demo-host.js`) say so and offer a reload when their wasm crashes, where they stood there dead.
 - The Metal post-processing composer made every target it was asked for in a format other than `Rgba16Float` or BGRA an 8-bit sRGB one: a 32-bit float target clamped its values to 0–1. Float formats (`Rgba32Float`, `Rg32Float`, `R32Float`, `Rg16Float`, `R16Float`) are now made as asked, a 32-bit input is read through a nearest sampler (Metal filters such a texture only where the device supports it, and reads zero otherwise), and `MetalRenderTarget::read_raw` reads a float target back as it is stored.
 - `new THREE.DataTexture(data, w, h, RGBAFormat, HalfFloatType)` (or `FloatType`) uploaded the floats' bytes as 8-bit RGBA: the shim ignored three.js's `type` argument. It now makes a half-float texture.
 - A `Sky` drawn after a distant object painted over it. The sky is pinned to the far plane at 0.999 of the depth range, which with a 0.1 to 1000 camera is everything past about 100 units: a box 400 units out came out white. It now sits one step in front of the cleared depth, as `gl_Position.z = gl_Position.w` places three.js's.

@@ -335,6 +335,56 @@ impl Tokens {
             dark: set,
         }
     }
+
+    /// shadcn/ui's neutral theme as tokens, its `oklch` values in sRGB:
+    /// near-black on white, its primary as the accent (so what is chosen
+    /// is dark, not blue), and in the dark appearance borders of white at
+    /// 10%. The focus ring is a step darker than shadcn's `--ring` (and in
+    /// the dark a step lighter), which at half opacity is under 3:1 on
+    /// its background (WCAG 1.4.11). See [`shadcn::install`](crate::shadcn::install).
+    pub fn shadcn() -> Self {
+        let white = |a: f32| [1.0, 1.0, 1.0, a];
+        Self {
+            light: TokenSet {
+                background: hex(0xffffff),
+                surface: hex(0xffffff),
+                raised: hex(0xffffff),
+                text: hex(0x0a0a0a),
+                secondary_text: hex(0x737373),
+                border: hex(0xe5e5e5),
+                separator: hex(0xe5e5e5),
+                accent: hex(0x171717),
+                on_accent: hex(0xfafafa),
+                hover: [0.0, 0.0, 0.0, 0.04],
+                destructive: hex(0xe7000b),
+                destructive_fill: hex(0xe7000b),
+                success: hex(0x047857),
+                focus: hex(0x737373),
+                prominent: hex(0x171717),
+                on_prominent: hex(0xfafafa),
+                warning: hex(0xb45309),
+            },
+            dark: TokenSet {
+                background: hex(0x0a0a0a),
+                surface: hex(0x171717),
+                raised: hex(0x171717),
+                text: hex(0xfafafa),
+                secondary_text: hex(0xa1a1a1),
+                border: white(0.10),
+                separator: white(0.10),
+                accent: hex(0xe5e5e5),
+                on_accent: hex(0x171717),
+                hover: white(0.06),
+                destructive: hex(0xff6467),
+                destructive_fill: hex(0xff6467),
+                success: hex(0x10b981),
+                focus: hex(0xa1a1a1),
+                prominent: hex(0xe5e5e5),
+                on_prominent: hex(0x171717),
+                warning: hex(0xf59e0b),
+            },
+        }
+    }
 }
 
 /// A node's lines in tabular figures, by the line as shown: its pieces and

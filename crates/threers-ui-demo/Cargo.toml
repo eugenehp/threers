@@ -32,6 +32,10 @@ features = ["HtmlCanvasElement", "CanvasRenderingContext2d", "console", "Window"
     # Files dropped on the canvas or picked (the Pickers page).
     "File", "FileList"]
 
+# `tests/press_everything.rs`, which runs in a browser too.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+
 # The native visionOS app (`threers-ui-demo-visionos`): the same headset
 # code, on visionOS's immersive space and wgpu's Metal backend.
 [target.'cfg(target_os = "visionos")'.dependencies]

@@ -994,6 +994,7 @@ impl Overlay {
                 std::thread::scope(|s| {
                     for (n, part) in body.chunks_mut(each * stride).enumerate() {
                         let row = &row;
+                        #[allow(clippy::disallowed_methods, reason = "one thread on wasm32")]
                         s.spawn(move || {
                             for (k, r) in part.chunks_exact_mut(stride).enumerate() {
                                 row(iy0 + (n * each + k) as u32, &mut r[from..to]);

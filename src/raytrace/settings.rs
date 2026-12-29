@@ -2,7 +2,8 @@
 //! to follow a path, what the camera's lens does, and what an escaping ray sees.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+
+use web_time::SystemTime;
 
 use crate::core::Layers;
 use crate::math::{AgxLook, ToneMapping};

@@ -835,16 +835,7 @@ impl Ui {
             .filter(|c| c.iter().any(|&v| v > 0.0));
         let corner_border =
             per_corner.is_some() && uniform && s.border_color[3] > 0.0 && !s.border_dashed;
-        let (orx, ory) = (
-            s.border_radius
-                .resolve(Some(r.width))
-                .unwrap_or(0.0)
-                .min(r.width / 2.0),
-            s.border_radius
-                .resolve(Some(r.height))
-                .unwrap_or(0.0)
-                .min(r.height / 2.0),
-        );
+        let (orx, ory) = corner_radii(s.border_radius, r);
         // A rounded uniform border that is not wholly opaque — the box
         // faded (`opacity`), its background or border see-through, or no
         // background at all — is drawn as a ring: the background inset with
@@ -924,16 +915,7 @@ impl Ui {
             }
         } else if let Some(bg) = s.background {
             let r = bg_rect;
-            let rx = s
-                .border_radius
-                .resolve(Some(r.width))
-                .unwrap_or(0.0)
-                .min(r.width / 2.0);
-            let ry = s
-                .border_radius
-                .resolve(Some(r.height))
-                .unwrap_or(0.0)
-                .min(r.height / 2.0);
+            let (rx, ry) = corner_radii(s.border_radius, r);
             if rx > 0.0 && ry > 0.0 {
                 painter.fill_rounded_rect(r, rx, ry, fade(bg));
             } else {
@@ -1331,16 +1313,7 @@ impl Ui {
             }
         }
         if s.clip {
-            let rx = s
-                .border_radius
-                .resolve(Some(r.width))
-                .unwrap_or(0.0)
-                .min(r.width / 2.0);
-            let ry = s
-                .border_radius
-                .resolve(Some(r.height))
-                .unwrap_or(0.0)
-                .min(r.height / 2.0);
+            let (rx, ry) = corner_radii(s.border_radius, r);
             if rx > 0.0 && ry > 0.0 {
                 painter.push_clip_rounded(r, rx, ry);
             } else {
@@ -1839,3 +1812,21 @@ mod arc_tests;
 
 #[cfg(test)]
 mod tests;
+
+/// A box's corner radii across and down: its `border-radius` resolved
+/// against its width and against its height, then shrunk together where
+/// they are too big for it, as CSS has them. A `9999px` radius on a wide,
+/// thin bar is a pill; shrunk each to its own half, it was an ellipse
+/// tapering to the ends.
+pub(crate) fn corner_radii(radius: crate::Length, r: Rect) -> (f32, f32) {
+    let rx = radius.resolve(Some(r.width)).unwrap_or(0.0).max(0.0);
+    let ry = radius.resolve(Some(r.height)).unwrap_or(0.0).max(0.0);
+    let mut fit = 1.0f32;
+    if rx > 0.0 {
+        fit = fit.min(r.width.max(0.0) / (2.0 * rx));
+    }
+    if ry > 0.0 {
+        fit = fit.min(r.height.max(0.0) / (2.0 * ry));
+    }
+    (rx * fit, ry * fit)
+}

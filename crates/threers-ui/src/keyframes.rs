@@ -258,12 +258,29 @@ impl Ui {
         self.env.keyframes.iter().any(|p| p.node == node)
     }
 
+    /// Whether `p` runs for ever on a node that does not show, as last
+    /// laid out: it waits for it to, and asks for no frames meanwhile.
+    fn keyframes_idle(&self, p: &Playing) -> bool {
+        p.keyframes.repeat == Repeat::Forever && !self.is_on_screen(p.node)
+    }
+
+    /// Whether any keyframes are moving (not waiting out of sight).
+    pub(crate) fn keyframes_moving(&self) -> bool {
+        self.env.keyframes.iter().any(|p| !self.keyframes_idle(p))
+    }
+
     /// Moves keyframes on by `dt` seconds (from [`Ui::step`]).
     pub(crate) fn step_keyframes(&mut self, dt: f32) {
         let mut playing = std::mem::take(&mut self.env.keyframes);
         playing.retain(|p| self.contains(p.node));
         let mut keep = Vec::with_capacity(playing.len());
         for mut p in playing {
+            // One that runs for ever (a spinner) waits, unmoved, while it
+            // is out of sight, as an animation does.
+            if self.keyframes_idle(&p) {
+                keep.push(p);
+                continue;
+            }
             p.elapsed += dt;
             let d = p.keyframes.duration().max(1e-4);
             let runs = match p.keyframes.repeat {
@@ -289,6 +306,30 @@ impl Ui {
 mod tests {
     use super::*;
     use crate::style;
+
+    #[test]
+    fn keyframes_for_ever_wait_out_of_sight_and_ask_for_no_frames() {
+        let mut ui = Ui::new();
+        let root = ui.root();
+        let page = ui.add_box(root, style! { display: none; });
+        let b = ui.add_box(page, style! { width: 20px; height: 20px; });
+        let k = Keyframes::new()
+            .track_eased(
+                Property::Opacity,
+                &[(0.0, 1.0, Easing::Linear), (1.0, 0.5, Easing::Linear)],
+            )
+            .repeat(Repeat::Forever);
+        ui.play_keyframes(b, k);
+        ui.layout(200.0, 200.0, &mut crate::FixedWidthText(7.0));
+        assert!(!ui.step(0.25), "a hidden spinner wants no frames");
+        assert!(!ui.needs_frame());
+        assert_eq!(ui.style(b).opacity, 1.0, "unmoved");
+        assert!(ui.playing_keyframes(b), "still playing, waiting");
+        ui.update_style(page, |s| s.display = crate::Display::Flex);
+        ui.layout(200.0, 200.0, &mut crate::FixedWidthText(7.0));
+        assert!(ui.step(0.5), "shown: it moves again");
+        assert!((ui.style(b).opacity - 0.75).abs() < 1e-4);
+    }
 
     #[test]
     fn tracks_run_side_by_side_ease_between_keys_and_end_on_the_last() {
@@ -341,6 +382,8 @@ mod tests {
         .repeat(Repeat::Forever);
         assert_eq!(pulse.duration(), 1.0, "there and back");
         ui.play_keyframes(b, pulse.clone());
+        // (laid out: one for ever waits while it is out of sight)
+        ui.layout(200.0, 200.0, &mut crate::FixedWidthText(7.0));
         ui.step(0.5);
         assert!((ui.transform3d(b).unwrap().scale - 1.3).abs() < 1e-4);
         ui.step(0.75);
@@ -356,6 +399,7 @@ mod tests {
         let root = calm.root();
         let c = calm.add_box(root, style! { width: 20px; height: 20px; });
         calm.play_keyframes(c, pulse);
+        calm.layout(200.0, 200.0, &mut crate::FixedWidthText(7.0));
         calm.step(0.5);
         assert_eq!(calm.transform3d(c).map_or(1.0, |t| t.scale), 1.0);
         assert!((calm.style(c).opacity - 0.5).abs() < 1e-4);

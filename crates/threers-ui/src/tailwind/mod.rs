@@ -195,9 +195,11 @@ struct NodeClasses {
 }
 
 /// A class list as it is read: each condition's classes, base first.
-struct Reading {
+struct Reading<'a> {
     groups: Vec<(When, Group)>,
     node: NodeClasses,
+    /// Classes passed over: ones already found to be mistakes.
+    skip: &'a [String],
 }
 
 const STATES: [&str; 6] = [
@@ -216,11 +218,73 @@ impl Tailwind {
         DEFAULT.get_or_init(Tailwind::default)
     }
 
+    /// [`Tailwind::shadcn`], shared rather than built for each use: what
+    /// [`shadcn`](crate::shadcn)'s components read their classes with when
+    /// the UI's own theme cannot.
+    pub(crate) fn shadcn_shared() -> &'static Tailwind {
+        static SHADCN: OnceLock<Tailwind> = OnceLock::new();
+        SHADCN.get_or_init(Tailwind::shadcn)
+    }
+
     /// Reads a class list.
     pub fn parse(&self, classes: &str) -> Result<Classes, ClassError> {
+        self.parse_without(classes, &[])
+    }
+
+    /// Reads a class list, leaving out the classes it cannot read: the rest,
+    /// and what was wrong with each one left out. A component's bad class is
+    /// left out of it, not the component.
+    ///
+    /// ```
+    /// use threers_ui::tailwind::Tailwind;
+    ///
+    /// let (c, left_out) = Tailwind::default().parse_lenient("p-4 no-such-class");
+    /// assert_eq!(c, Tailwind::default().parse("p-4").unwrap());
+    /// assert_eq!(left_out[0].class, "no-such-class");
+    /// ```
+    pub fn parse_lenient(&self, classes: &str) -> (Classes, Vec<ClassError>) {
+        let (mut skip, mut errors) = (Vec::<String>::new(), vec![]);
+        loop {
+            let e = match self.parse_without(classes, &skip) {
+                Ok(c) => return (c, errors),
+                Err(e) => e,
+            };
+            // `component (class)` names a class inside a component.
+            let bad = match e.class.rsplit_once(" (") {
+                Some((_, inner)) => inner.trim_end_matches(')').to_owned(),
+                None => e.class.clone(),
+            };
+            errors.push(e);
+            // Not a class of the list, so not one that can be left out.
+            if bad.is_empty() || skip.contains(&bad) {
+                return (Classes::default(), errors);
+            }
+            skip.push(bad);
+        }
+    }
+
+    /// [`parse`](Self::parse) for classes written in code: a class it cannot
+    /// read is a [mistake](crate::mistake), so a panic in a debug build, and
+    /// in a release build reported and left out.
+    #[track_caller]
+    pub(crate) fn parse_or_report(&self, classes: &str) -> Classes {
+        match self.parse(classes) {
+            Ok(c) => c,
+            Err(_) => {
+                let (c, errors) = self.parse_lenient(classes);
+                for e in errors {
+                    crate::mistake::report(e);
+                }
+                c
+            }
+        }
+    }
+
+    fn parse_without(&self, classes: &str, skip: &[String]) -> Result<Classes, ClassError> {
         let mut r = Reading {
             groups: vec![(When::default(), Group::default())],
             node: NodeClasses::default(),
+            skip,
         };
         for class in classes.split_whitespace() {
             self.class(class, &[], &mut r, 0)?;
@@ -281,6 +345,36 @@ impl Tailwind {
         Ok(s)
     }
 
+    /// [`style_in`](Self::style_in) for classes written in code: see
+    /// [`parse_or_report`](Self::parse_or_report). What needs a node is a
+    /// mistake too, and left out.
+    #[track_caller]
+    pub(crate) fn style_or_report(&self, classes: &str, appearance: Appearance) -> Style {
+        let e = match self.style_in(classes, appearance) {
+            Ok(s) => return s,
+            Err(e) => e,
+        };
+        crate::mistake::report(e);
+        let (c, _) = self.parse_lenient(classes);
+        let mut decls = c.base;
+        if appearance == Appearance::Dark {
+            let dark = |r: &Rule| r.when == When::default().dark();
+            decls.extend(
+                c.rules
+                    .into_iter()
+                    .filter(dark)
+                    .flat_map(|r| r.declarations),
+            );
+        }
+        let mut s = Style::default();
+        for (name, value) in &decls {
+            if !super::depth::is_property(name) {
+                super::css::apply(&mut s, name, value);
+            }
+        }
+        s
+    }
+
     /// Reads one class (with the variants of the component it came from).
     fn class(
         &self,
@@ -289,6 +383,9 @@ impl Tailwind {
         r: &mut Reading,
         depth: usize,
     ) -> Result<(), ClassError> {
+        if r.skip.iter().any(|s| s == class) {
+            return Ok(());
+        }
         let parts = split_top(class, ':');
         let (utility_text, own) = parts.split_last().expect("split gives one part at least");
         let mut variants: Vec<&str> = outer.to_vec();
@@ -644,8 +741,9 @@ fn check(decls: &[Decl]) -> Result<(), ClassError> {
 }
 
 /// The style a class list gives, read with Tailwind's default theme.
-/// Panics on a class it cannot read, as [`style!`](crate::style) does on
-/// CSS; states, groups and transforms need a node (see [`Ui::tw`]).
+/// A class it cannot read is a [mistake](crate::mistake), as in
+/// [`style!`](crate::style): a panic in a debug build, left out in a release
+/// build. States, groups and transforms need a node (see [`Ui::tw`]).
 ///
 /// ```
 /// use threers_ui::{tw, Length};
@@ -656,9 +754,7 @@ fn check(decls: &[Decl]) -> Result<(), ClassError> {
 /// ```
 #[track_caller]
 pub fn tw(classes: &str) -> Style {
-    Tailwind::shared()
-        .style(classes)
-        .unwrap_or_else(|e| panic!("{e}"))
+    Tailwind::shared().style_or_report(classes, Appearance::Light)
 }
 
 impl Ui {
@@ -666,11 +762,19 @@ impl Ui {
     /// global or the default theme: its own style and 3D transform change,
     /// and its variants become [conditional styles](Ui::when_style) (see
     /// the [module docs](crate::tailwind)). Classes add to what the node
-    /// has. Panics on a class it cannot read.
+    /// has. A class it cannot read is a [mistake](crate::mistake): a panic
+    /// in a debug build, left out in a release build.
     #[track_caller]
     pub fn tw(&mut self, node: NodeId, classes: &str) {
-        if let Err(e) = self.try_tw(node, classes) {
-            panic!("{e}");
+        let c = self.classes_or_report(classes);
+        self.apply_classes(node, &c);
+    }
+
+    #[track_caller]
+    fn classes_or_report(&self, classes: &str) -> Classes {
+        match self.global::<Tailwind>() {
+            Some(theme) => theme.read().parse_or_report(classes),
+            None => Tailwind::shared().parse_or_report(classes),
         }
     }
 
@@ -683,6 +787,68 @@ impl Ui {
         };
         self.apply_classes(node, &c);
         Ok(())
+    }
+
+    /// Gives `node` these classes in place of what it had: its own style,
+    /// its state styles (variants, `token_style`, `hover_style`, …) and its
+    /// transition start again from the classes, as setting an element's
+    /// `className` does. Style sheets' rules stay. What changes moves over
+    /// the transition it had, so a control restyled for a new state (a
+    /// switch turned on, a tab picked) fades into it. A class it cannot read
+    /// is a [mistake](crate::mistake): a panic in a debug build, left out in
+    /// a release build.
+    ///
+    /// ```
+    /// use threers_ui::Ui;
+    ///
+    /// let mut ui = Ui::new();
+    /// let root = ui.root();
+    /// let b = ui.add_tw(root, "h-8 bg-red-500 hover:bg-red-600");
+    /// ui.set_tw(b, "h-10 bg-blue-500");
+    /// assert_eq!(ui.style(b).height, threers_ui::Length::Px(40.0));
+    /// ```
+    #[track_caller]
+    pub fn set_tw(&mut self, node: NodeId, classes: &str) {
+        let c = self.classes_or_report(classes);
+        self.replace_classes(node, &c);
+    }
+
+    /// [`set_tw`](Self::set_tw), returning a class it cannot read (and
+    /// changing nothing) rather than panicking.
+    pub fn try_set_tw(&mut self, node: NodeId, classes: &str) -> Result<(), ClassError> {
+        let c = match self.global::<Tailwind>() {
+            Some(theme) => theme.read().parse(classes)?,
+            None => Tailwind::shared().parse(classes)?,
+        };
+        self.replace_classes(node, &c);
+        Ok(())
+    }
+
+    /// Gives `node` classes already read, in place of what it had (see
+    /// [`set_tw`](Self::set_tw)).
+    pub fn replace_classes(&mut self, node: NodeId, c: &Classes) {
+        if !self.contains(node) {
+            return;
+        }
+        if let Some(s) = self.node_mut(node).states.as_mut() {
+            s.hover.clear();
+            s.active.clear();
+            s.focus.clear();
+            s.focus_visible.clear();
+            s.disabled.clear();
+            s.group_hover.clear();
+            s.appearance.clear();
+            s.tokens.clear();
+            s.rules.clear();
+            s.width_rules = false;
+        }
+        self.set_style(node, Style::default());
+        self.apply_classes(node, c);
+        if c.transition.is_none()
+            && let Some(s) = self.node_mut(node).states.as_mut()
+        {
+            s.transition = 0.0;
+        }
     }
 
     /// Adds a box styled by Tailwind classes (see [`tw`](Self::tw)).

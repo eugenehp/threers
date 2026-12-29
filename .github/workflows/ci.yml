@@ -47,8 +47,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p threers --all-targets
+      # std's clocks and threads compile for a browser and panic there, which
+      # no native test sees and which stops the whole page.
+      - run: scripts/check-browser-safe.sh
 
   # The oldest compiler Cargo.toml says the crates build with.
   msrv:
@@ -103,7 +107,7 @@ jobs:
       - run: cargo check -p threers --no-default-features
       - run: cargo check -p threers --no-default-features --features render
       - run: cargo check -p threers --target wasm32-unknown-unknown --no-default-features --features render
-      - run: cargo test -p threers-math -p threers-audio -p threers-captions -p threers-ui
+      - run: cargo test -p threers-math -p threers-audio -p threers-captions -p threers-ui -p threers-ui-demo
       # The engine crates that need nothing but the math; their GPU tests skip
       # themselves here, where there is no adapter. Examples are built with them.
       - run: cargo test -p threers-nav -p threers-net -p threers-vfx -p threers-animgraph -p threers-cull -p threers-meshlet -p threers-cook -p threers-rendergraph -p threers-vt -p threers-editor
@@ -234,7 +238,7 @@ jobs:
   webgl:
     name: WebGL2 in Chrome
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -250,6 +254,14 @@ jobs:
           v=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$v" --locked
       - run: FEATURES=webgl TEST=webgl scripts/wasm-browser-test.sh
+      # Every control of the UI demo pressed, in the browser itself: what a
+      # control runs or opens is only reached that way.
+      - run: PACKAGE=threers-ui TEST=ui_text_press scripts/wasm-browser-test.sh
+      - run: PACKAGE=threers-ui-demo TEST=press_everything scripts/wasm-browser-test.sh
+        env:
+          RUSTFLAGS: --cfg threers_no_js_bindings
+          # (seven minutes on a busy M4 Pro; the script allows eight)
+          WASM_BINDGEN_TEST_TIMEOUT: 1200
 
   # The game layer, and the promise it rests on: a recorded race played back
   # lands every car on the same bit, which rewind and replays both rely on.

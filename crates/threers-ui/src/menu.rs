@@ -155,6 +155,34 @@ pub enum MenuAt {
 
 pub(crate) type Pick<S> = Rc<RefCell<dyn FnMut(&mut S, &mut Ui, &str)>>;
 
+/// A look of a menu's own, as Tailwind classes read already (see
+/// [`Tailwind::parse`](crate::tailwind::Tailwind::parse)), in place of the
+/// theme's colours: set on a menu's trigger as an
+/// [environment](Ui::set_environment) value, every menu it opens (its
+/// submenus too) takes it; or given to [`open_menu_with`]. Each part's
+/// classes replace what the menu would give it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MenuClasses {
+    /// The menu's panel.
+    pub panel: crate::tailwind::Classes,
+    /// An item, at rest.
+    pub item: crate::tailwind::Classes,
+    /// An item highlighted (under the pointer, or by the arrows).
+    pub highlighted: crate::tailwind::Classes,
+    /// A destructive item, at rest and highlighted.
+    pub destructive: crate::tailwind::Classes,
+    pub destructive_highlighted: crate::tailwind::Classes,
+    /// A disabled item.
+    pub disabled: crate::tailwind::Classes,
+    pub separator: crate::tailwind::Classes,
+    pub header: crate::tailwind::Classes,
+    /// An item's shortcut (or a submenu's arrow), after its label.
+    pub shortcut: crate::tailwind::Classes,
+    /// A [menu bar](crate::menu_bar)'s titles, closed and open.
+    pub trigger: crate::tailwind::Classes,
+    pub trigger_open: crate::tailwind::Classes,
+}
+
 struct Open {
     root: NodeId,
     items: Vec<MenuItem>,
@@ -174,6 +202,8 @@ struct Open {
     /// Opened from a menu bar: Left or Right at its top asks for the menu
     /// beside it (-1 or 1), closing this one.
     bar: Option<Rc<std::cell::Cell<i8>>>,
+    /// Its own look, where it has one (its submenus take it too).
+    look: Option<Rc<MenuClasses>>,
 }
 
 /// An open menu.
@@ -241,7 +271,46 @@ pub fn open_menu<S: 'static>(
     on_pick: impl FnMut(&mut S, &mut Ui, &str) + 'static,
 ) -> MenuHandle {
     let pick: Pick<S> = Rc::new(RefCell::new(on_pick));
-    let open = build(ui, input, at, items, pick, input.focused(), None, None);
+    let open = build(
+        ui,
+        input,
+        at,
+        items,
+        pick,
+        input.focused(),
+        None,
+        None,
+        None,
+    );
+    let root = open.borrow().root;
+    input.set_focus(ui, state, Some(root));
+    MenuHandle { open }
+}
+
+/// [`open_menu`] in a look of its own (see [`MenuClasses`]): a context
+/// menu with no trigger to carry it.
+#[allow(clippy::too_many_arguments)]
+pub fn open_menu_with<S: 'static>(
+    ui: &mut Ui,
+    input: &mut Input<S>,
+    state: &mut S,
+    at: MenuAt,
+    items: Vec<MenuItem>,
+    look: MenuClasses,
+    on_pick: impl FnMut(&mut S, &mut Ui, &str) + 'static,
+) -> MenuHandle {
+    let pick: Pick<S> = Rc::new(RefCell::new(on_pick));
+    let open = build(
+        ui,
+        input,
+        at,
+        items,
+        pick,
+        input.focused(),
+        None,
+        None,
+        Some(Rc::new(look)),
+    );
     let root = open.borrow().root;
     input.set_focus(ui, state, Some(root));
     MenuHandle { open }
@@ -270,6 +339,7 @@ pub(crate) fn open_bar_menu<S: 'static>(
         focus_before,
         Some(title),
         Some(edge),
+        None,
     );
     let root = open.borrow().root;
     input.set_focus(ui, state, Some(root));
@@ -339,6 +409,7 @@ pub fn popover_menu<S: 'static>(
             input.focused(),
             Some(trigger),
             None,
+            None,
         );
         let root = open.borrow().root;
         input.set_focus(ui, state, Some(root));
@@ -379,8 +450,14 @@ fn build<S: 'static>(
     focus_before: Option<NodeId>,
     owner: Option<NodeId>,
     bar: Option<Rc<std::cell::Cell<i8>>>,
+    look: Option<Rc<MenuClasses>>,
 ) -> Rc<RefCell<Open>> {
     let parent = ui.root();
+    let look = look.or_else(|| {
+        owner
+            .and_then(|o| ui.environment::<MenuClasses>(o))
+            .map(Rc::new)
+    });
     let touch = owner
         .and_then(|o| ui.environment::<MenuSize>(o))
         .or_else(|| ui.environment::<MenuSize>(parent))
@@ -503,8 +580,18 @@ fn build<S: 'static>(
                 r
             }
         };
-        color_row(ui, row, item, false);
+        if let Some(l) = &look {
+            match item {
+                MenuItem::Separator => ui.replace_classes(row, &l.separator),
+                MenuItem::Header(_) => ui.replace_classes(row, &l.header),
+                _ => {}
+            }
+        }
+        color_row(ui, row, item, false, look.as_deref());
         rows.push(row);
+    }
+    if let Some(l) = &look {
+        ui.replace_classes(root, &l.panel);
     }
     let open = Rc::new(RefCell::new(Open {
         root,
@@ -518,6 +605,7 @@ fn build<S: 'static>(
         submenu_wanted: None,
         submenu_focus: false,
         bar,
+        look,
     }));
     // The pointer: over an item, it is highlighted (and a submenu opens);
     // a click picks it.
@@ -680,6 +768,7 @@ fn service<S: 'static>(
                 (o.items[i].clone(), o.rows[i], o.root)
             };
             if let MenuItem::Submenu { items, .. } = item {
+                let look = open.borrow().look.clone();
                 let child = build(
                     ui,
                     input,
@@ -689,6 +778,7 @@ fn service<S: 'static>(
                     Some(root),
                     None,
                     None,
+                    look,
                 );
                 open.borrow_mut().child = Some((i, child));
             }
@@ -717,8 +807,27 @@ pub(crate) fn opens_combo_box(key: &str, m: crate::KeyModifiers) -> bool {
 
 /// An item's row in the theme's colours: on the accent while highlighted,
 /// its shortcut (or a submenu's arrow) with it.
-fn color_row(ui: &mut Ui, row: NodeId, item: &MenuItem, on: bool) {
+fn color_row(ui: &mut Ui, row: NodeId, item: &MenuItem, on: bool, look: Option<&MenuClasses>) {
     use crate::environment::Token;
+    if let Some(l) = look {
+        let c = match item {
+            MenuItem::Separator | MenuItem::Header(_) => return,
+            MenuItem::Action { disabled: true, .. } => &l.disabled,
+            MenuItem::Action {
+                destructive: true, ..
+            } if on => &l.destructive_highlighted,
+            MenuItem::Action {
+                destructive: true, ..
+            } => &l.destructive,
+            _ if on => &l.highlighted,
+            _ => &l.item,
+        };
+        ui.replace_classes(row, c);
+        if let Some(&end) = ui.children(row).get(1) {
+            ui.replace_classes(end, &l.shortcut);
+        }
+        return;
+    }
     let quiet = match item {
         MenuItem::Separator | MenuItem::Header(_) => return,
         MenuItem::Action { disabled: true, .. } => Token::SecondaryText,
@@ -756,7 +865,7 @@ fn highlight(ui: &mut Ui, open: &Rc<RefCell<Open>>, to: Option<usize>) {
             continue;
         };
         if ui.contains(r) {
-            color_row(ui, r, item, on);
+            color_row(ui, r, item, on, o.look.as_deref());
         }
     }
     o.highlighted = to;

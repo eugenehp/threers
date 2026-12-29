@@ -76,6 +76,8 @@ pub struct State {
     pub tw_tab: usize,
     pub tw_presses: u32,
     pub tw_pressed: &'static str,
+    /// The shadcn/ui page's components.
+    pub sc: crate::shadcn::Gallery,
     /// The 3D page's departures board: which one it shows.
     pub departure: usize,
     /// The Toolkit page: the rolling number, the fading word, the gauges'
@@ -239,6 +241,7 @@ pub struct App {
     toolkit: crate::toolkit::Toolkit,
     more: crate::more::More,
     tailwind: crate::tailwind::TailwindPage,
+    shadcn: crate::shadcn::ShadcnPage,
 }
 
 const ACCENT: &str = "#2563eb";
@@ -595,6 +598,7 @@ impl App {
         let toolkit = crate::toolkit::build(&mut ui, &mut input, &state, pg(crate::pages::TOOLKIT));
         let tailwind =
             crate::tailwind::build(&mut ui, &mut input, &state, pg(crate::pages::TAILWIND));
+        let shadcn = crate::shadcn::build(&mut ui, &mut input, &state, pg(crate::pages::SHADCN));
         let more = crate::more::build(
             &mut ui,
             &mut input,
@@ -906,6 +910,7 @@ impl App {
             toolkit,
             more,
             tailwind,
+            shadcn,
             storage: None,
             stored_theme: None,
             state_theme: Theme::System,
@@ -1046,6 +1051,7 @@ impl App {
         self.progress.update(&mut self.ui, &self.state);
         self.toolkit.update(&mut self.ui, &self.input, &self.state);
         self.tailwind.update(&mut self.ui, &self.state);
+        self.shadcn.update(&mut self.ui, &self.state);
         self.more.update(&mut self.ui, &mut self.state, dt);
         self.shell.apply(&mut self.ui, &self.state);
         self.apply_access(time);

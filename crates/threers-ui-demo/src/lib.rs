@@ -19,6 +19,7 @@ pub mod lists;
 pub mod more;
 pub mod pages;
 pub mod progress;
+pub mod shadcn;
 pub mod shaders;
 pub mod showcase;
 pub mod tailwind;

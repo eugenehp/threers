@@ -280,7 +280,14 @@ pub fn menu_bar<S: 'static>(
             if sem.expanded != Some(here.is_some()) {
                 sem.expanded = Some(here.is_some());
                 sem.owns = here.map(|o| o.1).into_iter().collect();
-                if here.is_some() {
+                if let Some(look) = ui.environment::<crate::menu::MenuClasses>(t) {
+                    let c = if here.is_some() {
+                        &look.trigger_open
+                    } else {
+                        &look.trigger
+                    };
+                    ui.replace_classes(t, c);
+                } else if here.is_some() {
                     ui.token_style(
                         t,
                         &[("background", Token::Accent), ("color", Token::OnAccent)],

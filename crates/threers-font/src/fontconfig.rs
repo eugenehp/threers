@@ -1079,6 +1079,10 @@ pub fn scan_cached(dirs: &[PathBuf], cache: &std::path::Path) -> Vec<FontEntry> 
     if changed {
         let bytes = write_cache(&files, &stamps, &found);
         // (whole, or not at all: two started at once write the same)
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a browser has no font files to cache"
+        )]
         let part = cache.with_extension(format!("part{}", std::process::id()));
         let _ = cache.parent().map(std::fs::create_dir_all);
 
@@ -1135,6 +1139,7 @@ fn scan_files(files: &[PathBuf]) -> Vec<Vec<FontEntry>> {
     // (each takes the next file there is: a collection is read as long as
     // twenty single faces)
     let next = std::sync::atomic::AtomicUsize::new(0);
+    #[allow(clippy::disallowed_methods, reason = "one thread on wasm32")]
     let mut found: Vec<(usize, Vec<FontEntry>)> = std::thread::scope(|on| {
         let each: Vec<_> = (0..threads)
             .map(|_| {

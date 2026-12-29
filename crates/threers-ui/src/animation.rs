@@ -330,7 +330,7 @@ impl Ui {
             || bars
             || !self.leaving.is_empty()
             || sprung
-            || !self.env.keyframes.is_empty()
+            || self.keyframes_moving()
     }
 
     /// Whether `r` runs for ever on a node that does not show, as last
@@ -587,7 +587,7 @@ impl Ui {
             || self.motions_animate()
             || self.env.repaint.get()
             || self.jobs_pending()
-            || !self.env.keyframes.is_empty()
+            || self.keyframes_moving()
             || !self.env.glides.is_empty()
             || self.animated_playing()
             || self.lotties_playing_any()

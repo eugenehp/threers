@@ -643,6 +643,11 @@ impl Ui {
                 let to = self.read(id, p);
                 if from != to {
                     self.animate(id, Animation::new(p, from, to, transition));
+                } else {
+                    // There already: a transition still moving it toward a
+                    // state it has left (two restyles in one frame, there
+                    // and back) would take it away again.
+                    self.stop_animations(id, Some(p));
                 }
             }
         }

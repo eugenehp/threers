@@ -228,6 +228,7 @@ if (!inWorker && typeof document !== 'undefined') Object.assign(host, pageHost()
  */
 export async function runDemo(url, options = {}) {
     const { handlers = {} } = options;
+    watchForTraps(showStopped);
     const sels = [].concat(options.canvas ?? 'canvas');
     let canvases = sels.map((s) => document.querySelector(s));
     const params = new URLSearchParams(location.search);
@@ -260,6 +261,41 @@ export async function runDemo(url, options = {}) {
             return fn(...args);
         },
     };
+}
+
+// A panic in wasm ends the module: its state is half changed and every later
+// call into it fails, while the page still looks alive. Said on the page, with
+// a way out, rather than left to read as a hang. Only a trap nobody caught
+// counts (a caller that recovers from one hears of it itself); an ordinary
+// JavaScript error does not stop a page.
+function watchForTraps(tell) {
+    const look = (e) => {
+        if (e instanceof WebAssembly.RuntimeError) tell(String(e.message));
+    };
+    addEventListener('error', (e) => look(e.error));
+    addEventListener('unhandledrejection', (e) => look(e.reason));
+}
+
+let stopped = false;
+function showStopped(message) {
+    if (stopped) return;
+    stopped = true;
+    console.error(`threers: the wasm module stopped (${message}); nothing on this page responds until it is reloaded`);
+    const bar = document.createElement('div');
+    bar.id = 'threers-stopped';
+    bar.setAttribute('role', 'alert');
+    bar.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;box-sizing:border-box;max-width:calc(100vw - 32px);'
+        + 'display:flex;gap:12px;align-items:center;padding:10px 12px 10px 16px;border-radius:10px;background:#7f1d1d;color:#fff;'
+        + 'font:14px/1.4 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.35)';
+    const text = document.createElement('span');
+    text.textContent = 'This page crashed and has stopped responding. The console says why.';
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.textContent = 'Reload';
+    reload.style.cssText = 'flex:none;padding:6px 12px;border:0;border-radius:6px;background:#fff;color:#7f1d1d;font:600 14px system-ui,sans-serif;cursor:pointer';
+    reload.addEventListener('click', () => location.reload());
+    bar.append(text, reload);
+    document.body.append(bar);
 }
 
 // The selectors and media queries a module's source names as literals, so the
@@ -557,6 +593,7 @@ async function startInWorker(url, sels, canvases, options) {
                 break;
             }
             case 'title': document.title = m.v; break;
+            case 'stopped': showStopped(m.message); break;
         }
     };
 
@@ -601,6 +638,7 @@ if (inWorker && !globalThis.__threersHostListening) {
     const init = ({ data }) => {
         if (!data || data[OP] !== 'init') return;
         removeEventListener('message', init);
+        watchForTraps((message) => postMessage({ [OP]: 'stopped', message }));
         workerHost(data);
         // started once the module has run, top-level awaits and an exported
         // `ready` promise included

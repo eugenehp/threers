@@ -1718,6 +1718,7 @@ impl OverlayPainter<'_> {
             std::thread::scope(|s| {
                 for (n, part) in buf.chunks_mut(rows * bw * 4).enumerate() {
                     let draw = &draw;
+                    #[allow(clippy::disallowed_methods, reason = "one thread on wasm32")]
                     s.spawn(move || {
                         for (k, out) in part.chunks_exact_mut(bw * 4).enumerate() {
                             draw(n * rows + k, out);
