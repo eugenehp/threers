@@ -1,5 +1,6 @@
 // Cloth: woven and knitted fabric on threers::cloth (crates/threers-cloth),
-// stepped in WebAssembly and drawn by the shim.
+// stepped in WebAssembly in a worker of its own (cloth-player.js) and drawn by
+// the shim, so that a slow solver never holds up the picture or a hand on it.
 //
 //   scenes   flag, a drape test on a round table, a gathered curtain, a ball
 //            rolling under a napkin, a sheet dropped into a pile, and a
@@ -11,10 +12,11 @@
 //
 // URL: `?scene=table&fabric=silk&detail=1.5` start elsewhere; `?frames=N`
 // reports to the dev server's /__status after N frames (for the
-// verification harness). `globalThis.__cloth` holds the simulation.
+// verification harness). `globalThis.__cloth` holds the player.
 import THREE, { initThreers } from '../threejs-shim.js';
 import * as pkg from '../pkg/threers.js';
 import { host } from '../demo-host.js';
+import { ClothPlayer, pickVertex } from './cloth-player.js';
 
 // The page's DOM: the page itself, or a bridge to it in a worker.
 const { document, window } = host;
@@ -168,10 +170,24 @@ async function main() {
         scene: SCENES.includes(params.get('scene')) ? params.get('scene') : 'flag',
         fabric: FABRICS[params.get('fabric')] ? params.get('fabric') : 'cotton',
         detail: Math.min(3, Math.max(0.3, Number(params.get('detail') ?? 1) || 1)),
+        solver: ['xpbd', 'descent', 'nedo', 'gpu'].includes(params.get('solver')) ? params.get('solver') : 'xpbd',
         wind: 1, paused: false,
     };
 
-    let sim = null, clothMesh = null, clothGeom = null, topology = -1, material = null;
+    // `start`: the cloth as it was built, for its shape and what does not
+    // change; `now`: the last tick shown
+    let start = null, now = null, clothMesh = null, clothGeom = null, material = null;
+    const player = new ClothPlayer({
+        ahead: 2, // near enough that the cloth follows the hand
+        onTick: (t) => {
+            now = t;
+            if (t.indices) clothGeom.setIndex(new THREE.BufferAttribute(t.indices, 1));
+        },
+        onSolver: (name) => { state.solver = name; setPressed('.solver', 'solver', name); },
+        onError: (message) => { stopped = true; fail(message); },
+    });
+    globalThis.__cloth = player;
+    let stopped = false;
     let props = [], rope = null, pinMesh = null;
     const MAX_PINS = 160;
 
@@ -190,19 +206,19 @@ async function main() {
 
     function clothGeometry() {
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sim.positions()), 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(sim.normals()), 3));
-        const m = sim.materialCoords(), cyc = LOOKS[state.fabric].cycles, uv = new Float32Array(m.length);
+        g.setAttribute('position', new THREE.BufferAttribute(start.positions(), 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(start.normals(), 3));
+        const m = start.materialCoords(), cyc = LOOKS[state.fabric].cycles, uv = new Float32Array(m.length);
         for (let i = 0; i < m.length; i++) uv[i] = m[i] * cyc;
         g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-        g.setIndex(new THREE.BufferAttribute(new Uint32Array(sim.indices()), 1));
+        g.setIndex(new THREE.BufferAttribute(start.indices(), 1));
         return g;
     }
 
     function buildProps() {
         for (const p of props) scene.remove(p.mesh);
         props = [];
-        const c = sim.colliders();
+        const c = now.colliders;
         const propMat = new THREE.MeshStandardMaterial({ color: 0x8a7a66, roughness: 0.6, metalness: 0.05 });
         const ballTex = (() => {
             const N = 32, d = new Uint8Array(N * N * 4);
@@ -225,26 +241,27 @@ async function main() {
         syncProps();
     }
     function syncProps() {
-        const c = sim.colliders();
+        const c = now.colliders;
         for (const p of props) {
             const o = 17 * p.index;
             p.mesh.position.set(c[o + 1], c[o + 2], c[o + 3]);
             const q = quatFromAxes([c[o + 4], c[o + 5], c[o + 6]], [c[o + 7], c[o + 8], c[o + 9]], [c[o + 10], c[o + 11], c[o + 12]]);
             p.mesh.quaternion.set(q[0], q[1], q[2], q[3]);
         }
-        const L = sim.lines();
+        const L = now.lines;
         if (L.length && !rope) {
             const g = new THREE.BufferGeometry();
             g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(L), 3));
             rope = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xc8ccd6 }));
             scene.add(rope);
         } else if (rope) {
-            rope.geometry.attributes.position.array.set(L);
+            if (L.length) rope.geometry.attributes.position.array.set(L);
+            rope.visible = L.length > 0;
             rope.geometry.attributes.position.needsUpdate = true;
         }
     }
     function syncPins() {
-        const p = sim.pins(), n = Math.min(MAX_PINS, p.length / 3);
+        const p = now.pins, n = Math.min(MAX_PINS, p.length / 3);
         const m = new THREE.Matrix4();
         for (let i = 0; i < n; i++) { m.makeTranslation(p[3 * i], p[3 * i + 1], p[3 * i + 2]); pinMesh.setMatrixAt(i, m); }
         pinMesh.count = n;
@@ -262,14 +279,18 @@ async function main() {
     }
 
     function build() {
-        if (sim) { sim.free(); sim = null; }
-        sim = new WebCloth(state.scene, state.fabric, state.detail);
-        globalThis.__cloth = sim;
-        sim.setWind(state.wind);
+        start?.free();
+        start = new WebCloth(state.scene, state.fabric, state.detail);
+        now = { colliders: start.colliders(), lines: start.lines(), pins: start.pins(), stats: start.stats() };
+        player.build({
+            scene: state.scene, fabric: state.fabric, detail: state.detail, solver: solverFor(state.solver), otherwise: 'descent',
+            props: true, positions: start.positions(), normals: start.normals(),
+        });
+        player.call('setWind', state.wind);
+        drag = null;
         material = lookFor(state.fabric);
         if (clothMesh) scene.remove(clothMesh);
         clothGeom = clothGeometry();
-        topology = sim.topologyVersion();
         clothMesh = new THREE.Mesh(clothGeom, material);
         clothMesh.castShadow = true; clothMesh.receiveShadow = true;
         scene.add(clothMesh);
@@ -279,26 +300,41 @@ async function main() {
         }
         buildProps();
         syncPins();
-        const v = sim.camera();
+        const v = start.camera();
         const e = [v[0], v[1], v[2]], t = [v[3], v[4], v[5]];
         const d = [e[0] - t[0], e[1] - t[1], e[2] - t[2]], dist = Math.hypot(...d);
         Object.assign(cam, { yaw: Math.atan2(d[0], d[2]), pitch: Math.asin(d[1] / dist), dist, target: t });
         home = { ...cam, target: t.slice() };
-        $('self').checked = sim.selfCollision();
-        $('tear').checked = sim.tearing();
-        $('wind').disabled = sim.baseWindSpeed() === 0;
+        $('self').checked = start.selfCollision();
+        $('tear').checked = start.tearing();
+        $('wind').disabled = start.baseWindSpeed() === 0;
         setPressed('.scene', 'scene', state.scene);
         setPressed('.fabric', 'fabric', state.fabric);
         showFacts();
     }
 
+    // The network is far too slow in WebAssembly to watch (?solver=nedo runs it
+    // there all the same), so without WebGPU compute the plain implicit solver
+    // stands in. `?gl=1`, which draws with WebGL2, does without WebGPU too.
+    const solverFor = (name) => (name === 'gpu' && params.get('gl') === '1' ? 'descent' : name);
+    function setSolver(name) {
+        // the implicit solvers fold cloth tighter than XPBD can hold it apart:
+        // a heap of theirs would burst, so XPBD starts over with its own
+        if (name === 'xpbd' && state.solver !== 'xpbd' && $('self').checked) {
+            state.solver = name;
+            build();
+            return;
+        }
+        player.setSolver(solverFor(name), 'descent');
+    }
+
     function setFabric(name) {
         state.fabric = name;
-        sim.setFabric(name);
+        player.call('setFabric', name);
         material = lookFor(name);
         clothMesh.material = material;
         // the pattern's scale is the fabric's: new uvs
-        const m = sim.materialCoords(), cyc = LOOKS[name].cycles, uv = clothGeom.attributes.uv.array;
+        const m = start.materialCoords(), cyc = LOOKS[name].cycles, uv = clothGeom.attributes.uv.array;
         for (let i = 0; i < m.length; i++) uv[i] = m[i] * cyc;
         clothGeom.attributes.uv.needsUpdate = true;
         setPressed('.fabric', 'fabric', name);
@@ -308,10 +344,11 @@ async function main() {
     // ── controls
     document.querySelectorAll('.scene').forEach((b) => b.addEventListener('click', () => { state.scene = b.dataset.scene; build(); }));
     document.querySelectorAll('.fabric').forEach((b) => b.addEventListener('click', () => setFabric(b.dataset.fabric)));
-    $('wind').addEventListener('input', (e) => { state.wind = Number(e.target.value); sim.setWind(state.wind); });
-    $('self').addEventListener('change', (e) => sim.setSelfCollision(e.target.checked));
-    $('tear').addEventListener('change', (e) => sim.setTearing(e.target.checked));
-    $('drop').addEventListener('click', () => sim.releasePins());
+    document.querySelectorAll('.solver').forEach((b) => b.addEventListener('click', () => setSolver(b.dataset.solver)));
+    $('wind').addEventListener('input', (e) => { state.wind = Number(e.target.value); player.call('setWind', state.wind); });
+    $('self').addEventListener('change', (e) => player.call('setSelfCollision', e.target.checked));
+    $('tear').addEventListener('change', (e) => player.call('setTearing', e.target.checked));
+    $('drop').addEventListener('click', () => player.call('releasePins'));
     $('reset').addEventListener('click', () => build());
     $('pause').addEventListener('click', () => { state.paused = !state.paused; $('pause').setAttribute('aria-pressed', String(state.paused)); });
 
@@ -350,12 +387,12 @@ async function main() {
     canvas.addEventListener('pointerdown', (ev) => {
         try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
         const ray = rayFrom(ev);
-        const hit = sim.pick(ray.o[0], ray.o[1], ray.o[2], ray.d[0], ray.d[1], ray.d[2]);
+        // against the cloth as it is drawn, which is what the hand reaches for
+        const p = clothGeom.attributes.position.array, i = pickVertex(ray.o, ray.d, p, clothGeom.index.array);
         canvas.classList.add('dragging');
-        if (hit.length) {
-            const i = hit[0];
-            sim.grab(i);
-            drag = { kind: 'cloth', id: ev.pointerId, plane: Array.from(sim.particle(i)) };
+        if (i >= 0) {
+            player.call('grab', i);
+            drag = { kind: 'cloth', id: ev.pointerId, plane: Array.from(p.subarray(3 * i, 3 * i + 3)) };
         } else {
             drag = { kind: 'orbit', id: ev.pointerId, x: ev.clientX, y: ev.clientY, yaw: cam.yaw, pitch: cam.pitch };
         }
@@ -368,12 +405,13 @@ async function main() {
         } else {
             const p = onPlane(rayFrom(ev), drag.plane);
             p[1] = Math.max(p[1], 0.01);
-            sim.dragTo(p[0], p[1], p[2]);
+            player.call('dragTo', p[0], p[1], p[2]);
         }
     });
     const release = (ev) => {
+        if (!drag) canvas.classList.remove('dragging'); // a new scene took it away
         if (!drag || ev.pointerId !== drag.id) return;
-        if (drag.kind === 'cloth') sim.release();
+        if (drag.kind === 'cloth') player.call('release');
         drag = null;
         canvas.classList.remove('dragging');
     };
@@ -389,23 +427,15 @@ async function main() {
     $('status').textContent = 'running';
 
     // ── the loop
-    let last = performance.now(), frames = 0, stepMs = 0;
-    function frame(now) {
-        const dt = Math.min(1 / 30, Math.max(1 / 240, (now - last) / 1000));
-        last = now;
-        if (!state.paused) {
-            sim.step(dt);
-            if (sim.topologyVersion() !== topology) {
-                topology = sim.topologyVersion();
-                const g = clothGeometry();
-                clothMesh.geometry = g;
-                clothGeom = g;
-            } else {
-                clothGeom.attributes.position.array.set(sim.positions());
-                clothGeom.attributes.normal.array.set(sim.normals());
-                clothGeom.attributes.position.needsUpdate = true;
-                clothGeom.attributes.normal.needsUpdate = true;
-            }
+    let last = performance.now(), frames = 0;
+    function frame(at) {
+        if (stopped) return;
+        const dt = (at - last) / 1000;
+        last = at;
+        if (!state.paused && player.advance(dt)) {
+            const a = clothGeom.attributes;
+            player.shape(a.position.array, a.normal.array);
+            a.position.needsUpdate = a.normal.needsUpdate = true;
             syncProps();
             syncPins();
         }
@@ -413,22 +443,21 @@ async function main() {
         renderer.render(scene, camera);
         frames++;
         if (frames % 12 === 0) {
-            const s = sim.stats();
-            stepMs = stepMs ? stepMs * 0.7 + s[8] * 0.3 : s[8];
+            const s = now.stats;
             const lines = [
-                `${state.fabric} · ${state.scene}`,
+                `${state.fabric} · ${state.scene} · ${state.solver}`,
                 `${s[0].toLocaleString()} particles · ${s[1].toLocaleString()} triangles`,
-                `step ${stepMs.toFixed(1)} ms · largest strain ${(s[3] * 100).toFixed(1)}%`,
+                `step ${player.ms.toFixed(1)} ms · largest strain ${(s[3] * 100).toFixed(1)}%`,
+                player.speed > 0.93 ? 'real time' : `${player.speed.toFixed(2)}× real time`,
             ];
             if (s[9] >= 0) lines.push(`drape coefficient ${s[9].toFixed(2)}`);
             if (s[2] > 0) lines.push(`${s[2]} yarns torn`);
-            if (sim.selfCollision()) lines.push(`${s[6].toLocaleString()} self-collision pairs`);
+            if ($('self').checked) lines.push(`${s[6].toLocaleString()} self-collision pairs`);
             $('readout').textContent = lines.join('\n');
         }
         if (reportAt && frames === reportAt) {
-            const s = sim.stats();
-            const p = sim.positions();
-            beacon({ frames, scene: state.scene, fabric: state.fabric, particles: s[0], triangles: s[1], strain: s[3].toFixed(4), stepMs: s[8].toFixed(2), drape: s[9].toFixed(3), finite: String(p.every(Number.isFinite)) });
+            const s = now.stats, p = clothGeom.attributes.position.array;
+            beacon({ frames, scene: state.scene, fabric: state.fabric, solver: state.solver, particles: s[0], triangles: s[1], strain: s[3].toFixed(4), stepMs: player.ms.toFixed(2), drape: s[9].toFixed(3), lowest: p.reduce((m, v, i) => i % 3 === 1 ? Math.min(m, v) : m, 1e9).toFixed(3), finite: String(p.every(Number.isFinite)) });
         }
         requestAnimationFrame(frame);
     }

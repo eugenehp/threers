@@ -56,7 +56,7 @@
     <header>
         <h1>threers <span class="tag">· cloth</span></h1>
         <span id="status">loading wasm…</span>
-        <nav><a href="./index.html">all examples</a></nav>
+        <nav><a href="./cloth-solvers.html">compare solvers</a><a href="./index.html">all examples</a></nav>
     </header>
     <main>
         <p class="intro">
@@ -92,6 +92,11 @@
             <button type="button" class="fabric" data-fabric="denim">denim</button>
             <button type="button" class="fabric" data-fabric="canvas">canvas</button>
             <button type="button" class="fabric" data-fabric="leather">leather</button>
+        </div>
+        <div class="row" id="solvers"><span class="label">solver</span>
+            <button type="button" class="solver" data-solver="xpbd" title="Small-step XPBD">XPBD</button>
+            <button type="button" class="solver" data-solver="descent" title="Implicit Euler by conjugate gradient">implicit</button>
+            <button type="button" class="solver" data-solver="gpu" title="Implicit Euler by a small network trained to minimise the cloth's energy, as WebGPU compute; without WebGPU, the implicit solver">neural</button>
         </div>
         <div class="row"><span class="label">world</span>
             <label class="toggle">wind <input id="wind" type="range" min="0" max="2.5" step="0.05" value="1"></label>

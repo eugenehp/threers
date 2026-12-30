@@ -7,12 +7,13 @@
 //! ```text
 //! cargo run --release --example cloth [-- out/cloth.png]
 //! cargo run --release --example cloth -- --tile 1 out/table.png   # one scene
+//! cargo run --release --example cloth -- --solver nedo   # or descent, xpbd
 //! ```
 //!
 //! Prints each fabric's bending length and the drape coefficients measured
 //! on the table, as Cusick's drape tester would.
 
-use threers::cloth::{self, Cloth, ClothScene, Fabric, Shape};
+use threers::cloth::{self, Cloth, ClothScene, Fabric, Shape, Solver};
 use threers::geometries::RoundedBoxGeometry;
 use threers::{
     encode_png, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight, HemisphereLight, Mesh,
@@ -118,8 +119,9 @@ fn quaternion(f: &cloth::Frame) -> Quaternion {
     }
 }
 
-fn simulate(shot: &Shot) -> ClothScene {
+fn simulate(shot: &Shot, solver: Solver) -> ClothScene {
     let mut s = ClothScene::build(shot.scene, shot.fabric, 1.0).expect("scene");
+    s.cloth.settings.solver = solver;
     let frames = (shot.seconds * 60.0) as usize;
     for _ in 0..frames {
         s.step(1.0 / 60.0);
@@ -217,10 +219,20 @@ fn main() {
         .position(|a| a == "--tile")
         .and_then(|i| args.get(i + 1))
         .and_then(|t| t.parse().ok());
+    let solver = args
+        .iter()
+        .position(|a| a == "--solver")
+        .and_then(|i| args.get(i + 1))
+        .map_or(Solver::Xpbd, |n| {
+            Solver::by_name(n).expect("--solver: xpbd, descent or nedo")
+        });
     let out = args
         .iter()
         .enumerate()
-        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--tile"))
+        .filter(|(i, a)| {
+            !a.starts_with("--")
+                && !(*i > 0 && ["--tile", "--solver"].contains(&args[i - 1].as_str()))
+        })
         .map(|(_, a)| a.clone())
         .next()
         .unwrap_or_else(|| "out/cloth.png".into());
@@ -274,7 +286,7 @@ fn main() {
     }
     for (n, shot) in chosen.iter().enumerate() {
         let t = std::time::Instant::now();
-        let s = simulate(shot);
+        let s = simulate(shot, solver);
         let ms = t.elapsed().as_secs_f64() * 1000.0 / (shot.seconds as f64 * 60.0);
         let drape = s
             .drape_coefficient()

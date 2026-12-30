@@ -4,7 +4,14 @@
 use wasm_bindgen::prelude::*;
 
 use super::scenes::{ClothScene, SCENE_NAMES};
-use threers_cloth::{Fabric, Shape, Vec3};
+#[cfg(feature = "cloth-gpu")]
+use std::sync::Arc;
+#[cfg(feature = "cloth-gpu")]
+use threers_cloth::{
+    default_net,
+    gpu::{GpuCloth, GpuPipelines},
+};
+use threers_cloth::{Fabric, Shape, Solver, Vec3};
 
 /// Floats per collider in [`WebCloth::colliders`].
 const COLLIDER_STRIDE: usize = 17;
@@ -13,6 +20,53 @@ const COLLIDER_STRIDE: usize = 17;
 pub struct WebCloth {
     scene: ClothScene,
     last_step_ms: f64,
+    #[cfg(feature = "cloth-gpu")]
+    gpu: Option<GpuCloth>,
+}
+
+/// A WebGPU device for solving on, with no canvas.
+#[cfg(feature = "cloth-gpu")]
+#[wasm_bindgen]
+pub struct WebClothDevice {
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+}
+
+/// Opens a [`WebClothDevice`]; fails where there is no WebGPU.
+#[cfg(feature = "cloth-gpu")]
+#[wasm_bindgen(js_name = requestClothDevice)]
+pub async fn request_cloth_device() -> Result<WebClothDevice, JsError> {
+    let gpu = crate::gpu::GpuContext::headless()
+        .await
+        .map_err(|e| JsError::new(&e))?;
+    Ok(WebClothDevice {
+        device: gpu.device,
+        queue: gpu.queue,
+    })
+}
+
+/// A GPU's word that it has finished, as a future.
+#[cfg(feature = "cloth-gpu")]
+#[derive(Default)]
+struct Done(std::sync::Mutex<(bool, Option<std::task::Waker>)>);
+
+#[cfg(feature = "cloth-gpu")]
+impl Done {
+    fn tell(&self) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        s.0 = true;
+        if let Some(w) = s.1.take() {
+            w.wake();
+        }
+    }
+    fn poll(&self, cx: &std::task::Context<'_>) -> std::task::Poll<()> {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if s.0 {
+            return std::task::Poll::Ready(());
+        }
+        s.1 = Some(cx.waker().clone());
+        std::task::Poll::Pending
+    }
 }
 
 fn fabric(name: &str) -> Result<Fabric, JsError> {
@@ -35,6 +89,8 @@ impl WebCloth {
         Ok(WebCloth {
             scene,
             last_step_ms: 0.0,
+            #[cfg(feature = "cloth-gpu")]
+            gpu: None,
         })
     }
 
@@ -81,8 +137,129 @@ impl WebCloth {
     /// Advances by `dt` seconds.
     pub fn step(&mut self, dt: f32) {
         let t0 = js_sys::Date::now();
+        #[cfg(feature = "cloth-gpu")]
+        if let Some(g) = &mut self.gpu {
+            self.scene.step_with(dt, |cloth, dt| g.step(cloth, dt));
+            self.last_step_ms = js_sys::Date::now() - t0;
+            return;
+        }
         self.scene.step(dt);
         self.last_step_ms = js_sys::Date::now() - t0;
+    }
+
+    /// How the cloth is solved: `xpbd`, `descent` (implicit Euler by
+    /// conjugate gradient) or `nedo` (implicit Euler by a learned optimizer).
+    #[wasm_bindgen(js_name = setSolver)]
+    pub fn set_solver(&mut self, name: &str) -> Result<(), JsError> {
+        let s = Solver::by_name(name)
+            .ok_or_else(|| JsError::new(&format!("WebCloth: no solver '{name}'")))?;
+        self.scene.cloth.settings.solver = s;
+        #[cfg(feature = "cloth-gpu")]
+        {
+            self.gpu = None;
+        }
+        Ok(())
+    }
+    pub fn solver(&self) -> String {
+        self.scene.cloth.settings.solver.name().to_string()
+    }
+    /// Optimizer iterations per time step of the implicit solvers.
+    #[wasm_bindgen(js_name = setIterations)]
+    pub fn set_iterations(&mut self, n: u32) {
+        self.scene.cloth.settings.implicit.iterations = n.clamp(1, 100);
+    }
+    /// Runs the learned optimizer on `renderer`'s GPU (WebGPU compute; the
+    /// cloth shows the frame before), or, with `on` false, on the CPU.
+    /// Returns whether it is on the GPU now: WebGL2 has no compute.
+    #[cfg(feature = "cloth-gpu")]
+    #[wasm_bindgen(js_name = useGpu)]
+    pub fn use_gpu(&mut self, renderer: &crate::wasm::WebRenderer, on: bool) -> bool {
+        self.switch_gpu(on.then(|| renderer.device_queue()))
+    }
+
+    #[cfg(feature = "cloth-gpu")]
+    fn switch_gpu(&mut self, on: Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)>) -> bool {
+        self.gpu = None;
+        if let Some((device, queue)) = on {
+            let limits = device.limits();
+            if limits.max_compute_workgroups_per_dimension == 0
+                || limits.max_storage_buffers_per_shader_stage < 6
+            {
+                return false;
+            }
+            self.scene.cloth.settings.solver = Solver::Nedo;
+            self.gpu = GpuPipelines::new(device, queue, default_net().width())
+                .and_then(|p| GpuCloth::new(Arc::new(p), &self.scene.cloth));
+        }
+        self.gpu.is_some()
+    }
+
+    /// [`useGpu`](Self::use_gpu) on a device of its own: for a worker, which
+    /// has no renderer to share one with.
+    #[cfg(feature = "cloth-gpu")]
+    #[wasm_bindgen(js_name = useGpuDevice)]
+    pub fn use_gpu_device(&mut self, device: &WebClothDevice) -> bool {
+        self.switch_gpu(Some((device.device.clone(), device.queue.clone())))
+    }
+    /// Whether the GPU still has the last steps to do: `step` now would only
+    /// put more in its queue, ahead of the next picture.
+    #[cfg(feature = "cloth-gpu")]
+    #[wasm_bindgen(js_name = gpuBusy)]
+    pub fn gpu_busy(&self) -> bool {
+        self.gpu.as_ref().is_some_and(GpuCloth::busy)
+    }
+    /// `step` on the GPU in slices, so that drawing gets its turn between
+    /// them. `beginStep(dt)`, then `await slice(n)` — about `n` iterations —
+    /// until it gives `true`; the cloth then has the step's result.
+    #[cfg(feature = "cloth-gpu")]
+    #[wasm_bindgen(js_name = beginStep)]
+    pub fn begin_step(&mut self, dt: f32) {
+        if let Some(g) = &mut self.gpu {
+            self.scene.step_with(dt, |cloth, dt| {
+                g.begin(cloth, dt);
+            });
+        }
+    }
+    #[cfg(feature = "cloth-gpu")]
+    pub fn slice(&mut self, iterations: u32) -> js_sys::Promise {
+        let done = Arc::new(Done::default());
+        let told = done.clone();
+        let last = self
+            .gpu
+            .as_mut()
+            .is_none_or(|g| g.slice(iterations, move || told.tell()));
+        wasm_bindgen_futures::future_to_promise(async move {
+            std::future::poll_fn(|cx| done.poll(cx)).await;
+            Ok(JsValue::from_bool(last))
+        })
+    }
+    /// Takes up the results of a step that `slice` has finished.
+    #[cfg(feature = "cloth-gpu")]
+    #[wasm_bindgen(js_name = endStep)]
+    pub fn end_step(&mut self) {
+        if let Some(g) = &mut self.gpu {
+            g.collect(&mut self.scene.cloth);
+        }
+    }
+
+    /// Edges of the cloth passing through its triangles.
+    pub fn intersections(&self) -> usize {
+        self.scene.cloth.intersections()
+    }
+    /// What an implicit solver left in its last time step: the root mean
+    /// square force on a particle before the first iteration and before the
+    /// last, N. Empty for XPBD, and on the GPU, which does not send it back.
+    pub fn residual(&self) -> Vec<f32> {
+        #[cfg(feature = "cloth-gpu")]
+        if self.gpu.is_some() {
+            return Vec::new();
+        }
+        match self.scene.cloth.implicit_stats() {
+            Some(s) if self.scene.cloth.settings.solver != Solver::Xpbd => {
+                vec![s.first_residual, s.residual]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Changes the fabric, the cloth staying where it is.

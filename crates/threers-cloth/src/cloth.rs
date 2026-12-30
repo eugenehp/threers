@@ -2,9 +2,18 @@
 
 use crate::collide::Collider;
 use crate::fabric::Fabric;
+use crate::implicit::{
+    contact::SelfContact,
+    default_net,
+    energy::Bend,
+    energy::Triangle,
+    net::NedoNet,
+    obstacles, ImplicitSettings, ImplicitStats, Solver, {Implicit, Sheet},
+};
 use crate::math::Vec3;
 use crate::wind::Wind;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const NONE: u32 = u32::MAX;
 
@@ -64,6 +73,10 @@ struct Anchor {
 /// is solved.
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// XPBD, or one of the implicit solvers, which take [`Settings::implicit`]
+    /// instead of the substeps, iterations and distances below.
+    pub solver: Solver,
+    pub implicit: ImplicitSettings,
     /// Substeps per [`Cloth::step`]. Small steps with one constraint pass
     /// each converge better than few steps with many passes (Macklin et al.
     /// 2019, "Small Steps in Physics Simulation").
@@ -146,6 +159,10 @@ pub struct Cloth {
     neighbors: Vec<u32>,
     cell_start: Vec<u32>,
     cell_entries: Vec<u32>,
+    implicit: Option<Box<Implicit>>,
+    /// Counts changes made to the particles from outside the solver.
+    edits: u32,
+    net: Option<Arc<NedoNet>>,
 }
 
 /// A rectangular panel: `width` along the warp (`u`), `height` along the
@@ -190,7 +207,7 @@ impl Panel {
     }
 }
 
-fn wrap_angle(a: f32) -> f32 {
+pub(crate) fn wrap_angle(a: f32) -> f32 {
     use core::f32::consts::{PI, TAU};
     let mut a = a;
     while a > PI {
@@ -410,6 +427,8 @@ impl Cloth {
         };
         let mut cloth = Cloth {
             settings: Settings {
+                solver: Solver::Xpbd,
+                implicit: ImplicitSettings::for_spacing(spacing),
                 substeps: 16,
                 iterations: 1,
                 gravity: Vec3::new(0.0, -9.81, 0.0),
@@ -451,6 +470,9 @@ impl Cloth {
             neighbors: Vec::new(),
             cell_start: Vec::new(),
             cell_entries: Vec::new(),
+            implicit: None,
+            edits: 0,
+            net: None,
         };
         cloth.set_fabric(fabric);
         cloth.update_normals();
@@ -726,6 +748,8 @@ impl Cloth {
 
     /// Back to the rest shape, still, everything torn mended; pins kept.
     pub fn reset(&mut self) {
+        self.implicit = None;
+        self.edits = self.edits.wrapping_add(1);
         self.pos.copy_from_slice(&self.rest_pos);
         self.prev.copy_from_slice(&self.rest_pos);
         self.vel.iter_mut().for_each(|v| *v = Vec3::ZERO);
@@ -749,6 +773,8 @@ impl Cloth {
     /// start a cloth gathered, crumpled or draped rather than flat. Pins hold
     /// their particles where they are put.
     pub fn set_positions(&mut self, positions: &[Vec3]) {
+        self.implicit = None;
+        self.edits = self.edits.wrapping_add(1);
         assert_eq!(positions.len(), self.pos.len(), "one position per particle");
         self.pos.copy_from_slice(positions);
         self.prev.copy_from_slice(positions);
@@ -763,6 +789,8 @@ impl Cloth {
 
     /// Moves the whole cloth (and its rest shape and pins) by `offset`.
     pub fn translate(&mut self, offset: Vec3) {
+        self.implicit = None;
+        self.edits = self.edits.wrapping_add(1);
         for p in self
             .pos
             .iter_mut()
@@ -783,6 +811,10 @@ impl Cloth {
     pub fn step(&mut self, dt: f32) {
         let dt = dt.min(self.settings.max_step);
         if dt <= 0.0 {
+            return;
+        }
+        if self.settings.solver != Solver::Xpbd {
+            self.step_implicit(dt);
             return;
         }
         let n = self.settings.substeps.max(1);
@@ -824,6 +856,11 @@ impl Cloth {
             self.damp_bending(h);
             self.time += h;
         }
+        self.finish_step(contacts);
+    }
+
+    /// Pins and colliders have arrived; what is drawn follows.
+    pub(crate) fn finish_step(&mut self, contacts: usize) {
         for a in &mut self.anchors {
             a.last = a.target;
         }
@@ -835,6 +872,207 @@ impl Cloth {
         }
         self.update_normals();
         self.update_stats(contacts);
+    }
+
+    /// The network [`Solver::Nedo`] runs, in place of the shipped one.
+    pub fn set_net(&mut self, net: Arc<NedoNet>) {
+        self.net = Some(net);
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn net(&self) -> Option<Arc<NedoNet>> {
+        self.net.clone()
+    }
+    #[cfg(feature = "gpu")]
+    pub(crate) fn edits(&self) -> u32 {
+        self.edits
+    }
+    /// The held particles, and where each goes over the next step.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn held(&self) -> impl Iterator<Item = (u32, Vec3, Vec3)> + '_ {
+        self.anchors.iter().map(|a| (a.particle, a.last, a.target))
+    }
+    /// The air's velocity at each whole triangle at time `t`.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn air(&mut self, t: f32) -> Vec<[f32; 3]> {
+        self.sample_wind(t);
+        let whole = self
+            .tri_wind
+            .iter()
+            .zip(&self.tri_alive)
+            .filter(|(_, a)| **a);
+        whole.map(|(w, _)| w.to_array()).collect()
+    }
+    /// A GPU step of `dt` is on its way: pins and colliders have arrived.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn arrive(&mut self, dt: f32) {
+        self.time += dt;
+        self.finish_step(0);
+    }
+    /// Takes positions, then velocities, read back from a GPU.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn take(&mut self, n: usize, at: impl Fn(usize) -> Vec3) {
+        for i in 0..n {
+            self.prev[i] = self.pos[i];
+            self.pos[i] = at(i);
+            self.vel[i] = at(n + i);
+        }
+        if self.settings.tearing {
+            self.tear();
+        }
+        self.update_normals();
+        self.update_stats(0);
+    }
+
+    /// What the implicit solver did in the last time step.
+    pub fn implicit_stats(&self) -> Option<ImplicitStats> {
+        self.implicit.as_ref().map(|s| s.stats)
+    }
+
+    /// Edges of the cloth passing through its triangles. The implicit solvers
+    /// with self-collision keep this at zero from a start at zero.
+    pub fn intersections(&self) -> usize {
+        SelfContact::new(self.triangles().collect(), &self.rest_pos, 0.0).intersections(&self.pos)
+    }
+
+    /// The implicit solver's view of the cloth as it is now.
+    pub(crate) fn build_implicit(&self) -> Implicit {
+        let f = &self.fabric;
+        let n = self.pos.len();
+        let tris: Vec<[u32; 3]> = self.triangles().collect();
+        let (start, nbr) = Sheet::neighbours(n, &tris);
+        let alive = || self.edges.iter().filter(|e| e.alive);
+        let sheet = Sheet {
+            fabric: *f,
+            settings: self.settings.implicit,
+            self_collision: self.settings.self_collision,
+            membrane: Sheet::membrane_of(f, &self.settings.implicit),
+            tris: tris
+                .iter()
+                .filter_map(|&t| {
+                    Triangle::new(
+                        t,
+                        t.map(|i| self.rest_pos[i as usize]),
+                        t.map(|i| self.material[i as usize]),
+                    )
+                })
+                .collect(),
+            bends: self
+                .hinges
+                .iter()
+                .filter(|h| h.alive)
+                .map(|h| Bend {
+                    v: h.v,
+                    rest: h.rest_angle,
+                    k: 1.0 / h.compliance,
+                })
+                .collect(),
+            mass: self.mass.clone(),
+            free: self.inv_mass.iter().map(|&w| w > 0.0).collect(),
+            start,
+            nbr,
+            spacing: alive().map(|e| e.rest).sum::<f32>() / alive().count().max(1) as f32,
+        };
+        let contact = SelfContact::new(tris, &self.rest_pos, self.settings.implicit.contact_radius);
+        Implicit::new(sheet, contact, self.topology)
+    }
+
+    /// Makes `st` fit the cloth, keeping its history if the mesh is the same.
+    pub(crate) fn refresh_implicit(&self, st: Option<Box<Implicit>>) -> Box<Implicit> {
+        let mut st = match st {
+            Some(st)
+                if st.topology == self.topology
+                    && st.sheet.fabric == self.fabric
+                    && st.sheet.settings == self.settings.implicit
+                    && st.sheet.self_collision == self.settings.self_collision =>
+            {
+                st
+            }
+            _ => Box::new(self.build_implicit()),
+        };
+        for (f, w) in st.sheet.free.iter_mut().zip(&self.inv_mass) {
+            *f = *w > 0.0;
+        }
+        st
+    }
+
+    /// Gravity and air for one implicit time step, and where pins go in it;
+    /// `st` is ready to iterate.
+    pub(crate) fn begin_implicit(
+        &mut self,
+        st: &mut Implicit,
+        t0: f32,
+        t1: f32,
+        h: f32,
+        cut: bool,
+    ) {
+        let gravity = self.settings.gravity;
+        for i in 0..self.pos.len() {
+            if self.inv_mass[i] > 0.0 {
+                self.vel[i] += gravity * h;
+            }
+        }
+        if self.settings.aerodynamics {
+            self.apply_air(h);
+        }
+        let held: Vec<(u32, Vec3)> = self
+            .anchors
+            .iter()
+            .map(|a| (a.particle, a.last.lerp(a.target, t1)))
+            .collect();
+        obstacles(&self.colliders, &self.fabric, t0, t1, &mut st.obstacles);
+        st.begin(&self.pos, &self.vel, gravity, h, &held, cut);
+    }
+
+    /// Takes the implicit step's result.
+    pub(crate) fn end_implicit(&mut self, st: &Implicit) {
+        self.prev.copy_from_slice(&self.pos);
+        self.pos.copy_from_slice(&st.x);
+        for i in 0..self.pos.len() {
+            self.vel[i] = (self.pos[i] - self.prev[i]) / st.h;
+        }
+        self.time += st.h;
+    }
+
+    fn step_implicit(&mut self, dt: f32) {
+        let net = match (&self.net, self.settings.solver) {
+            (Some(n), _) => n.clone(),
+            _ => default_net(),
+        };
+        let n = (dt / self.settings.implicit.step.max(1e-5) - 1e-3)
+            .ceil()
+            .max(1.0) as u32;
+        let h = dt / n as f32;
+        if self.settings.aerodynamics {
+            self.sample_wind(self.time + 0.5 * dt);
+        }
+        let mut st = self.implicit.take();
+        for s in 0..n {
+            let mut now = self.refresh_implicit(st.take());
+            let (t0, t1) = (s as f32 / n as f32, (s + 1) as f32 / n as f32);
+            self.begin_implicit(&mut now, t0, t1, h, true);
+            for k in 0..self.settings.implicit.iterations.max(1) {
+                now.iterate(self.settings.solver, &net, k == 0);
+            }
+            self.end_implicit(&now);
+            if self.settings.tearing {
+                self.tear();
+            }
+            st = Some(now);
+        }
+        let reach = self.settings.implicit.collider_radius;
+        let contacts = st.as_ref().map_or(0, |st| {
+            let near = |o: &crate::implicit::Obstacle, p: &Vec3| {
+                o.shape.distance(o.to.to_local(*p)).0 < reach
+            };
+            st.obstacles
+                .iter()
+                .map(|o| self.pos.iter().filter(|p| near(o, p)).count())
+                .sum()
+        });
+        self.implicit = st;
+        self.finish_step(contacts);
+        self.stats.self_pairs = self.implicit_stats().map_or(0, |s| s.pairs);
     }
 
     /// External forces and the prediction: gravity, then air, as velocity
@@ -862,7 +1100,7 @@ impl Cloth {
     /// the triangle, split among its corners. Applied as the exact decay of
     /// the relative velocity under that drag over the substep, so a sheer
     /// fabric in a gale settles into the flow rather than overshooting it.
-    fn sample_wind(&mut self, t: f32) {
+    pub(crate) fn sample_wind(&mut self, t: f32) {
         let wind = &self.settings.wind;
         self.tri_wind.clear();
         for tri in &self.tris {

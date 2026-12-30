@@ -4,7 +4,7 @@ Woven and knitted fabric for real time: small-step XPBD with orthotropic
 stretch, discrete-shell bending, strain limits, aerodynamic wind, Coulomb
 friction, self-collision and tearing, from measured fabric properties. The
 core of [`threers::cloth`](https://docs.rs/threers/latest/threers/cloth/) on
-its own, with no dependencies.
+its own, with no dependencies by default.
 
 ```rust
 use threers_cloth::{Cloth, Collider, Fabric, Panel, Vec3, Wind};
@@ -27,5 +27,20 @@ cotton, linen, jersey, wool, velvet, denim, canvas and leather — are real
 fabrics' magnitudes, and the tests hold the solver to the textile lab's own
 checks: Peirce's cantilever, Cusick's drape coefficient and the friction
 angle on a slope.
+
+`settings.solver` can also be `Solver::Descent` or `Solver::Nedo`: implicit
+Euler steps by conjugate gradient, or by a small network trained to do the
+optimizer's job (after the [Neural Deformable
+Optimizer](https://arxiv.org/abs/2612.31513)). With self-collision on, both
+cut every move so that a cloth which starts without self-intersections stays
+without. The shipped network is level with conjugate gradient at equal cost,
+not better, and XPBD, much the fastest, remains the default.
+
+| feature | |
+|---|---|
+| `parallel` | the network and the contact search across threads (rayon) |
+| `gpu` | `gpu::GpuCloth`: the learned solver as WebGPU compute (wgpu) |
+| `train` | `train::train`: training the network, through [rlx](https://crates.io/crates/rlx) |
+| `train-metal` | …with rlx on an Apple GPU |
 
 The live demo is `web/examples/cloth.html` in the threers repository.

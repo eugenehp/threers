@@ -52,14 +52,23 @@
 mod cloth;
 mod collide;
 mod fabric;
+mod implicit;
 mod math;
 mod wind;
 
 pub use cloth::{Cloth, EdgeKind, Panel, Settings, Stats};
 pub use collide::{Collider, Pose, Shape};
 pub use fabric::Fabric;
+#[cfg(feature = "gpu")]
+pub use implicit::gpu;
+pub use implicit::net::NedoNet;
+#[cfg(feature = "train")]
+pub use implicit::train;
+pub use implicit::{default_net, ImplicitSettings, ImplicitStats, Solver};
 pub use math::{Frame, Vec3};
 pub use wind::Wind;
 
+#[cfg(test)]
+mod implicit_tests;
 #[cfg(test)]
 mod tests;

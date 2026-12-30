@@ -1,11 +1,11 @@
-//! The cloth demo's scenes, shared by the browser page
-//! (`web/examples/cloth.html`) and `examples/cloth.rs`: each a cloth, what
+//! The cloth demos' scenes, shared by the browser pages
+//! (`web/examples/cloth.html`, `cloth-solvers.html`) and `examples/cloth.rs`: each a cloth, what
 //! it hangs from and falls on, the wind, and whatever moves.
 
 use threers_cloth::{Cloth, Collider, Fabric, Frame, Panel, Pose, Shape, Vec3, Wind};
 
 /// The scenes by name, in the order the page lists them.
-pub const SCENE_NAMES: [&str; 6] = ["flag", "table", "curtain", "ball", "pile", "tear"];
+pub const SCENE_NAMES: [&str; 7] = ["flag", "table", "curtain", "ball", "pile", "tear", "wring"];
 
 /// Something in a scene that moves on its own.
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +24,14 @@ enum Motion {
         pivot: Vec3,
         length: f32,
         amplitude: f32,
+    },
+    /// The left and right edges turned against each other about x, `turns`
+    /// each over `seconds`, and drawn together to `close` of their distance.
+    Wring {
+        half: f32,
+        turns: f32,
+        seconds: f32,
+        close: f32,
     },
     /// The pins let go at `at` seconds.
     Drop {
@@ -177,6 +185,15 @@ impl ClothScene {
                     Panel::hanging(1.2, 1.2, k, k, Vec3::new(0.0, 2.1, 0.0)),
                     fabric,
                 );
+                // not quite flat, or a solver without noise of its own lands it
+                // on its edge and leaves it standing there
+                let p: Vec<Vec3> = c
+                    .positions()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| Vec3::new(q.x, q.y, q.z + 0.002 * jitter(i)))
+                    .collect();
+                c.set_positions(&p);
                 let last = c.particle_count() - 1;
                 c.pin(last);
                 c.pin(last - k);
@@ -215,6 +232,23 @@ impl ClothScene {
                     amplitude: 0.75,
                 };
                 (c, [2.8, 1.6, 2.6], [0.0, 1.2, 0.0], Wind::calm(), "tear")
+            }
+            "wring" => {
+                let (w, h) = (0.9, 0.5);
+                let mut c = Cloth::panel(
+                    Panel::hanging(w, h, n(44.0), n(24.0), Vec3::new(0.0, 1.0 + h / 2.0, 0.0)),
+                    fabric,
+                );
+                c.pin_where(|p| p.x.abs() > w / 2.0 - 1e-4);
+                c.settings.self_collision = true;
+                c.add_collider(ground);
+                motion = Motion::Wring {
+                    half: w / 2.0,
+                    turns: 0.75,
+                    seconds: 5.0,
+                    close: 0.85,
+                };
+                (c, [0.5, 1.35, 1.7], [0.0, 0.98, 0.0], Wind::calm(), "wring")
             }
             _ => return None,
         };
@@ -257,10 +291,15 @@ impl ClothScene {
 
     /// Advances by `dt`: what moves, then the cloth.
     pub fn step(&mut self, dt: f32) {
+        self.step_with(dt, Cloth::step);
+    }
+
+    /// [`step`](Self::step), with the cloth advanced by `f`: on a GPU, say.
+    pub fn step_with(&mut self, dt: f32, f: impl FnOnce(&mut Cloth, f32)) {
         let dt = dt.min(self.cloth.settings.max_step);
         self.time += dt;
         self.animate(self.time);
-        self.cloth.step(dt);
+        f(&mut self.cloth, dt);
     }
 
     fn animate(&mut self, t: f32) {
@@ -295,6 +334,28 @@ impl ClothScene {
                 };
                 let p = pivot + Vec3::new(0.0, -a.cos(), a.sin()) * length;
                 self.cloth.collider_mut(collider).set_pose(Pose::at(p));
+            }
+            Motion::Wring {
+                half,
+                turns,
+                seconds,
+                close,
+            } => {
+                // eased in and out, then held
+                let u = (t / seconds).min(1.0);
+                let u = u * u * (3.0 - 2.0 * u);
+                let (sin, cos) = (core::f32::consts::TAU * turns * u).sin_cos();
+                let x = half * (1.0 - (1.0 - close) * u);
+                for i in self.cloth.pins().to_vec() {
+                    let rest = self.cloth.rest_positions()[i];
+                    let side = rest.x.signum();
+                    let (y, z) = (rest.y - 1.0, rest.z);
+                    let sin = sin * side;
+                    self.cloth.move_pin(
+                        i,
+                        Vec3::new(side * x, 1.0 + y * cos - z * sin, y * sin + z * cos),
+                    );
+                }
             }
             Motion::Drop { at } => {
                 if t >= at && !self.dropped {
@@ -345,5 +406,38 @@ mod tests {
             assert!(s.cloth.positions().iter().all(|p| p.is_finite()), "{name}");
         }
         assert!(ClothScene::build("nope", Fabric::COTTON, 1.0).is_none());
+    }
+
+    /// A dropped sheet ends up in a heap, whichever solver drops it.
+    #[test]
+    fn a_dropped_sheet_does_not_stand_on_its_edge() {
+        for solver in [threers_cloth::Solver::Xpbd, threers_cloth::Solver::Descent] {
+            let mut s = ClothScene::build("pile", Fabric::COTTON, 0.35).unwrap();
+            s.cloth.settings.solver = solver;
+            for _ in 0..200 {
+                s.step(1.0 / 60.0);
+            }
+            let top = s.cloth.positions().iter().map(|p| p.y).fold(0.0, f32::max);
+            // left perfectly flat, XPBD's stands at 1.23 here; crumpled, 0.83
+            assert!(top < 1.0, "{solver:?}: {top}");
+        }
+    }
+
+    /// What the solver page shows: a wrung towel folds up without passing
+    /// through itself under an implicit solver.
+    #[test]
+    fn a_wrung_towel_does_not_pass_through_itself() {
+        let mut s = ClothScene::build("wring", Fabric::COTTON, 0.35).unwrap();
+        s.cloth.settings.solver = threers_cloth::Solver::Descent;
+        for f in 0..330 {
+            s.step(1.0 / 60.0);
+            if f % 15 == 0 {
+                assert_eq!(s.cloth.intersections(), 0, "frame {f}");
+            }
+        }
+        // three quarters of a turn at each end
+        let p = s.cloth.positions();
+        let corner = p.iter().fold(p[0], |a, b| if b.x < a.x { *b } else { a });
+        assert!((corner.x + 0.45 * 0.85).abs() < 0.02, "{corner:?}");
     }
 }

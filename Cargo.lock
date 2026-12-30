@@ -4043,6 +4043,14 @@ version = "0.1.8"
 [[package]]
 name = "threers-cloth"
 version = "0.1.8"
+dependencies = [
+ "bytemuck",
+ "pollster 1.0.1",
+ "rayon",
+ "rlx",
+ "rlx-optim",
+ "wgpu",
+]
 
 [[package]]
 name = "threers-codec"

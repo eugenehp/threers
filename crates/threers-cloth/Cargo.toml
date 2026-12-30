@@ -12,6 +12,29 @@ readme = "README.md"
 description = "Woven and knitted fabric for real time: small-step XPBD with orthotropic stretch, discrete-shell bending, strain limits, aerodynamic wind, friction, self-collision and tearing, from measured fabric properties; threers' cloth core, usable on its own"
 keywords = ["cloth", "xpbd", "fabric", "physics", "simulation"]
 categories = ["simulation", "game-development", "wasm"]
-include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
+include = ["src/**", "examples/**", "Cargo.toml", "README.md", "LICENSE"]
+
+[features]
+default = []
+# The network and the larger loops across threads.
+parallel = ["dep:rayon"]
+# Training the Neural Deformable Optimizer, through rlx's autodiff and Muon.
+train = ["parallel", "dep:rlx", "dep:rlx-optim"]
+# Its training graph on Apple GPUs.
+train-metal = ["train", "rlx/metal"]
+# The implicit solver as WebGPU compute (`gpu::GpuCloth`), on wgpu.
+gpu = ["dep:wgpu", "dep:bytemuck"]
 
 [dependencies]
+rayon = { version = "1.10", optional = true }
+rlx = { version = "0.2.19", optional = true, default-features = false, features = ["cpu"] }
+rlx-optim = { version = "0.2.19", optional = true }
+wgpu = { version = "30", optional = true }
+bytemuck = { version = "1.16", optional = true, features = ["derive"] }
+
+[dev-dependencies]
+pollster = "1"
+
+[[example]]
+name = "train_nedo"
+required-features = ["train"]

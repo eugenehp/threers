@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>cloth solvers — threers</title>
+    <meta name="description" content="Three ways to solve the same cloth, side by side: small-step XPBD, implicit Euler by conjugate gradient, and a small neural network on WebGPU. Wring a towel and count how often each passes through itself.">
+    <link rel="preload" href="/web/pkg/threers_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+    <link rel="modulepreload" href="/web/demo-host.js">
+    <style>
+        :root { color-scheme: dark; --xpbd: #f0a35e; --descent: #7fb2ff; --nedo: #7fd6a4; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: #08090d; color: #e6e8ee;
+            font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        header {
+            display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+            padding: 18px 24px 12px; border-bottom: 1px solid #1e2129;
+        }
+        h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+        h1 .tag { color: #8b95aa; font-weight: 400; }
+        #status { color: #8b95aa; font-size: 12px; }
+        nav { margin-left: auto; display: flex; gap: 14px; }
+        a { color: #6ea8fe; }
+        nav a { text-decoration: none; font-size: 13px; }
+        nav a:hover { text-decoration: underline; }
+        main { padding: 20px 24px 40px; max-width: 1280px; margin: 0 auto; }
+        .intro, .notes { color: #a3acbe; max-width: 80ch; margin: 0 0 16px; font-size: 13px; }
+        .notes { margin-top: 20px; }
+        canvas {
+            width: 100%; aspect-ratio: 2.7; display: block; border-radius: 10px;
+            background: #12141a; touch-action: pan-y; cursor: grab;
+        }
+        .panels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+        .panel { background: #101319; border: 1px solid #1e2129; border-radius: 10px; padding: 12px 14px; min-width: 0; }
+        .panel.off { opacity: 0.55; }
+        h2 { font-size: 14px; margin: 0; font-weight: 600; }
+        .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
+        .swatch.xpbd { background: var(--xpbd); }
+        .swatch.descent { background: var(--descent); }
+        .swatch.nedo { background: var(--nedo); }
+        .sub { color: #8b95aa; font-size: 12px; margin: 2px 0 8px; }
+        .count { margin: 0; font-size: 12px; color: #a3acbe; }
+        .count output { font-size: 26px; font-weight: 600; color: #e6e8ee; font-variant-numeric: tabular-nums; }
+        .count output.bad { color: #ff8f7a; }
+        svg { width: 100%; height: 36px; display: block; margin: 4px 0 8px; border-bottom: 1px solid #262b36; }
+        path { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+        #xpbd-line { stroke: var(--xpbd); }
+        #descent-line { stroke: var(--descent); }
+        #nedo-line { stroke: var(--nedo); }
+        dl { margin: 0; font-size: 12px; }
+        dl div { display: flex; justify-content: space-between; gap: 8px; }
+        dt { color: #8b95aa; }
+        dd { margin: 0; font-variant-numeric: tabular-nums; }
+        .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 4px; }
+        .row .label { color: #8b95aa; font-size: 12px; min-width: 64px; }
+        button {
+            font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px;
+            border: 1px solid #2a2f3c; background: #161a23; color: #e6e8ee; cursor: pointer;
+        }
+        button:hover { background: #1d2230; }
+        button[aria-pressed="true"] { border-color: #6ea8fe; background: #1a2740; }
+        label { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: #c9d1e0; }
+        #err { color: #ff8080; white-space: pre-wrap; font-size: 12px; margin-top: 12px; }
+        @media (max-width: 760px) {
+            main { padding: 14px 12px 32px; }
+            canvas { aspect-ratio: 1.5; }
+            .panels { gap: 6px; }
+            .panel { padding: 9px; }
+            .sub { display: none; }
+            .count output { display: block; font-size: 21px; line-height: 1.2; }
+            dl div { display: block; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>threers <span class="tag">· cloth solvers</span></h1>
+        <span id="status" role="status">loading wasm…</span>
+        <nav><a href="./cloth.html">cloth</a><a href="./index.html">all examples</a></nav>
+    </header>
+    <main>
+        <p class="intro">
+            The same towel, solved three ways and wrung by the same hands. Real cloth never passes through
+            itself, so the number to watch is how many of its edges do. Drag to turn the view.
+        </p>
+        <canvas id="c" width="1280" height="474" aria-label="Three towels being wrung, one for each solver"></canvas>
+        <div class="panels">
+            <section class="panel" id="xpbd-panel" aria-labelledby="xpbd-name">
+                <h2 id="xpbd-name"><i class="swatch xpbd"></i>XPBD</h2>
+                <p class="sub">Fast constraint projection; threers’s default</p>
+                <p class="count"><output id="xpbd-hits">0</output> <span id="xpbd-hits-label">self-intersections</span></p>
+                <svg viewBox="0 0 200 36" preserveAspectRatio="none" role="img" aria-label="XPBD: self-intersections over the run"><path id="xpbd-line" d="M0 35"></path></svg>
+                <dl>
+                    <div><dt>cloth time</dt><dd id="xpbd-at">0.0 s</dd></div>
+                    <div><dt>speed</dt><dd id="xpbd-speed">–</dd></div>
+                    <div><dt>worst so far</dt><dd id="xpbd-worst">0</dd></div>
+                    <div><dt>largest stretch</dt><dd id="xpbd-strain">–</dd></div>
+                    <div><dt id="xpbd-cost-label">solve, per frame</dt><dd id="xpbd-cost">–</dd></div>
+                </dl>
+            </section>
+            <section class="panel" id="descent-panel" aria-labelledby="descent-name">
+                <h2 id="descent-name"><i class="swatch descent"></i>Implicit</h2>
+                <p class="sub">Backward Euler by conjugate gradient</p>
+                <p class="count"><output id="descent-hits">0</output> <span id="descent-hits-label">self-intersections</span></p>
+                <svg viewBox="0 0 200 36" preserveAspectRatio="none" role="img" aria-label="Implicit: self-intersections over the run"><path id="descent-line" d="M0 35"></path></svg>
+                <dl>
+                    <div><dt>cloth time</dt><dd id="descent-at">0.0 s</dd></div>
+                    <div><dt>speed</dt><dd id="descent-speed">–</dd></div>
+                    <div><dt>worst so far</dt><dd id="descent-worst">0</dd></div>
+                    <div><dt>largest stretch</dt><dd id="descent-strain">–</dd></div>
+                    <div><dt id="descent-cost-label">solve, per frame</dt><dd id="descent-cost">–</dd></div>
+                </dl>
+            </section>
+            <section class="panel" id="nedo-panel" aria-labelledby="nedo-name">
+                <h2 id="nedo-name"><i class="swatch nedo"></i>Neural</h2>
+                <p class="sub">Backward Euler by a 27,168-weight network, on WebGPU</p>
+                <p class="count"><output id="nedo-hits">0</output> <span id="nedo-hits-label">self-intersections</span></p>
+                <svg viewBox="0 0 200 36" preserveAspectRatio="none" role="img" aria-label="Neural: self-intersections over the run"><path id="nedo-line" d="M0 35"></path></svg>
+                <dl>
+                    <div><dt>cloth time</dt><dd id="nedo-at">0.0 s</dd></div>
+                    <div><dt>speed</dt><dd id="nedo-speed">–</dd></div>
+                    <div><dt>worst so far</dt><dd id="nedo-worst">0</dd></div>
+                    <div><dt>largest stretch</dt><dd id="nedo-strain">–</dd></div>
+                    <div><dt id="nedo-cost-label">solve, per frame</dt><dd id="nedo-cost">–</dd></div>
+                </dl>
+            </section>
+        </div>
+        <div class="row" id="scenes"><span class="label">scene</span>
+            <button type="button" class="scene" data-scene="wring" aria-pressed="true">wring it</button>
+            <button type="button" class="scene" data-scene="pile" aria-pressed="false">drop it in a pile</button>
+        </div>
+        <div class="row" id="fabrics"><span class="label">fabric</span>
+            <button type="button" class="fabric" data-fabric="silk" aria-pressed="false">silk</button>
+            <button type="button" class="fabric" data-fabric="cotton" aria-pressed="true">cotton</button>
+            <button type="button" class="fabric" data-fabric="wool" aria-pressed="false">wool</button>
+            <button type="button" class="fabric" data-fabric="denim" aria-pressed="false">denim</button>
+        </div>
+        <div class="row"><span class="label">run</span>
+            <button type="button" id="again">start again</button>
+            <button type="button" id="pause" aria-pressed="false">pause</button>
+            <label title="Forces evaluated in each 1/300 s step of the two implicit solvers. Fewer is faster and springier.">effort
+                <input id="effort" type="range" min="6" max="60" step="2" value="20"> <output id="effort-now">20 gradients a step</output></label>
+        </div>
+        <div class="notes">
+            <p>XPBD keeps particles apart, which is quick and does well enough in a pile, but a tight twist squeezes
+            edges past one another and it cannot get them back. The other two cut every move short of the nearest
+            other piece of cloth (<em>Divide and Truncate</em>), so a towel that starts without crossings has none
+            later, however roughly it is solved. That costs time: each towel runs on its own clock, and one that
+            cannot keep up plays in slow motion.</p>
+            <p>The network learned to take the optimizer’s steps by minimising the cloth’s energy on generated scenes,
+            after the <a href="https://arxiv.org/abs/2612.31513">Neural Deformable Optimizer</a>. It does as well as
+            conjugate gradient for the same number of forces, not better.
+            <a href="https://github.com/eugenehp/threers/blob/main/docs/cloth.md">The measurements</a> are in the
+            documentation.</p>
+        </div>
+        <div id="err" role="alert"></div>
+    </main>
+    <script type="module">
+        // in a worker where the browser can draw in one (web/demo-host.js)
+        import { runDemo } from '/web/demo-host.js';
+        runDemo(new URL('./cloth-solvers-demo.js', import.meta.url), { canvas: '#c' });
+    </script>
+</body>
+</html>

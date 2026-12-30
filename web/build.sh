@@ -205,7 +205,7 @@ if [ -z "$VARIANT" ]; then
         echo "    (fluid feature enabled — fluidStart() for web/fluid.html)"
     fi
     if [ "${CLOTH:-}" = "1" ]; then
-        FEATURE_LIST+=("cloth")
+        FEATURE_LIST+=("cloth-gpu")
         echo "    (cloth feature enabled — WebCloth for web/examples/cloth.html)"
     fi
     if [ "${NATIVE_CODEC:-}" = "1" ]; then

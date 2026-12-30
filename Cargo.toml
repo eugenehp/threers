@@ -284,6 +284,8 @@ softbody = ["render", "dep:threers-softbody"]
 # orthotropic stretch, measured bending, wind, friction, self-collision and
 # tearing — with the cloth demo's scenes. No dependencies of its own.
 cloth = ["dep:threers-cloth"]
+# …with its learned implicit solver as WebGPU compute (`threers::cloth::gpu`).
+cloth-gpu = ["cloth", "render", "threers-cloth/gpu"]
 # 3D Gaussian splats (`threers::splats`): the reference trainer's PLY (plain
 # and chunk-compressed), Niantic's `.spz` and the `.splat` format, drawn
 # sorted through a `ShaderMaterial`. Opt-in: most scenes have none.
@@ -438,7 +440,7 @@ full = [
 ]
 # Browser / wasm kitchen sink — no native-only flags (video, metal, async, …).
 # Used by `VARIANT=full web/build.sh` and the npm `threers/full` package entry.
-wasm-full = ["captions", "openscad", "native-codec", "gif", "nurbs", "planet", "raytrace", "fluid", "usd", "softbody", "cloth"]
+wasm-full = ["captions", "openscad", "native-codec", "gif", "nurbs", "planet", "raytrace", "fluid", "usd", "softbody", "cloth-gpu"]
 
 [dependencies]
 # Vectors, matrices, colours and the rest of `threers::math`; no dependencies.

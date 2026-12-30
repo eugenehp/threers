@@ -70,6 +70,7 @@ const special = {
   'openscad-gallery': { wait: 12000 },
   'mechanism-tour': { wait: 10000 },
   'fem': { wait: 12000 },
+  'cloth-solvers': { wait: 15000 },
   'probe': { wait: 12000 },
   'fluid': { click: 'random splats', wait: 4000 },
   'geometry-nodes-rust-editor': { page: true },

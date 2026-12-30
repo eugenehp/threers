@@ -59,6 +59,8 @@ const special = {
   'openscad-gallery': { wait: 12000 },
   'mechanism-tour': { wait: 10000 },
   'fem': { wait: 12000 },
+  // the phone layout, whose picture is near the card's shape: all three fit
+  'cloth-solvers': { wait: 15000, view: { width: 740, height: 750 } },
   'probe': { wait: 12000 },
   'fluid': { click: 'random splats', wait: 4000 },
   // Its six-second loop, about three seconds in: everything on screen.
@@ -96,7 +98,7 @@ for (const href of cards) {
   const name = thumbName(href);
   const opt = special[name] || {};
   const page = await browser.newPage();
-  await page.setViewport({ width: 1200, height: 750 });
+  await page.setViewport(opt.view ?? { width: 1200, height: 750 });
   try {
     await page.goto(origin + href, { waitUntil: 'load', timeout: 60000 });
     await new Promise((r) => setTimeout(r, opt.wait || WAIT_MS));
