@@ -1,6 +1,6 @@
 //! The browser shell: canvas → GPU surface → `requestAnimationFrame`, and the
 //! page's pointer and keys into [`App`]. It does what `examples/pool.rs`'s
-//! winit loop does, with the platform's own primitives.
+//! window loop does, with the platform's own primitives.
 
 use std::cell::RefCell;
 use std::rc::Rc;

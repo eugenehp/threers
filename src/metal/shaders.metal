@@ -315,14 +315,56 @@ constant uint MAX_BONE = 127u;
 /// (`normalizeSkinWeights`), not in the shader, and draws whatever an
 /// un-normalised set gives. Normalising here would draw a mesh the other
 /// backend, the raycaster and three.js all put somewhere else.
+///
+/// A matrix's last entry is 1. A palette whose first bone's is 0 holds dual
+/// quaternions (`SkinnedMesh::skinning`), the turn in each bone's first
+/// column and the dual part in its second: those are blended as screws,
+/// and the screw returned as a matrix times the weights' sum, which is
+/// where the blend of matrices has it.
 static inline float4x4 skin_matrix(SkinVertex sv, device const float4x4 *bones) {
     float4x4 m = float4x4(0.0);
+    if (bones[0][3][3] != 0.0) {
+        for (uint k = 0u; k < 4u; ++k) {
+            if (sv.weights[k] != 0.0) {
+                m += bones[min(uint(max(sv.joints[k], 0.0)), MAX_BONE)] * sv.weights[k];
+            }
+        }
+        return m;
+    }
+    float4 real = float4(0.0);
+    float4 dual = float4(0.0);
+    float4 lead = float4(0.0);
+    float sum = 0.0;
+    bool led = false;
     for (uint k = 0u; k < 4u; ++k) {
         if (sv.weights[k] != 0.0) {
-            m += bones[min(uint(max(sv.joints[k], 0.0)), MAX_BONE)] * sv.weights[k];
+            float4x4 b = bones[min(uint(max(sv.joints[k], 0.0)), MAX_BONE)];
+            // A turn and its negative are one turn: all on the side of the
+            // first.
+            if (!led) {
+                lead = b[0];
+                led = true;
+            }
+            float side = dot(lead, b[0]) < 0.0 ? -sv.weights[k] : sv.weights[k];
+            real += b[0] * side;
+            dual += b[1] * side;
+            sum += sv.weights[k];
         }
     }
-    return m;
+    float size = length(real);
+    if (!(size > 1e-12)) {
+        return m;
+    }
+    real /= size;
+    dual /= size;
+    float3 r = real.xyz;
+    float3 shift = 2.0 * (real.w * dual.xyz - dual.w * r + cross(r, dual.xyz));
+    float x = r.x, y = r.y, z = r.z, s = real.w;
+    return float4x4(
+        float4(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * s), 2.0 * (x * z - y * s), 0.0),
+        float4(2.0 * (x * y - z * s), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * s), 0.0),
+        float4(2.0 * (x * z + y * s), 2.0 * (y * z - x * s), 1.0 - 2.0 * (x * x + y * y), 0.0),
+        float4(shift, 1.0)) * sum;
 }
 
 /// The one matrix that takes a rest position to world space the way

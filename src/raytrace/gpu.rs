@@ -36,7 +36,9 @@
 //! **One pixel per invocation, 8×8 workgroups.** No atomics: the only thread
 //! that writes a pixel's accumulator is the one that owns it. 8×8 keeps
 //! neighbouring pixels — whose rays go the same way and touch the same BVH
-//! nodes — in the same workgroup.
+//! nodes — in the same workgroup, so its 64 rays are traced as one beam: what
+//! the CPU backend does eight at a time
+//! ([`RayBeam`](crate::raytrace::RayBeam)), the GPU's own SIMD does here.
 //!
 //! # Differences from the CPU backend
 //!
@@ -312,7 +314,7 @@ struct Uniforms {
     motion_prev_forward: [f32; 4],
     /// Pixel clip: x, y, width, height. Width `0` means the full frame.
     clip: [u32; 4],
-    /// x = scene scale, y = sample redistribution flag, z = diaphragm blades,
+    /// x = scene scale, y = unused, z = diaphragm blades,
     /// w = anamorphic squeeze.
     render_params: [f32; 4],
     /// rgb + mode (`0` off, `1` linear, `2` exp2).
@@ -1181,6 +1183,13 @@ impl RaytraceBackend for GpuBackend {
                 self.notes.push(NOTE.into());
             }
         }
+        if !scene.curves.is_empty() {
+            const NOTE: &str =
+                "curves are CPU-only; the GPU does not draw the scene's line segments";
+            if !self.notes.iter().any(|n| n == NOTE) {
+                self.notes.push(NOTE.into());
+            }
+        }
         self.render_clipped(scene, camera, settings, film, first_sample, samples, None)
     }
 }
@@ -1764,7 +1773,6 @@ fn build_uniforms(
         Some(r) => [r.x, r.y, r.width, r.height],
         None => [0, 0, 0, 0],
     };
-    let redistribute = settings.sample_redistribution && settings.adaptive_threshold > 0.0;
 
     Uniforms {
         cam_pos: [
@@ -1866,7 +1874,7 @@ fn build_uniforms(
         clip: clip_arr,
         render_params: [
             scene.scale(),
-            if redistribute { 1.0 } else { 0.0 },
+            0.0,
             // The iris, so the GPU shapes its bokeh the way the CPU does.
             camera.lens().blades as f32,
             camera.lens().anamorphic,
@@ -3852,28 +3860,16 @@ mod tests {
         );
     }
 
-    /// Sample redistribution within an 8×8 workgroup must converge at least
-    /// as many pixels as uniform adaptive sampling on the same mixed scene.
+    /// With adaptive sampling, every pixel ends either converged or with all
+    /// the samples it was allowed, and `sample_redistribution` does not change
+    /// which: the film is the same to the bit.
     #[test]
-    fn gpu_sample_redistribution_improves_convergence() {
+    fn gpu_adaptive_pixels_converge_or_take_every_sample() {
         let Some(mut gpu) = backend() else { return };
-        let build = || {
-            let mut scene = Scene::new();
-            scene.background = Color::new(0.05, 0.05, 0.06);
-            scene.add(Object3D::mesh(crate::core::Mesh::new(
-                PlaneGeometry::new(20.0, 20.0),
-                Material::Standard(StandardMaterial::new(Color::new(0.75, 0.75, 0.75))),
-            )));
-            scene.add(Object3D::mesh(crate::core::Mesh::new(
-                BoxGeometry::new(0.4, 0.4, 0.4),
-                Material::Standard(StandardMaterial::new(Color::new(0.9, 0.1, 0.1))),
-            )));
-            scene.add_light(AmbientLight::new(Color::WHITE, 0.4));
-            scene
-        };
+        let mut scene = lit_box_scene();
         let mut render = |redistribute: bool| {
             let settings = RaytraceSettings {
-                samples_per_pixel: 64,
+                samples_per_pixel: 32,
                 max_bounces: 3,
                 adaptive_threshold: 0.05,
                 adaptive_min_samples: 4,
@@ -3881,29 +3877,34 @@ mod tests {
                 denoise: false,
                 ..Default::default()
             };
-            let mut scene = build();
             let rt = RaytraceScene::build(&mut scene, &settings);
             let cam = RtCamera::new(&camera(), &settings);
-            let mut film = Film::new(32, 32);
-            gpu.render(&rt, &cam, &settings, &mut film, 0, 64).unwrap();
-            let converged = film
-                .pixels()
-                .iter()
-                .filter(|p| {
-                    p.is_converged_with_floor(
-                        settings.adaptive_threshold,
-                        settings.adaptive_min_samples,
-                        settings.zero_variance_floor(),
-                    )
-                })
-                .count();
-            converged as f32 / film.pixels().len() as f32
+            // Not whole workgroups, so some invocations have no pixel.
+            let mut film = Film::new(30, 21);
+            gpu.reset_accum();
+            gpu.render(&rt, &cam, &settings, &mut film, 0, 32).unwrap();
+            let (mut early, mut full) = (0, 0);
+            for p in film.pixels() {
+                if p.samples == 32 {
+                    full += 1;
+                } else {
+                    early += 1;
+                    assert!(
+                        p.is_converged_with_floor(
+                            settings.adaptive_threshold,
+                            settings.adaptive_min_samples,
+                            settings.zero_variance_floor(),
+                        ),
+                        "stopped at {} samples unconverged",
+                        p.samples
+                    );
+                }
+            }
+            assert!(early > 0 && full > 0, "{early} early, {full} full");
+            film
         };
-        let (conv_off, conv_on) = (render(false), render(true));
-        assert!(
-            conv_on >= conv_off,
-            "gpu redistribution: {conv_on} vs {conv_off} converged fraction"
-        );
+        let (off, on) = (render(false), render(true));
+        assert!(off.pixels() == on.pixels());
     }
 
     /// Welford M₂ on the GPU must track the CPU or adaptive budgets diverge.

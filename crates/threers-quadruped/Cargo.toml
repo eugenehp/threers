@@ -22,7 +22,6 @@ wgpu = "30"
 # the browser build.
 [dev-dependencies]
 threers = { path = "../..", features = ["sketch"] }
-winit = "0.30"
 env_logger = "0.11"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

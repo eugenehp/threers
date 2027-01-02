@@ -26,8 +26,8 @@
 
 #[cfg(feature = "brep-csg")]
 pub mod analytic;
-mod arrangement;
-mod bvh;
+pub(crate) mod arrangement;
+pub(crate) mod bvh;
 pub(crate) mod cdt;
 mod coplanar;
 pub mod metrics;
@@ -37,7 +37,7 @@ pub mod manifold_backend;
 
 pub mod tolerance;
 
-mod predicates;
+pub(crate) mod predicates;
 pub mod report;
 mod split;
 mod tri_intersect;

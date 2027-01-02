@@ -4,7 +4,7 @@
 //! is a start section of free text, a global section of parameters, and a
 //! list of entities, each a two-line directory entry and a run of
 //! parameters. What a type 144 or a type 126 *means* is the business of
-//! whatever maps it to geometry; nearly every interchange problem with IGES
+//! whatever maps it to geometry (`read`, with `brep-kernel`); nearly every interchange problem with IGES
 //! is lexical (a Hollerith count one short, a real written `1.D-3`, a
 //! parameter line continued past column 64), and those are found here,
 //! against a round trip, without building anything.
@@ -17,6 +17,12 @@
 //! and whether trailing zeros stay, and a writer that must match another
 //! one byte for byte needs to say so. The default writes the shortest text
 //! that reads back as the same number.
+
+#[cfg(feature = "brep-kernel")]
+mod model;
+
+#[cfg(feature = "brep-kernel")]
+pub use model::{model, read, IgesBody, IgesModel, IgesSkipped};
 
 use std::fmt;
 

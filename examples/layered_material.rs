@@ -29,7 +29,7 @@ use threers::{
     PerspectiveCamera, PlaneGeometry, Scene, StandardMaterial, Vector3,
 };
 
-use winit::event::{Event, WindowEvent};
+use threers::window::event::{Event, WindowEvent};
 
 const MASK: u32 = 1024;
 /// The turn that brings the lettering's middle (u ≈ 0.46 round the can,
@@ -198,9 +198,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — layered material")
-        .with_inner_size(winit::dpi::LogicalSize::new(960, 640));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(960, 640));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         let (mut scene, mut camera, can_id) = build();

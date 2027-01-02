@@ -999,7 +999,7 @@ impl ViewFrames {
     }
 
     /// Calls `f` on the producer's thread each time a frame is published, so a
-    /// UI that redraws only on demand can wake for it. With winit, pass a
+    /// UI that redraws only on demand can wake for it. With `threers::window`, pass a
     /// closure calling `window.request_redraw()`, which works from any thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn on_frame(&self, f: impl Fn() + Send + Sync + 'static) {
@@ -1288,7 +1288,7 @@ fn unpack(v: u64) -> Option<(u32, u32)> {
 ///
 /// On a thread, [`wait`](Self::wait) sleeps until the next frame is due. In
 /// an event loop, [`due`](Self::due) says whether to draw now and
-/// [`next`](Self::next) gives the deadline to wake at, e.g. for winit's
+/// [`next`](Self::next) gives the deadline to wake at, e.g. for the event loop's
 /// `ControlFlow::WaitUntil`. Deadlines are spaced from one another rather than
 /// from when each frame finished, so the rate holds on average. A loop that
 /// falls more than a frame behind starts again from now instead of drawing a

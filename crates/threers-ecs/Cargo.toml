@@ -24,8 +24,8 @@ default = []
 # Optional because a game that moves things itself needs no simulation.
 physics = ["dep:threers-physics"]
 # A native window around an `App`. Off, the crate has no windowing dependency.
-window = ["dep:winit", "threers/sketch"]
-# The window on Android, through winit's NativeActivity: see docs/android.md.
+window = ["threers/sketch"]
+# The window on Android, through NativeActivity: see docs/android.md.
 android = ["window", "threers/android"]
 # Draw the window through threers' native Metal renderer instead of wgpu, on
 # macOS and iOS: `WindowOptions::metal()`, or `THREERS_BACKEND=metal`.
@@ -173,7 +173,6 @@ rayon = { version = "1", optional = true }
 symphonia = { version = "0.6", optional = true, default-features = false, features = ["wav", "pcm", "ogg", "vorbis", "mp3"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-winit = { version = "0.30", optional = true }
 cpal = { version = "0.18", optional = true }
 tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "time"] }
 

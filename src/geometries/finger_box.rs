@@ -629,6 +629,56 @@ pub fn offset_regions(regions: &[PlanarRegion], d: f64) -> Vec<PlanarRegion> {
     tree_regions(&o.execute_tree(d * SCALE))
 }
 
+/// The first regions minus the others.
+#[cfg(feature = "brep-kernel")]
+pub(crate) fn subtract(from: &[PlanarRegion], cuts: &[PlanarRegion]) -> Vec<PlanarRegion> {
+    boolean(ClipType::Difference, region_paths(from), region_paths(cuts))
+}
+
+/// Rings and a region in one, each ring whichever way it goes, as rings that
+/// cross nowhere: outlines anticlockwise and holes clockwise.
+#[cfg(feature = "brep-kernel")]
+pub(crate) fn joined(rings: &[Vec<[f64; 2]>], with: &PlanarRegion) -> Vec<Vec<[f64; 2]>> {
+    let clip = region_paths(std::slice::from_ref(with));
+    let all = boolean(ClipType::Union, ring_paths(rings), clip);
+    region_paths(&all).iter().map(from_path).collect()
+}
+
+/// A ring minus others as [`joined`] gives them, each of those made smaller by
+/// `less`.
+#[cfg(feature = "brep-kernel")]
+pub(crate) fn regions_minus_rings(
+    ring: &[[f64; 2]],
+    cuts: &[Vec<[f64; 2]>],
+    less: f64,
+) -> Vec<PlanarRegion> {
+    let paths: Paths64 = cuts
+        .iter()
+        .map(|r| {
+            let on = r.iter();
+            on.map(|q| Point64::new((q[0] * SCALE).round() as i64, (q[1] * SCALE).round() as i64))
+                .collect()
+        })
+        .collect();
+    // All of them first: where they lap is no edge to come back from.
+    let all = boolean(ClipType::Union, paths, Paths64::new());
+    let all = offset_round(&all, -less, 0.5 * less);
+    boolean(
+        ClipType::Difference,
+        vec![to_path(ring, true)],
+        region_paths(&all),
+    )
+}
+
+/// The regions grown by `d` with round corners: where the middle of a disc
+/// of that radius touches them. The arcs are within `fine`.
+#[cfg(feature = "brep-kernel")]
+pub(crate) fn offset_round(regions: &[PlanarRegion], d: f64, fine: f64) -> Vec<PlanarRegion> {
+    let mut o = PathOffset::new(2.0, fine * SCALE, false, false);
+    o.add_paths(&region_paths(regions), JoinType::Round, EndType::Polygon);
+    tree_regions(&o.execute_tree(d * SCALE))
+}
+
 pub(crate) fn signed_area(ring: &[[f64; 2]]) -> f64 {
     let mut a = 0.0;
     for (k, p) in ring.iter().enumerate() {

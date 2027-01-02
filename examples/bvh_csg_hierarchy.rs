@@ -20,7 +20,7 @@ use threers::{
     SphereGeometry, StandardMaterial, Vector3, ADDITION, SUBTRACTION,
 };
 
-use winit::event::{Event, WindowEvent};
+use threers::window::event::{Event, WindowEvent};
 
 /// three-bvh-csg's triangle count after each step.
 const UPSTREAM_TRIANGLES: [usize; 4] = [24, 774, 804, 816];
@@ -80,11 +80,11 @@ async fn run(steps: usize) {
         "step {steps}: {triangles} triangles (three-bvh-csg {})",
         UPSTREAM_TRIANGLES[steps - 1]
     );
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title(format!(
             "threers — bvh-csg hierarchy, step {steps}: {triangles} triangles"
         ))
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(800, 600));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

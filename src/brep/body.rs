@@ -412,6 +412,182 @@ impl Body {
     /// times over: a box's side took a sliver off the end of a pipe, and its cut
     /// came to the rim in two places a weld apart. Found once and shared, the
     /// two cannot differ.
+    /// The body with every sphere that has a pole on a surface of `other`
+    /// turned to have its poles elsewhere.
+    ///
+    /// A sphere is the same surface about any axis, but its parameters are
+    /// not: at a pole every `u` is one point, and a curve through it jumps
+    /// from one meridian to another without going anywhere. A box face
+    /// through a ball's centre along its axis cuts it in a circle through
+    /// both poles, which no layout of the face in `(u, v)` can draw — and a
+    /// ball set down on a grid has a face through its centre as often as
+    /// not. Turned, the same circle is a curve like any other.
+    ///
+    /// Left alone where a face of the sphere is already laid out round a
+    /// pole or along a rim, since its loops then mean what they do only
+    /// about that axis.
+    #[cfg(feature = "brep-kernel")]
+    pub(super) fn off_poles(&self, other: &Body, tolerance: f64) -> std::borrow::Cow<'_, Body> {
+        let mut out = std::borrow::Cow::Borrowed(self);
+        // THREERS_NO_REPOLE=1 leaves them, for comparing with and without.
+        if std::env::var_os("THREERS_NO_REPOLE").is_some() {
+            return out;
+        }
+        // In no special relation to the axes, to each other, or to the
+        // diagonals a model's faces are likely to lie along.
+        const WAYS: [V3; 12] = [
+            [1.0, 2.0, 3.0],
+            [3.0, 1.0, 2.0],
+            [2.0, 3.0, 1.0],
+            [1.0, -2.0, 3.0],
+            [-3.0, 1.0, 2.0],
+            [2.0, -3.0, 1.0],
+            [1.0, 2.0, -3.0],
+            [5.0, 1.0, 2.0],
+            [1.0, 5.0, 2.0],
+            [2.0, 1.0, 5.0],
+            [7.0, 3.0, -1.0],
+            [-1.0, 7.0, 3.0],
+        ];
+        for si in 0..self.surfaces.len() {
+            let old = &self.surfaces[si];
+            let Surface::Sphere {
+                center,
+                axis,
+                radius,
+                ..
+            } = *old
+            else {
+                continue;
+            };
+            let faces: Vec<usize> = (0..self.faces.len())
+                .filter(|&f| self.faces[f].surface == si)
+                .collect();
+            if faces.is_empty() {
+                continue;
+            }
+            let poles =
+                |axis: V3| [1.0, -1.0].map(|s| v3::add(center, v3::scale(axis, s * radius)));
+            let clear = |p: V3| {
+                other
+                    .surfaces
+                    .iter()
+                    .map(|s| s.distance(p).abs())
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let on = tolerance.max(1e-9 * radius);
+            if poles(axis).iter().all(|p| clear(*p) > on) {
+                continue;
+            }
+            let period = old.period();
+            let loops: Vec<Vec<TrimLoop>> = faces.iter().map(|&f| self.face_loops(f)).collect();
+            let plain = faces.iter().zip(&loops).all(|(&f, ls)| {
+                if ls.is_empty() {
+                    // The whole sphere.
+                    return self.faces[f].u_wraps && self.faces[f].edges.is_empty();
+                }
+                ls.iter().all(|l| {
+                    let w = l.wraps(period);
+                    !w[0] && !w[1] && !l.is_degenerate()
+                })
+            });
+            if !plain {
+                continue;
+            }
+            // A pole may be in the whole sphere, but not in a face that is
+            // part of it, nor near that face's boundary.
+            let in_a_face = |p: V3| {
+                let Some((u, v)) = old.invert(p) else {
+                    return true;
+                };
+                loops
+                    .iter()
+                    .any(|ls| ls.iter().filter(|l| l.contains([u, v], period)).count() % 2 == 1)
+            };
+            let from_boundary = |p: V3| {
+                loops
+                    .iter()
+                    .flatten()
+                    .flat_map(|l| &l.vertices)
+                    .map(|&v| v3::dist(self.vertices[v], p))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let best = WAYS
+                .iter()
+                .filter_map(|w| v3::normalize(*w))
+                .filter(|w| !poles(*w).iter().any(|p| in_a_face(*p)))
+                .map(|w| {
+                    let room = poles(w)
+                        .iter()
+                        .map(|p| clear(*p).min(from_boundary(*p)))
+                        .fold(f64::INFINITY, f64::min);
+                    (room, w)
+                })
+                .filter(|(room, _)| *room > 0.05 * radius)
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, way)) = best else { continue };
+            let turned = old.clone().with_axis(way);
+            // Each loop again, in the parameters about the new axis.
+            let mut restated: Vec<(usize, Vec<TrimLoop>)> = Vec::new();
+            let mut sound = true;
+            for (&f, ls) in faces.iter().zip(&loops) {
+                let mut now = Vec::with_capacity(ls.len());
+                for l in ls {
+                    let mut uv: Vec<[f64; 2]> = Vec::with_capacity(l.vertices.len());
+                    for &v in &l.vertices {
+                        let Some((mut u, w)) = turned.invert(self.vertices[v]) else {
+                            sound = false;
+                            break;
+                        };
+                        if let Some(last) = uv.last() {
+                            u = unwrap_near(u, last[0]);
+                        }
+                        uv.push([u, w]);
+                    }
+                    let area = signed_area(&uv);
+                    // The same way round as it was: a loop that came out
+                    // the other way has a pole inside it after all.
+                    if !sound || area * l.area <= 0.0 {
+                        sound = false;
+                        break;
+                    }
+                    now.push(TrimLoop {
+                        vertices: l.vertices.clone(),
+                        uv,
+                        area,
+                    });
+                }
+                if !sound {
+                    break;
+                }
+                if !ls.is_empty() {
+                    restated.push((f, now));
+                }
+            }
+            if !sound {
+                continue;
+            }
+            let body = out.to_mut();
+            body.surfaces[si] = turned;
+            for (f, ls) in restated {
+                let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                for q in ls.iter().flat_map(|l| &l.uv) {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(q[k]);
+                        hi[k] = hi[k].max(q[k]);
+                    }
+                }
+                let face = &mut body.faces[f];
+                face.u_range = (lo[0], hi[0]);
+                face.v_range = (lo[1], hi[1]);
+                face.u_wraps = false;
+                face.v_wraps = false;
+                face.loops = Some(ls);
+            }
+        }
+        out
+    }
+
     /// The body with every face that lies across the seam of a spline closed on
     /// itself put on the same spline opened where the face does not go.
     #[cfg(feature = "brep-kernel")]
@@ -429,7 +605,13 @@ impl Body {
                 let mut loops = here.face_loops(fi);
                 let over = loops.iter().any(|l| {
                     let n = l.uv.len();
-                    (0..n).any(|i| (l.uv[i][k] - l.uv[(i + 1) % n][k]).abs() > 0.5 * span)
+                    // At a pole it goes from one side of the domain to the
+                    // other without going anywhere.
+                    (0..n).any(|i| {
+                        let j = (i + 1) % n;
+                        l.vertices[i] != l.vertices[j]
+                            && (l.uv[i][k] - l.uv[j][k]).abs() > 0.5 * span
+                    })
                 });
                 if !over {
                     continue;
@@ -939,7 +1121,10 @@ impl Body {
         (out, report, triangle_face)
     }
 
-    fn tessellate_faces(&self, tolerance: f64) -> (BufferGeometry, BodyReport, Vec<u32>) {
+    pub(crate) fn tessellate_faces(
+        &self,
+        tolerance: f64,
+    ) -> (BufferGeometry, BodyReport, Vec<u32>) {
         let mut positions: Vec<f32> = Vec::new();
         let mut normals: Vec<f32> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
@@ -1157,7 +1342,9 @@ impl Body {
         // the ring both halve it and neither is left describing it differently.
         let undoubled = |uv: &Vec<[f64; 2]>| -> Vec<[f64; 2]> {
             let n = uv.len();
-            if n < 8 || !n.is_multiple_of(2) {
+            // A spline surface can meet itself, so that a side and the one
+            // across from it are the same places and no second pass.
+            if n < 8 || !n.is_multiple_of(2) || matches!(surface, Surface::Nurbs(_)) {
                 return uv.clone();
             }
             let half = n / 2;
@@ -1172,6 +1359,47 @@ impl Body {
                 uv.clone()
             }
         };
+
+        // A curved face by grid points between its outlines. What follows
+        // fans the outline and then halves triangles until they lie on the
+        // surface, which leaves folds where the outline is long and thin or
+        // meets itself along a seam.
+        #[cfg(feature = "brep-csg")]
+        if !matches!(surface, Surface::Plane { .. }) {
+            let ring = |l: &TrimLoop| {
+                let uv = undoubled(&l.uv);
+                let name = |k: usize| l.vertices.get(k).copied().filter(|&v| v < emitted.len());
+                uv.iter().enumerate().map(|(k, &q)| (name(k), q)).collect()
+            };
+            let rings = loops.iter().map(ring).collect();
+            // Where an outline crosses itself, a point is put there that the
+            // face beyond does not have. Only splines are so mended: other
+            // surfaces go on below, which keeps to the points there are.
+            let spline = matches!(surface, Surface::Nurbs(_));
+            let done = super::patch::fill(surface, rings, |v| self.vertices[v], tolerance, spline);
+            if spline && done.tris.is_empty() {
+                return false;
+            }
+            if done.whole && !done.tris.is_empty() || spline {
+                let sign = if face.flipped { -1.0 } else { 1.0 };
+                let mut ids = Vec::with_capacity(done.points.len());
+                for q in &done.points {
+                    ids.push(
+                        q.vertex
+                            .map_or((positions.len() / 3) as u32, |v| emitted[v]),
+                    );
+                    if q.vertex.is_none() {
+                        positions.extend(q.at.map(|c| c as f32));
+                        normals.extend(q.normal.map(|c| (c * sign) as f32));
+                    }
+                }
+                for t in &done.tris {
+                    let [a, b, c] = t.map(|i| ids[i]);
+                    indices.extend(if face.flipped { [a, c, b] } else { [a, b, c] });
+                }
+                return true;
+            }
+        }
 
         // One simple polygon covering the face, holes spliced in.
         let hole_uv: Vec<Vec<[f64; 2]>> = holes.iter().map(|h| undoubled(&h.uv)).collect();
@@ -1211,7 +1439,25 @@ impl Body {
                     name(p, h.vertices.get(k).copied(), &mut data, &mut ids);
                 }
             }
-            let tris = crate::curves::shapes::earcut::triangulate(&data, &starts, 2);
+            #[cfg_attr(not(feature = "brep-csg"), allow(unused_mut))]
+            let mut tris = crate::curves::shapes::earcut::triangulate(&data, &starts, 2);
+            // Sides of two holes in one line, as of an i and its dot, can come
+            // back run together as one.
+            #[cfg(feature = "brep-csg")]
+            {
+                let fits = tris.as_chunks::<3>().0.iter();
+                let fits: Vec<[usize; 3]> = fits.map(|t| t.map(|i| i as usize)).collect();
+                let sizes = std::iter::once(outer.uv.len()).chain(hole_uv.iter().map(Vec::len));
+                let sizes: Vec<usize> = sizes.collect();
+                if !sides_kept(&fits, &sizes) {
+                    let points = data.as_chunks::<2>().0;
+                    let all: Vec<usize> = (0..points.len()).collect();
+                    let again = constrained_fill(points, outer.uv.len(), &hole_uv, &all);
+                    if let Some(t) = again.filter(|t| sides_kept(t, &sizes)) {
+                        tris = t.iter().flatten().map(|&i| i as u32).collect();
+                    }
+                }
+            }
             for t in tris.chunks(3) {
                 let q = |i: u32| [data[i as usize * 2], data[i as usize * 2 + 1]];
                 let (a, b, c) = (q(t[0]), q(t[1]), q(t[2]));
@@ -1309,6 +1555,23 @@ impl Body {
         } else {
             Vec::new()
         };
+
+        // A flat face has every side of its outlines, or the faces beyond them
+        // are left open: a bridge along a side can run past a corner of it.
+        #[cfg(feature = "brep-csg")]
+        if matches!(surface, Surface::Plane { .. }) && !holes.is_empty() {
+            let sizes = std::iter::once(outer.uv.len()).chain(hole_uv.iter().map(Vec::len));
+            let sizes: Vec<usize> = sizes.collect();
+            let named = |t: &Vec<[usize; 3]>| -> Vec<[usize; 3]> {
+                t.iter().map(|t| t.map(|i| ring_map[i])).collect()
+            };
+            if !sides_kept(&named(&tris), &sizes) {
+                let again = constrained_fill(&lookup_uv, outer.uv.len(), &hole_uv, &ring_map);
+                if let Some(t) = again.filter(|t| sides_kept(&named(t), &sizes)) {
+                    tris = t;
+                }
+            }
+        }
 
         // Say so when the clip did not cover the face.
         //
@@ -2515,6 +2778,38 @@ fn count_boundary_edges(indices: &[u32]) -> usize {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_scaled_solid_is_still_closed() {
+        let up = [0.0, 0.0, 1.0];
+        let outer = Body::frustum([0.0; 3], up, 12.0, 10.0, 18.0);
+        let inner = Body::frustum([0.0, 0.0, -1.0], up, 10.6, 8.6, 17.5);
+        let drill = Body::cylinder([0.0, 0.0, 5.0], [1.0, 0.0, 0.0], 2.0, 20.0);
+        let cut = crate::brep::BooleanOp::Difference;
+        let cup = outer.boolean(&inner, cut, 1e-2).unwrap();
+        let cup = cup.boolean(&drill, cut, 1e-2).unwrap();
+        let volume = |b: &Body| -> f64 {
+            let tris = b.solid_triangles(1e-2);
+            assert!(!tris.is_empty());
+            tris.iter()
+                .map(|t| v3::dot(t[0], v3::cross(t[1], t[2])) / 6.0)
+                .sum()
+        };
+        for s in [1.005f32, 0.3, 4.0] {
+            let scale = crate::math::Vector3::new(s, s, s);
+            let m = Matrix4::scale(scale);
+            let grown = volume(&cup.transform(&m).unwrap());
+            let want = volume(&cup) * f64::from(s).powi(3);
+            assert!((grown / want - 1.0).abs() < 5e-3, "{s}: {grown} {want}");
+        }
+        // Flat faces can be stretched one way too.
+        let box_ = Body::cuboid([2.0, 3.0, 4.0]);
+        let slot = Body::cuboid([1.0, 1.0, 9.0]);
+        let tube = box_.boolean(&slot, cut, 1e-3).unwrap();
+        let m = Matrix4::scale(crate::math::Vector3::new(2.0, 1.0, 1.0));
+        let wide = tube.transform(&m).unwrap();
+        assert!((volume(&wide) - 40.0).abs() < 1e-4);
+    }
+
     /// An edge between a wall and a plane that touches it all along is refined
     /// along the wall's own border: a chord's middle is in the plane, and as
     /// good as on the wall, wherever it is.
@@ -3690,11 +3985,45 @@ impl Body {
         // surface stops being shared, and the seam it was holding closed opens.
         let a = super::surface::Affine::from_matrix4(m)?;
         let vertices = self.vertices.iter().map(|p| a.point(*p)).collect();
+        let surfaces = surfaces?;
+        let mut faces = self.faces.clone();
+        if a.size().is_none_or(|s| (s - 1.0).abs() > 1e-12) {
+            // Some of a face's parameters are lengths, and those have changed.
+            for f in &mut faces {
+                let (old, new) = (&self.surfaces[f.surface], &surfaces[f.surface]);
+                let along = a.size().unwrap_or(1.0);
+                let on = |[u, v]: [f64; 2]| match old {
+                    Surface::Plane { .. } => {
+                        let (u, v) = new.invert(a.point(old.point(u, v)))?;
+                        Some([u, v])
+                    }
+                    Surface::Cylinder { .. } | Surface::Cone { .. } => Some([u, v * along]),
+                    _ => Some([u, v]),
+                };
+                let ends = [f.u_range, f.v_range];
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for (u, v) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let end = |k: usize, i: i32| if i == 0 { ends[k].0 } else { ends[k].1 };
+                    let p = on([end(0, u), end(1, v)])?;
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                }
+                (f.u_range, f.v_range) = ((lo[0], hi[0]), (lo[1], hi[1]));
+                for l in f.loops.iter_mut().flatten() {
+                    for p in &mut l.uv {
+                        *p = on(*p)?;
+                    }
+                    l.area = signed_area(&l.uv);
+                }
+            }
+        }
         Some(Body {
-            surfaces: surfaces?,
+            surfaces,
             vertices,
             edges: self.edges.clone(),
-            faces: self.faces.clone(),
+            faces,
         })
     }
 
@@ -4651,6 +4980,25 @@ impl Body {
 
         Some(Body::from_parts(surfaces, vertices, edges, faces))
     }
+}
+
+/// Whether triangles over some outlines, whose points are numbered one outline
+/// after another, have each of their sides.
+#[cfg(feature = "brep-csg")]
+fn sides_kept(tris: &[[usize; 3]], sizes: &[usize]) -> bool {
+    let pair = |a: usize, b: usize| (a.min(b), a.max(b));
+    let mut there = std::collections::HashSet::new();
+    for t in tris {
+        for k in 0..3 {
+            there.insert(pair(t[k], t[(k + 1) % 3]));
+        }
+    }
+    let mut start = 0;
+    sizes.iter().all(|&n| {
+        let kept = (0..n).all(|k| there.contains(&pair(start + k, start + (k + 1) % n)));
+        start += n;
+        kept
+    })
 }
 
 /// A face's loops triangulated as they are, without bridging: a constrained

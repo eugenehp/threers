@@ -182,6 +182,48 @@ viewports to compose one image.
 
 Invalid arguments throw with `code: 'InvalidArg'`.
 
+### Solids, files and figures
+
+With the `studio` feature (on in the published packages):
+
+```js
+const { Solid, rigFit, rigWeigh } = require("threers-node");
+
+const part = Solid.cuboid([40, 30, 5]).subtract(Solid.cylinder([0, 0, -5], [0, 0, 1], 6, 10));
+console.log(part.volume(), part.faceCount);
+fs.writeFileSync("plate.step", part.toStep("plate"));
+const { positions, indices } = part.mesh(0.05);     // typed arrays
+
+const rig = rigFit(figurePositions, figureIndices, { fingers: true });
+const { joints, weights } = rigWeigh(rig, figurePositions, figureIndices);
+```
+
+Also `Dwg`, `Puppet`, `Sculpt`, `Fire`, `flattenMesh` and `quadRemesh`.
+
+A part can be made step by step, put together with others, drawn, unfolded,
+given a mould, milled, and edited by several people at once:
+
+```js
+const { Design, Assembly, Milling, gcode, Host, Meeting, newKey } = require("threers-node");
+
+const d = new Design(0.001);
+const s = d.sketch("outline", { outlines: [[[0, 0], [40, 0], [40, 30], [0, 30]]] });
+d.extrude("block", s, "thick");                    // a size is a number or a formula
+const part = d.rebuild({ thick: 5 });
+fs.writeFileSync("plate.svg", part.drawing().toSvg());
+fs.writeFileSync("plate.nc", gcode(new Milling(part).rough(6, 2.5, 3), 600, 25));
+
+const key = newKey();
+const host = new Host("0.0.0.0:7000", "a long word", { secret: key.secret });
+host.share("plate", d, { thick: 5 });
+const mine = new Meeting("127.0.0.1:7000", "a long word", "plate", { secret: newKey().secret, host: key.public });
+```
+
+Also `Assembly` (mates, solving, clashes), `Solid.unfold` and `Solid.mould`,
+and `Colors` and `Weights` for painting a mesh. What cannot be done throws
+with the reason. See
+[docs/bindings.md](../../docs/bindings.md#solids-files-and-figures-studio).
+
 ## Tests
 
 ```bash
@@ -204,4 +246,4 @@ See [docs/bindings.md](https://threers.dev/docs/bindings.html) and the release w
 ## Cargo features
 
 Same names as `threers-py`: `headless` (default), `usd` (default; `.usd*` in
-`load`), `physics`, `animation`.
+`load`), `physics`, `animation`, `fem`, `studio`.

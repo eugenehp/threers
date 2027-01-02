@@ -1,0 +1,18 @@
+[package]
+name = "my-swiftui-app"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+# The SwiftUI app links the static library; the rlib is for `cargo test`.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+threers = { git = "https://github.com/eugenehp/threers" }
+
+# Rendering is slow unoptimised: dependencies optimised even in a debug build.
+[profile.dev.package."*"]
+opt-level = 3
+
+# A project of its own, wherever it is made.
+[workspace]

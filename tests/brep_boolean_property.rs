@@ -17,7 +17,7 @@
 
 #![cfg(feature = "brep-kernel")]
 
-use threers::brep::{Body, BooleanOp};
+use threers::brep::{Body, BooleanOp, Declined};
 
 const TOLERANCE: f64 = 1e-3;
 
@@ -75,6 +75,10 @@ fn volume(body: &Body) -> Option<f64> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Outcome {
     Right,
+    /// The two touch without crossing, along a line or at a point, and the
+    /// boolean says so: what is left would be two solids meeting in nothing
+    /// thicker than that, which is no solid. An answer, not a failure.
+    Touching,
     Declined,
     /// Returned, but not a valid solid.
     Invalid,
@@ -84,8 +88,10 @@ enum Outcome {
 
 /// What one operation gave: the outcome, and the volume when there is one.
 fn run(a: &Body, b: &Body, op: BooleanOp, expected: Option<f64>) -> (Outcome, Option<f64>) {
-    let Ok(r) = a.boolean(b, op, TOLERANCE) else {
-        return (Outcome::Declined, None);
+    let r = match a.boolean(b, op, TOLERANCE) {
+        Ok(r) => r,
+        Err(Declined::TangentialContact { .. }) => return (Outcome::Touching, None),
+        Err(_) => return (Outcome::Declined, None),
     };
     if !r.is_valid_solid(TOLERANCE) && !r.faces().is_empty() {
         return (Outcome::Invalid, None);
@@ -107,6 +113,7 @@ fn run(a: &Body, b: &Body, op: BooleanOp, expected: Option<f64>) -> (Outcome, Op
 #[derive(Default)]
 struct Tally {
     right: usize,
+    touching: usize,
     declined: usize,
     invalid: usize,
     wrong: usize,
@@ -116,6 +123,7 @@ impl Tally {
     fn add(&mut self, o: Outcome) {
         match o {
             Outcome::Right => self.right += 1,
+            Outcome::Touching => self.touching += 1,
             Outcome::Declined => self.declined += 1,
             Outcome::Invalid => self.invalid += 1,
             Outcome::Wrong => self.wrong += 1,
@@ -174,8 +182,8 @@ fn boxes_on_a_grid() {
         }
     }
     eprintln!(
-        "boxes on a grid: {} right, {} declined, {} invalid, {} wrong",
-        tally.right, tally.declined, tally.invalid, tally.wrong
+        "boxes on a grid: {} right, {} touching, {} declined, {} invalid, {} wrong",
+        tally.right, tally.touching, tally.declined, tally.invalid, tally.wrong
     );
     assert!(
         wrong.is_empty(),
@@ -231,8 +239,9 @@ fn a_box_and_a_cylinder_keep_the_identities() {
         }
     }
     eprintln!(
-        "box and cylinder: {} right, {} declined, {} invalid, {} wrong; {} identities broken",
+        "box and cylinder: {} right, {} touching, {} declined, {} invalid, {} wrong; {} identities broken",
         tally.right,
+        tally.touching,
         tally.declined,
         tally.invalid,
         tally.wrong,
@@ -242,5 +251,243 @@ fn a_box_and_a_cylinder_keep_the_identities() {
         broken.is_empty(),
         "results that disagree with each other:\n{}",
         broken.join("\n")
+    );
+}
+
+/// The identities between the three operations, for a box against whatever
+/// `tool` makes: `V(A∪B) + V(A∩B) = V(A) + V(B)` and `V(A−B) = V(A) − V(A∩B)`.
+fn identities(name: &str, seed: u64, tool: impl Fn(&mut Rng) -> (Body, String)) {
+    let cases = env("BREP_PROPERTY_CASES", 24);
+    let mut rng = Rng(env("BREP_PROPERTY_SEED", seed) | 1);
+    let verbose = std::env::var_os("BREP_PROPERTY_VERBOSE").is_some();
+    let mut tally = Tally::default();
+    let mut broken = Vec::new();
+    for case in 0..cases {
+        let sa = [2 + rng.below(3), 2 + rng.below(3), 2 + rng.below(3)].map(|x| x as f64);
+        let a = Body::cuboid(sa);
+        let (b, what) = tool(&mut rng);
+        let results: Vec<(Outcome, Option<f64>)> =
+            OPS.iter().map(|&op| run(&a, &b, op, None)).collect();
+        for (op, (o, got)) in OPS.iter().zip(&results) {
+            tally.add(*o);
+            if *o != Outcome::Right && verbose {
+                eprintln!("case {case}: {sa:?} with {what} {op:?}: {o:?} {got:?}");
+            }
+        }
+        if let [(Outcome::Right, Some(u)), (Outcome::Right, Some(i)), (Outcome::Right, Some(d))] =
+            results[..]
+        {
+            let (Some(va), Some(vb)) = (volume(&a), volume(&b)) else {
+                continue;
+            };
+            let tol = 1e-2 * va.max(vb);
+            if (u + i - va - vb).abs() > tol || (d - (va - i)).abs() > tol {
+                broken.push(format!(
+                    "case {case}: {sa:?} with {what}: union {u}, common {i}, cut {d}, \
+                     operands {va} and {vb}"
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "{name}: {} right, {} touching, {} declined, {} invalid, {} wrong; {} identities broken",
+        tally.right,
+        tally.touching,
+        tally.declined,
+        tally.invalid,
+        tally.wrong,
+        broken.len()
+    );
+    assert!(
+        broken.is_empty(),
+        "results that disagree with each other:\n{}",
+        broken.join("\n")
+    );
+}
+
+fn an_axis(rng: &mut Rng) -> [f64; 3] {
+    match rng.below(3) {
+        0 => [1.0, 0.0, 0.0],
+        1 => [0.0, 1.0, 0.0],
+        _ => [0.0, 0.0, 1.0],
+    }
+}
+
+#[test]
+fn a_box_and_a_ball_keep_the_identities() {
+    identities("box and ball", 0x6a09_e667_f3bc_c908, |rng| {
+        // Half-unit steps: a centre on a face, an edge or a corner, and a
+        // ball that touches a face from inside or out.
+        let centre = [rng.below(9), rng.below(9), rng.below(9)].map(|x| x as f64 * 0.5 - 2.0);
+        let radius = 0.5 * (1 + rng.below(4)) as f64;
+        (
+            Body::sphere(centre, radius),
+            format!("a ball of {radius} at {centre:?}"),
+        )
+    });
+}
+
+#[test]
+fn a_box_and_a_cone_keep_the_identities() {
+    identities("box and cone", 0xbb67_ae85_84ca_a73b, |rng| {
+        let base = [rng.below(9), rng.below(9), rng.below(7)].map(|x| x as f64 * 0.5 - 1.0);
+        let radius = 0.5 * (1 + rng.below(3)) as f64;
+        let height = (1 + rng.below(4)) as f64;
+        let axis = an_axis(rng);
+        (
+            Body::cone(base, axis, radius, height),
+            format!("a cone of r {radius} h {height} at {base:?} along {axis:?}"),
+        )
+    });
+}
+
+/// Every result can go back in as an operand: with `U = A ∪ B` in hand,
+/// `U ∩ A` is `A` again and `U − B` is `A − B`.
+#[test]
+fn a_result_goes_back_in() {
+    let cases = env("BREP_PROPERTY_CASES", 24);
+    let mut rng = Rng(env("BREP_PROPERTY_SEED", 0x3c6e_f372_fe94_f82b) | 1);
+    let verbose = std::env::var_os("BREP_PROPERTY_VERBOSE").is_some();
+    let mut tally = Tally::default();
+    let mut wrong = Vec::new();
+    for case in 0..cases {
+        let sa = [2 + rng.below(3), 2 + rng.below(3), 2 + rng.below(3)].map(|x| x as f64);
+        let a = Body::cuboid(sa);
+        let (b, what) = if rng.below(2) == 0 {
+            let sb = [1 + rng.below(3), 1 + rng.below(3), 1 + rng.below(3)].map(|x| x as f64);
+            let at = [rng.below(7), rng.below(7), rng.below(7)].map(|x| x as f64 * 0.5 - 1.5);
+            let Some(b) = Body::cuboid(sb).translated(at) else {
+                continue;
+            };
+            (b, format!("a box {sb:?} at {at:?}"))
+        } else {
+            let base = [rng.below(7), rng.below(7), rng.below(5)].map(|x| x as f64 * 0.5 - 1.0);
+            let radius = 0.5 * (1 + rng.below(2)) as f64;
+            let height = (1 + rng.below(4)) as f64;
+            let axis = an_axis(&mut rng);
+            (
+                Body::cylinder(base, axis, radius, height),
+                format!("a cylinder of r {radius} h {height} at {base:?} along {axis:?}"),
+            )
+        };
+        let Ok(u) = a.boolean(&b, BooleanOp::Union, TOLERANCE) else {
+            continue;
+        };
+        if u.faces().is_empty() || !u.is_valid_solid(TOLERANCE) {
+            continue;
+        }
+        let (Some(va), Ok(cut)) = (volume(&a), a.boolean(&b, BooleanOp::Difference, TOLERANCE))
+        else {
+            continue;
+        };
+        let Some(vcut) = (if cut.faces().is_empty() {
+            Some(0.0)
+        } else {
+            volume(&cut)
+        }) else {
+            continue;
+        };
+        for (op, with, expected) in [
+            (BooleanOp::Intersection, &a, va),
+            (BooleanOp::Difference, &b, vcut),
+        ] {
+            let (o, got) = run(&u, with, op, None);
+            let o = match (o, got) {
+                (Outcome::Right, Some(g)) if (g - expected).abs() > 1e-2 * va => Outcome::Wrong,
+                _ => o,
+            };
+            tally.add(o);
+            if o != Outcome::Right && verbose {
+                eprintln!("case {case}: {sa:?} joined with {what}, then {op:?}: {o:?} {got:?}, expected {expected}");
+            }
+            if o == Outcome::Wrong {
+                wrong.push(format!(
+                    "case {case}: {sa:?} joined with {what}, then {op:?}: {got:?}, expected {expected}"
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "results as operands: {} right, {} touching, {} declined, {} invalid, {} wrong",
+        tally.right, tally.touching, tally.declined, tally.invalid, tally.wrong
+    );
+    assert!(
+        wrong.is_empty(),
+        "valid results of the wrong volume:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Every result reads as topology that is sound, and the body written back
+/// from it is the same solid: stage B's round trip, by property.
+#[test]
+fn a_result_is_sound_topology() {
+    use threers::brep::Topo;
+    let cases = env("BREP_PROPERTY_CASES", 24);
+    let mut rng = Rng(env("BREP_PROPERTY_SEED", 0xa54f_f53a_5f1d_36f1) | 1);
+    let verbose = std::env::var_os("BREP_PROPERTY_VERBOSE").is_some();
+    let (mut sound, mut unread, mut unsound, mut changed) = (0usize, 0usize, 0usize, Vec::new());
+    for case in 0..cases {
+        let sa = [2 + rng.below(3), 2 + rng.below(3), 2 + rng.below(3)].map(|x| x as f64);
+        let a = Body::cuboid(sa);
+        let base = [rng.below(9), rng.below(9), rng.below(7)].map(|x| x as f64 * 0.5 - 1.0);
+        let radius = 0.5 * (1 + rng.below(3)) as f64;
+        let height = (1 + rng.below(5)) as f64;
+        let axis = an_axis(&mut rng);
+        let b = match rng.below(4) {
+            0 => Body::cylinder(base, axis, radius, height),
+            1 => Body::cone(base, axis, radius, height),
+            2 => Body::sphere(base, radius),
+            _ => match Body::cuboid([radius * 2.0, height, 1.0]).translated(base) {
+                Some(b) => b,
+                None => continue,
+            },
+        };
+        for op in OPS {
+            let Ok(r) = a.boolean(&b, op, TOLERANCE) else {
+                continue;
+            };
+            if r.faces().is_empty() || !r.is_valid_solid(TOLERANCE) {
+                continue;
+            }
+            let Some(was) = volume(&r) else { continue };
+            let topo = match Topo::from_body(&r, TOLERANCE) {
+                Ok(t) => t,
+                Err(e) => {
+                    unread += 1;
+                    if verbose {
+                        eprintln!("case {case} {op:?}: not read: {e}");
+                    }
+                    continue;
+                }
+            };
+            let defects = topo.check(TOLERANCE);
+            if !defects.is_empty() || !topo.shells().iter().all(|s| s.closed) {
+                unsound += 1;
+                if verbose {
+                    eprintln!("case {case} {op:?}: unsound: {defects:?}");
+                }
+                continue;
+            }
+            let back = topo.to_body(TOLERANCE);
+            match (back.is_valid_solid(TOLERANCE), volume(&back)) {
+                // An edge is sampled again from its curve, as coarsely as
+                // the tolerance allows: the mesh's volume moves by about the
+                // tolerance times the area of the curved faces.
+                (true, Some(is)) if (is - was).abs() <= 5.0 * TOLERANCE * was.max(1.0) => {
+                    sound += 1
+                }
+                other => changed.push(format!("case {case} {op:?}: {was} came back {other:?}")),
+            }
+        }
+    }
+    eprintln!(
+        "results as topology: {sound} sound, {unread} not read, {unsound} unsound, {} changed",
+        changed.len()
+    );
+    assert!(
+        changed.is_empty(),
+        "bodies written back differently:\n{}",
+        changed.join("\n")
     );
 }

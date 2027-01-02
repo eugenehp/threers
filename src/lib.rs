@@ -46,7 +46,7 @@
 //! |---------|---------|------|------------|
 //! | `render` | **on** | The wgpu renderer and everything that draws: `Renderer`, headless and windowed rendering, post-processing, marks, volumes, GPU textures | wgpu, bytemuck, pollster |
 //! | `captions` | **on** | Subtitles — SRT + WebVTT, on-screen and burned in | threers-captions |
-//! | `sketch` | **on** | `sketch()` and the winit-window `WindowRenderer` (implies `render`); off, winit is not built | winit |
+//! | `sketch` | **on** | `sketch()`, `threers::window` (windows, input, the event loop) and its `WindowRenderer` (implies `render`) | threers-window |
 //! | `mesh-bvh` | | Accelerated raycast / shapecast | — |
 //! | `raytrace` | | Path tracer: global illumination, area lights, refraction, DoF; CPU + wgpu-compute backends (implies `render`) | — |
 //! | `bvh-csg` | | Constructive solid geometry (implies `mesh-bvh`) | — |
@@ -77,7 +77,12 @@
 //! | `brep-csg` | | Closed-form SSI fast paths in the CSG kernel (implies `brep` + `openscad`) | — |
 //! | `brep-kernel` | | True B-rep topology, boolean, fillets (implies `brep-csg`) | — |
 //! | `step` | | STEP AP203/214 import + export (implies `brep-kernel`) | — |
-//! | `iges` | | IGES 5.3 file syntax: sections, directory entries, parameters | — |
+//! | `three-dm` | | Rhino `.3dm` import: curves, surfaces, solids, meshes, blocks (implies `brep-kernel`) | — |
+//! | `iges` | | IGES 5.3 files: their syntax, and with `brep-kernel` their curves, surfaces and solids | — |
+//! | `sat` | | ACIS and ShapeManager solids read, SAT and SAB, and written as SAT (implies `brep-kernel`) | — |
+//! | `dwg` | | AutoCAD `.dwg` drawings read and written: lines, text, blocks, hatches, layers | — |
+//! | `sealed` | | Shared editing over an encrypted line between people known by their keys: `cad::Host::open_sealed`, `cad::Identity` (implies `brep-kernel`; not on wasm) | `snow`, `sha2` |
+//! | `studio-js` | | Solids, their files, skeletons, bent pictures, sculpting and fire in the wasm package (`sat` + `iges` + `dwg`) | — |
 //! | `assembly-check` | | Assembly motion checks (body correspondence, axis recovery, swept volume) | — |
 //! | `learned-denoise` | | Trained U-Net denoiser beside À-Trous (implies `raytrace`) | — |
 //! | `learned-denoise-gpu` | | The learned denoiser on the GPU (wgpu) when there is one (implies `learned-denoise`) | — |
@@ -92,7 +97,7 @@
 //! | `media` | `native-decode` + `native-codec` + `gif` + `captions` |
 //! | `gi` | `raytrace` + `learned-denoise` |
 //! | `apple` | `metal` + `videotoolbox` |
-//! | `full` | `cad` + `media` + `gi` + `planet` + `fluid` + `usd` + `rlx` + `rlx-geo` + `assembly-check` + `async` + `step` + `iges` + `brep-kernel` |
+//! | `full` | `cad` + `media` + `gi` + `planet` + `fluid` + `usd` + `rlx` + `rlx-geo` + `assembly-check` + `async` + `step` + `three-dm` + `iges` + `brep-kernel` |
 //! | `wasm-full` | Browser kitchen sink: `captions` + `openscad` + `native-codec` + `nurbs` + `planet` + `raytrace` + `fluid` + `usd` + `softbody` + `cloth` |
 //!
 //! ```toml
@@ -148,7 +153,7 @@
 #![allow(clippy::too_many_arguments)]
 
 // One gate, written once. `build.rs` names the predicates that depend on the
-// target as well as a feature (`metal_backend`, `metal_core`, `winit_window`);
+// target as well as a feature (`metal_backend`, `metal_core`, `threers_window`);
 // a macro that stamps the attribute on what it wraps does the rest. Defined
 // before every module so all of them see it.
 
@@ -203,6 +208,8 @@ macro_rules! on_metal {
 pub mod animation;
 #[cfg(feature = "assembly-check")]
 pub mod assembly;
+/// Normal, occlusion, curvature and light maps baked from meshes.
+pub mod bake;
 /// Audio sources, listeners and positional audio: the
 /// [`threers-audio`](https://docs.rs/threers-audio) crate (`audio` feature).
 #[cfg(feature = "audio")]
@@ -228,6 +235,13 @@ pub mod core;
 pub mod curves;
 pub mod exporters;
 pub mod extras;
+/// Fire, smoke and explosions.
+pub mod fire;
+/// Plain arrays in and out, for the Python, Node and browser bindings.
+pub mod flat;
+/// A liquid on a grid carried by particles: FLIP and APIC.
+#[cfg(not(threers_lean))]
+pub mod flip;
 pub mod fur;
 pub mod fx;
 #[cfg(not(threers_lean))]
@@ -236,8 +250,14 @@ pub mod geometry_nodes;
 #[cfg(not(threers_lean))]
 pub mod icc;
 pub use fur::{FurGroom, FurMaterial};
+pub mod brush;
+pub mod cad;
+/// One mesh shaped by another: wrapped onto it, held in a cage, pressed against it.
+pub mod deform;
 #[cfg(not(threers_lean))]
 pub mod deformable;
+/// Curved surfaces laid flat, as patterns to cut.
+pub mod flatten;
 pub mod geometries;
 pub mod grid_volume;
 pub mod helpers;
@@ -257,20 +277,26 @@ pub mod meshlet_lod;
 pub mod ocio;
 #[cfg(not(threers_lean))]
 pub mod origami;
+pub mod params;
 #[cfg(not(threers_lean))]
 pub mod particles;
+/// Cloth, soft solids, strands, sand and liquid in one solver.
+pub mod pbd;
 #[cfg(feature = "render")]
 pub mod postprocessing;
 pub mod prelude;
 pub mod probe_volume;
 pub mod profiler;
 pub mod renderers;
+pub mod rigging;
 pub mod scene;
 #[cfg(not(threers_lean))]
 pub mod sculpt;
 pub mod sdf;
 #[cfg(feature = "softbody")]
 pub mod softbody;
+/// Fire and smoke in bricks that exist only where the gas is.
+pub mod sparse_fire;
 #[cfg(feature = "splats")]
 pub mod splats;
 #[cfg(feature = "captions")]
@@ -281,10 +307,14 @@ pub mod textures;
 #[cfg(any(not(threers_lean), metal_backend))]
 pub mod three_shim;
 pub mod utils;
+/// A UV map worked on by hand: islands, relaxing, texel density.
+pub mod uv_tools;
 #[cfg(feature = "virtual_texture")]
 pub mod virtual_texture;
 #[cfg(feature = "render")]
 pub mod volume;
+/// Pictures bent by pins or by a grid.
+pub mod warp;
 pub mod wgsl;
 
 // Easing curves: `threers_math::easing`, re-exported.
@@ -293,8 +323,24 @@ pub mod overlay;
 #[cfg(feature = "render")]
 pub mod renderer;
 // Many cameras: layouts, transitions, cameras as textures, feedback.
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 pub mod sketch;
+// Scenes told to VoiceOver.
+#[cfg(threers_window)]
+pub mod accessibility;
+// Windows, input and the event loop: the `threers-window` crate.
+#[cfg(threers_window)]
+pub use threers_window as window;
+// The guides' code is compiled with the doctests.
+#[cfg(all(doctest, threers_window))]
+mod window_guides {
+    #[doc = include_str!("../docs/windows.md")]
+    struct Windows;
+    #[doc = include_str!("../docs/from-winit.md")]
+    struct FromWinit;
+    #[doc = include_str!("../docs/desktop-apps.md")]
+    struct DesktopApps;
+}
 #[cfg(feature = "render")]
 pub mod views;
 // A retained UI: the `threers-ui` crate plus its painter onto `overlay`.
@@ -364,6 +410,13 @@ pub mod wasm_denoise;
     not(threers_no_js_bindings)
 ))]
 pub mod wasm_pathtrace;
+/// Solids, skeletons, bent pictures, sculpting and fire for the browser.
+#[cfg(all(
+    target_arch = "wasm32",
+    feature = "studio-js",
+    not(threers_no_js_bindings)
+))]
+pub mod wasm_studio;
 
 // `metal_core`: the whole backend with `metal`, only the fluid and what it
 // stands on with `metal-fluid`; `metal/mod.rs` gates the rest.
@@ -422,6 +475,8 @@ pub mod brep;
 
 #[cfg(feature = "iges")]
 pub mod iges;
+#[cfg(feature = "sat")]
+pub mod sat;
 #[cfg(feature = "step")]
 pub mod step;
 
@@ -469,7 +524,7 @@ pub use controls::{
 pub use core::{
     Bone, BufferAttribute, BufferGeometry, Clock, InstancedMesh, Intersection, Layers,
     LineSegments, Lod, LodLevel, Mesh, MorphAttributes, MorphTarget, Object3D, ObjectArena,
-    ObjectId, ObjectKind, Points, Raycaster, Skeleton, SkinnedMesh, Sprite,
+    ObjectId, ObjectKind, Points, Raycaster, Skeleton, SkinnedMesh, SkinningMode, Sprite,
     DEFAULT_INFER_QUADS_ANGLE,
 };
 pub use curves::{
@@ -542,6 +597,7 @@ pub use math::{
 };
 #[cfg(feature = "nurbs")]
 pub use nurbs::{NurbsCurve, NurbsSurface, TessellationOptions};
+pub use params::{ParamLinks, ParamTarget, ParamValue, Params};
 #[cfg(feature = "render")]
 pub use postprocessing::{
     BloomPass, CopyPass, EffectComposer, FilmPass, FxaaPass, GlitchPass, OutlinePass, OutputPass,

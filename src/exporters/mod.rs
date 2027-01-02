@@ -35,13 +35,14 @@ mod drawing;
 mod dxf;
 pub mod exr;
 mod fbx;
-mod fonts;
+pub(crate) mod fonts;
 mod gcode;
 mod number;
 mod obj;
 mod pdf;
 mod pdf_fonts;
 mod ply;
+mod psd;
 mod raster;
 mod stl;
 mod svg;
@@ -51,7 +52,7 @@ use std::sync::Arc;
 
 use crate::core::BufferGeometry;
 
-pub use dxf::{write_dxf, DxfDocument, DxfEntity, DxfLayer, DxfUnits};
+pub use dxf::{write_dxf, DxfDocument, DxfEntity, DxfLayer, DxfLineType, DxfUnits};
 pub use fbx::{write_fbx_binary, FbxOptions};
 pub use fonts::{DrawingFonts, Face};
 pub use gcode::{write_gcode, GcodeOptions, GcodePath, GcodeUnits};
@@ -59,6 +60,9 @@ pub use number::js_number;
 pub use obj::{write_obj, ObjOptions};
 pub use pdf::{write_pdf, write_pdf_pages, write_pdf_pages_with, PdfOptions, PdfText};
 pub use ply::{write_ply, PlyOptions};
+#[cfg(test)]
+pub(crate) use psd::flattened as psd_flattened;
+pub use psd::{write_psb, write_psd};
 pub use raster::{rasterize_svg, svg_to_png, RasterOptions};
 pub use stl::{write_stl_ascii, write_stl_binary};
 pub use svg::{

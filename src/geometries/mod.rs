@@ -31,6 +31,7 @@ mod polygon_geometry;
 pub(crate) mod polygons;
 mod polyhedron_geometry;
 mod quad_geometry;
+pub mod quad_remesh;
 #[cfg(test)]
 mod r165_parity_tests;
 mod ring_geometry;
@@ -97,6 +98,7 @@ pub use polyhedron_geometry::{
     TetrahedronGeometry,
 };
 pub use quad_geometry::QuadGeometry;
+pub use quad_remesh::{quad_remesh, QuadRemeshError, QuadRemeshOptions};
 pub use ring_geometry::RingGeometry;
 pub use rounded_box_geometry::{three_box_geometry, RoundedBoxGeometry};
 pub use scatter::{

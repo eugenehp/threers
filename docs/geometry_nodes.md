@@ -95,6 +95,11 @@ node's own default) and names its results in `outputs`, a list so their
 order holds. Fields cross a group's boundary lazily, as in Blender: a
 field given to a group is evaluated where the group's nodes use it.
 
+A node's own settings (a line's end, a cylinder's radius, a count) take one
+value: a constant, or what other nodes work out from constants, group inputs
+or another geometry sampled at a fixed place. Something that varies from
+element to element there is an error naming the node and the input.
+
 - **`Group`** — `"Group": name`; every other input is passed to the group
   under its own name. Its outputs are the group's.
 - **`Repeat`** — `"Body": name`, `"Iterations": n`; the body group runs `n`
@@ -354,6 +359,56 @@ attributes to their copies' points, as Blender's do.
 `SphericalField`, `LinearField`, `BoxField` and `RadialField` give 0 → 1 by
 position, with softness and invert.
 
+**Field layers** (`geometry_nodes::field_layers`) are the whole Fields
+system: a `FieldList` is a stack of layers, the first at the bottom, each
+blended onto what is below it.
+
+- *Field objects* make a value by place, in a frame of their own
+  (`transform`): `Shape` — Sphere, Linear, Box, Cylinder, Cone, Torus,
+  Capsule, and Pinwheel (C4D's Radial field: wedges between a start and an
+  end angle with transitions, `iterations` of them round the turn, turned
+  by `offset`); Random (a noise of position that drifts with `time`, or a
+  draw per element); Sound (the loudness of `spectrum` bands between `low`
+  and `high` — the peak, the average, or the bands laid along X).
+- *Field layers* read something else: Spline (near, along, inside or
+  outside a curve), Object (round a geometry's points or clones, on its
+  surface, in its volume), a vertex map (`vertex_map`, or another
+  geometry's with `vertex_map_of`), a volume, Step (0 → 1 over the
+  elements), Time, Solid, any other `Field`, or another list as a group.
+- Each has a `Remap` — strength, invert, inner offset, min and max, a
+  contour (quadratic, step, quantize, curve), clamp — a `LayerBlend`
+  (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average,
+  Difference), an opacity, an optional mask (a list) and a colour (solid,
+  a gradient by its value, or a field).
+- *Modifiers* change what is below them: Clamp, Invert, Quantize, Curve,
+  Range Map, Formula (of `value`), Colorize — and **Decay** (rises at
+  once, falls by `fade` a second; at 0 it never falls back), **Delay** and
+  **Freeze** (holds what it caught, and can grow, shrink or blur it by a
+  radius each frame).
+
+A list is three fields — `value()`, `color()` and `direction()` (the way
+the value rises) — so it goes wherever a field does: an effector's
+strength, a deformer's factor, a selection, Store Named Attribute for a
+vertex map, Field to SDF for a volume, a particle's velocity.
+
+```rust
+use threers::geometry_nodes::{nodes, Change, FieldLayer, FieldList, LayerBlend, Shape};
+use threers::Vector3;
+# let clones = nodes::mesh_line(8, Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0));
+let fields = FieldList::new()
+    .with(FieldLayer::shape(Shape::Sphere { radius: 3.0 }).inner_offset(0.3))
+    .with(FieldLayer::noise(0.8, 7, 0.0).blend(LayerBlend::Multiply))
+    .with(FieldLayer::quantize(4));
+let lift = Change { position: Vector3::new(0.0, 1.0, 0.0), ..Default::default() };
+let lifted = nodes::plain_effector(&clones, &lift, &fields.value());
+```
+
+Decay, Delay and Freeze keep what they gave in an attribute of the
+geometry they act on (`state`); `FieldList::advance` (the `AdvanceFields`
+node) writes it, once a frame, on a Simulation zone's state. As nodes,
+each layer takes the list so far by `Below` and gives it on as `Value`,
+`Color` and `Direction`.
+
 **Deformers** move points — mesh, cloud and curve points (handles too)
 and instances' positions — each by a `Factor` field: `Bend`, `Twist`,
 `Taper`, `Bulge` and `Shear` along an `Axis` over the geometry's extent on
@@ -361,7 +416,36 @@ it; `Wave` (radial or linear); `Spherify`; `Lattice` (free-form
 deformation: a grid of control points moved by an offset field, the
 geometry carried by Bernstein polynomials); `Smooth` (Laplacian);
 `Displace` (along normals by a height field); `Explode` (faces torn off
-along their normals and spun).
+along their normals and spun); `SplineWrap` (the geometry's extent on an
+axis laid along a curve, in a frame that follows it without twisting);
+`Collision` (points inside a closed mesh moved out to its surface); `Wind`
+(a flag's ripple, held at one end).
+
+**Over time.** Some nodes need what they gave the frame before, which a
+`Simulation` zone keeps: give them the zone's state as `Previous` and
+return their output as the new state. `Jiggle` lets points lag behind
+their places and swing past them, as on springs (their speeds travel in
+`jiggle_velocity`). The `DelayEffector` does the same for clones — `Blend`
+closes half the gap every `Amount` seconds, `Spring` overshoots — and the
+`Tracer` draws the paths that clones or points have taken, `Length` places
+long. Without a `Previous` that fits, each starts at rest.
+
+The `TimeEffector` makes its change again every second of `Time`; the
+`InheritanceEffector` gives clones the places, turns and sizes of another
+geometry's instances or points; the `SoundEffector` makes its change as
+far as a sound is loud, the clones spread over the bands of `Spectrum` —
+points with a `level`, which `mograph::spectrum` makes from a moment of
+samples and `mograph::spectrum_points` wraps:
+
+```rust
+# use threers::geometry_nodes::{nodes, Change, Field};
+# use threers::Vector3;
+# let clones = nodes::mesh_line(8, Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0));
+# let samples = vec![0.0f32; 1024];
+let bands = nodes::spectrum(&samples, 8);
+let grow = Change { scale: Vector3::new(1.0, 4.0, 1.0), ..Default::default() };
+let bars = nodes::sound_effector(&clones, &grow, &bands, &Field::from(1.0));
+```
 
 **Formulas.** `Formula` makes a field from an expression — C4D's Formula,
 a line of Houdini's VEX:
@@ -386,6 +470,16 @@ centres so effectors can blow them apart; cut faces are marked. `Solidify`
 gives a surface thickness, `Mirror` reflects and welds, `Wireframe` makes
 a tube of every edge (with joints), `VoxelRemesh` rebuilds a closed mesh
 evenly from voxels.
+
+**Editing by hand** (`geometry_nodes::edit`): what a modeller does with a
+tool, as operations. `Knife` cuts the selected faces in two along a plane
+and keeps both sides; `LoopCut` puts new edge loops across the strip of
+quads a selected edge lies across, stopping at a face that is no quad;
+`EdgeSlide` moves selected edges along the edges that cross them; `Bridge`
+joins two open rims of as many points with a band of quads. Polygons stay
+polygons, attributes are mixed onto what is made, and a mesh that was
+closed stays closed: a cut's points go into the edges of unselected
+neighbours too.
 
 ## From other procedural tools
 
@@ -491,9 +585,20 @@ Errors give the line and column, and which element a run-time one
 happened on; a loop that runs away or a function that recurses too deep
 is an error, not a hang. Where it differs from Houdini: `^` is a power;
 an untyped `@name` that does not exist yet takes the type of what is
-written (Houdini makes a float); there are no detail attributes and no
-string, array or matrix attributes (but an instance's `@transform`); a
-function calling itself gets its own arguments by value.
+written (Houdini makes a float); arrays of matrices and of four-vectors
+cannot be attributes; a function calling itself gets its own arguments by
+value.
+
+**Text, matrices, arrays and the detail.** `s@name`, `3@basis`, `4@xform`
+and `f[]@weights`, `i[]@ids`, `v[]@path`, `s[]@tags` are attributes like
+the others: written and read by element, carried through joins, deletes
+and bakes, and kept on whatever a wrangle makes. Nodes that blend
+attributes (a subdivision, a domain change) take the first element's
+value for these, since text has no average. The geometry as a whole has
+attributes too — `Geometry::detail` — which a Detail Wrangle writes as
+`@name`, and any wrangle reads with `detail(0, "name")` and writes with
+`setdetailattrib(0, "name", value)`; `haspointattrib`, `hasprimattrib`,
+`hasvertexattrib` and `hasdetailattrib` say what is there.
 
 **Groups as Houdini writes them.** A `Selection` given as text in a tree
 is a Houdini group pattern (`Field::group` in Rust): `top` (the boolean
@@ -566,6 +671,37 @@ screen, overlay, max, min, difference, with opacity and a mask). Images
 tile: noise and blurs wrap. `ImageTexture` samples one at a UV as a field,
 so a graph can displace and colour geometry; `image::to_texture` makes a
 material's colour or normal map.
+
+**Volume modules** (`geometry_nodes::volume_modules`) build a cloud or a
+smoke plume the way a large production does: a few small volumes,
+instanced many times along a skeleton, rather than one simulation of the
+whole. `MergeVolumes` resamples every volume in a geometry — its
+instances' included, each where its instance puts it, turned and scaled —
+into a single grid, the denser of them where they overlap (`Max`) or
+their sum (`Add`); one grid is one march for a renderer where a hundred
+overlapping ones are a hundred. `BillowVolume` works billowy noise into
+the surface, out by up to `Amplitude`; driven by `Time` inside a
+Simulation zone it keeps the cauliflower a solver smooths away.
+`FrustumCropVolume` empties what a camera does not see (with `Padding`
+kept round the frame), `CoarsenVolume` gives the same mass at a fraction
+of the voxels — for what is out of shot but still casts a shadow — and
+`PruneVolume` drops smoke too thin to see.
+
+**Image solvers** (`geometry_nodes::image_solvers`, Houdini's Copernicus)
+evolve an image instead of filtering it. `TuringPattern` grows spots,
+stripes, mazes and coral by reaction–diffusion (Gray–Scott; `Pattern`
+names a feed and kill rate, or give your own) from a seeded state;
+`RippleSolver` spreads waves over a height, with `Drops` added each step;
+`FluidSolver` is an incompressible 2D fluid — a `Velocity` image that
+carries itself and a `Dye` along, pushed by a `Force` image, with
+vorticity put back, drag and fade — for ink, marbling and smoke from
+above. `Strata` cuts a height into beds of rock and `ClipHeight` holds one
+between two heights, rounded; `Weave` and `Knit` make cloth as a height
+with an id and a UV for every thread or stitch. A solver takes its state
+by `Image` and gives it on `Steps` later (the state is its first output):
+one node with many steps grows a still, and a Simulation zone that keeps
+the image runs it over time. All of them wrap, so the results tile.
+
 
 **Particles acting on one another**: `ParticleInteract` with `Mode`
 Flock (boids — alignment, cohesion, separation from the nearest, a speed
@@ -734,6 +870,11 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `VolumeToMesh` | Volume, Threshold | Mesh |
 | | `DistributePointsInVolume` | Volume, Density, Seed, Threshold | Points |
 | | `SampleVolume` | Volume, Position | Value |
+| Volume modules | `MergeVolumes` | Geometry (volumes and instances of volumes), Voxel Size, Mode (Max, Add) | Volume |
+| | `BillowVolume` | Volume, Amplitude, Scale, Octaves, Time, Seed | Volume |
+| | `FrustumCropVolume` | Volume, Camera, Target, FOV, Aspect, Near, Far, Padding | Volume |
+| | `CoarsenVolume` | Volume, Factor | Volume |
+| | `PruneVolume` | Volume, Threshold | Volume |
 | Curve types | `SetSplineType` | Curve, Selection, Spline Type (Poly, Bezier, NURBS, Catmull Rom) | Curve |
 | | `SetSplineResolution` | Geometry, Selection, Resolution | Geometry |
 | | `SetSplineCyclic` | Geometry, Selection, Cyclic | Geometry |
@@ -777,10 +918,38 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `FormulaEffector` | … with Formula for strength | Instances |
 | | `TargetEffector` | Instances, Target, Strength | Instances |
 | | `PushApartEffector` | Instances, Radius, Iterations, Strength | Instances |
+| | `TimeEffector` | Instances, Position, Rotation, Scale, Time, Strength | Instances |
+| | `InheritanceEffector` | Instances, Source, Strength | Instances |
+| | `SoundEffector` | Instances, Position, Rotation, Scale, Spectrum, Strength | Instances |
+| | `DelayEffector` | Instances, Previous, Mode (Blend, Spring), Amount, Delta Time, Strength | Instances |
+| | `Tracer` | Geometry, Previous, Length | Curves |
 | Falloffs | `SphericalField` | Center, Radius, Softness, Invert | Value |
 | | `LinearField` | Origin, Direction, Invert | Value |
 | | `BoxField` | Center, Size, Softness, Invert | Value |
 | | `RadialField` | Center, Axis, Radius, Softness, Invert | Value |
+| Field layers | `ShapeField` | Shape (Sphere, Linear, Box, Cylinder, Cone, Torus, Capsule), Radius, Height, Length, Size, Tube, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `PinwheelField` | Start/End Angle, Start/End Transition, Iterations, Offset, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `RandomField` | Mode (Noise, Element), Noise Scale, Seed, Time, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `SoundField` | Spectrum, Low, High, Mode (Peak, Average, Along), Length, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `SplineField` | Curve, Mode (Near, Along, Inside, Outside), Radius, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `ObjectField` | Geometry, Mode (Points, Surface, Volume), Radius, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `VertexMapField` | Name, Geometry, Domain, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `VolumeField` | Volume, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `SolidField` | Value, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `FieldLayer` | Value, Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `StepField` | Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `TimeField` | Time, Period, Mode (Loop, Ping Pong), Below, Position, Rotation, Scale, Strength, Inner Offset, Min, Max, Invert, Clamp, Contour (None, Quadratic, Step, Quantize, Curve), Step, Steps, Blend (Normal, Add, Subtract, Multiply, Min, Max, Screen, Overlay, Average, Difference), Opacity, Mask, Color | Value, Color, Direction |
+| | `ClampField` | Min, Max, Below, Opacity, Mask | Value, Color, Direction |
+| | `InvertField` | Below, Opacity, Mask | Value, Color, Direction |
+| | `QuantizeField` | Steps, Below, Opacity, Mask | Value, Color, Direction |
+| | `CurveField` | Points, Below, Opacity, Mask | Value, Color, Direction |
+| | `RangeMapField` | From Min/Max, To Min/Max, Below, Opacity, Mask | Value, Color, Direction |
+| | `FormulaField` | Formula, Below, Opacity, Mask | Value, Color, Direction |
+| | `ColorizeField` | Stops, Below, Opacity, Mask | Value, Color, Direction |
+| | `DecayField` | Fade, Delta Time, State, Below, Opacity, Mask | Value, Color, Direction |
+| | `DelayField` | Amount, Delta Time, State, Below, Opacity, Mask | Value, Color, Direction |
+| | `FreezeField` | Mode (Hold, Grow, Shrink, Blur), Radius, State, Below, Opacity, Mask | Value, Color, Direction |
+| | `AdvanceFields` | Geometry, Value, Domain | Geometry |
 | Deformers | `Bend`, `Twist` | Geometry, Axis, Angle, Factor | Geometry |
 | | `Taper`, `Bulge`, `Shear` | Geometry, Axis, Amount, Factor | Geometry |
 | | `Wave` | Geometry, Direction, Amplitude, Wavelength, Phase, Mode (Radial, Linear), Origin, Factor | Geometry |
@@ -789,6 +958,10 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `Smooth` | Geometry, Iterations, Strength, Factor | Geometry |
 | | `Displace` | Geometry, Height, Strength, Direction | Geometry |
 | | `Explode` | Mesh, Distance, Rotation, Seed, Factor | Mesh |
+| | `SplineWrap` | Geometry, Curve, Axis, Offset, Size, Factor | Geometry |
+| | `Jiggle` | Geometry, Previous, Stiffness, Damping, Delta Time, Factor | Geometry |
+| | `Collision` | Geometry, Collider, Offset, Factor | Geometry |
+| | `Wind` | Geometry, Direction, Axis, Amplitude, Wavelength, Speed, Time, Turbulence, Flag, Factor | Geometry |
 | Modeling | `Clip` | Geometry, Origin, Normal, Cap, Invert | Geometry |
 | | `VoronoiFracture` | Geometry, Points or Count and Seed | Instances, Piece, Inner |
 | | `Solidify` | Mesh, Thickness, Offset | Mesh, Rim |
@@ -836,6 +1009,13 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `GradientMap` | Image, Stops | Image |
 | | `HeightToNormal`, `Curvature` | Height, Strength | Image |
 | | `ImageTexture` | Image, Vector (the UV) | Color |
+| Image solvers | `TuringPattern` | Image, Resolution, Seeds, Seed, Pattern (Coral, Spots, Maze, Mitosis, Stripes, Waves), Feed, Kill, Diffusion, Steps | Image, Pattern |
+| | `RippleSolver` | Image, Drops, Resolution, Speed, Damping, Steps | Image, Height |
+| | `FluidSolver` | Dye, Velocity, Force, Delta Time, Vorticity, Drag, Fade, Iterations, Steps | Dye, Velocity |
+| | `Strata` | Height, Layers, Sharpness | Image |
+| | `ClipHeight` | Height, Low, High, Softness | Image |
+| | `Weave` | Resolution, Warp, Weft, Gap | Height, ID, UV |
+| | `Knit` | Resolution, Columns, Rows, Thickness | Height, ID, UV |
 | Particles | `EmitParticles` | Particles, Source, Rate, Velocity, Normal Speed, Spread, Lifetime Min/Max, Seed, Delta Time, Frame | Particles |
 | | `ParticleForces` | Particles, Gravity, Drag, Turbulence, Turbulence Scale, Attractor, Attractor Strength, Vortex, Delta Time, Time, Strength | Particles |
 | | `ParticleIntegrate` | Particles, Delta Time | Particles |
@@ -843,6 +1023,10 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `ParticleTrails` | Particles, Trails, Length | Trails |
 | | `ParticleInteract` | Particles, Mode (Flock, Fluid, Repel), Radius, Separation, Alignment, Cohesion, Max Speed / Rest Density, Stiffness, Viscosity / Strength, Delta Time, Factor | Particles |
 | More | `Bevel` | Mesh, Selection (edges), Width, Segments | Mesh, Bevel |
+| | `Knife` | Mesh, Origin, Normal, Selection (faces) | Mesh, Cut |
+| | `LoopCut` | Mesh, Selection (edges), Cuts, Position | Mesh, Cut |
+| | `EdgeSlide` | Mesh, Selection (edges), Amount | Mesh |
+| | `Bridge` | Mesh, Selection (edges), Segments, Twist | Mesh, Bridge |
 | | `SignalEffector` | Instances, Position, Rotation, Scale, Time, Frequency, Speed, Strength | Instances |
 | PCG | `SelfPruning` | Points, Radius, Priority | Points |
 | | `DensityFilter` | Points, Density, Lower, Upper | Points |
@@ -929,7 +1113,9 @@ lands on the mesh and reads the value there. In Rust these are
 
 ## Not yet
 
-Reading and writing `.vdb` files, ordering inside a volume brick (per
+`.vdb` files as nodes (in Rust, `VdbGrid::from_node_volume` and
+`to_node_volume` take a volume to and from one: see
+[path tracing](path-tracing.md)), ordering inside a volume brick (per
 pixel — depth peeling or order-independent transparency), volumes sorted
 against other transparent meshes, angle-based (ABF) unwrapping and
 packing islands into each other's gaps, bakes inside node groups (a Bake

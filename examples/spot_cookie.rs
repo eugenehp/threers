@@ -22,7 +22,7 @@ use threers::{
     Scene, StandardMaterial, Vector3,
 };
 
-use winit::event::{Event, WindowEvent};
+use threers::window::event::{Event, WindowEvent};
 
 /// Fronds from a stem below the frame: each a curved spine with leaflets off
 /// both sides. White where light passes, black where a leaf blocks it, soft at
@@ -170,9 +170,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — spot light cookie")
-        .with_inner_size(winit::dpi::LogicalSize::new(960, 640));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(960, 640));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

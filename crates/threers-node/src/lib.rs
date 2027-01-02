@@ -8,6 +8,10 @@
 
 #[cfg(feature = "fem")]
 pub mod fem;
+#[cfg(feature = "studio")]
+pub mod studio;
+#[cfg(feature = "studio")]
+pub mod studio_cad;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;

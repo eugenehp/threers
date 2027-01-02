@@ -18,6 +18,63 @@ export declare class Color {
 }
 export type JsColor = Color
 
+/**
+ * A part as the list of what made it: new and empty, or from its JSON. A
+ * size is a number or a formula of named numbers, `"2 * thick"`.
+ */
+export declare class Design {
+  /** An empty one. `tolerance` is how near two points are one; 0.001 unless given. */
+  constructor(tolerance?: number | undefined | null)
+  static fromJson(text: string): Design
+  toJson(): string
+  /** The names of its features, in order. */
+  features(): Array<string>
+  /** Builds it, with some numbers set by name: `{ width: 40 }`. */
+  rebuild(numbers?: Record<string, number> | undefined | null): Solid
+  /** A sketch on a plane. Gives its place among the features. */
+  sketch(name: string, shapes: SketchShapes): number
+  /** Material from a sketch, so far out of its plane. */
+  extrude(name: string, sketch: number, height: number | string): number
+  /** Material taken away under a sketch, between two heights over it. */
+  cut(name: string, sketch: number, start: number | string, end: number | string): number
+  /** A hole at each point of a sketch, going down from its plane: through everything, or so deep. */
+  hole(name: string, sketch: number, diameter: number | string, depth?: number | string | undefined | null): number
+  /** The two ends of each edge of the part as it was last built: `[x, y, z, x, y, z]`. */
+  edges(): Array<Array<number>>
+  /** Edges rounded, by their numbers in `edges()`. */
+  fillet(name: string, edges: Array<number>, radius: number | string): number
+  /** Sheet metal: a wall bent up from each of some edges of a plate. With `closed`, walls that meet at a corner are brought that near. */
+  flange(name: string, edges: Array<number>, length: number | string, radius: number | string, closed?: number | string | undefined | null): number
+  /** Features again in a row: `count` of them, `spacing` apart. */
+  pattern(name: string, features: Array<number>, along: Array<number>, spacing: number | string, count: number | string): number
+  /** Features again all the way round a line. */
+  patternRound(name: string, features: Array<number>, about: Array<number>, axis: Array<number>, count: number | string): number
+  /** Features again on the other side of a plane. */
+  mirror(name: string, features: Array<number>, plane: Array<number>): number
+  /** Leaves a feature out of the part, or with `false` puts it back. */
+  suppress(feature: number, yes?: boolean | undefined | null): void
+  /** Takes a feature out of the list. */
+  remove(feature: number): void
+}
+export type JsDesign = Design
+
+/** An AutoCAD drawing. */
+export declare class Dwg {
+  /** Reads a `.dwg` of AutoCAD 2000 or later. */
+  static read(data: Uint8Array): Dwg
+  /** The year of its format. */
+  get version(): number
+  layers(): Array<string>
+  blocks(): Array<string>
+  /** How many things are in model space, and how many on its sheets. */
+  counts(): Array<number>
+  /** What was not read, and how many of each. */
+  skipped(): Array<Counted>
+  /** As a file of AutoCAD 2000. */
+  write(): DwgWritten
+}
+export type JsDwg = Dwg
+
 /** A radiated sound field. */
 export declare class FemAcoustic {
   get power(): number
@@ -102,6 +159,31 @@ export declare class FemSurface {
   radiate(frequency: number, velocityRe: Array<number>, velocityIm?: Array<number> | undefined | null, soundSpeed?: number | undefined | null, density?: number | undefined | null): FemAcoustic
 }
 export type JsFemSurface = FemSurface
+
+/** Fire and smoke in a box of cells. */
+export declare class Fire {
+  /**
+   * In a box from `lo` to `hi`, in cells of a size. An `explosion` burns
+   * much faster.
+   */
+  constructor(lo: Array<number>, hi: Array<number>, cell: number, explosion?: boolean | undefined | null)
+  /** How many cells it has along x, y and z. */
+  get cells(): Array<number>
+  /** Puts burning fuel in a ball for `time` seconds. */
+  feedFuel(center: Array<number>, radius: number, fuel: number, time: number): void
+  /** Puts smoke of a temperature in a ball for `time` seconds. */
+  feedSmoke(center: Array<number>, radius: number, soot: number, temperature: number, time: number): void
+  /** Makes a ball solid: the gas goes round it. */
+  block(center: Array<number>, radius: number): void
+  step(time: number): void
+  get hottest(): number
+  get fuelLeft(): number
+  /** The temperature of each cell, x fastest. */
+  temperature(): Float32Array
+  /** The soot in each cell, x fastest. */
+  soot(): Float32Array
+}
+export type JsFire = Fire
 
 /**
  * A triangle mesh's vertex data, built with the static factories
@@ -376,6 +458,20 @@ export declare class PhysicsWorld {
 }
 export type JsPhysicsWorld = PhysicsWorld
 
+/** An RGBA picture bent by pins. */
+export declare class Puppet {
+  /** Of a picture, in triangles about `spacing` pixels wide. */
+  constructor(width: number, height: number, image: Uint8Array, spacing: number)
+  /** Sticks a pin in at a pixel, and gives its number. */
+  pin(x: number, y: number): number
+  /** Moves a pin, and with an `angle` turns what is round it by radians. */
+  movePin(pin: number, x: number, y: number, angle?: number | undefined | null): void
+  /** The picture as its pins have it now. */
+  draw(): Uint8Array
+  mesh(): PuppetMesh
+}
+export type JsPuppet = Puppet
+
 export declare class Scene {
   constructor()
   /** Add an axis-aligned box mesh. Returns a stable handle index. */
@@ -516,6 +612,60 @@ export declare class Scene {
 }
 export type JsScene = Scene
 
+/** A mesh shaped with a brush. */
+export declare class Sculpt {
+  constructor(positions: Float32Array, indices: Uint32Array)
+  /** The tools there are. */
+  static tools(): Array<string>
+  /** One stroke of a tool through places on the mesh, `x, y, z` each. */
+  stroke(tool: string, radius: number, strength: number, places: Float32Array, invert?: boolean | undefined | null): void
+  undo(): boolean
+  redo(): boolean
+  mesh(): MeshArrays
+}
+export type JsSculpt = Sculpt
+
+/** A solid with exact faces. */
+export declare class Solid {
+  /** A box of a size, its middle at the origin. */
+  static cuboid(size: Array<number>): Solid
+  static cylinder(base: Array<number>, axis: Array<number>, radius: number, height: number): Solid
+  static cone(base: Array<number>, axis: Array<number>, radius: number, height: number): Solid
+  static sphere(center: Array<number>, radius: number): Solid
+  static torus(center: Array<number>, axis: Array<number>, major: number, minor: number): Solid
+  /** The solid of a STEP file. */
+  static fromStep(text: string, tolerance?: number | undefined | null): Solid
+  /** The solids of an ACIS file, text or binary (SAT, SAB). */
+  static fromSat(data: Uint8Array, tolerance?: number | undefined | null): Array<Solid>
+  /** The bodies of an IGES file. */
+  static fromIges(text: string, tolerance?: number | undefined | null): Array<Solid>
+  /** The same somewhere else. */
+  moved(by: Array<number>): Solid
+  union(other: Solid): Solid
+  subtract(other: Solid): Solid
+  intersect(other: Solid): Solid
+  get faceCount(): number
+  volume(): number
+  area(): number
+  /** Where its weight is, if it is of one stuff. */
+  center(): Array<number>
+  /** `[min x, min y, min z, max x, max y, max z]`. */
+  bounds(): Array<number>
+  /** Triangles no further than `tolerance` from it. */
+  mesh(tolerance: number): MeshArrays
+  /** As a STEP file. */
+  toStep(name?: string | undefined | null): string
+  /** As an ACIS file of text (SAT). */
+  toSat(): string
+  /** The front, side, top and corner views of it on a sheet, 420 by 297 unless given. */
+  drawing(size?: Array<number> | undefined | null, thirdAngle?: boolean | undefined | null): Drawing
+  /** A solid of bent sheet laid flat, from one of its flat faces. `k` is where in the thickness the metal keeps its length, 0 to 1; 0.44 unless given. */
+  unfold(face: number, k?: number | undefined | null): Unfolded
+  /** The halves of a mould for it, pulled apart along `pull`, with `margin` of steel round it. */
+  mould(pull: Array<number>, margin: number, ways?: MouldWays | undefined | null): Mould
+}
+export type JsSolid = Solid
+
 /**
  * three.js `Texture`: RGBA8 pixels (rows top first) with the sampling state
  * three.js gives every texture — wrapping, filtering, the uv transform
@@ -585,6 +735,18 @@ export declare class Vector3 {
 }
 export type JsVector3 = Vector3
 
+/** A count of something by its name. */
+export interface Counted {
+  name: string
+  count: number
+}
+
+/** A drawing as a file, and what could not be written in it. */
+export interface DwgWritten {
+  data: Uint8Array
+  left: Array<Counted>
+}
+
 /** A temperature field, per node. */
 export interface FemHeat {
   temperature: Float64Array
@@ -616,6 +778,22 @@ export interface FemStatic {
   reaction: Array<number>
   compliance: number
 }
+
+/** A curved surface laid flat. */
+export interface FlatPattern {
+  /** `x, y` for each point. */
+  points: Float64Array
+  triangles: Uint32Array
+  /** The vertex of the surface that each point is. */
+  from: Uint32Array
+  /** The least and the most that it is longer than the surface anywhere. */
+  stretch: Array<number>
+  /** To cut it out, as SVG. */
+  svg: string
+}
+
+/** Lays a surface of triangles flat, to cut from a sheet. */
+export declare function flattenMesh(positions: Float32Array, indices: Uint32Array): FlatPattern
 
 /** `Material.addLayer`'s options. */
 export interface LayerOptions {
@@ -706,6 +884,32 @@ export interface MaterialOptions {
    */
   depthTest?: boolean
 }
+
+/** A mesh: `x, y, z` for each vertex, and three indices for each triangle. */
+export interface MeshArrays {
+  positions: Float32Array
+  /** Empty where the mesh has none. */
+  normals: Float32Array
+  indices: Uint32Array
+}
+
+/** Where the points of a puppet's triangles are: `x, y` for each. */
+export interface PuppetMesh {
+  points: Float64Array
+  triangles: Uint32Array
+}
+
+/** A mesh of faces with four sides, mostly. */
+export interface QuadMesh {
+  positions: Float32Array
+  /** How many corners each face has. */
+  counts: Uint32Array
+  /** The corners of the faces, one face after another. */
+  corners: Uint32Array
+}
+
+/** A mesh of about `quads` four-sided faces in place of one of triangles. */
+export declare function quadRemesh(positions: Float32Array, indices: Uint32Array, quads: number): QuadMesh
 
 /** Per-pane background colours for `renderQuadView`. */
 export interface QuadViewBackgrounds {
@@ -825,6 +1029,46 @@ export interface RaycastOptions {
   objects?: Array<number>
 }
 
+/** A skeleton for the mesh of a figure with a head, two arms and two legs. */
+export declare function rigFit(positions: Float32Array, indices: Uint32Array, options?: RigFitOptions | undefined | null): SkeletonArrays
+
+/** How `rigFit` looks at a mesh. */
+export interface RigFitOptions {
+  /** Which way is up: `[0, 1, 0]` unless given. */
+  up?: Array<number>
+  /** Which way the figure looks; by its feet unless given. */
+  front?: Array<number>
+  /** How many cells high it is taken to be, 24 to 400: 96 unless given. */
+  cells?: number
+  /** Five fingers of three joints on each hand. */
+  fingers?: boolean
+  /**
+   * With `fingers`: a hand whose fingers are not found, as a fist, gets
+   * none, where the figure would be refused.
+   */
+  fists?: boolean
+}
+
+/** How much each vertex of a mesh follows the joints of a skeleton. */
+export declare function rigWeigh(skeleton: SkeletonArrays, positions: Float32Array, indices: Uint32Array): SkinWeights
+
+/** A skeleton, each joint after its parent. */
+export interface SkeletonArrays {
+  names: Array<string>
+  /** The number of each joint's parent, or -1. */
+  parents: Array<number>
+  /** `x, y, z` for each joint. */
+  positions: Float64Array
+  /** Where the bone of a joint without children ends; NaN where nowhere. */
+  ends: Float64Array
+}
+
+/** Four joints and four weights for each vertex. */
+export interface SkinWeights {
+  joints: Uint16Array
+  weights: Float32Array
+}
+
 export interface ToneMappingInfo {
   mode: 'none' | 'linear' | 'aces' | 'neutral' | 'agx'
   exposure: number
@@ -844,3 +1088,255 @@ export interface Vector3Like {
 }
 
 export declare function version(): string
+
+/** What is drawn in a sketch. */
+export interface SketchShapes {
+  /** Closed outlines, each through points `[x, y]`. */
+  outlines?: Array<Array<Array<number>>>
+  /** Circles as `[x, y, radius]`. */
+  circles?: Array<Array<number>>
+  /** Points `[x, y]`, which holes are made at. */
+  points?: Array<Array<number>>
+  /** The plane it is on, nine numbers: a point, its x and its y. The world's x and y unless given. */
+  plane?: Array<number>
+}
+
+/** A drawing sheet as lines and text. */
+export declare class Drawing {
+  toSvg(): string
+  toDxf(): string
+  toPdf(): Uint8Array
+  /** How many lines and how many texts are on it. */
+  counts(): Array<number>
+}
+export type JsDrawing = Drawing
+
+/** A bent sheet laid flat. */
+export declare class Unfolded {
+  /** Its outline first, then its holes, each as points `[x, y]`. */
+  get outlines(): Array<Array<Array<number>>>
+  /** Each bend: the two ends of its line, its angle and its inside radius. */
+  get bends(): Array<Array<number>>
+  get size(): Array<number>
+  get thickness(): number
+  get area(): number
+  toDxf(): string
+}
+export type JsUnfolded = Unfolded
+
+/** How a mould is made. */
+export interface MouldWays {
+  /** The ways pieces may go out sideways. */
+  slides?: Array<Array<number>>
+  /** The ways pieces of the core may go up leaning. */
+  lifters?: Array<Array<number>>
+}
+
+/** The two halves of a mould, and the pieces that move apart from them. */
+export declare class Mould {
+  get cavity(): Solid
+  get core(): Solid
+  /** The pieces that move. */
+  slides(): Array<Solid>
+  /** The way each of them goes. */
+  slideWays(): Array<Array<number>>
+  /** Which of them are lifters. */
+  lifters(): Array<boolean>
+  /** Where the halves meet, along the pull. */
+  get height(): number
+}
+export type JsMould = Mould
+
+/** Where the mates have the parts. */
+export interface Solved {
+  /** How many ways it may still move. */
+  freedom: number
+  /** Where each part is: its origin, then a quaternion `x, y, z, w`. */
+  poses: Array<Array<number>>
+  /** The mates that add nothing. */
+  redundant: Array<number>
+}
+
+/** Two parts that are in each other. */
+export interface Clash {
+  a: number
+  b: number
+  depth: number
+  volume: number
+}
+
+/** A part and how many of it there are. */
+export interface PartCount {
+  name: string
+  count: number
+}
+
+/** Parts held together by mates. Parts and mates go by the order they were added in. */
+export declare class Assembly {
+  constructor()
+  static fromJson(text: string): Assembly
+  toJson(): string
+  /** Adds a part: its number. */
+  add(name: string, solid: Solid): number
+  names(): Array<string>
+  /** Holds a part where it is, or with `false` lets it go. */
+  fix(part: number, yes?: boolean | undefined | null): void
+  /** Puts a part somewhere: its origin, and how it is turned as a quaternion `[x, y, z, w]`. */
+  place(part: number, origin: Array<number>, rotation?: Array<number> | undefined | null): void
+  /**
+   * A mate between a plane of one part and a plane of another, which come to
+   * face each other: `fastened`, `revolute`, `slider`, `cylindrical`,
+   * `planar`, `ball` or `parallel`. Gives its number.
+   */
+  mate(name: string, how: string, a: number, onA: Array<number>, b: number, onB: Array<number>): number
+  /** The same between a face of one and a face of the other. */
+  mateFaces(name: string, how: string, a: number, faceA: number, b: number, faceB: number): number
+  /** Holds a mate at some place of one of its travels: `x`, `y`, `z`, or `turn` in radians. */
+  hold(mate: number, along: string, at: number | string): void
+  /** Moves the parts to where the mates have them, with some numbers set by name. */
+  solve(numbers?: Record<string, number> | undefined | null): Solved
+  /** Where parts are in each other. */
+  clashes(tolerance?: number | undefined | null): Array<Clash>
+  /** Each different part and how many of it there are. */
+  partsList(): Array<PartCount>
+  /** The front, side, top and corner views of it on a sheet. */
+  drawing(size?: Array<number> | undefined | null, thirdAngle?: boolean | undefined | null): Drawing
+}
+export type JsAssembly = Assembly
+
+/** A part to be milled from above. Paths are lists of points `[x, y, z]`. */
+export declare class Milling {
+  /** The part as the machine holds it: the cutter comes down the z of `setup`, a plane, which is the world's unless given. */
+  constructor(solid: Solid, setup?: Array<number> | undefined | null)
+  /** The lowest and the highest corner of the part. */
+  bounds(): Array<Array<number>>
+  /** Clears what is not the part in levels, `down` each and `over` from one pass to the next. */
+  rough(diameter: number, down: number, over: number, ball?: boolean | undefined | null): Array<Array<Array<number>>>
+  /** The same keeping the width of cut even. */
+  adaptive(diameter: number, down: number, over: number, ball?: boolean | undefined | null): Array<Array<Array<number>>>
+  /** Round the walls in levels, `down` each. */
+  contour(diameter: number, down: number, ball?: boolean | undefined | null): Array<Array<Array<number>>>
+  /** To and fro over it with a ball, `over` apart and turned by `angle` from x. */
+  parallel(diameter: number, over: number, angle?: number | undefined | null, ball?: boolean | undefined | null): Array<Array<Array<number>>>
+  /** Each hole of this diameter that is open upwards, drilled `past` its bottom. */
+  drill(diameter: number, past?: number | undefined | null): Array<Array<Array<number>>>
+  /** A thread cut in each hole that fits it. */
+  thread(cutterDiameter: number, major: number, pitch: number, depth?: number | undefined | null, left?: boolean | undefined | null): Array<Array<Array<number>>>
+}
+export type JsMilling = Milling
+
+/** Paths as G-code, in millimetres. */
+export declare function gcode(paths: Array<Array<Array<number>>>, feedRate: number, safeZ?: number | undefined | null): string
+
+/** Colours painted on the vertices of a mesh. */
+export declare class Colors {
+  /** A mesh that is white all over, or has the colours given. */
+  constructor(positions: Float32Array, indices: Uint32Array, colors?: Float32Array | undefined | null)
+  /** One dab of a brush at a place on the mesh; `strength` is 0.5 unless given. */
+  paint(at: Array<number>, radius: number, color: Array<number>, strength?: number | undefined | null): void
+  /** The colours now, `r, g, b` for each vertex. */
+  colors(): Float32Array
+}
+export type JsColors = Colors
+
+/** The joints each vertex follows and how much. */
+export interface JointWeights {
+  joints: Uint16Array
+  weights: Float32Array
+}
+
+/** How much each vertex follows each joint, painted. */
+export declare class Weights {
+  /** A mesh with the four joints and four weights of each vertex, as `rigWeigh` gives them. */
+  constructor(positions: Float32Array, indices: Uint32Array, joints: Uint16Array, weights: Float32Array)
+  /** One dab: the vertices near a place follow `joint` more, towards `value` (1 unless given). */
+  paint(at: Array<number>, radius: number, joint: number, value?: number | undefined | null, strength?: number | undefined | null): void
+  /** Evens out how much the vertices near a place follow a joint. */
+  smooth(at: Array<number>, radius: number, joint: number, strength?: number | undefined | null): void
+  /** Keeps a joint's share as it is while others are painted. */
+  lock(joint: number, on?: boolean | undefined | null): void
+  /** How much each vertex follows one joint. */
+  shares(joint: number): Float32Array
+  /** The four strongest joints and their weights for each vertex. */
+  weights(): JointWeights
+}
+export type JsWeights = Weights
+
+/** How a host's lines are kept. */
+export interface HostKeys {
+  /** A key from `newKey`: with it the lines are encrypted. */
+  secret?: Uint8Array
+  /** The public keys of those who may come in; anyone with the word unless given. */
+  only?: Array<Uint8Array>
+}
+
+/** Someone on an encrypted line. */
+export interface Guest {
+  site: number
+  key: Uint8Array
+}
+
+/** Where designs are shared over a network. */
+export declare class Host {
+  /** Listens at an address, `"0.0.0.0:7000"` say; port 0 picks a free one. */
+  constructor(address: string, word: string, keys?: HostKeys | undefined | null)
+  get address(): string
+  /** Lets others join in on a design, by a name. */
+  share(name: string, design: Design, numbers?: Record<string, number> | undefined | null): void
+  /** A design with every change so far, for `resume`. */
+  save(name: string): string | null
+  resume(name: string, saved: string): void
+  /** How many are there now. */
+  guests(name: string): number
+  /** Who is there on encrypted lines. */
+  who(name: string): Array<Guest>
+}
+export type JsHost = Host
+
+/** How a line to a host is kept. */
+export interface MeetingKeys {
+  /** One's own key from `newKey`: with it the line is encrypted. */
+  secret?: Uint8Array
+  /** The host's public key: no other host is spoken to. */
+  host?: Uint8Array
+}
+
+/**
+ * A design that is shared at a host. Nothing here waits unless `wait` is
+ * called, which holds the thread for as long as it is given.
+ */
+export declare class Meeting {
+  /** Joins in on what a host shares by a name. */
+  constructor(address: string, word: string, name: string, keys?: MeetingKeys | undefined | null)
+  /** One's own number here. */
+  get site(): number
+  /** The design as it is here now, to change and give to `setDesign`. */
+  design(): Design
+  /** Puts a changed design in its place: what differs is sent by `sync`. */
+  setDesign(design: Design): void
+  /** Sets one of the numbers that are shared with the design. */
+  setNumber(name: string, value: number): void
+  /** Builds the design with the numbers that are shared. */
+  rebuild(): Solid
+  /** Sends what was changed here and takes in what the others did, without waiting: how many changes came. */
+  sync(): number
+  /** The same, waiting so many seconds at most for something to come. */
+  wait(seconds: number): number
+  /** Connects again after the line was lost. */
+  rejoin(): void
+}
+export type JsMeeting = Meeting
+
+/** The two halves of a key. */
+export interface KeyPair {
+  /** To keep. */
+  secret: Uint8Array
+  /** To give to others. */
+  public: Uint8Array
+}
+
+/** A new key for encrypted lines. */
+export declare function newKey(): KeyPair
+
+/** The public half of a key from its secret half. */
+export declare function publicKey(secret: Uint8Array): Uint8Array

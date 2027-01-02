@@ -42,6 +42,7 @@ web/
   post-build.sh      Patches wasm glue for Safari; generates .d.ts
 crates/
   threers-codec/     Pure-Rust media codecs: video encoders and decoders, audio, containers (`native-codec`, `native-decode`)
+  threers-window/    Windows, input and the event loop on each system; a view in a SwiftUI app
   threers-video/     Video on meshes and frame-sequence export, over threers-codec
   threers-meshlet/   Meshlets and a cluster LOD hierarchy (virtual geometry, CPU side)
   threers-rendergraph/ Frames as passes: ordering, dropping unneeded passes, transient memory shared, per-pass GPU times

@@ -4512,7 +4512,7 @@ fn parse_scad_in(src: &str, base: &std::path::Path) -> Result<Solid, String> {
 }
 
 fn parse_scad_in_for_parts(src: &str, base: &std::path::Path) -> Result<Solid, String> {
-    parse_scad_in_with_flags(src, base, &[], true)
+    parse_scad_in_with_flags(src, base, &[], true, false)
 }
 
 /// Evaluate with the root scope PRE-SEEDED — the hook animation needs.
@@ -4529,7 +4529,7 @@ fn parse_scad_in_with(
     base: &std::path::Path,
     vars: &[(String, f64)],
 ) -> Result<Solid, String> {
-    parse_scad_in_with_flags(src, base, vars, false)
+    parse_scad_in_with_flags(src, base, vars, false, false)
 }
 
 fn parse_scad_in_with_flags(
@@ -4537,11 +4537,15 @@ fn parse_scad_in_with_flags(
     base: &std::path::Path,
     vars: &[(String, f64)],
     preserve_assembly_solids: bool,
+    overriding: bool,
 ) -> Result<Solid, String> {
     let mut uses = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let combined = inline_includes(src, base, &mut uses, &mut seen)?;
-    let program = parse_program(&combined)?;
+    let mut program = parse_program(&combined)?;
+    if overriding {
+        program.retain(|s| !matches!(s, Stmt::Assign(n, _) if vars.iter().any(|v| v.0 == *n)));
+    }
 
     let mut env = Env {
         base: base.to_path_buf(),
@@ -4880,6 +4884,14 @@ pub fn parse_scad_at(src: &str, t: f64) -> Result<Solid, String> {
 /// state, which is what animating an assembly usually actually needs.
 pub fn parse_scad_with(src: &str, vars: &[(&str, f64)]) -> Result<Solid, String> {
     parse_scad_with_base(src, vars, std::path::Path::new("."))
+}
+
+/// As [`parse_scad_with`], but the variables win over the program's own
+/// top-level assignments of the same names, as with OpenSCAD's `-D`. There a
+/// name the program assigns is only a default.
+pub fn parse_scad_overriding(src: &str, vars: &[(&str, f64)]) -> Result<Solid, String> {
+    let v: Vec<(String, f64)> = vars.iter().map(|(k, x)| ((*k).to_string(), *x)).collect();
+    parse_scad_in_with_flags(src, std::path::Path::new("."), &v, false, true)
 }
 
 /// As [`parse_scad_with`], but say where `include <...>` should look.

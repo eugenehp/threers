@@ -24,7 +24,7 @@ const MAX_LEAF_TRIS: usize = 4;
 const TRAVERSAL_COST: f32 = 1.0;
 /// Depth beyond which a node is forced to a leaf, so a pathological input
 /// cannot overflow the build stack.
-const MAX_DEPTH: u32 = 64;
+pub(super) const MAX_DEPTH: u32 = 64;
 
 /// A closest-hit record. `u`/`v` are the barycentric weights of the second and
 /// third vertices, so the first weighs `1 - u - v`.
@@ -45,14 +45,14 @@ pub const NO_INSTANCE: u32 = u32::MAX;
 /// 32 bytes, one cache line to two: bounds interleaved with the child links so
 /// a slab test and the descent read the same fetch.
 #[derive(Debug, Clone, Copy)]
-struct Node {
-    min: [f32; 3],
+pub(super) struct Node {
+    pub(super) min: [f32; 3],
     /// Leaf: first index into `order`. Internal: index of the left child, whose
     /// sibling is always the next node.
-    left_or_first: u32,
-    max: [f32; 3],
+    pub(super) left_or_first: u32,
+    pub(super) max: [f32; 3],
     /// 0 marks an internal node.
-    count: u32,
+    pub(super) count: u32,
 }
 
 impl Node {
@@ -78,9 +78,9 @@ pub struct BvhNodeView {
 /// A world-space BVH over a triangle soup.
 #[derive(Debug, Clone, Default)]
 pub struct RtBvh {
-    nodes: Vec<Node>,
+    pub(super) nodes: Vec<Node>,
     /// Triangle indices, permuted so every leaf owns a contiguous run.
-    order: Vec<u32>,
+    pub(super) order: Vec<u32>,
 }
 
 /// Axis-aligned bounds in the plain-array form the builder works in.
@@ -660,7 +660,7 @@ struct Split {
 /// lies between them — and IEEE comparison against ±∞ gets that right without
 /// a branch. `0 * ∞` is the one case that does not (it is NaN), so components
 /// are floored at the smallest normal rather than left at exactly zero.
-fn inv_dir(dir: Vector3) -> [f32; 3] {
+pub(super) fn inv_dir(dir: Vector3) -> [f32; 3] {
     let safe = |v: f32| {
         if v.abs() < 1e-30 {
             if v < 0.0 {

@@ -1,4 +1,4 @@
-//! Parity scene `render-order` — native Rust (winit + wgpu).
+//! Parity scene `render-order` — native Rust (threers::window + wgpu).
 //!
 //! Generated from `tests/parity/scenes/threers-render-order.html`.
 //! Compare with the JavaScript tab above; adjust imports before copying to `examples/`.
@@ -11,34 +11,24 @@ use std::sync::Arc;
 
 use threers::cameras::Camera;
 use threers::{
-    BasicMaterial,
-    BoxGeometry,
-    Color,
-    Mesh,
-    Object3D,
-    PerspectiveCamera,
-    Renderer,
-    Scene,
-    Vector3,
+    BasicMaterial, BoxGeometry, Color, Mesh, Object3D, PerspectiveCamera, Renderer, Scene, Vector3,
 };
 
-use winit::{
+use threers::window::{
     event::{Event, WindowEvent},
     event_loop::ActiveEventLoop,
 };
 
-
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — render-order")
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(800, 600));
     threers::sketch::run_window(attributes, |window| pollster::block_on(setup(window)));
 }
 
 /// The scene for a window that has just opened, and the handler that draws it.
-async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &ActiveEventLoop) {
-
+async fn setup(window: Arc<threers::window::Window>) -> impl FnMut(Event, &ActiveEventLoop) {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
         ..Default::default()
@@ -71,7 +61,12 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
 
     let size = window.inner_size();
     let caps = surface.get_capabilities(&adapter);
-    let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| f.is_srgb())
+        .unwrap_or(caps.formats[0]);
 
     let mut config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -85,16 +80,34 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     };
     surface.configure(&device, &config);
 
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), format, config.width, config.height);
+    let mut renderer = Renderer::new(
+        device.clone(),
+        queue.clone(),
+        format,
+        config.width,
+        config.height,
+    );
 
     // --- scene (matches threers parity iframe) ---
     let mut scene = Scene::new();
     scene.background = Color::from_hex(0x222233);
-    let mut a = Object3D::mesh(Mesh::new(BoxGeometry::new(0.8, 0.8, 0.8), BasicMaterial::new(Color::from_hex(0xff0000)).with_opacity(0.6).with_transparent(true).into()));
+    let mut a = Object3D::mesh(Mesh::new(
+        BoxGeometry::new(0.8, 0.8, 0.8),
+        BasicMaterial::new(Color::from_hex(0xff0000))
+            .with_opacity(0.6)
+            .with_transparent(true)
+            .into(),
+    ));
     a.position.x = -0.2;
     // a.renderOrder = 1;
     scene.add(a);
-    let mut b = Object3D::mesh(Mesh::new(BoxGeometry::new(0.8, 0.8, 0.8), BasicMaterial::new(Color::from_hex(0x0088ff)).with_opacity(0.6).with_transparent(true).into()));
+    let mut b = Object3D::mesh(Mesh::new(
+        BoxGeometry::new(0.8, 0.8, 0.8),
+        BasicMaterial::new(Color::from_hex(0x0088ff))
+            .with_opacity(0.6)
+            .with_transparent(true)
+            .into(),
+    ));
     b.position.x = 0.2;
     // b.renderOrder = 0;
     scene.add(b);
@@ -105,37 +118,36 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     scene.update_world();
     let window_for_loop = window.clone();
 
-    move |event, target| {
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window_for_loop.id() => {
-                    match event {
-                        WindowEvent::CloseRequested => target.exit(),
-                        WindowEvent::Resized(new_size) => {
-                            config.width = new_size.width.max(1);
-                            config.height = new_size.height.max(1);
-                            surface.configure(&device, &config);
-                            renderer.resize(config.width, config.height);
-                            camera.set_aspect(config.width as f32 / config.height as f32);
-                        }
-                        WindowEvent::RedrawRequested => {
-                            scene.update_world();
-                            match surface.get_current_texture() {
-                                Ok(frame) => {
-                                    let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-                                    renderer.render(&mut scene, &camera, &view, false);
-                                    frame.present();
-                                }
-                                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                                    surface.configure(&device, &config);
-                                }
-                                Err(e) => log::error!("surface: {e:?}"),
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Event::AboutToWait => window_for_loop.request_redraw(),
-                _ => {}
+    move |event, target| match event {
+        Event::WindowEvent { event, window_id } if window_id == window_for_loop.id() => match event
+        {
+            WindowEvent::CloseRequested => target.exit(),
+            WindowEvent::Resized(new_size) => {
+                config.width = new_size.width.max(1);
+                config.height = new_size.height.max(1);
+                surface.configure(&device, &config);
+                renderer.resize(config.width, config.height);
+                camera.set_aspect(config.width as f32 / config.height as f32);
             }
-        }
+            WindowEvent::RedrawRequested => {
+                scene.update_world();
+                match surface.get_current_texture() {
+                    Ok(frame) => {
+                        let view = frame
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default());
+                        renderer.render(&mut scene, &camera, &view, false);
+                        frame.present();
+                    }
+                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                        surface.configure(&device, &config);
+                    }
+                    Err(e) => log::error!("surface: {e:?}"),
+                }
+            }
+            _ => {}
+        },
+        Event::AboutToWait => window_for_loop.request_redraw(),
+        _ => {}
+    }
 }

@@ -52,8 +52,8 @@ use threers::loaders::usd::{Specifier, UsdPrim, UsdProperty, UsdValue};
 use threers::prelude::*;
 use threers::renderer::WindowRenderer;
 
-use winit::event::{ElementState, Event, WindowEvent};
-use winit::keyboard::Key;
+use threers::window::event::{ElementState, Event, WindowEvent};
+use threers::window::keyboard::Key;
 
 const CELL_W: f32 = 0.6;
 const CELL_H: f32 = 0.9;
@@ -4365,9 +4365,9 @@ fn main() {
 }
 
 async fn run(options: Options, glyphs: Glyphs) {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — split-flap board")
-        .with_inner_size(winit::dpi::LogicalSize::new(1400, 640));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1400, 640));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         let (mode, exposure) = tone();

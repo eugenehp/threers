@@ -50,6 +50,7 @@ use crate::renderer::fullscreen::{self, draw, draw_timed, DoubleFbo, Fbo, Load};
 
 use super::passes::FluidFormats;
 use super::volume_config::{Atlas, FluidConfig3d, Vol, MG_COARSEST_3D};
+use super::Combustion;
 use super::PressureSolver;
 
 /// What a volume of this size will allocate, in bytes, before allocating it.
@@ -208,6 +209,21 @@ pub struct FluidSim3d {
 
     rng: super::Rng,
     paused: bool,
+    /// What burns, for a volume made by [`fire`](Self::fire).
+    fire: Option<(Combustion, FirePipes)>,
+    /// Which faces of the box are open, a bit each: −x, +x, −y, +y, −z, +z.
+    vents: u32,
+    /// Steps burnt, for the chance in what the burning rounds.
+    burnt: u32,
+}
+
+/// The passes only a fire runs.
+struct FirePipes {
+    feed: wgpu::RenderPipeline,
+    feed_velocity: wgpu::RenderPipeline,
+    burn: wgpu::RenderPipeline,
+    force: wgpu::RenderPipeline,
+    divergence: wgpu::RenderPipeline,
 }
 
 struct Pipes {
@@ -486,7 +502,181 @@ impl FluidSim3d {
             layout,
             module,
             paused: false,
+            fire: None,
+            vents: 0,
+            burnt: 0,
         })
+    }
+
+    /// A volume of gas that burns: [`crate::fire`] on the GPU.
+    ///
+    /// Where the ink would be it keeps fuel, heat and soot.
+    /// [`feed`](Self::feed) puts them in, each [`step`](Self::step) burns
+    /// the fuel that is hot enough — which heats the gas, leaves soot and
+    /// pushes the gas apart — lifts what is hot and cools what glows, and
+    /// [`render`](Self::render) draws the gas glowing by its temperature
+    /// behind its smoke. [`bounds_min`](FluidConfig3d::bounds_min) and
+    /// [`bounds_max`](FluidConfig3d::bounds_max) are in metres.
+    ///
+    /// Of the configuration, `compact_dye` is turned off — the gas needs a
+    /// fourth channel and more range than the packed format has — and
+    /// `buoyancy` is not read: hot gas rises by
+    /// [`lift`](crate::fire::FireOptions::lift) along `buoyancy_axis`.
+    /// `density_dissipation` still thins everything the gas carries, fuel
+    /// and heat too; zero leaves that to the burning.
+    ///
+    /// ```no_run
+    /// use threers::fire::{Feed, FireOptions};
+    /// use threers::fluid::{FluidConfig3d, FluidSim3d};
+    /// # fn demo(device: std::sync::Arc<wgpu::Device>, queue: std::sync::Arc<wgpu::Queue>,
+    /// #         camera: &dyn threers::cameras::Camera, frame: &wgpu::Texture) -> Result<(), String> {
+    /// let config = FluidConfig3d {
+    ///     density_dissipation: 0.0,
+    ///     ..FluidConfig3d::default()
+    /// };
+    /// let mut fire = FluidSim3d::fire(device, queue, config, FireOptions::default().into())?;
+    /// // Per frame: a burner near the bottom, then the step.
+    /// fire.feed([0.5, 0.1, 0.5], 0.08, &Feed::flame(4.0), 1.0 / 60.0);
+    /// fire.step(1.0 / 60.0);
+    /// fire.render(camera, frame);
+    /// # Ok(()) }
+    /// ```
+    pub fn fire(
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        config: FluidConfig3d,
+        combustion: Combustion,
+    ) -> Result<Self, String> {
+        let config = FluidConfig3d {
+            compact_dye: false,
+            ..config
+        };
+        let mut sim = Self::new(device, queue, config)?;
+        let (vec_fmt, gas, scalar) = (sim.formats.dye, sim.formats.volume_dye, sim.formats.scalar);
+        let p = |fs: &str, format| build(&sim.device, &sim.layout, &sim.module, fs, format);
+        let pipes = FirePipes {
+            feed: p("fs_feed3", gas),
+            feed_velocity: p("fs_feed_velocity3", vec_fmt),
+            burn: p("fs_burn3", gas),
+            force: p("fs_fire_force3", vec_fmt),
+            divergence: p("fs_divergence3_fire", scalar),
+        };
+        sim.fire = Some((combustion, pipes));
+        sim.vents = sim.vents_of(&combustion);
+        let wind = sim.wind();
+        if wind != [0.0; 3] {
+            sim.set_uniform_velocity(wind);
+        }
+        Ok(sim)
+    }
+
+    /// The faces a fire leaves open: all of them, but the one under it if
+    /// there is a floor; none in a box that is shut.
+    fn vents_of(&self, combustion: &Combustion) -> u32 {
+        combustion.vents(&self.config)
+    }
+
+    /// The air's own movement in voxels of the solver a second, for a fire
+    /// whose box is open.
+    fn wind(&self) -> [f32; 3] {
+        match &self.fire {
+            Some((combustion, _)) => combustion.wind(&self.config, self.sim.grid, self.vents),
+            None => [0.0; 3],
+        }
+    }
+
+    /// How the gas burns, for a volume made by [`fire`](Self::fire).
+    pub fn combustion(&self) -> Option<&Combustion> {
+        self.fire.as_ref().map(|f| &f.0)
+    }
+
+    /// Changes how the gas burns. The gas there is stays as it is, but its
+    /// heat is kept as a share of the hottest it can get, so changing
+    /// [`hottest`](crate::fire::FireOptions::hottest) or
+    /// [`ambient`](crate::fire::FireOptions::ambient) changes how hot that
+    /// is.
+    ///
+    /// # Errors
+    /// If the volume was not made by [`fire`](Self::fire).
+    pub fn set_combustion(&mut self, combustion: Combustion) -> Result<(), String> {
+        match &mut self.fire {
+            Some(fire) => {
+                fire.0 = combustion;
+                self.vents = self.vents_of(&combustion);
+                Ok(())
+            }
+            None => Err("fluid3d: only a volume made by `fire` burns".into()),
+        }
+    }
+
+    /// Puts fuel, soot and heat in a ball, for `time` seconds: a burner.
+    ///
+    /// `at` and `radius` are in the unit cube, as [`splat`](Self::splat)'s
+    /// are; the feed's velocity is in metres a second. Does nothing to a
+    /// volume that was not made by [`fire`](Self::fire).
+    pub fn feed(&mut self, at: [f32; 3], radius: f32, feed: &crate::fire::Feed, time: f32) {
+        let Some((combustion, _)) = &self.fire else {
+            return;
+        };
+        let fed = combustion.feeding(at, radius, feed, time);
+        let mut enc = self.encoder("fluid3d feed");
+        self.next_ubo.set(0);
+        let u = self.params(self.dye_atlas, fed);
+        let bg = self.bind(&u, &self.dye.read, None);
+        let pipes = &self.fire.as_ref().expect("checked above").1;
+        draw(
+            &mut enc,
+            &self.dye.write.view,
+            Load::Clear,
+            &pipes.feed,
+            &bg,
+        );
+        if let Some(v) = feed.velocity {
+            let push =
+                super::combustion::pushing(&self.config, self.sim.grid, at, radius, v.to_array());
+            let u = self.params(self.sim, push);
+            let bg = self.bind(&u, &self.velocity.read, None);
+            let target = &self.velocity.write.view;
+            draw(&mut enc, target, Load::Clear, &pipes.feed_velocity, &bg);
+        }
+        self.queue.submit([enc.finish()]);
+        self.dye.swap();
+        if feed.velocity.is_some() {
+            self.velocity.swap();
+        }
+        self.occupancy_stale.set(true);
+    }
+
+    /// The burning of one step and what it does to the gas's speed: the
+    /// fire's part of [`step`](Self::step), ahead of the rest.
+    fn record_fire(&mut self, enc: &mut wgpu::CommandEncoder, dt: f32) {
+        let Some((combustion, _)) = &self.fire else {
+            return;
+        };
+        let half = self.formats.volume_dye == wgpu::TextureFormat::Rgba16Float;
+        let burn = combustion.burning(dt, self.burnt, half);
+        let lift = combustion.lifting(&self.config, self.sim.grid, dt);
+        self.burnt = self.burnt.wrapping_add(1);
+        let u = self.params(self.dye_atlas, burn);
+        let bg = self.bind(&u, &self.dye.read, None);
+        let pipes = &self.fire.as_ref().expect("checked above").1;
+        let open = self.open(0);
+        self.pass(
+            enc,
+            &self.dye.write.view,
+            Load::Clear,
+            &pipes.burn,
+            &bg,
+            open,
+        );
+        self.dye.swap();
+
+        let u = self.params_mixed(self.sim, self.sim, self.dye_atlas, lift);
+        let bg = self.bind(&u, &self.velocity.read, Some(&self.dye.read));
+        let pipes = &self.fire.as_ref().expect("checked above").1;
+        let target = &self.velocity.write.view;
+        self.pass(enc, target, Load::Clear, &pipes.force, &bg, None);
+        self.velocity.swap();
     }
 
     pub fn config(&self) -> &FluidConfig3d {
@@ -499,13 +689,19 @@ impl FluidSim3d {
     /// A resolution change throws the fluid away — see
     /// [`set_resolution`](Self::set_resolution) for what that costs and why
     /// there is nothing to carry over.
-    pub fn set_config(&mut self, config: FluidConfig3d) {
+    pub fn set_config(&mut self, mut config: FluidConfig3d) {
+        // A fire's gas does not fit the packed format.
+        config.compact_dye &= self.fire.is_none();
         let (solver, dye) = (config.resolution, config.dye_resolution);
         // `compact_dye` is a texture format, so changing it means new
         // textures — which `set_resolution` only does when a size changed.
         let refmt = packed_dye(&self.device, &config, self.formats) != self.formats.volume_dye;
         let relevel = config.multigrid_coarsest != self.config.multigrid_coarsest;
         self.config = config;
+        // Which way is up says which face is the floor.
+        if let Some((combustion, _)) = &self.fire {
+            self.vents = combustion.vents(&self.config);
+        }
         if refmt || relevel {
             self.formats.volume_dye = packed_dye(&self.device, &self.config, self.formats);
             self.rebuild_fields();
@@ -886,7 +1082,11 @@ impl FluidSim3d {
                 [0.0; 3]
             }
         };
-        if c.buoyancy != 0.0 && axis != [0.0; 3] {
+        // A fire burns first and rises by its heat, not by how much of
+        // anything there is.
+        let burning = self.fire.is_some();
+        self.record_fire(&mut enc, dt);
+        if !burning && c.buoyancy != 0.0 && axis != [0.0; 3] {
             let u = self.params_mixed(
                 self.sim,
                 self.sim,
@@ -949,17 +1149,24 @@ impl FluidSim3d {
             self.velocity.swap();
         }
 
-        // 3. Divergence.
-        let u = self.params(self.sim, Vol::default());
-        let bg = self.bind(&u, &self.velocity.read, None);
-        self.pass(
-            &mut enc,
-            &self.divergence.view,
-            Load::Clear,
-            &self.pipes.divergence,
-            &bg,
-            self.open(1),
-        );
+        // 3. Divergence — for a fire, less the gas that burning made.
+        if let Some((_, fire)) = &self.fire {
+            let u = self.params_mixed(self.sim, self.sim, self.dye_atlas, Vol::default());
+            let bg = self.bind(&u, &self.velocity.read, Some(&self.dye.read));
+            let (target, open) = (&self.divergence.view, self.open(1));
+            self.pass(&mut enc, target, Load::Clear, &fire.divergence, &bg, open);
+        } else {
+            let u = self.params(self.sim, Vol::default());
+            let bg = self.bind(&u, &self.velocity.read, None);
+            self.pass(
+                &mut enc,
+                &self.divergence.view,
+                Load::Clear,
+                &self.pipes.divergence,
+                &bg,
+                self.open(1),
+            );
+        }
 
         // 4. The solve, starting from a fraction of last frame's answer —
         // which the first sweep applies to what it reads rather than a pass
@@ -991,10 +1198,13 @@ impl FluidSim3d {
         );
         self.velocity.swap();
 
-        // 7. The field carries itself.
+        // 7. The field carries itself. Through an open face it carries in
+        // the wind.
+        let wind = self.wind();
         let u = self.params(
             self.sim,
             Vol {
+                point: [wind[0], wind[1], wind[2], 0.0],
                 texel: [0.0, 0.0, 0.0, dt],
                 params: [c.velocity_dissipation, 0.0, 0.0, 0.0],
                 ..Default::default()
@@ -1358,12 +1568,20 @@ impl FluidSim3d {
         // and the occupancy volume stays bound either way so that what the
         // uniform says about `b` is always what is in `b`.
         let skip_floor = if c.empty_space_skip { 0.0008 } else { 0.0 };
+        // For a fire: the hottest over the air, the air, and the smoke's
+        // colour, with `point.w` saying that it is one.
+        let (point, color) = match &self.fire {
+            Some((f, _)) => f.lit(),
+            None => ([0.0; 4], [0.0; 4]),
+        };
         let u = self.params_mixed(
             self.dye_atlas,
             self.dye_atlas,
             self.occupancy[1].0,
             Vol {
                 params: [skip_floor, self.accum_frame as f32, 0.0, 0.0],
+                point,
+                color,
                 bounds_min: [c.bounds_min[0], c.bounds_min[1], c.bounds_min[2], 0.0],
                 bounds_max: [c.bounds_max[0], c.bounds_max[1], c.bounds_max[2], 0.0],
                 march: [
@@ -1729,6 +1947,12 @@ impl FluidSim3d {
             out_grid: out.into(),
             a_grid: a.into(),
             b_grid: b.into(),
+            texel: [
+                self.vents as f32,
+                rest.texel[1],
+                rest.texel[2],
+                rest.texel[3],
+            ],
             ..rest
         };
         // One buffer a pass: `write_buffer` orders against submits, not
@@ -1946,3 +2170,7 @@ fn build_with(
 #[cfg(test)]
 #[path = "volume_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fire_tests.rs"]
+mod fire_tests;

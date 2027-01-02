@@ -51,7 +51,9 @@ pub use interpolant::{
 };
 pub use mixer::{ActionId, AnimationMixer, BindingId, ClipRef, MixerEvent, MixerRoot, MixerStats};
 pub use property_mixer::{Binding, PropertyMixer};
-pub use scene_host::{MaterialProperty, PropertySlots, SceneHost, SceneKind, SceneTarget};
+pub use scene_host::{
+    LightProperty, MaterialProperty, PropertySlots, SceneHost, SceneKind, SceneTarget,
+};
 pub use track::{
     Interpolation, KeyframeTrack, TrackError, TrackModifier, TrackValues, ValueType,
     INTERPOLATE_DISCRETE, INTERPOLATE_LINEAR, INTERPOLATE_SMOOTH,

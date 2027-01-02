@@ -98,7 +98,6 @@
 //! overlay and the clock, and anything it does not cover is a reason to open the
 //! event loop yourself rather than a reason to grow this.
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use crate::cameras::Camera;
@@ -108,140 +107,11 @@ use crate::overlay::Overlay;
 use crate::renderer::WindowRenderer;
 use crate::{PerspectiveCamera, Scene};
 
-/// One window and its event loop, the winit 0.30 way: the window is made in
-/// `resumed`, through the running loop, and `init` turns it into the event
-/// handler. That handler sees the same [`winit::event::Event`]s a 0.29
-/// `EventLoop::run` closure did — `WindowEvent`, `AboutToWait`, `NewEvents`
-/// and the rest — so a loop written in that shape moves over unchanged.
-///
-/// Blocks until the loop exits.
-///
-/// ```no_run
-/// use threers::sketch::run_window;
-/// use winit::event::{Event, WindowEvent};
-///
-/// let attributes = winit::window::Window::default_attributes().with_title("demo");
-/// run_window(attributes, |window| {
-///     move |event, target| match event {
-///         Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => target.exit(),
-///         Event::AboutToWait => window.request_redraw(),
-///         _ => {}
-///     }
-/// });
-/// ```
-pub fn run_window<I, H>(attributes: winit::window::WindowAttributes, init: I)
-where
-    I: FnOnce(Arc<winit::window::Window>) -> H,
-    H: FnMut(winit::event::Event<()>, &winit::event_loop::ActiveEventLoop),
-{
-    use winit::application::ApplicationHandler;
-    use winit::event::{DeviceEvent, DeviceId, Event, StartCause, WindowEvent};
-    use winit::event_loop::ActiveEventLoop;
-    use winit::window::WindowId;
+pub use crate::window::run_window;
 
-    struct App<I, H> {
-        attributes: Option<winit::window::WindowAttributes>,
-        init: Option<I>,
-        handler: Option<H>,
-    }
-
-    impl<I, H> App<I, H>
-    where
-        H: FnMut(Event<()>, &ActiveEventLoop),
-    {
-        fn send(&mut self, event: Event<()>, target: &ActiveEventLoop) {
-            if let Some(handler) = self.handler.as_mut() {
-                handler(event, target);
-            }
-        }
-    }
-
-    impl<I, H> ApplicationHandler for App<I, H>
-    where
-        I: FnOnce(Arc<winit::window::Window>) -> H,
-        H: FnMut(Event<()>, &ActiveEventLoop),
-    {
-        fn new_events(&mut self, target: &ActiveEventLoop, cause: StartCause) {
-            self.send(Event::NewEvents(cause), target);
-        }
-
-        fn resumed(&mut self, target: &ActiveEventLoop) {
-            if let (Some(attributes), Some(init)) = (self.attributes.take(), self.init.take()) {
-                let window = Arc::new(target.create_window(attributes).expect("window"));
-                self.handler = Some(init(window));
-            }
-            self.send(Event::Resumed, target);
-        }
-
-        fn window_event(
-            &mut self,
-            target: &ActiveEventLoop,
-            window_id: WindowId,
-            event: WindowEvent,
-        ) {
-            self.send(Event::WindowEvent { window_id, event }, target);
-        }
-
-        fn device_event(
-            &mut self,
-            target: &ActiveEventLoop,
-            device_id: DeviceId,
-            event: DeviceEvent,
-        ) {
-            self.send(Event::DeviceEvent { device_id, event }, target);
-        }
-
-        fn about_to_wait(&mut self, target: &ActiveEventLoop) {
-            self.send(Event::AboutToWait, target);
-        }
-
-        fn suspended(&mut self, target: &ActiveEventLoop) {
-            self.send(Event::Suspended, target);
-        }
-
-        fn exiting(&mut self, target: &ActiveEventLoop) {
-            self.send(Event::LoopExiting, target);
-        }
-
-        fn memory_warning(&mut self, target: &ActiveEventLoop) {
-            self.send(Event::MemoryWarning, target);
-        }
-    }
-
-    let mut app = App {
-        attributes: Some(attributes),
-        init: Some(init),
-        handler: None,
-    };
-    event_loop().run_app(&mut app).expect("event loop");
-}
-
-/// The event loop: on Android, the one the activity gave
-/// [`set_android_app`]; elsewhere a new one.
-fn event_loop() -> winit::event_loop::EventLoop<()> {
-    #[cfg(target_os = "android")]
-    {
-        use winit::platform::android::EventLoopBuilderExtAndroid;
-        let app = ANDROID_APP
-            .get()
-            .expect("on Android, call threers::sketch::set_android_app(app) first, in android_main")
-            .clone();
-        winit::event_loop::EventLoop::builder()
-            .with_android_app(app)
-            .build()
-            .expect("event loop")
-    }
-    #[cfg(not(target_os = "android"))]
-    winit::event_loop::EventLoop::new().expect("event loop")
-}
-
-#[cfg(target_os = "android")]
-static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
-    std::sync::OnceLock::new();
-
-/// Hands the windowing code the activity, on Android: call it first thing in
-/// `android_main`, and `sketch`, `run_window` and `threers-ecs`'s window
-/// then work as they do elsewhere. See `docs/android.md`.
+/// The activity `android_main` is given, and where to hand it over: first
+/// thing in `android_main`, and `sketch`, `run_window` and `threers-ecs`'s
+/// window then work as they do elsewhere. See `docs/android.md`.
 ///
 /// ```ignore
 /// #[unsafe(no_mangle)]
@@ -251,13 +121,7 @@ static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::Andr
 /// }
 /// ```
 #[cfg(target_os = "android")]
-pub fn set_android_app(app: AndroidApp) {
-    let _ = ANDROID_APP.set(app);
-}
-
-/// The activity `android_main` is given.
-#[cfg(target_os = "android")]
-pub use winit::platform::android::activity::AndroidApp;
+pub use crate::window::android::{set_app as set_android_app, AndroidApp};
 
 /// Window and renderer settings. Everything has a default worth starting from.
 #[derive(Debug, Clone)]
@@ -292,6 +156,10 @@ pub struct SketchOptions {
     pub ask_to_close: bool,
     /// See [`refine`](Self::refine).
     pub refine: u32,
+    /// See [`transparent`](Self::transparent).
+    pub transparent: bool,
+    /// See [`desktop`](Self::looks).
+    pub looks: crate::window::desktop::Looks,
 }
 
 impl SketchOptions {
@@ -399,6 +267,24 @@ impl SketchOptions {
         self
     }
 
+    /// Show what is behind the window where nothing is drawn: the desktop,
+    /// or on a Mac the backdrop of [`desktop`](Self::looks). The scene then
+    /// starts with a `background_alpha` of 0, and [`background`](Self::background)
+    /// is not used. Off by default.
+    pub fn transparent(mut self, on: bool) -> Self {
+        self.transparent = on;
+        self
+    }
+
+    /// On a Mac and Linux: the window's materials, title bar, toolbar and level (see
+    /// [`window::desktop`](crate::window::desktop)). A backdrop that is not
+    /// opaque makes the sketch [`transparent`](Self::transparent).
+    pub fn looks(mut self, looks: crate::window::desktop::Looks) -> Self {
+        self.transparent |= looks.backdrop.is_some_and(|b| !b.is_opaque());
+        self.looks = looks;
+        self
+    }
+
     /// While the picture holds still ([`Frame::still`]), draw it again up
     /// to `samples` times, each through a camera jittered within the
     /// pixel, and show their mean: the scene antialiased as finely as that
@@ -496,13 +382,19 @@ pub enum SketchEvent {
     /// A file dragged from the system and dropped on the window (one event
     /// a file, when several are dropped together).
     DropFile(std::path::PathBuf),
+    /// The id of what was chosen from a menu, a toolbar or the Dock on a Mac
+    /// ([`window::desktop`](crate::window::desktop)).
+    Menu(String),
+    /// What else a desktop tells: a control of the sidebar, an answered
+    /// dialog, the Mac going to sleep.
+    Desktop(crate::window::desktop::DesktopEvent),
 }
 
 /// A key's name in [`Frame::keys_held`]: as [`SketchEvent::Key`] names it,
 /// a character in lower case, so that shift does not make `w` and `W` two
 /// keys that are each released without the other.
-fn held_name(key: &winit::keyboard::Key) -> Option<String> {
-    use winit::keyboard::{Key, NamedKey};
+fn held_name(key: &crate::window::keyboard::Key) -> Option<String> {
+    use crate::window::keyboard::{Key, NamedKey};
     match key {
         Key::Named(NamedKey::Space) => Some(" ".to_string()),
         Key::Named(n) => Some(format!("{n:?}")),
@@ -540,6 +432,8 @@ impl Default for SketchOptions {
             ime: false,
             ask_to_close: false,
             refine: 0,
+            transparent: false,
+            looks: crate::window::desktop::Looks::default(),
         }
     }
 }
@@ -655,23 +549,31 @@ pub struct Frame<'a> {
 /// and `WebRenderer` is the way in there.
 pub fn sketch<D, S>(options: SketchOptions, setup: S)
 where
-    S: FnOnce(&mut Setup) -> D,
+    S: FnOnce(&mut Setup) -> D + 'static,
     D: FnMut(&mut Frame) + 'static,
 {
-    use winit::event::{
+    use crate::window::event::{
         ElementState, Event, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
     };
-    use winit::event_loop::ControlFlow;
-    use winit::keyboard::{Key, NamedKey};
+    use crate::window::event_loop::ControlFlow;
+    use crate::window::keyboard::{Key, NamedKey};
 
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = crate::window::Window::default_attributes()
         .with_title(options.title.clone())
-        .with_inner_size(winit::dpi::LogicalSize::new(options.width, options.height));
+        .with_inner_size(crate::window::dpi::LogicalSize::new(
+            options.width,
+            options.height,
+        ))
+        .with_transparent(options.transparent)
+        .with_looks(options.looks.clone());
     run_window(attributes, move |window| {
         // wgpu, or the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         view.set_msaa(options.msaa);
+        if options.transparent && !view.set_transparent(true) {
+            log::warn!("the window cannot be seen through here");
+        }
         if let Some(renderer) = view.renderer() {
             if options.reversed_z {
                 renderer.set_reversed_z(true);
@@ -685,6 +587,11 @@ where
 
         let mut scene = Scene::new();
         scene.background = options.background;
+        if options.transparent {
+            // Its colour counts even so: alpha is premultiplied.
+            scene.background = Color::new(0.0, 0.0, 0.0);
+            scene.background_alpha = 0.0;
+        }
         let mut camera = PerspectiveCamera::new(options.fov, view.aspect(), 0.1, 1000.0);
 
         let mut overlay = Overlay::new(view.size().0, view.size().1);
@@ -713,7 +620,7 @@ where
         // Mouse → quad view, after `setup` has placed the camera.
         let mut quad_controls =
             (options.quad_controls && quad_view.is_some()).then(|| QuadViewControls::new(&camera));
-        // The last left press, for telling a double-click (winit reports none).
+        // The last left press, for telling a double-click (the window reports none).
         let mut last_click: Option<(Instant, Vector2)> = None;
         // Input for the next frame, and the clicks counted for it.
         let mut events: Vec<SketchEvent> = Vec::new();
@@ -727,13 +634,23 @@ where
             window.set_ime_allowed(true);
         }
         let mut ime_area: Option<[f32; 4]> = None;
-        let mut dark_appearance = window.theme() == Some(winit::window::Theme::Dark);
+        let mut dark_appearance = window.theme() == Some(crate::window::Theme::Dark);
         let mut cursor = Cursor::Default;
         let mut presented = true;
 
         move |event, target| {
             // a frame asked for, its time come
             if let Event::NewEvents(StartCause::ResumeTimeReached { .. }) = event {
+                win.request_redraw();
+                return;
+            }
+            if let Event::MenuCommand(id) = event {
+                events.push(SketchEvent::Menu(id));
+                win.request_redraw();
+                return;
+            }
+            if let Event::Desktop(e) = event {
+                events.push(SketchEvent::Desktop(e));
                 win.request_redraw();
                 return;
             }
@@ -760,7 +677,7 @@ where
                 }
                 WindowEvent::DroppedFile(path) => events.push(SketchEvent::DropFile(path)),
                 WindowEvent::ThemeChanged(t) => {
-                    dark_appearance = t == winit::window::Theme::Dark;
+                    dark_appearance = t == crate::window::Theme::Dark;
                     events.push(SketchEvent::Appearance(dark_appearance));
                 }
                 WindowEvent::CloseRequested if options.ask_to_close => {
@@ -780,8 +697,7 @@ where
                 }
                 WindowEvent::CursorEntered { .. } => pointer_inside = true,
                 WindowEvent::CursorLeft { .. } => pointer_inside = false,
-                WindowEvent::ModifiersChanged(m) => {
-                    let st = m.state();
+                WindowEvent::ModifiersChanged(st) => {
                     modifiers = Modifiers {
                         shift: st.shift_key(),
                         control: st.control_key(),
@@ -913,7 +829,8 @@ where
                 WindowEvent::PinchGesture { delta, phase, .. } => {
                     let ended = matches!(
                         phase,
-                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                        crate::window::event::TouchPhase::Ended
+                            | crate::window::event::TouchPhase::Cancelled
                     );
                     let scale = if ended {
                         1.0
@@ -943,7 +860,7 @@ where
                         let s = win.scale_factor() as f32;
                         ctl.set_size(view.size().0 as f32 / s, view.size().1 as f32 / s);
                         // As DOM `deltaY`: positive scrolls down (zooms out).
-                        // winit's positive is up; a line is taken as 100 px,
+                        // The wheel's positive is up; a line is taken as 100 px,
                         // which is what a browser reports for a wheel notch.
                         let d = match delta {
                             MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
@@ -996,10 +913,7 @@ where
                         dark_appearance,
                         cursor,
                         presented,
-                        refresh_rate: win
-                            .current_monitor()
-                            .and_then(|m| m.refresh_rate_millihertz())
-                            .map(|mhz| mhz as f32 / 1000.0),
+                        refresh_rate: win.refresh_rate(),
                     };
                     draw(&mut f);
                     let wants_exit = f.exit;
@@ -1012,17 +926,17 @@ where
                     if f.cursor != cursor {
                         cursor = f.cursor;
                         win.set_cursor(match cursor {
-                            Cursor::Default => winit::window::CursorIcon::Default,
-                            Cursor::Text => winit::window::CursorIcon::Text,
-                            Cursor::Pointer => winit::window::CursorIcon::Pointer,
+                            Cursor::Default => crate::window::CursorIcon::Default,
+                            Cursor::Text => crate::window::CursorIcon::Text,
+                            Cursor::Pointer => crate::window::CursorIcon::Pointer,
                         });
                     }
                     if f.ime_area != ime_area {
                         ime_area = f.ime_area;
                         if let Some([x, y, w, h]) = ime_area {
                             win.set_ime_cursor_area(
-                                winit::dpi::PhysicalPosition::new(x, y),
-                                winit::dpi::PhysicalSize::new(w, h),
+                                crate::window::dpi::PhysicalPosition::new(x, y),
+                                crate::window::dpi::PhysicalSize::new(w, h),
                             );
                         }
                     }
@@ -1067,23 +981,19 @@ where
                     if wants_exit {
                         target.exit();
                     }
-                    if !on_demand {
-                        win.request_redraw();
-                    } else {
-                        match redraw_after {
-                            // nothing shown (hidden): a refresh's wait, not a race
-                            Some(s) if s <= 0.0 && !presented => {
-                                target.set_control_flow(ControlFlow::WaitUntil(
-                                    Instant::now()
-                                        + std::time::Duration::from_secs_f32(1.0 / refresh),
-                                ))
-                            }
-                            Some(s) if s <= 0.0 => win.request_redraw(),
-                            Some(s) => target.set_control_flow(ControlFlow::WaitUntil(
-                                Instant::now() + std::time::Duration::from_secs_f32(s),
-                            )),
-                            None => target.set_control_flow(ControlFlow::Wait),
+                    // Not on demand: always at once.
+                    match if on_demand { redraw_after } else { Some(0.0) } {
+                        // nothing shown (hidden): a refresh's wait, not a race
+                        Some(s) if s <= 0.0 && !presented => {
+                            target.set_control_flow(ControlFlow::WaitUntil(
+                                Instant::now() + std::time::Duration::from_secs_f32(1.0 / refresh),
+                            ))
                         }
+                        Some(s) if s <= 0.0 => win.request_redraw(),
+                        Some(s) => target.set_control_flow(ControlFlow::WaitUntil(
+                            Instant::now() + std::time::Duration::from_secs_f32(s),
+                        )),
+                        None => target.set_control_flow(ControlFlow::Wait),
                     }
                 }
                 _ => {}

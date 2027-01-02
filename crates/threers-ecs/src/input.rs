@@ -25,7 +25,7 @@ macro_rules! keys {
         }
 
         impl Key {
-            /// From a `KeyboardEvent.code` string. winit's `KeyCode` variants have
+            /// From a `KeyboardEvent.code` string. `threers::window`'s `KeyCode` variants have
             /// the same names, so its `Debug` output works too.
             pub fn from_code(code: &str) -> Option<Key> {
                 match code {

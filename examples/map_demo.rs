@@ -42,7 +42,7 @@ use threers::math::ColorRamp;
 use threers::renderer::WindowRenderer;
 use threers::{Color, PointerEvent, Scene};
 
-use winit::{
+use threers::window::{
     event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
 };
@@ -615,9 +615,9 @@ fn snapshot(path: &str, distance: f32, source: Source) {
 }
 
 async fn run(distance: f32, source: Source) {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — map demo")
-        .with_inner_size(winit::dpi::LogicalSize::new(1200, 800));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1200, 800));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu, or the native Metal backend under `THREERS_BACKEND=metal`.
         let mut wr = WindowRenderer::new(window.clone()).expect("a GPU for the window");

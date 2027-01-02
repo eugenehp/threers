@@ -3716,12 +3716,15 @@ pub fn points_to_curves(geometry: &Geometry, curve_group_id: &Field, weight: &Fi
 }
 
 pub use super::deform::{
-    bend, bulge, displace, explode, lattice, shear, smooth, spherify, taper, twist, wave,
+    bend, bulge, collision, displace, explode, jiggle, lattice, shear, smooth, spherify,
+    spline_wrap, taper, twist, wave, wind,
 };
+pub use super::edit::{bridge, edge_slide, knife, loop_cut};
 pub use super::modeling::{clip, mirror, solidify, voronoi_fracture, voxel_remesh, wireframe};
 pub use super::mograph::{
-    clone_onto, cloner, plain_effector, push_apart, random_effector, signal_effector,
-    step_effector, target_effector,
+    clone_onto, cloner, delay_effector, inheritance_effector, plain_effector, push_apart,
+    random_effector, signal_effector, sound_effector, spectrum, spectrum_points, step_effector,
+    target_effector, time_effector, tracer,
 };
 
 /// Remove Named Attribute: the attribute gone from every domain and

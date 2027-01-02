@@ -650,7 +650,7 @@ impl Raycaster {
             &sm.geometry,
             &draws,
             &sm.morph_influences,
-            Some(&sm.skeleton),
+            Some(&*sm.posing_skeleton()),
             hits,
         );
     }

@@ -15,7 +15,7 @@ use threers::{
     PerspectiveCamera, PointerEvent, Scene, StandardMaterial, Vector3,
 };
 
-use winit::{
+use threers::window::{
     dpi::PhysicalPosition,
     event::{ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent},
 };
@@ -51,9 +51,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — OrbitControls (Rust)")
-        .with_inner_size(winit::dpi::LogicalSize::new(900, 700));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(900, 700));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

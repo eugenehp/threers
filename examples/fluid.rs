@@ -28,29 +28,29 @@ use threers::fluid::{
 };
 use threers::gpu::GpuContext;
 
-use winit::{
+use threers::window::{
     event::{ElementState, Event, MouseButton, Touch, TouchPhase, WindowEvent},
     event_loop::ActiveEventLoop,
     keyboard::{Key, NamedKey},
 };
 
-/// The mouse's pointer id. Touches use their own, which winit hands out as
+/// The mouse's pointer id. Touches use their own, which the window hands out as
 /// `u64`s, so negative ids cannot collide with them.
 const MOUSE: i32 = -1;
 
 /// What the window's events go to, whichever backend draws.
-type Handler = Box<dyn FnMut(Event<()>, &ActiveEventLoop)>;
+type Handler = Box<dyn FnMut(Event, &ActiveEventLoop)>;
 
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — fluid")
-        .with_inner_size(winit::dpi::LogicalSize::new(1100, 700));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1100, 700));
     threers::sketch::run_window(attributes, start);
 }
 
 /// The fluid for a window that has just opened, and the handler that drives it.
-fn start(window: Arc<winit::window::Window>) -> Handler {
+fn start(window: Arc<threers::window::Window>) -> Handler {
     // A window opens on a fluid that is already moving; an empty black
     // canvas reads as a failure to start.
     let config = FluidConfig {
@@ -89,7 +89,7 @@ struct WgpuCanvas {
 }
 
 impl WgpuCanvas {
-    async fn new(window: Arc<winit::window::Window>, fluid: FluidConfig) -> Self {
+    async fn new(window: Arc<threers::window::Window>, fluid: FluidConfig) -> Self {
         let size = window.inner_size();
         // One call for the instance, adapter, device and queue, with the
         // limits a threers renderer needs already raised. See `threers::gpu`.
@@ -175,7 +175,7 @@ impl Canvas for WgpuCanvas {
 mod metal {
     use super::{action, Action, FluidConfig, Key};
     use threers::metal::{fluid_shader_source, MetalDevice, MetalFluid, MetalSurface};
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use threers::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     pub struct Canvas {
         device: MetalDevice,
@@ -184,7 +184,7 @@ mod metal {
     }
 
     impl Canvas {
-        pub fn new(window: &winit::window::Window, config: FluidConfig) -> Self {
+        pub fn new(window: &threers::window::Window, config: FluidConfig) -> Self {
             let size = window.inner_size();
             let ns_view = match window.window_handle().expect("window handle").as_raw() {
                 RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr(),
@@ -193,7 +193,7 @@ mod metal {
             let device =
                 MetalDevice::with_shader_source(&fluid_shader_source()).expect("Metal device");
             println!("device: {} (native Metal)", device.name());
-            // Safety: the handle came from a live winit window, and winit runs
+            // Safety: the handle came from a live window, and the loop runs
             // its event loop — and this code — on the main thread.
             let surface =
                 unsafe { MetalSurface::from_ns_view(&device, ns_view, size.width, size.height, 1) }
@@ -259,9 +259,9 @@ mod metal {
 }
 
 fn handler(
-    window: Arc<winit::window::Window>,
+    window: Arc<threers::window::Window>,
     mut canvas: impl Canvas + 'static,
-) -> impl FnMut(Event<()>, &ActiveEventLoop) + 'static {
+) -> impl FnMut(Event, &ActiveEventLoop) + 'static {
     let mut cursor = (0.0f32, 0.0f32);
     let mut last = std::time::Instant::now();
     move |event, target| match event {

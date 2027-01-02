@@ -361,7 +361,7 @@ pub fn torus(center: V3, axis: V3, major: f64, minor: f64) -> NurbsSurface {
 /// introduce knots the earlier ones have not seen. Elevating everything to the
 /// maximum degree first and then merging *all* the knot vectors in one pass is,
 /// and it is also the only way the result does not depend on the input order.
-fn unify(curves: &[NurbsCurve]) -> Result<Vec<NurbsCurve>, NurbsError> {
+pub(super) fn unify(curves: &[NurbsCurve]) -> Result<Vec<NurbsCurve>, NurbsError> {
     use super::knot::{distinct_knots, elevate_degree, refine, reparameterize_unit};
 
     if curves.is_empty() {
@@ -550,8 +550,62 @@ pub fn loft_with_params(
     if params.windows(2).any(|w| w[1] <= w[0]) {
         params = (0..n_v).map(|k| k as f64 / (n_v - 1) as f64).collect();
     }
+    Ok((loft_unified(&unified, &params, q)?, params))
+}
 
-    let knots_v = averaged_knots(&params, q);
+/// [`loft`] with the sections at `v` parameters of the caller's: rising from 0
+/// to 1, one each.
+///
+/// Surfaces lofted at the same parameters through sections that meet end to
+/// end meet along their whole sides, which chord lengths taken from each by
+/// itself would not give.
+pub fn loft_at(
+    sections: &[NurbsCurve],
+    params: &[f64],
+    degree_v: usize,
+) -> Result<NurbsSurface, NurbsError> {
+    let rising = params.windows(2).all(|w| w[1] > w[0]);
+    if sections.len() < 2
+        || params.len() != sections.len()
+        || !rising
+        || params[0] != 0.0
+        || params[params.len() - 1] != 1.0
+    {
+        return Err(NurbsError::Incompatible(
+            "a loft needs two or more sections, at parameters rising from 0 to 1",
+        ));
+    }
+    let q = degree_v.clamp(1, sections.len() - 1);
+    loft_unified(&unify(sections)?, params, q)
+}
+
+/// The cubic through points whose curvature does not jump, at parameters by how
+/// far apart they are. Fewer than four points make a lower degree.
+pub fn smooth_through(points: &[V3]) -> Result<NurbsCurve, NurbsError> {
+    if points.len() < 2 {
+        return Err(NurbsError::Incompatible("a curve needs two or more points"));
+    }
+    let params = super::fit::chord_params(points);
+    if params.windows(2).any(|w| w[1] <= w[0]) {
+        return Err(NurbsError::Incompatible("two points of a curve are one"));
+    }
+    // One side of a strip along it.
+    let sections: Vec<NurbsCurve> = (points.iter())
+        .map(|p| line(*p, [p[0], p[1], p[2] + 1.0]))
+        .collect();
+    let strip = loft_at(&sections, &params, 3)?;
+    let row = strip.homogeneous()[..strip.n_v()].to_vec();
+    NurbsCurve::from_homogeneous(strip.degree_v(), strip.knots_v().to_vec(), row)
+}
+
+fn loft_unified(
+    unified: &[NurbsCurve],
+    params: &[f64],
+    q: usize,
+) -> Result<NurbsSurface, NurbsError> {
+    let n_u = unified[0].n_control();
+    let n_v = unified.len();
+    let knots_v = averaged_knots(params, q);
 
     // The interpolation matrix is the same for every column.
     let mut mat = vec![vec![0.0f64; n_v]; n_v];
@@ -573,17 +627,14 @@ pub fn loft_with_params(
         }
     }
 
-    Ok((
-        NurbsSurface::from_homogeneous_unchecked(
-            unified[0].degree(),
-            q,
-            unified[0].knots().to_vec(),
-            knots_v,
-            n_u,
-            n_v,
-            control,
-        ),
-        params,
+    Ok(NurbsSurface::from_homogeneous_unchecked(
+        unified[0].degree(),
+        q,
+        unified[0].knots().to_vec(),
+        knots_v,
+        n_u,
+        n_v,
+        control,
     ))
 }
 

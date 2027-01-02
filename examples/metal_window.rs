@@ -5,7 +5,7 @@
 //! cargo run --release --features metal --example metal_window -- --frames 120
 //! ```
 //!
-//! winit opens the window and owns the event loop; everything inside it is
+//! `threers::window` opens the window and owns the event loop; everything inside it is
 //! `src/metal`. `--frames N` renders N frames and exits, which is what makes
 //! this runnable from a script.
 
@@ -25,10 +25,10 @@ use threers::metal::{MetalDevice, MetalRenderer, MetalSurface};
 use threers::scene::Scene;
 use threers::PerspectiveCamera;
 
-use winit::dpi::LogicalSize;
-use winit::event::{Event, WindowEvent};
-use winit::event_loop::ControlFlow;
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use threers::window::dpi::LogicalSize;
+use threers::window::event::{Event, WindowEvent};
+use threers::window::event_loop::ControlFlow;
+use threers::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 #[cfg(metal_backend)]
 fn main() {
@@ -41,7 +41,7 @@ fn main() {
         }
     }
 
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — Metal")
         .with_inner_size(LogicalSize::new(1280, 720));
     threers::sketch::run_window(attributes, move |window| {
@@ -55,7 +55,7 @@ fn main() {
         let device = MetalDevice::new().expect("Metal device");
         println!("device: {}", device.name());
         let mut renderer = MetalRenderer::with_device(device.clone()).expect("renderer");
-        // Safety: the handle came from a live winit window, and winit runs its
+        // Safety: the handle came from a live window, which runs its
         // event loop — and this code — on the main thread.
         let mut surface = unsafe {
             MetalSurface::from_ns_view(&device, ns_view, physical.width, physical.height, 4)
@@ -82,7 +82,7 @@ fn main() {
         let mut frames = 0u32;
         move |event, target| match event {
             // Draw continuously rather than waiting for input.
-            Event::NewEvents(winit::event::StartCause::Init) => {
+            Event::NewEvents(threers::window::event::StartCause::Init) => {
                 target.set_control_flow(ControlFlow::Poll)
             }
             Event::WindowEvent { event, .. } => match event {

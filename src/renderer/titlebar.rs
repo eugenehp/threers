@@ -10,8 +10,8 @@
 //!
 //! ```no_run
 //! # use threers::renderer::titlebar::{self, TitleBar};
-//! # fn demo(w: winit::window::Window, ui: &threers::ui::Ui, bar: threers::ui::NodeId) {
-//! let attributes = titlebar::invisible(winit::window::Window::default_attributes());
+//! # fn demo(w: threers::window::Window, ui: &threers::ui::Ui, bar: threers::ui::NodeId) {
+//! let attributes = titlebar::invisible(threers::window::Window::default_attributes());
 //! # let _ = attributes;
 //! let mut title_bar = TitleBar::new(44.0);
 //! // Once there is a window, and on `Resized`, `ThemeChanged` and `Focused`:
@@ -25,7 +25,7 @@
 
 use std::time::{Duration, Instant};
 
-use winit::window::{Window, WindowAttributes};
+use crate::window::{Window, WindowAttributes};
 
 /// What the window's buttons cover of the app's bar, in logical pixels, for
 /// the bar to leave free there.
@@ -40,7 +40,7 @@ pub struct Room {
 /// on the left, on a Mac that reads right to left on the right.
 pub fn room(window: &Window) -> Room {
     #[cfg(target_os = "macos")]
-    if window.fullscreen().is_none() {
+    if !window.is_fullscreen() {
         return if mac::right_to_left(window) {
             Room {
                 left: 0.0,
@@ -59,16 +59,7 @@ pub fn room(window: &Window) -> Room {
 
 /// `attributes` of a window whose contents go under its title bar.
 pub fn invisible(attributes: WindowAttributes) -> WindowAttributes {
-    #[cfg(target_os = "macos")]
-    {
-        use winit::platform::macos::WindowAttributesExtMacOS;
-        attributes
-            .with_titlebar_transparent(true)
-            .with_title_hidden(true)
-            .with_fullsize_content_view(true)
-    }
-    #[cfg(not(target_os = "macos"))]
-    attributes
+    attributes.with_contents_under_title_bar(true)
 }
 
 /// The app's bar in the title bar's place.
@@ -92,7 +83,7 @@ impl TitleBar {
     /// screen they are the system's.
     pub fn place_buttons(&self, window: &Window) {
         #[cfg(target_os = "macos")]
-        if window.fullscreen().is_none() {
+        if !window.is_fullscreen() {
             mac::place_buttons(window, f64::from(self.height));
         }
         #[cfg(not(target_os = "macos"))]
@@ -124,8 +115,12 @@ impl TitleBar {
     /// bar again then ([`fit`](Self::fit)).
     ///
     /// One call for every event, in place of a call in each of five arms.
-    pub fn on_window_event(&self, window: &Window, event: &winit::event::WindowEvent) -> bool {
-        use winit::event::WindowEvent as E;
+    pub fn on_window_event(
+        &self,
+        window: &Window,
+        event: &crate::window::event::WindowEvent,
+    ) -> bool {
+        use crate::window::event::WindowEvent as E;
         match event {
             E::Resized(_) | E::ScaleFactorChanged { .. } => {
                 self.place_buttons(window);
@@ -214,11 +209,11 @@ impl TitleBar {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use crate::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use crate::window::Window;
     use objc2::encode::{Encode, Encoding};
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use winit::window::Window;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -264,7 +259,7 @@ mod mac {
             return None;
         };
         let view = h.ns_view.as_ptr().cast::<AnyObject>();
-        // SAFETY: the view is the live window's, and winit hands its handle
+        // SAFETY: the view is the live window's, and its handle is given
         // out on the main thread only; each object is checked for nil.
         unsafe {
             let win: *mut AnyObject = msg_send![view, window];

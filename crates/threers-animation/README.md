@@ -41,6 +41,17 @@ by hand. Fly and orbit rigs, paths with speed control, follow and look-at
 constraints, handheld shake as a layer, framing helpers, an NLA-style mixer, and
 a shot list you can cut between.
 
+A matchmove goes the other way, from filmed footage to the camera that shot
+it. `camera::Tracker` is given the shot's frames as grey pictures and follows
+features through them (`track_features` for a whole shot at once);
+`camera::solve_camera` takes those `Track`s — or ones marked by hand — and
+works out where the camera was in every frame, where the features are in
+space, and the lens where you do not know it: its focal length, and its
+radial distortion with `SolveOptions::find_distortion`. `Solve::camera(i)` is
+a `PerspectiveCamera` for a solved frame and `Solve::clip(fps)` the whole
+move; `rescale` and `orient` set the size and the floor, and `distort` and
+`undistort` go between a render's pinhole and the footage's lens.
+
 ## Features
 
 | Flag | Effect |

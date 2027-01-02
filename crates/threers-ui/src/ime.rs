@@ -6,7 +6,7 @@
 //! field shows where the caret is, usually underlined, while the method's
 //! candidate window offers what it could become, and a *commit* replaces it
 //! with the final text. [`Event::Ime`](super::input::Event::Ime) carries
-//! both (winit's `Ime::Preedit` and `Ime::Commit` map onto it one to one),
+//! both (`threers::window`'s `Ime::Preedit` and `Ime::Commit` map onto it one to one),
 //! and [`TextField`](super::TextField) and [`TextArea`](super::TextArea)
 //! keep the preedit as a marked range of their text.
 //!

@@ -258,6 +258,63 @@ impl Value {
     }
 }
 
+/// A value of a kind only wrangles read and write: text, a matrix, or a
+/// list. Matrices are row-major, for row vectors, as VEX's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Datum {
+    Str(Arc<str>),
+    Matrix3([f32; 9]),
+    Matrix4([f32; 16]),
+    Floats(Arc<[f32]>),
+    Ints(Arc<[i32]>),
+    Vectors(Arc<[Vector3]>),
+    Strs(Arc<[Arc<str>]>),
+}
+
+/// Which kind of [`Datum`] a column holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DatumKind {
+    Str,
+    Matrix3,
+    Matrix4,
+    Floats,
+    Ints,
+    Vectors,
+    Strs,
+}
+
+impl DatumKind {
+    /// What an element has before anything is written: no text, the
+    /// identity, an empty list.
+    pub fn zero(self) -> Datum {
+        match self {
+            DatumKind::Str => Datum::Str(Arc::from("")),
+            DatumKind::Matrix3 => Datum::Matrix3([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+            DatumKind::Matrix4 => Datum::Matrix4([
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ]),
+            DatumKind::Floats => Datum::Floats(Arc::from([])),
+            DatumKind::Ints => Datum::Ints(Arc::from([])),
+            DatumKind::Vectors => Datum::Vectors(Arc::from([])),
+            DatumKind::Strs => Datum::Strs(Arc::from([])),
+        }
+    }
+}
+
+impl Datum {
+    pub fn kind(&self) -> DatumKind {
+        match self {
+            Datum::Str(_) => DatumKind::Str,
+            Datum::Matrix3(_) => DatumKind::Matrix3,
+            Datum::Matrix4(_) => DatumKind::Matrix4,
+            Datum::Floats(_) => DatumKind::Floats,
+            Datum::Ints(_) => DatumKind::Ints,
+            Datum::Vectors(_) => DatumKind::Vectors,
+            Datum::Strs(_) => DatumKind::Strs,
+        }
+    }
+}
+
 /// An attribute's values, one per element of its domain.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Column {
@@ -267,6 +324,12 @@ pub enum Column {
     Vector(Shared<Vector3>),
     Color(Shared<[f32; 4]>),
     Rotation(Shared<Quaternion>),
+    /// Text, matrices or lists, all of one kind: what Houdini's string,
+    /// matrix and array attributes are. Wrangles read and write them
+    /// ([`Column::datum`]); other nodes carry them along — copied with their
+    /// elements, the first or heaviest taken where values would be mixed —
+    /// and read each as 0.
+    Data(DatumKind, Shared<Datum>),
 }
 
 impl Column {
@@ -278,11 +341,39 @@ impl Column {
             Column::Vector(v) => v.len(),
             Column::Color(v) => v.len(),
             Column::Rotation(v) => v.len(),
+            Column::Data(_, v) => v.len(),
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// A column of text.
+    pub fn strings<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Column {
+        Column::Data(
+            DatumKind::Str,
+            values
+                .into_iter()
+                .map(|s| Datum::Str(Arc::from(s.as_ref())))
+                .collect(),
+        )
+    }
+
+    /// Element `i` of a [`Column::Data`] column; `None` for any other.
+    pub fn datum(&self, i: usize) -> Option<&Datum> {
+        match self {
+            Column::Data(_, v) => v.get(i),
+            _ => None,
+        }
+    }
+
+    /// Element `i` as text, for a column of text.
+    pub fn string(&self, i: usize) -> Option<&str> {
+        match self.datum(i)? {
+            Datum::Str(s) => Some(s),
+            _ => None,
+        }
     }
 
     pub fn get(&self, i: usize) -> Value {
@@ -293,6 +384,7 @@ impl Column {
             Column::Vector(v) => Value::Vector(v[i]),
             Column::Color(v) => Value::Color(v[i]),
             Column::Rotation(v) => Value::Rotation(v[i]),
+            Column::Data(..) => Value::Float(0.0),
         }
     }
 
@@ -325,6 +417,7 @@ impl Column {
             Column::Vector(v) => Column::Vector(indices.iter().map(|&i| v[i]).collect()),
             Column::Color(v) => Column::Color(indices.iter().map(|&i| v[i]).collect()),
             Column::Rotation(v) => Column::Rotation(indices.iter().map(|&i| v[i]).collect()),
+            Column::Data(k, v) => Column::Data(*k, indices.iter().map(|&i| v[i].clone()).collect()),
         }
     }
 
@@ -332,6 +425,11 @@ impl Column {
     /// how an attribute moves to a coarser domain. Booleans are true if any
     /// is.
     pub fn mean_of(&self, groups: &[Vec<usize>]) -> Column {
+        // Text and lists have no mean: the first of each group.
+        if let Column::Data(k, v) = self {
+            let first = |g: &Vec<usize>| g.first().map_or_else(|| k.zero(), |&i| v[i].clone());
+            return Column::Data(*k, groups.iter().map(first).collect());
+        }
         let mean = |idx: &Vec<usize>, f: &dyn Fn(usize) -> Value| -> Value {
             if idx.is_empty() {
                 return f(usize::MAX);
@@ -383,6 +481,7 @@ impl Column {
             Column::Vector(_) => Value::Vector(Vector3::ZERO),
             Column::Color(_) => Value::Color([0.0; 4]),
             Column::Rotation(_) => Value::Rotation(Quaternion::IDENTITY),
+            Column::Data(..) => Value::Float(0.0),
         }
     }
 
@@ -431,10 +530,18 @@ impl Column {
         }
     }
 
+    /// `n` zeros (false, black, no text) in a column of this one's type.
+    pub fn blank(&self, n: usize) -> Column {
+        match self {
+            Column::Data(k, _) => Column::Data(*k, vec![k.zero(); n].into()),
+            _ => Column::filled(self.zero(), n),
+        }
+    }
+
     /// This column with `n` zeros (false, black) after it.
     pub fn append_default(&self, n: usize) -> Column {
         let mut out = self.clone();
-        out.append(&Column::filled(self.zero(), n), n);
+        out.append(&self.blank(n), n);
         out
     }
 
@@ -442,7 +549,7 @@ impl Column {
         let other = if other.len() == len_other {
             other.clone()
         } else {
-            Column::filled(self.zero(), len_other)
+            self.blank(len_other)
         };
         match (self, other) {
             (Column::Float(a), Column::Float(b)) => a.extend(b),
@@ -451,6 +558,14 @@ impl Column {
             (Column::Vector(a), Column::Vector(b)) => a.extend(b),
             (Column::Color(a), Column::Color(b)) => a.extend(b),
             (Column::Rotation(a), Column::Rotation(b)) => a.extend(b),
+            (Column::Data(ka, a), Column::Data(kb, b)) if *ka == kb => a.extend(b.to_vec()),
+            // Text joined to numbers, or the other way: each keeps its kind
+            // and the other's elements get its zero.
+            (Column::Data(k, a), _) => a.extend(std::iter::repeat_n(k.zero(), len_other)),
+            (a, Column::Data(..)) => {
+                let zeros = a.blank(len_other);
+                a.append(&zeros, len_other);
+            }
             (a, b) => {
                 let mut v = a.values();
                 let like = v.first().copied().unwrap_or(Value::Float(0.0));
@@ -514,13 +629,13 @@ fn join_attributes(a: &mut Attributes, na: usize, b: &Attributes, nb: usize) {
         let theirs = b.get(&name);
         let mut col = match (ours, theirs) {
             (Some(c), _) => c,
-            (None, Some(t)) => Column::filled(t.zero(), na),
+            (None, Some(t)) => t.blank(na),
             (None, None) => continue,
         };
         match theirs {
             Some(t) => col.append(t, nb),
             None => {
-                let z = Column::filled(col.zero(), nb);
+                let z = col.blank(nb);
                 col.append(&z, nb);
             }
         }
@@ -1203,6 +1318,12 @@ pub struct Geometry {
     /// A density grid (Volume Cube, Points/Mesh to Volume); rendered by
     /// meshing it with Volume to Mesh.
     pub volume: Option<super::volume::Volume>,
+    /// Attributes of the geometry as a whole — Houdini's detail attributes:
+    /// each a column of one value. Wrangles read and write them (`detail`,
+    /// `setdetailattrib`, `@name` in a Detail wrangle); a node that changes
+    /// a geometry keeps them, and one that makes a new geometry starts
+    /// without any.
+    pub detail: Attributes,
 }
 
 impl Column {
@@ -1215,6 +1336,7 @@ impl Column {
             Column::Vector(v) => v.addr(),
             Column::Color(v) => v.addr(),
             Column::Rotation(v) => v.addr(),
+            Column::Data(_, v) => v.addr(),
         }
     }
 }
@@ -1294,6 +1416,10 @@ impl Geometry {
                 (Arc::as_ptr(r) as usize, r.fingerprint()?).hash(&mut h);
             }
             hash_attributes(&i.attributes, &mut h);
+        }
+        if !self.detail.is_empty() {
+            5u8.hash(&mut h);
+            hash_attributes(&self.detail, &mut h);
         }
         Some(h.finish())
     }

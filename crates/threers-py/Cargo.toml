@@ -28,6 +28,9 @@ headless = []
 physics = ["dep:threers-physics"]
 # Finite and boundary element analysis (threers-fem): `FemModel`, `FemSurface`.
 fem = ["dep:threers-fem"]
+# Solids and their files (STEP, SAT, IGES, DWG), skeletons, bent pictures,
+# sculpting and fire: `Solid`, `Design`, `Dwg`, `Skeleton`, `Puppet`, `Fire`.
+studio = ["threers/sat", "threers/iges", "threers/dwg", "threers/sealed"]
 # Tweens / springs / cinematic helpers.
 animation = ["dep:threers-animation"]
 # `.usda` / `.usdc` / `.usdz` in `Scene.load` (pure Rust; compile time only).

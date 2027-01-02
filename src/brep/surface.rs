@@ -1465,6 +1465,13 @@ impl Affine {
         }
         Some(s)
     }
+
+    /// As [`Self::uniform_scale`], exactly 1 for what only turns and moves: an
+    /// f32 matrix is off by more than that.
+    pub(crate) fn size(&self) -> Option<f64> {
+        let s = self.uniform_scale()?;
+        Some(if (s - 1.0).abs() < 1e-6 { 1.0 } else { s })
+    }
 }
 
 #[cfg(test)]

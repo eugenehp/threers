@@ -33,6 +33,10 @@
 //! it did before the feature existed. That is the plan's safety property, and it
 //! is what makes it safe to attach provenance to primitives by default.
 
+// The STEP reader uses it as well as the SAT one; `sat` turns `step` on.
+#[cfg(feature = "step")]
+#[cfg_attr(not(feature = "sat"), allow(dead_code))]
+pub(crate) mod assemble;
 #[cfg(feature = "brep-kernel")]
 pub mod blend;
 pub mod body;
@@ -45,15 +49,25 @@ pub mod fuse;
 // Plain `brep` needs it too: `Body::refine_edges` settles points on the
 // intersection of two faces.
 pub mod intersect;
+#[cfg(feature = "brep-csg")]
+pub(crate) mod net;
+#[cfg(feature = "brep-csg")]
+pub(crate) mod patch;
 #[cfg(feature = "brep-kernel")]
 pub mod planar;
 pub mod primitives;
 pub mod provenance;
 pub mod retessellate;
+#[cfg(feature = "brep-kernel")]
+mod roll;
 pub mod settings;
+#[cfg(feature = "brep-kernel")]
+pub mod sew;
 pub mod stitch;
 pub mod surface;
 pub mod table;
+#[cfg(feature = "brep-kernel")]
+pub mod topo;
 
 #[cfg(feature = "brep-kernel")]
 pub use blend::BlendDeclined;
@@ -62,6 +76,10 @@ pub use body::{Body, BodyReport, Defect, Face, Shell, TrimLoop};
 pub use boolean::{BooleanOp, Declined};
 pub use check::Tangle;
 pub use curve3d::Curve3d;
+#[cfg(feature = "brep-kernel")]
+pub use fuse::enclose::{enclose, EncloseError, Enclosed};
+#[cfg(feature = "brep-kernel")]
+pub use fuse::onto::{project_onto, pull_onto, OnFace, OntoError, Through};
 #[cfg(feature = "brep-csg")]
 pub use intersect::{march, ssi, SsiResult};
 pub use provenance::{
@@ -69,7 +87,13 @@ pub use provenance::{
     FitReport, UvReport,
 };
 pub use retessellate::{retessellate, RetessellationReport};
+#[cfg(feature = "brep-kernel")]
+pub use roll::RollError;
 pub use settings::{settings, with_settings, ChamferCorner, Settings};
+#[cfg(feature = "brep-kernel")]
+pub use sew::{sew, SewError, SewOptions, Sewn};
 pub use stitch::{densify_to, patch_boundaries, Boundary};
 pub use surface::Surface;
 pub use table::{triangle_count, triangle_indices, triangle_vertices, SurfaceTable};
+#[cfg(feature = "brep-kernel")]
+pub use topo::{Topo, TopoDefect, TopoError};

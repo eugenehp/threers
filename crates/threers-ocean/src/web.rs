@@ -1,7 +1,7 @@
 //! The browser shell: canvas → WebGPU surface → `requestAnimationFrame`.
 //!
 //! This is the only part of the demo that is web-specific. It does what the
-//! native example's winit loop does — make a surface, build the world, pump
+//! native example's window loop does — make a surface, build the world, pump
 //! frames, feed the orbit controls — with the platform's own primitives.
 
 use std::cell::RefCell;
@@ -447,7 +447,7 @@ fn install_input(
         let ev = PointerEvent {
             dx: 0.0,
             dy: 0.0,
-            // Browsers report wheel deltas an order larger than winit's lines.
+            // Browsers report wheel deltas an order larger than a window's lines.
             wheel: -e.delta_y() as f32 * 0.6,
             rotating: false,
             panning: false,

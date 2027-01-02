@@ -1,10 +1,14 @@
 //! Asset loaders. Hand-written parsers, zero binary-crate deps.
 
 pub mod alembic;
+pub mod bvh;
+pub mod c3d;
 pub mod cff;
 mod collada;
 pub mod deflate;
 pub mod draco;
+#[cfg(feature = "dwg")]
+pub mod dwg;
 mod dxf;
 mod exr;
 mod exr_codec;
@@ -22,6 +26,7 @@ pub mod materialx;
 pub mod meshopt;
 mod obj;
 mod ply;
+pub mod psd;
 mod stl;
 #[cfg(feature = "usd")]
 pub mod usd;
@@ -46,6 +51,8 @@ pub(crate) fn gdef_store<'a>(
     let at = gpos::gdef_var_store(gdef, 0)?;
     ttf_var::ItemVariationStore::new(gdef, at, coords)
 }
+#[cfg(all(not(threers_lean), feature = "three-dm"))]
+pub mod rhino;
 #[cfg(not(threers_lean))]
 pub mod robot;
 pub mod shape;
@@ -71,6 +78,7 @@ pub use gltf_write::{
 };
 pub use ktx2::{Ktx2, Ktx2Error};
 pub use meshopt::MeshoptError;
+pub use psd::{parse_psd, Psd, PsdAdjustment, PsdError, PsdLayer, PsdMask};
 /// The three.js r165 `GLTFLoader` port the one-call API above is built on.
 pub mod gltf_parser {
     pub use super::gltf::{

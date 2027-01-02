@@ -17,7 +17,8 @@
 //! assert!(geometry.instances.unwrap().len() > 30);
 //! ```
 
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::curve_types::{CurveType, HandleSide, HandleType};
@@ -34,7 +35,9 @@ use crate::loaders::typeface::Font;
 use crate::math::{Matrix4, Vector3};
 
 mod cache;
+mod layers;
 mod parity;
+mod solvers;
 
 pub use cache::{EvalCache, NodeStats};
 
@@ -610,7 +613,7 @@ impl Eval<'_> {
                 Field::group(pattern).map_err(|e| format!("{} ({}): {e}", node.id, node.kind))?;
             inputs.insert("Selection".into(), Resolved::Socket(Socket::Field(f)));
         }
-        let inputs = Inputs(inputs);
+        let inputs = Inputs::new(inputs);
         let outputs = match node.kind.as_str() {
             "Group" => self.call_group(&inputs, &node.id),
             "Repeat" => self.repeat(&inputs, &node.id),
@@ -639,6 +642,7 @@ impl Eval<'_> {
             }
             kind => evaluate_node(kind, &inputs),
         }
+        .and_then(|out| inputs.check().map(|()| out))
         .map_err(|e| format!("{} ({}): {e}", node.id, node.kind))?;
         cache.insert(node.id.clone(), outputs);
         Ok(())
@@ -1430,9 +1434,32 @@ enum Resolved {
 }
 
 /// A node's resolved inputs, read with Blender's defaults.
-struct Inputs(BTreeMap<String, Resolved>);
+struct Inputs(BTreeMap<String, Resolved>, RefCell<Asked>);
+
+/// What a node asked of its inputs that are fields.
+#[derive(Default)]
+struct Asked {
+    /// Read as fields.
+    fields: BTreeSet<String>,
+    /// Read as one value, but varying from element to element.
+    varying: BTreeSet<String>,
+}
 
 impl Inputs {
+    fn new(inputs: BTreeMap<String, Resolved>) -> Self {
+        Inputs(inputs, RefCell::default())
+    }
+
+    /// An error where a setting was given a field: it has no one value to
+    /// use, and the node has gone on with its default.
+    fn check(&self) -> Result<(), String> {
+        let asked = self.1.borrow();
+        match asked.varying.difference(&asked.fields).next() {
+            Some(name) => Err(format!("{name:?} must be a value, not a field")),
+            None => Ok(()),
+        }
+    }
+
     fn geometry(&self, name: &str) -> Geometry {
         match self.0.get(name) {
             Some(Resolved::Socket(Socket::Geometry(g))) => (**g).clone(),
@@ -1451,7 +1478,10 @@ impl Inputs {
 
     fn field(&self, name: &str, default: Field) -> Field {
         match self.0.get(name) {
-            Some(Resolved::Socket(Socket::Field(f))) => f.clone(),
+            Some(Resolved::Socket(Socket::Field(f))) => {
+                self.1.borrow_mut().fields.insert(name.into());
+                f.clone()
+            }
             _ => default,
         }
     }
@@ -1483,12 +1513,17 @@ impl Inputs {
         matches!(self.0.get(name), Some(Resolved::Socket(_)))
     }
 
-    /// A constant input's value (a node's own setting, not a field).
+    /// The value of a node's own setting: a constant, or worked out by
+    /// other nodes from nothing that varies between elements.
     fn value(&self, name: &str) -> Option<Value> {
-        match self.0.get(name) {
-            Some(Resolved::Socket(Socket::Field(Field::Constant(v)))) => Some(*v),
-            _ => None,
+        let Some(Resolved::Socket(Socket::Field(f))) = self.0.get(name) else {
+            return None;
+        };
+        let v = super::eval::uniform(f);
+        if v.is_none() {
+            self.1.borrow_mut().varying.insert(name.into());
         }
+        v
     }
 
     fn float(&self, name: &str, default: f32) -> f32 {
@@ -1590,14 +1625,13 @@ fn wrangle(kind: &str, i: &Inputs, step: Option<(f32, i32, f32)>) -> Result<Geom
             continue;
         }
         match input {
-            Resolved::Socket(Socket::Field(Field::Constant(v))) => {
-                channels.values.insert(name.clone(), *v);
+            Resolved::Socket(Socket::Field(f)) => {
+                let v = super::eval::uniform(f)
+                    .ok_or_else(|| format!("parameter {name:?} must be a value, not a field"))?;
+                channels.values.insert(name.clone(), v);
             }
             Resolved::Name(text) => {
                 channels.strings.insert(name.clone(), text.clone());
-            }
-            Resolved::Socket(Socket::Field(_)) => {
-                return Err(format!("parameter {name:?} must be a value, not a field"))
             }
             _ => {}
         }
@@ -1681,6 +1715,12 @@ fn handle_side(i: &Inputs) -> HandleSide {
 /// One node, by Blender's name, on its inputs.
 fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
     if let Some(outputs) = parity::evaluate(kind, i) {
+        return outputs;
+    }
+    if let Some(outputs) = layers::evaluate(kind, i) {
+        return outputs;
+    }
+    if let Some(outputs) = solvers::evaluate(kind, i) {
         return outputs;
     }
     let sel = || i.field("Selection", Field::from(true));
@@ -3047,6 +3087,52 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
                 ),
             )
         }
+        "SplineWrap" | "CurveDeform" => geo(
+            "Geometry",
+            nodes::spline_wrap(
+                &i.geometry("Geometry"),
+                &i.geometry("Curve"),
+                Axis::from_name(&i.name("Axis", "X")).ok_or("no such axis")?,
+                i.float("Offset", 0.0),
+                i.float("Size", 1.0),
+                &fv("Factor", 1.0),
+            ),
+        ),
+        "Jiggle" => geo(
+            "Geometry",
+            nodes::jiggle(
+                &i.geometry("Geometry"),
+                &i.geometry("Previous"),
+                i.float("Stiffness", 60.0),
+                i.float("Damping", 4.0),
+                i.float("Delta Time", 1.0 / 24.0),
+                &fv("Factor", 1.0),
+            ),
+        ),
+        "Collision" | "CollisionDeformer" => geo(
+            "Geometry",
+            nodes::collision(
+                &i.geometry("Geometry"),
+                &i.geometry("Collider"),
+                i.float("Offset", 0.0),
+                &fv("Factor", 1.0),
+            ),
+        ),
+        "Wind" => geo(
+            "Geometry",
+            nodes::wind(
+                &i.geometry("Geometry"),
+                i.vector("Direction", Vector3::new(0.0, 0.0, 1.0)),
+                Axis::from_name(&i.name("Axis", "X")).ok_or("no such axis")?,
+                i.float("Amplitude", 0.1),
+                i.float("Wavelength", 1.0),
+                i.float("Speed", 1.0),
+                i.float("Time", 0.0),
+                i.float("Turbulence", 0.0),
+                i.bool("Flag", true),
+                &fv("Factor", 1.0),
+            ),
+        ),
         "Explode" => geo(
             "Mesh",
             nodes::explode(
@@ -3200,6 +3286,55 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             };
             geo("Instances", out)
         }
+        "TimeEffector" | "InheritanceEffector" | "SoundEffector" | "DelayEffector" => {
+            let change = Change {
+                position: i.vector("Position", Vector3::ZERO),
+                rotation: i.vector("Rotation", Vector3::ZERO),
+                scale: i.vector("Scale", Vector3::ONE),
+            };
+            let (g, strength) = (i.geometry("Instances"), fv("Strength", 1.0));
+            let out = match kind {
+                "TimeEffector" => {
+                    nodes::time_effector(&g, &change, i.float("Time", 0.0), &strength)
+                }
+                "InheritanceEffector" => {
+                    nodes::inheritance_effector(&g, &i.geometry("Source"), &strength)
+                }
+                "SoundEffector" => {
+                    // The bands: the points' `level`, or their heights.
+                    let spectrum = i.geometry("Spectrum");
+                    let bands: Vec<f32> = match spectrum.points.as_ref() {
+                        Some(p) => match p.attributes.get("level") {
+                            Some(super::geometry::Column::Float(l)) => l.to_vec(),
+                            _ => p.positions.iter().map(|p| p.y).collect(),
+                        },
+                        None => Vec::new(),
+                    };
+                    nodes::sound_effector(&g, &change, &bands, &strength)
+                }
+                _ => nodes::delay_effector(
+                    &g,
+                    &i.geometry("Previous"),
+                    if i.name("Mode", "Blend") == "Spring" {
+                        super::mograph::DelayMode::Spring
+                    } else {
+                        super::mograph::DelayMode::Blend
+                    },
+                    i.float("Amount", 0.25),
+                    i.float("Delta Time", 1.0 / 24.0),
+                    &strength,
+                ),
+            };
+            geo("Instances", out)
+        }
+        "Tracer" => geo(
+            "Curves",
+            nodes::tracer(
+                &i.geometry("Geometry"),
+                &i.geometry("Previous"),
+                i.count("Length", 48)?,
+            ),
+        ),
         "TargetEffector" => geo(
             "Instances",
             nodes::target_effector(
@@ -3818,6 +3953,42 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             ),
         ),
         // More mesh operations.
+        "Knife" | "LoopCut" => {
+            let mesh = i.geometry("Mesh");
+            let out = if kind == "Knife" {
+                nodes::knife(
+                    &mesh,
+                    i.vector("Origin", Vector3::ZERO),
+                    i.vector("Normal", Vector3::UP),
+                    &sel(),
+                )
+            } else {
+                nodes::loop_cut(&mesh, &sel(), i.count("Cuts", 1)?, i.float("Position", 0.5))
+            };
+            vec![
+                ("Mesh".to_string(), Socket::Geometry(Box::new(out))),
+                ("Cut".to_string(), Socket::Field(Field::attribute("cut"))),
+            ]
+        }
+        "EdgeSlide" => geo(
+            "Mesh",
+            nodes::edge_slide(&i.geometry("Mesh"), &sel(), i.float("Amount", 0.5)),
+        ),
+        "Bridge" => vec![
+            (
+                "Mesh".to_string(),
+                Socket::Geometry(Box::new(nodes::bridge(
+                    &i.geometry("Mesh"),
+                    &sel(),
+                    i.count("Segments", 1)?,
+                    i.int("Twist", 0),
+                )?)),
+            ),
+            (
+                "Bridge".to_string(),
+                Socket::Field(Field::attribute("bridge")),
+            ),
+        ],
         "Bevel" => vec![
             (
                 "Mesh".to_string(),
@@ -3886,7 +4057,10 @@ fn data_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
     let tree = |name: &str, default: Option<Value>| -> DataTree {
         match i.0.get(name) {
             Some(Resolved::Socket(Socket::Data(t))) => (**t).clone(),
-            Some(Resolved::Socket(Socket::Field(Field::Constant(v)))) => DataTree::item(*v),
+            Some(Resolved::Socket(Socket::Field(_))) => match i.value(name) {
+                Some(v) => DataTree::item(v),
+                None => DataTree::default(),
+            },
             _ => default.map(DataTree::item).unwrap_or_default(),
         }
     };

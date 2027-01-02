@@ -129,7 +129,7 @@ jobs:
         run: >
           npx napi build --platform --release
           --target ${{ matrix.settings.target }}
-          --features headless,physics,animation,fem
+          --features headless,physics,animation,fem,studio
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -241,7 +241,7 @@ jobs:
         run: |
           rm -rf dist
           maturin build --release \
-            --features headless,physics,animation,fem \
+            --features headless,physics,animation,fem,studio \
             --target ${{ matrix.target }} \
             ${{ contains(matrix.target, 'linux') && '--zig' || '' }} \
             -o dist

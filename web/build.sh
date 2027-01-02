@@ -240,6 +240,10 @@ if [ -z "$VARIANT" ]; then
         FEATURE_LIST+=("nurbs")
         echo "    (nurbs feature enabled — NurbsCurve/NurbsSurface/NurbsGeometry)"
     fi
+    if [ "${STUDIO:-}" = "1" ]; then
+        FEATURE_LIST+=("studio-js")
+        echo "    (studio-js feature enabled — Solid/Design/Dwg, rigFit, Puppet, Sculpt, Fire)"
+    fi
     if [ "${RLX:-}" = "1" ]; then
         FEATURE_LIST+=("rlx")
         echo "    (rlx feature enabled — rlxConvolve/rlxSmoothMesh/rlxFitGrade/rlxPalette)"

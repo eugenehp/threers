@@ -1,4 +1,4 @@
-//! Parity scene `colored-dir` — native Rust (winit + wgpu).
+//! Parity scene `colored-dir` — native Rust (threers::window + wgpu).
 //!
 //! Generated from `tests/parity/scenes/threers-colored-dir.html`.
 //! Compare with the JavaScript tab above; adjust imports before copying to `examples/`.
@@ -14,7 +14,7 @@ use threers::{
     SphereGeometry, StandardMaterial, Vector3,
 };
 
-use winit::event::{Event, WindowEvent};
+use threers::window::event::{Event, WindowEvent};
 
 fn main() {
     env_logger::init();
@@ -22,9 +22,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — colored-dir")
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(800, 600));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

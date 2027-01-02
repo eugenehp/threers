@@ -1,6 +1,6 @@
 //! The browser shell: canvas → WebGPU surface → `requestAnimationFrame`.
 //!
-//! What the native example's winit loop does, with the platform's own
+//! What the native example's window loop does, with the platform's own
 //! primitives. The page fetches the model and passes the bytes in; keys and
 //! buttons are the page's, and call the [`Quadruped`] handle.
 
@@ -376,7 +376,7 @@ fn install_input(
         let mut s = a.borrow_mut();
         let viewport = (s.config.width as f32, s.config.height as f32);
         let ev = PointerEvent {
-            // Browsers report wheel deltas an order larger than winit's lines.
+            // Browsers report wheel deltas an order larger than a window's lines.
             wheel: -e.delta_y() as f32 * 0.6,
             ..Default::default()
         };

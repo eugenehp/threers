@@ -110,9 +110,10 @@ impl Volume {
     pub fn index_range(&self, min: Vector3, max: Vector3) -> Result<([i64; 3], [i64; 3]), String> {
         let lo = self.index_of(min);
         let hi = self.index_of(max);
+        // Infinite bounds are the ends of `i64` here.
         let n = (0..3)
-            .map(|a| (hi[a] - lo[a] + 1).max(0) as u128)
-            .product::<u128>();
+            .map(|a| hi[a].saturating_sub(lo[a]).saturating_add(1).max(0) as u128)
+            .fold(1, u128::saturating_mul);
         if n > MAX_VOXELS as u128 {
             return Err(format!(
                 "{n} voxels at size {}; at most {MAX_VOXELS}",

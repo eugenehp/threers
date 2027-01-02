@@ -57,6 +57,7 @@
 //! ([`HairGuide`], [`HairStrands::follow_guides`](strands::HairStrands::follow_guides)) and a comb
 //! ([`HairStrands::comb`](strands::HairStrands::comb)).
 
+pub mod dynamics;
 pub mod groom;
 pub mod strands;
 pub use groom::HairGuide;

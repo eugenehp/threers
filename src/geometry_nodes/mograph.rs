@@ -493,3 +493,237 @@ pub fn push_apart(geometry: &Geometry, radius: f32, iterations: u32, strength: &
         .collect();
     g
 }
+
+/// Time effector: the change made again every second — a clone turns, moves
+/// or grows on as `time` (seconds) goes by.
+pub fn time_effector(
+    geometry: &Geometry,
+    change: &Change,
+    time: f32,
+    strength: &Field,
+) -> Geometry {
+    each_instance(geometry, strength, &|p, q, s, w, _| {
+        apply(p, q, s, change, w * time)
+    })
+}
+
+/// Where the elements of a geometry are: its instances' transforms, or its
+/// points as transforms without turn or size.
+fn transforms_of(geometry: &Geometry) -> Vec<Matrix4> {
+    if let Some(i) = geometry.instances.as_ref().filter(|i| !i.is_empty()) {
+        return i.transforms.to_vec();
+    }
+    super::sample::all_positions(geometry)
+        .into_iter()
+        .map(Matrix4::translation)
+        .collect()
+}
+
+fn mix(
+    a: (Vector3, Quaternion, Vector3),
+    b: (Vector3, Quaternion, Vector3),
+    t: f32,
+) -> (Vector3, Quaternion, Vector3) {
+    (a.0.lerp(b.0, t), a.1.slerp(b.1, t), a.2.lerp(b.2, t))
+}
+
+/// Inheritance effector: each clone takes the place, turn and size of the
+/// element of `source` with its number (its instances, or its points; round
+/// again where there are fewer), as far as `strength` says.
+pub fn inheritance_effector(geometry: &Geometry, source: &Geometry, strength: &Field) -> Geometry {
+    let from = transforms_of(source);
+    if from.is_empty() {
+        return geometry.clone();
+    }
+    each_instance(geometry, strength, &|p, q, s, w, i| {
+        mix(
+            (p, q, s),
+            decompose(&from[i % from.len()]),
+            w.clamp(0.0, 1.0),
+        )
+    })
+}
+
+/// How the clones of a [`delay_effector`] catch up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DelayMode {
+    /// Each frame a clone goes part of the way that is left: half of it in
+    /// `amount` seconds.
+    Blend,
+    /// A clone is drawn to its place as by a spring that swings once in
+    /// `amount` seconds, and overshoots before it settles.
+    Spring,
+}
+
+/// The attribute [`delay_effector`] keeps each clone's speed in.
+pub const DELAY_VELOCITY: &str = "delay_velocity";
+
+/// Delay effector: clones that lag behind where the cloner and the other
+/// effectors put them. `geometry` is this frame's clones; `previous` is what
+/// this gave for the last frame — the state of a Simulation zone. `strength`
+/// is how much of the lag a clone keeps: 0 puts it in its place at once.
+///
+/// Where `previous` has not the same number of clones, they start in place.
+pub fn delay_effector(
+    geometry: &Geometry,
+    previous: &Geometry,
+    mode: DelayMode,
+    amount: f32,
+    dt: f32,
+    strength: &Field,
+) -> Geometry {
+    let was = previous.instances.as_ref();
+    let n = geometry.instances.as_ref().map_or(0, |i| i.len());
+    let was = was.filter(|w| w.len() == n);
+    let speeds: Option<Vec<Vector3>> = was.and_then(|w| match w.attributes.get(DELAY_VELOCITY) {
+        Some(Column::Vector(v)) if v.len() == n => Some(v.to_vec()),
+        _ => None,
+    });
+    let (amount, dt) = (amount.max(1e-6), dt.max(0.0));
+    let new_speeds = std::cell::RefCell::new(vec![Vector3::ZERO; n]);
+    let mut g = each_instance(geometry, strength, &|p, q, s, w, i| {
+        let Some(was) = was else {
+            return (p, q, s);
+        };
+        let old = decompose(&was.transforms[i]);
+        let share = 1.0 - 0.5f32.powf(dt / amount);
+        let now = match mode {
+            DelayMode::Blend => mix(old, (p, q, s), share),
+            DelayMode::Spring => {
+                let k = (std::f32::consts::TAU / amount).powi(2);
+                let c = 2.0 * 0.35 * k.sqrt();
+                let steps = ((dt * (k.sqrt() + c) / 0.5).ceil() as usize).clamp(1, 256);
+                let h = dt / steps as f32;
+                let (mut x, mut v) = (old.0, speeds.as_ref().map_or(Vector3::ZERO, |v| v[i]));
+                for _ in 0..steps {
+                    v = v + ((p - x) * k - v * c) * h;
+                    x = x + v * h;
+                }
+                new_speeds.borrow_mut()[i] = v;
+                let turned = mix(old, (p, q, s), share);
+                (x, turned.1, turned.2)
+            }
+        };
+        mix((p, q, s), now, w.clamp(0.0, 1.0))
+    });
+    if let Some(inst) = &mut g.instances {
+        inst.attributes.insert(
+            DELAY_VELOCITY.into(),
+            Column::Vector(new_speeds.into_inner().into()),
+        );
+    }
+    g
+}
+
+/// How loud a sound is in each of `bands` bands of pitch, low to high, each
+/// an equal step in pitch wide: for a [`sound_effector`]. `samples` are a
+/// moment of one channel, from −1 to 1 — about a thousand is a good moment —
+/// and a steady tone at full height gives about 1 in its band.
+pub fn spectrum(samples: &[f32], bands: usize) -> Vec<f32> {
+    let n = samples.len().next_power_of_two().max(8);
+    let mut data: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let s = samples.get(i).copied().unwrap_or(0.0);
+            // A Hann window, so that a tone between two bins does not smear.
+            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos();
+            (f64::from(s) * w, 0.0)
+        })
+        .collect();
+    crate::utils::fft::fft(&mut data, false);
+    let half = n / 2;
+    // The window halves a tone's height, and it is in two bins' halves.
+    let size = |i: usize| (data[i].0.hypot(data[i].1) * 4.0 / n as f64) as f32;
+    // Where each band starts: the same number, whichever band asks.
+    let edge = |b: usize| {
+        let at = (half as f32).powf(b as f32 / bands.max(1) as f32);
+        (at.round() as usize).clamp(1, half - 1)
+    };
+    (0..bands)
+        .map(|b| {
+            let lo = edge(b);
+            let hi = edge(b + 1).clamp(lo + 1, half);
+            (lo..hi).map(size).fold(0.0, f32::max)
+        })
+        .collect()
+}
+
+/// Bands of loudness as points, for a node tree's `SoundEffector`: one point
+/// a band, with the loudness as its height and as its `level`.
+pub fn spectrum_points(bands: &[f32]) -> Geometry {
+    let positions: Vec<Vector3> = bands
+        .iter()
+        .enumerate()
+        .map(|(i, b)| Vector3::new(i as f32, *b, 0.0))
+        .collect();
+    let mut points = super::geometry::PointCloud {
+        positions: positions.into(),
+        ..Default::default()
+    };
+    points
+        .attributes
+        .insert("level".into(), Column::Float(bands.to_vec().into()));
+    Geometry::from_points(points)
+}
+
+/// Sound effector: the change made as far as a sound is loud. The clones are
+/// spread over `bands` ([`spectrum`]) in their order, the first at the lowest
+/// band, each between two bands taking a mix of them.
+pub fn sound_effector(
+    geometry: &Geometry,
+    change: &Change,
+    bands: &[f32],
+    strength: &Field,
+) -> Geometry {
+    let n = geometry.instances.as_ref().map_or(0, |i| i.len());
+    each_instance(geometry, strength, &|p, q, s, w, i| {
+        let level = match bands.len() {
+            0 => 0.0,
+            1 => bands[0],
+            m => {
+                let at = if n > 1 {
+                    i as f32 / (n - 1) as f32
+                } else {
+                    0.0
+                } * (m - 1) as f32;
+                let k = (at.floor() as usize).min(m - 2);
+                bands[k] + (bands[k + 1] - bands[k]) * (at - k as f32)
+            }
+        };
+        apply(p, q, s, change, w * level)
+    })
+}
+
+/// Tracer: the paths the elements of a geometry have taken, as curves — one
+/// for each instance, or for each point where there are no instances.
+/// `previous` is what this gave for the last frame (the state of a
+/// Simulation zone); each call adds where the elements are now and drops
+/// what is older than `length` places. Where `previous` has not a curve for
+/// each element, the paths start here.
+pub fn tracer(geometry: &Geometry, previous: &Geometry, length: u32) -> Geometry {
+    let now: Vec<Vector3> = transforms_of(geometry)
+        .iter()
+        .map(|m| Vector3::new(m.elements[12], m.elements[13], m.elements[14]))
+        .collect();
+    let length = length.max(1) as usize;
+    let old = previous
+        .curves
+        .as_ref()
+        .filter(|c| c.curves_len() == now.len());
+    let mut positions = Vec::new();
+    let mut offsets = vec![0u32];
+    for (i, p) in now.iter().enumerate() {
+        if let Some(c) = old {
+            let r = c.points(i);
+            let keep = r.len().min(length - 1);
+            positions.extend_from_slice(&c.positions[r.end - keep..r.end]);
+        }
+        positions.push(*p);
+        offsets.push(positions.len() as u32);
+    }
+    Geometry::from_curves(super::geometry::Curves {
+        positions: positions.into(),
+        curve_offsets: offsets.into(),
+        cyclic: vec![false; now.len()].into(),
+        ..Default::default()
+    })
+}

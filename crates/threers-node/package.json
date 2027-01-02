@@ -25,8 +25,8 @@
   ],
   "scripts": {
     "artifacts": "napi artifacts",
-    "build": "napi build --platform --release --features headless,physics,animation,fem",
-    "build:debug": "napi build --platform --features headless,physics,animation,fem",
+    "build": "napi build --platform --release --features headless,physics,animation,fem,studio",
+    "build:debug": "napi build --platform --features headless,physics,animation,fem,studio",
     "test": "node --test test/*.test.mjs",
     "pack": "bash ../../scripts/release-all.sh pack",
     "prepublishOnly": "napi pre-publish -t npm --skip-optional-publish",

@@ -1,5 +1,5 @@
 //! A window drawn on a thread of its own: the event loop stays on the main
-//! thread, as winit requires, and a second thread owns the
+//! thread, as systems require, and a second thread owns the
 //! [`WindowRenderer`], lays out and draws (a [`Ui`](crate::ui::Ui) and its
 //! [`UiPass`](super::UiPass), a scene, both) and presents. A busy event loop
 //! no longer holds up frames, and a slow frame no longer holds up the event
@@ -57,14 +57,10 @@
 //! frame. The thread resizes the renderer itself before it passes on
 //! `Resized`, and it turns `RedrawRequested` into a [`ThreadEvent::Redraw`].
 //!
-//! Don't call [`Window`] getters (`inner_size`, `scale_factor`, ...) on the
-//! thread. On macOS each one waits for the main thread, which deadlocks if the
-//! main thread is waiting for this one, as it does in
-//! [`WindowThread::close`]. Use [`ThreadControl::size`] and
-//! [`ThreadControl::scale_factor`], which follow the forwarded events.
-//! [`Window::request_redraw`] only queues, so it is safe. Dropping the last
-//! reference to the window waits too, so [`WindowThread`] keeps one until the
-//! thread ends. Don't pass clones on to threads that may outlive it.
+//! The [`Window`]'s methods may be called on the thread: none waits for the
+//! main one. Take the size and scale to draw at from [`ThreadControl::size`]
+//! and [`ThreadControl::scale_factor`], which follow the forwarded events;
+//! the window's own may already be those of a later one.
 //!
 //! The window's renderer must be on the wgpu backend. The native Metal
 //! window cannot leave the main thread.
@@ -74,8 +70,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use winit::event::WindowEvent;
-use winit::window::Window;
+use crate::window::event::WindowEvent;
+use crate::window::Window;
 
 use super::WindowRenderer;
 
@@ -123,9 +119,7 @@ impl ThreadControl {
         &mut self.renderer
     }
 
-    /// The window, for calls that only queue work for the main thread, such
-    /// as [`Window::request_redraw`] and `set_cursor_icon`. Don't call its
-    /// getters; see the [module docs](self).
+    /// The window: to ask for a redraw, set its title or its cursor.
     pub fn window(&self) -> &Arc<Window> {
         &self.window
     }
@@ -191,8 +185,7 @@ pub struct WindowThread {
     /// Disconnects when the thread ends, however it ends.
     done: Receiver<()>,
     thread: Option<JoinHandle<()>>,
-    /// Held so the thread never drops the last reference: on macOS a
-    /// `Window`'s drop waits for the main thread.
+    /// Open as long as its thread draws.
     _window: Arc<Window>,
 }
 

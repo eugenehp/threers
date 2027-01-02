@@ -24,8 +24,8 @@ use threers::lights::{DirectionalLight, Light, PointLight};
 use threers::prelude::*;
 use threers::renderer::WindowRenderer;
 
-use winit::event::{ElementState, Event, WindowEvent};
-use winit::keyboard::Key;
+use threers::window::event::{ElementState, Event, WindowEvent};
+use threers::window::keyboard::Key;
 
 /// The shapes, by index into the scene, and how fast each turns.
 struct Shapes(Vec<(ObjectId, f32)>);
@@ -169,9 +169,9 @@ fn write_png(out: &str) {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — silhouette specular: fade on (F toggles)")
-        .with_inner_size(winit::dpi::LogicalSize::new(1100, 500));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1100, 500));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         let (mut scene, shapes) = scene();

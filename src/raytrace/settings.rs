@@ -243,8 +243,12 @@ pub struct RaytraceSettings {
     /// Shutter interval as a fraction of the frame (`0..=1`). Each sample jitters
     /// the camera within this window for motion blur. `0` disables.
     pub motion_blur_shutter: f32,
-    /// When adaptive sampling is on, steer leftover budget toward pixels that
-    /// have not converged yet instead of issuing no-ops.
+    /// The order the CPU backend spends an adaptive batch in when
+    /// [`Self::camera_beams`] is off: pixels at random rather than one after
+    /// another. The film is the same either way, a pixel taking at most the
+    /// batch's samples and stopping once converged, so beams and the GPU
+    /// kernel ignore it. To put work only where noise remains, use
+    /// [`super::RaytraceRenderer::accumulate_unconverged_tiles`].
     pub sample_redistribution: bool,
     /// Only lights whose layers intersect this mask are collected.
     pub light_layers: Layers,
@@ -296,6 +300,21 @@ pub struct RaytraceSettings {
     /// lights render; on by default, as in Cycles. Off, the old global
     /// choice: the same image, with the noise of that choice.
     pub light_tree: bool,
+    /// Trace line segments as round curves ([`super::curves`]): each a tube
+    /// a ray meets exactly, `line_width` across or as thick as the
+    /// geometry's `radius` attribute says at each vertex, round from every
+    /// side and joined without gaps. Hair and fine wire are then what they
+    /// are, at a box a segment and not a dozen triangles. Off by default:
+    /// lines are then two crossed flat ribbons, as before. CPU backend
+    /// only: the GPU kernel does not draw curves, and says so in its notes.
+    pub curves: bool,
+    /// Trace neighbouring pixels' camera rays together, eight to a beam
+    /// ([`super::RayBeam`]), rather than one at a time. The image is the same
+    /// either way; this is only how fast the first hit is found. The CPU
+    /// backend's: the GPU always traces a workgroup's 64 pixels together.
+    /// On by default, except on wasm
+    /// built without SIMD, where a beam has nothing to run on.
+    pub camera_beams: bool,
     /// Caustics by photon mapping ([`super::photons`]): photons shot from
     /// the lights each pass, through glass and mirrors onto what is behind
     /// them — the focused light a path tracer renders as speckle or, from a
@@ -423,6 +442,8 @@ impl Default for RaytraceSettings {
             catcher_reflections: false,
             spectral: false,
             light_tree: true,
+            curves: false,
+            camera_beams: cfg!(any(not(target_arch = "wasm32"), target_feature = "simd128")),
             caustic_photons: 0,
             sample_offset: 0,
             caustic_photon_radius: 0.0,

@@ -8,6 +8,9 @@
 
 mod action;
 mod clip;
+pub mod edit;
+#[cfg(test)]
+mod edit_tests;
 mod interpolant;
 mod mixer;
 pub mod three;

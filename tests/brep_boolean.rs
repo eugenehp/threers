@@ -2105,3 +2105,147 @@ fn a_slanted_end_cut_again() {
         1000.0 - PI * 4.0 * 3.0,
     );
 }
+
+#[test]
+fn an_ellipse_between_two_pieces_of_one_plane_stays_an_ellipse() {
+    // A rod and a block cut by the same slanted plane, then joined: the
+    // rod's end lies in the block's top, its outline an ellipse between two
+    // pieces of one plane, with the cylinder it came from gone inside the
+    // block. Cut across, the new corners on that outline are on the ellipse
+    // and not on the chords it was drawn with.
+    use threers::math::{Matrix4, Quaternion, Vector3};
+    let tolerance = 1e-3;
+    let above = Body::cuboid([40.0, 40.0, 40.0])
+        .translated([0.0, 0.0, 20.0])
+        .unwrap()
+        .transform(&Matrix4::compose(
+            Vector3::new(0.0, 0.0, 1.0),
+            Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 20f32.to_radians()),
+            Vector3::new(1.0, 1.0, 1.0),
+        ))
+        .unwrap();
+    let rod = Body::cylinder([0.0, 0.0, -6.0], [0.0, 0.0, 1.0], 2.0, 12.0)
+        .boolean(&above, BooleanOp::Difference, tolerance)
+        .unwrap();
+    let block = Body::cuboid([10.0, 10.0, 8.0])
+        .boolean(&above, BooleanOp::Difference, tolerance)
+        .unwrap();
+    let joined = rod.boolean(&block, BooleanOp::Union, tolerance).unwrap();
+    assert!(joined.is_valid_solid(tolerance));
+    // A slab off to one side, its wall crossing the outline away from any
+    // of its samples.
+    let slab = Body::cuboid([10.0, 20.0, 20.0])
+        .translated([5.0 + 0.7310, 0.0, 0.0])
+        .unwrap();
+    let cut = joined
+        .boolean(&slab, BooleanOp::Difference, tolerance)
+        .unwrap();
+    assert!(
+        cut.is_valid_solid(tolerance),
+        "{:?}",
+        cut.defects(tolerance)
+    );
+    // The corners: on the slab's wall, on the slanted plane, and a radius
+    // from the rod's axis.
+    let normal = {
+        let a = 20f64.to_radians();
+        [a.sin(), 0.0, a.cos()]
+    };
+    let corners: Vec<[f64; 3]> = cut
+        .vertices()
+        .iter()
+        .copied()
+        .filter(|p| {
+            let on_plane = (p[0] * normal[0] + (p[2] - 1.0) * normal[2]).abs() < 1e-4;
+            // `translated` carries single precision.
+            (p[0] - 0.7310).abs() < 1e-6 && on_plane && (p[0].hypot(p[1]) - 2.0).abs() < 0.05
+        })
+        .collect();
+    let near: Vec<([f64; 3], f64, f64)> = cut
+        .vertices()
+        .iter()
+        .copied()
+        .filter(|p| (p[0] - 0.7310).abs() < 1e-6)
+        .map(|p| {
+            (
+                p,
+                p[0] * normal[0] + (p[2] - 1.0) * normal[2],
+                p[0].hypot(p[1]) - 2.0,
+            )
+        })
+        .collect();
+    let top = |b: &Body| {
+        b.faces()
+            .iter()
+            .filter(|f| match &b.surfaces()[f.surface] {
+                Surface::Plane { normal: n, .. } => (n[2].abs() - normal[2]).abs() < 1e-3,
+                _ => false,
+            })
+            .count()
+    };
+    assert_eq!(
+        corners.len(),
+        2,
+        "{corners:?}; {} faces on the slant joined, {} cut; on the wall: {near:?}",
+        top(&joined),
+        top(&cut)
+    );
+    for p in corners {
+        assert!(
+            (p[0].hypot(p[1]) - 2.0).abs() < 1e-9,
+            "{p:?} is {} from the axis",
+            p[0].hypot(p[1])
+        );
+    }
+}
+
+/// A rod lying against a wall of a box from inside touches it along a line,
+/// and the rim of its end touches it at a point: within the tolerance, along
+/// a short chord. Nothing is cut there: taken for a cut, the chord stops
+/// short in the face and the boolean declines.
+#[test]
+fn a_rod_lying_against_a_wall_cuts_it_nowhere() {
+    const TOL: f64 = 1e-3;
+    // What a circle of radius `r` has beyond a line `d` from its centre.
+    let beyond = |r: f64, d: f64| r * r * (d / r).acos() - d * (r * r - d * d).sqrt();
+    let cases = [
+        // Against the top, its end inside: out through a side and the floor.
+        (
+            [4.0, 4.0, 2.0],
+            ([0.0, 0.5, -0.5], [0.0, 1.0, 0.0], 1.5, 3.0),
+            (PI * 2.25 - beyond(1.5, 0.5)) * 1.5,
+        ),
+        // Its axis in the floor, against a side along the edge the two share.
+        (
+            [3.0, 4.0, 2.0],
+            ([0.0, -1.0, -1.0], [1.0, 0.0, 0.0], 1.0, 2.0),
+            PI * 0.5 * 1.5,
+        ),
+        // Against a side all its length, out through the top.
+        (
+            [3.0, 4.0, 4.0],
+            ([1.0, -0.5, 0.0], [0.0, 0.0, 1.0], 0.5, 5.0),
+            PI * 0.25 * 2.0,
+        ),
+    ];
+    for (size, (base, axis, radius, height), common) in cases {
+        let a = Body::cuboid(size);
+        let b = Body::cylinder(base, axis, radius, height);
+        let (va, vb) = (size.iter().product::<f64>(), PI * radius * radius * height);
+        for (op, expected) in [
+            (BooleanOp::Union, va + vb - common),
+            (BooleanOp::Intersection, common),
+            (BooleanOp::Difference, va - common),
+        ] {
+            let r = a
+                .boolean(&b, op, TOL)
+                .unwrap_or_else(|e| panic!("{size:?} with a rod at {base:?}, {op:?}: {e:?}"));
+            assert!(r.is_valid_solid(TOL), "{op:?}: {:?}", r.defects(TOL));
+            let got = volume(&r, TOL);
+            assert!(
+                (got - expected).abs() < 5e-3 * expected,
+                "{size:?} with a rod at {base:?}, {op:?}: {got} for {expected}"
+            );
+        }
+    }
+}

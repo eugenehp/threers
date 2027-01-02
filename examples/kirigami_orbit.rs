@@ -15,7 +15,7 @@ use threers::{
     SphereGeometry, StandardMaterial, Vector3, KIRIGAMI_NET_VARIANT,
 };
 
-use winit::{
+use threers::window::{
     dpi::PhysicalPosition,
     event::{ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{Key, NamedKey},
@@ -58,9 +58,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — kirigami (1–9 / space)")
-        .with_inner_size(winit::dpi::LogicalSize::new(1100, 800));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1100, 800));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

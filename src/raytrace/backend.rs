@@ -15,9 +15,10 @@ use crate::core::Raycaster;
 use crate::math::Vector2;
 use crate::math::{Box3, Vector3};
 
+use super::beam::{RayBeam, BEAM_WIDTH};
 use super::camera::RtCamera;
 use super::film::{Film, Pixel};
-use super::integrator::{Integrator, Scratch};
+use super::integrator::{Integrator, PathResult, Scratch};
 use super::sampler::Rng;
 use super::scene::RaytraceScene;
 use super::settings::RaytraceSettings;
@@ -127,6 +128,27 @@ impl RenderRect {
     }
 }
 
+/// The next camera ray of pixel (x, y), and the random stream its path goes on
+/// with.
+fn camera_sample(
+    camera: &RtCamera,
+    settings: &RaytraceSettings,
+    film_w: u32,
+    film_h: u32,
+    x: u32,
+    y: u32,
+    pixel: &Pixel,
+) -> (Vector3, Vector3, Rng) {
+    let index = pixel.samples + settings.sample_offset;
+    let mut rng = Rng::for_sample(x, y, index, settings.seed);
+    rng.set_bounce(0);
+    let jitter = rng.next_2d();
+    let lens = rng.next_2d();
+    let shutter = rng.next_f32();
+    let (origin, dir) = camera.pixel_ray(x, y, film_w, film_h, jitter, lens, shutter);
+    (origin, dir, rng)
+}
+
 fn trace_one(
     integrator: &Integrator<'_>,
     camera: &RtCamera,
@@ -139,14 +161,13 @@ fn trace_one(
     extra: &mut [f32],
     scratch: &mut Scratch,
 ) {
-    let index = pixel.samples + settings.sample_offset;
-    let mut rng = Rng::for_sample(x, y, index, settings.seed);
-    rng.set_bounce(0);
-    let jitter = rng.next_2d();
-    let lens = rng.next_2d();
-    let shutter = rng.next_f32();
-    let (origin, dir) = camera.pixel_ray(x, y, film_w, film_h, jitter, lens, shutter);
+    let (origin, dir, mut rng) = camera_sample(camera, settings, film_w, film_h, x, y, pixel);
     let r = integrator.trace(origin, dir, &mut rng, scratch);
+    add_path(settings, &r, pixel, extra);
+}
+
+/// Add one path to its pixel and the pixel's extra passes.
+fn add_path(settings: &RaytraceSettings, r: &PathResult, pixel: &mut Pixel, extra: &mut [f32]) {
     pixel.add(r.radiance, r.alpha);
     pixel.add_aux(r.albedo, r.normal, r.depth);
     // The extra passes, as `settings.extra_layout()` lays them out (empty
@@ -190,6 +211,69 @@ fn extra_of<'a>(extra: &'a mut [f32], settings: &RaytraceSettings, i: usize) -> 
         &mut []
     } else {
         &mut extra[i * stride..(i + 1) * stride]
+    }
+}
+
+/// Both loops below, with the camera rays of [`BEAM_WIDTH`] neighbouring
+/// pixels traced together ([`RaytraceSettings::camera_beams`]).
+///
+/// One function does for both because they only differ in the order they visit
+/// pixels: a pixel's samples depend on its own count and nothing else, and the
+/// redistributed loop's budget is what its pixels may take at most, so it ends
+/// with every pixel converged or at `samples`, as here.
+fn render_pixels_beams(
+    integrator: &Integrator<'_>,
+    scene: &RaytraceScene,
+    camera: &RtCamera,
+    settings: &RaytraceSettings,
+    film_w: u32,
+    film_h: u32,
+    x0: u32,
+    y0: u32,
+    row_width: u32,
+    pixels: &mut [Pixel],
+    extra: &mut [f32],
+    samples: u32,
+) {
+    let mut scratch = Scratch::default();
+    let rw = row_width.max(1) as usize;
+    let columns = rw.min(film_w.saturating_sub(x0) as usize);
+    for (row, line) in pixels.chunks_mut(rw).enumerate() {
+        let y = y0 + row as u32;
+        if y >= film_h {
+            break;
+        }
+        for start in (0..columns.min(line.len())).step_by(BEAM_WIDTH) {
+            let end = (start + BEAM_WIDTH).min(columns).min(line.len());
+            for _ in 0..samples {
+                let mut beam = RayBeam::new();
+                let mut paths = [None; BEAM_WIDTH];
+                for (i, pixel) in line.iter().enumerate().take(end).skip(start) {
+                    if pixel.is_converged_with_floor(
+                        settings.adaptive_threshold,
+                        settings.adaptive_min_samples,
+                        settings.zero_variance_floor(),
+                    ) {
+                        continue;
+                    }
+                    let x = x0 + i as u32;
+                    let (origin, dir, rng) =
+                        camera_sample(camera, settings, film_w, film_h, x, y, pixel);
+                    paths[beam.len()] = Some((i, rng));
+                    beam.push(origin, dir);
+                }
+                if beam.is_empty() {
+                    break;
+                }
+                let hits = scene.intersect_beam(&beam, integrator.epsilon(), f32::INFINITY);
+                for (k, (i, mut rng)) in paths.into_iter().flatten().enumerate() {
+                    let (origin, dir) = beam.ray(k);
+                    let r = integrator.trace_with_hit(origin, dir, hits[k], &mut rng, &mut scratch);
+                    let extra = extra_of(extra, settings, row * rw + i);
+                    add_path(settings, &r, &mut line[i], extra);
+                }
+            }
+        }
     }
 }
 
@@ -449,7 +533,8 @@ fn caustic_pass(
     ))
 }
 
-/// The reference backend: plain Rust, one path at a time.
+/// The reference backend: plain Rust, one path at a time but for the camera
+/// rays, which go in beams ([`RaytraceSettings::camera_beams`]).
 ///
 /// It is the definition of correct for this module — the GPU kernel is checked
 /// against it — and it is the only backend that works everywhere, including
@@ -558,7 +643,22 @@ impl CpuBackend {
             } else {
                 &mut light_row[x0 as usize * stride..x_end as usize * stride]
             };
-            if use_redist {
+            if settings.camera_beams {
+                render_pixels_beams(
+                    &integrator,
+                    scene,
+                    camera,
+                    settings,
+                    fw,
+                    fh,
+                    x0,
+                    y,
+                    row_w,
+                    slice,
+                    light,
+                    samples,
+                );
+            } else if use_redist {
                 render_pixels_redistributed(
                     &integrator,
                     camera,
@@ -639,7 +739,22 @@ impl RaytraceBackend for CpuBackend {
 
         let render_chunk = |chunk_index: usize, pixels: &mut [Pixel], light: &mut [f32]| {
             let y0 = chunk_index * rows;
-            if use_redist {
+            if settings.camera_beams {
+                render_pixels_beams(
+                    &integrator,
+                    scene,
+                    camera,
+                    settings,
+                    width,
+                    height,
+                    0,
+                    y0 as u32,
+                    width,
+                    pixels,
+                    light,
+                    samples,
+                );
+            } else if use_redist {
                 render_pixels_redistributed(
                     &integrator,
                     camera,

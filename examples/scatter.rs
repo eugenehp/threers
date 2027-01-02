@@ -32,8 +32,8 @@ use threers::{
     PerspectiveCamera, Scene, StandardMaterial, Vector3,
 };
 
-use winit::event::{ElementState, Event, KeyEvent, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
+use threers::window::event::{ElementState, Event, KeyEvent, WindowEvent};
+use threers::window::keyboard::{Key, NamedKey};
 
 /// A lumpy boulder: a sphere pushed in and out by a few sine waves, wider
 /// than tall, sitting on the ground.
@@ -255,9 +255,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — scatter (space: new seed)")
-        .with_inner_size(winit::dpi::LogicalSize::new(960, 640));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(960, 640));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

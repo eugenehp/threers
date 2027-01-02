@@ -2657,6 +2657,139 @@
   ]
  },
  {
+  "type": "MergeVolumes",
+  "group": "Volume modules",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Max",
+     "Add"
+    ]
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "BillowVolume",
+  "group": "Volume modules",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Amplitude",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Octaves",
+    "kind": "value"
+   },
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "FrustumCropVolume",
+  "group": "Volume modules",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Camera",
+    "kind": "value"
+   },
+   {
+    "name": "Target",
+    "kind": "geometry"
+   },
+   {
+    "name": "FOV",
+    "kind": "value"
+   },
+   {
+    "name": "Aspect",
+    "kind": "value"
+   },
+   {
+    "name": "Near",
+    "kind": "value"
+   },
+   {
+    "name": "Far",
+    "kind": "value"
+   },
+   {
+    "name": "Padding",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "CoarsenVolume",
+  "group": "Volume modules",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "PruneVolume",
+  "group": "Volume modules",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Threshold",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
   "type": "SetSplineType",
   "group": "Curve types",
   "inputs": [
@@ -3527,6 +3660,151 @@
   ]
  },
  {
+  "type": "TimeEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "InheritanceEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Source",
+    "kind": "geometry"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "SoundEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Spectrum",
+    "kind": "geometry"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "DelayEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Previous",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Blend",
+     "Spring"
+    ]
+   },
+   {
+    "name": "Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "Tracer",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Previous",
+    "kind": "geometry"
+   },
+   {
+    "name": "Length",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curves"
+  ]
+ },
+ {
   "type": "SphericalField",
   "group": "Falloffs",
   "inputs": [
@@ -3624,6 +3902,1692 @@
   ],
   "outputs": [
    "Value"
+  ]
+ },
+ {
+  "type": "ShapeField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Shape",
+    "kind": "value",
+    "choices": [
+     "Sphere",
+     "Linear",
+     "Box",
+     "Cylinder",
+     "Cone",
+     "Torus",
+     "Capsule"
+    ]
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Height",
+    "kind": "value"
+   },
+   {
+    "name": "Length",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   },
+   {
+    "name": "Tube",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "PinwheelField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Start Angle",
+    "kind": "value"
+   },
+   {
+    "name": "End Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Start Transition",
+    "kind": "value"
+   },
+   {
+    "name": "End Transition",
+    "kind": "value"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "RandomField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Noise",
+     "Element"
+    ]
+   },
+   {
+    "name": "Noise Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   },
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "SoundField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Spectrum",
+    "kind": "geometry"
+   },
+   {
+    "name": "Low",
+    "kind": "value"
+   },
+   {
+    "name": "High",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Peak",
+     "Average",
+     "Along"
+    ]
+   },
+   {
+    "name": "Length",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "SplineField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Near",
+     "Along",
+     "Inside",
+     "Outside"
+    ]
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "ObjectField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Points",
+     "Surface",
+     "Volume"
+    ]
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "VertexMapField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Name",
+    "kind": "value"
+   },
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "VolumeField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "SolidField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "FieldLayer",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "StepField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "TimeField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Period",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Loop",
+     "Ping Pong"
+    ]
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Inner Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   },
+   {
+    "name": "Contour",
+    "kind": "value",
+    "choices": [
+     "None",
+     "Quadratic",
+     "Step",
+     "Quantize",
+     "Curve"
+    ]
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Blend",
+    "kind": "value",
+    "choices": [
+     "Normal",
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Min",
+     "Max",
+     "Screen",
+     "Overlay",
+     "Average",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "ClampField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "InvertField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "QuantizeField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "CurveField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "RangeMapField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "From Min",
+    "kind": "value"
+   },
+   {
+    "name": "From Max",
+    "kind": "value"
+   },
+   {
+    "name": "To Min",
+    "kind": "value"
+   },
+   {
+    "name": "To Max",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "FormulaField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Formula",
+    "kind": "code"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "ColorizeField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Stops",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "DecayField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Fade",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "State",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "DelayField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "State",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "FreezeField",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Hold",
+     "Grow",
+     "Shrink",
+     "Blur"
+    ]
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "State",
+    "kind": "value"
+   },
+   {
+    "name": "Below",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color",
+   "Direction"
+  ]
+ },
+ {
+  "type": "AdvanceFields",
+  "group": "Field layers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
   ]
  },
  {
@@ -3915,6 +5879,146 @@
   ],
   "outputs": [
    "Mesh"
+  ]
+ },
+ {
+  "type": "SplineWrap",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Jiggle",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Previous",
+    "kind": "geometry"
+   },
+   {
+    "name": "Stiffness",
+    "kind": "value"
+   },
+   {
+    "name": "Damping",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Collision",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Collider",
+    "kind": "geometry"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Wind",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Direction",
+    "kind": "value"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Amplitude",
+    "kind": "value"
+   },
+   {
+    "name": "Wavelength",
+    "kind": "value"
+   },
+   {
+    "name": "Speed",
+    "kind": "value"
+   },
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Turbulence",
+    "kind": "value"
+   },
+   {
+    "name": "Flag",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
   ]
  },
  {
@@ -5190,6 +7294,240 @@
   ]
  },
  {
+  "type": "TuringPattern",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Seeds",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   },
+   {
+    "name": "Pattern",
+    "kind": "value",
+    "choices": [
+     "Coral",
+     "Spots",
+     "Maze",
+     "Mitosis",
+     "Stripes",
+     "Waves"
+    ]
+   },
+   {
+    "name": "Feed",
+    "kind": "value"
+   },
+   {
+    "name": "Kill",
+    "kind": "value"
+   },
+   {
+    "name": "Diffusion",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image",
+   "Pattern"
+  ]
+ },
+ {
+  "type": "RippleSolver",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Drops",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Speed",
+    "kind": "value"
+   },
+   {
+    "name": "Damping",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image",
+   "Height"
+  ]
+ },
+ {
+  "type": "FluidSolver",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Dye",
+    "kind": "value"
+   },
+   {
+    "name": "Velocity",
+    "kind": "value"
+   },
+   {
+    "name": "Force",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "Vorticity",
+    "kind": "value"
+   },
+   {
+    "name": "Drag",
+    "kind": "value"
+   },
+   {
+    "name": "Fade",
+    "kind": "value"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Dye",
+   "Velocity"
+  ]
+ },
+ {
+  "type": "Strata",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Height",
+    "kind": "value"
+   },
+   {
+    "name": "Layers",
+    "kind": "value"
+   },
+   {
+    "name": "Sharpness",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ClipHeight",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Height",
+    "kind": "value"
+   },
+   {
+    "name": "Low",
+    "kind": "value"
+   },
+   {
+    "name": "High",
+    "kind": "value"
+   },
+   {
+    "name": "Softness",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "Weave",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Warp",
+    "kind": "value"
+   },
+   {
+    "name": "Weft",
+    "kind": "value"
+   },
+   {
+    "name": "Gap",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Height",
+   "ID",
+   "UV"
+  ]
+ },
+ {
+  "type": "Knit",
+  "group": "Image solvers",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Columns",
+    "kind": "value"
+   },
+   {
+    "name": "Rows",
+    "kind": "value"
+   },
+   {
+    "name": "Thickness",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Height",
+   "ID",
+   "UV"
+  ]
+ },
+ {
   "type": "EmitParticles",
   "group": "Particles",
   "inputs": [
@@ -5456,6 +7794,105 @@
   "outputs": [
    "Mesh",
    "Bevel"
+  ]
+ },
+ {
+  "type": "Knife",
+  "group": "More",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Origin",
+    "kind": "value"
+   },
+   {
+    "name": "Normal",
+    "kind": "value"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Cut"
+  ]
+ },
+ {
+  "type": "LoopCut",
+  "group": "More",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Cuts",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Cut"
+  ]
+ },
+ {
+  "type": "EdgeSlide",
+  "group": "More",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Amount",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "Bridge",
+  "group": "More",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Segments",
+    "kind": "value"
+   },
+   {
+    "name": "Twist",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Bridge"
   ]
  },
  {

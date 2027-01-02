@@ -77,7 +77,35 @@ pub fn import(text: &str, tolerance: f64) -> Result<(Body, ImportReport), Import
     Reader::new(&file, tolerance).solid()
 }
 
-struct Reader<'a> {
+/// The edges of faces that lie on splines.
+fn bent(file: &StepFile, index: &HashMap<u64, &Entity>) -> std::collections::HashSet<u64> {
+    let get = |v: Option<&Value>| index.get(&v?.as_ref()?).copied();
+    let mut out = std::collections::HashSet::new();
+    for f in &file.data {
+        let Some(face) = f.part("ADVANCED_FACE").or_else(|| f.part("FACE_SURFACE")) else {
+            continue;
+        };
+        let spline = get(face.get(2)).is_some_and(|s| {
+            s.part("B_SPLINE_SURFACE_WITH_KNOTS").is_some() || s.is("B_SPLINE_SURFACE")
+        });
+        if !spline {
+            continue;
+        }
+        for bound in face.get(1).and_then(Value::as_list).unwrap_or_default() {
+            let ring = get(Some(bound)).and_then(|b| get(b.args.get(1)));
+            let Some(all) = ring.and_then(|r| r.args.get(1)).and_then(Value::as_list) else {
+                continue;
+            };
+            let edges = all
+                .iter()
+                .filter_map(|o| get(Some(o))?.args.get(3)?.as_ref());
+            out.extend(edges);
+        }
+    }
+    out
+}
+
+pub(super) struct Reader<'a> {
     index: std::rc::Rc<HashMap<u64, &'a Entity>>,
     file: &'a StepFile,
     tolerance: f64,
@@ -85,16 +113,21 @@ struct Reader<'a> {
     vertices: Vec<V3>,
     by_position: HashMap<(i64, i64, i64), usize>,
     skipped: HashMap<String, usize>,
+    /// Edges of splines.
+    bent: std::rc::Rc<std::collections::HashSet<u64>>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(file: &'a StepFile, tolerance: f64) -> Self {
-        Self::sharing(file, std::rc::Rc::new(file.index()), tolerance)
+    pub(super) fn new(file: &'a StepFile, tolerance: f64) -> Self {
+        let index = file.index();
+        let bent = std::rc::Rc::new(bent(file, &index));
+        Self::sharing(file, std::rc::Rc::new(index), bent, tolerance)
     }
 
     fn sharing(
         file: &'a StepFile,
         index: std::rc::Rc<HashMap<u64, &'a Entity>>,
+        bent: std::rc::Rc<std::collections::HashSet<u64>>,
         tolerance: f64,
     ) -> Self {
         Reader {
@@ -104,6 +137,7 @@ impl<'a> Reader<'a> {
             vertices: Vec::new(),
             by_position: HashMap::new(),
             skipped: HashMap::new(),
+            bent,
         }
     }
 
@@ -305,7 +339,12 @@ impl<'a> Reader<'a> {
         let closed = v3::dist(start, end) < self.tolerance;
 
         if geom.is("LINE") {
-            return Some((vec![start, end], false));
+            let mut all = vec![start];
+            if self.bent.contains(&e.id) {
+                all.extend(crate::brep::assemble::between(start, end));
+            }
+            all.push(end);
+            return Some((all, false));
         }
         if geom.is("POLYLINE") {
             let pts = geom.part("POLYLINE")?.get(1)?.as_list()?;
@@ -371,6 +410,12 @@ impl<'a> Reader<'a> {
     }
 
     fn solid(self) -> Result<(Body, ImportReport), ImportError> {
+        self.solid_with_ids()
+            .map(|(body, report, _)| (body, report))
+    }
+
+    /// With which entity each face is.
+    pub(super) fn solid_with_ids(self) -> Result<(Body, ImportReport, Vec<u64>), ImportError> {
         let Some(shell) = self
             .file
             .all("CLOSED_SHELL")
@@ -379,8 +424,7 @@ impl<'a> Reader<'a> {
         else {
             return Err(ImportError::NoSolid);
         };
-        let (body, report, _) = self.shell(shell);
-        Ok((body, report))
+        Ok(self.shell(shell))
     }
 
     /// One shell as a `Body`, with the file id of each face it kept (parallel
@@ -630,6 +674,15 @@ impl<'a> Reader<'a> {
                     vs.pop();
                 }
                 if vs.len() < 3 {
+                    continue;
+                }
+                if matches!(surface, Surface::Nurbs(_)) {
+                    let points: Option<Vec<_>> = vs
+                        .iter()
+                        .map(|&v| Some((v, self.vertices.get(v).copied()?)))
+                        .collect();
+                    let ring = points.and_then(|p| spline_ring(&surface, p));
+                    rings.extend(ring);
                     continue;
                 }
                 let mut uv: Vec<[f64; 2]> = Vec::with_capacity(vs.len());
@@ -1003,6 +1056,148 @@ fn ended(mut pts: Vec<V3>, start: V3, end: V3) -> Vec<V3> {
     pts
 }
 
+/// Where on one side of a spline a point is, if it is on it: parameter `k`
+/// held as it is at `from`, and the nearer end where both are the point.
+fn border_foot(n: &NurbsSurface, k: usize, from: [f64; 2], p: V3) -> Option<(f64, f64)> {
+    let (lo, hi) = if k == 0 { n.domain_v() } else { n.domain_u() };
+    let (held, near) = (from[k], from[1 - k]);
+    let at = |t: f64| if k == 0 { (held, t) } else { (t, held) };
+    let off = |t: f64| {
+        let (u, v) = at(t);
+        v3::dist(n.point(u, v), p)
+    };
+    let ends = if (near - lo).abs() <= (hi - near).abs() {
+        [lo, hi]
+    } else {
+        [hi, lo]
+    };
+    if let Some(t) = ends
+        .into_iter()
+        .find(|&t| off(t) <= 1e-9 * (1.0 + v3::norm(p)))
+    {
+        return Some(at(t));
+    }
+    let step = (hi - lo) / 256.0;
+    let best = (0..=256).map(|i| lo + step * i as f64);
+    let best = best.min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+    let (mut a, mut b) = ((best - step).max(lo), (best + step).min(hi));
+    // The square of the distance is flat to half the digits about its least,
+    // the distance to a point on the curve is not: it has a corner there.
+    for _ in 0..80 {
+        let (s, t) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+        if off(s) <= off(t) {
+            b = t;
+        } else {
+            a = s;
+        }
+    }
+    let t = [lo, hi, 0.5 * (a + b)]
+        .into_iter()
+        .min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+    (off(t) <= 1e-6 * (1.0 + v3::norm(p))).then(|| at(t))
+}
+
+/// The loop of a spline face that meets itself along a seam.
+///
+/// A point of the seam is at both ends of the domain, and the surface states no
+/// period to unwrap by. Going round from a point that is not on it, each is at
+/// the end the one before came to; and where the seam runs to a pole and back,
+/// it comes back on the other side.
+fn spline_ring(surface: &Surface, mut points: Vec<(usize, V3)>) -> Option<TrimLoop> {
+    let Surface::Nurbs(n) = surface else {
+        return None;
+    };
+    let (round_u, round_v) = surface.closure();
+    let domain = [n.domain_u(), n.domain_v()];
+    let round = [round_u, round_v];
+    let end = |x: f64, k: usize| {
+        let (lo, hi) = domain[k];
+        let near = 1e-9 * (hi - lo);
+        round[k].is_some() && ((x - lo).abs() <= near || (x - hi).abs() <= near)
+    };
+    let free = points.iter().position(|(_, p)| {
+        let at = surface.invert(*p);
+        at.is_some_and(|(u, v)| !end(u, 0) && !end(v, 1))
+    });
+    // Where all of it is seam, from inside one side, not from a corner.
+    let side = || {
+        points.iter().position(|(_, p)| {
+            let at = surface.invert(*p);
+            at.is_some_and(|(u, v)| end(u, 0) != end(v, 1))
+        })
+    };
+    let first = free.or_else(side).unwrap_or(0);
+    points.rotate_left(first);
+    // Which end that side is at is not known: the right one goes round the
+    // whole, the other comes back over itself.
+    let (u, v) = surface.invert(points.first()?.1)?;
+    let mut starts = vec![[u, v]];
+    for k in 0..2 {
+        if end(starts[0][k], k) {
+            let (lo, hi) = domain[k];
+            let mut other = starts[0];
+            other[k] = if other[k] < 0.5 * (lo + hi) { hi } else { lo };
+            starts.push(other);
+        }
+    }
+    let all = starts.into_iter();
+    all.filter_map(|start| ring_from(surface, n, &points, start, &end))
+        .max_by(|a, b| a.area.abs().total_cmp(&b.area.abs()))
+}
+
+/// The loop with its first point at `start`.
+fn ring_from(
+    surface: &Surface,
+    n: &NurbsSurface,
+    points: &[(usize, V3)],
+    start: [f64; 2],
+    end: &dyn Fn(f64, usize) -> bool,
+) -> Option<TrimLoop> {
+    let domain = [n.domain_u(), n.domain_v()];
+    let (mut vertices, mut uv): (Vec<usize>, Vec<[f64; 2]>) = Default::default();
+    for &(v, p) in points {
+        let mut at = (start[0], start[1]);
+        if let Some(q) = uv.last() {
+            let near = (q[0], q[1]);
+            // Along the seam by the seam itself: beside a pole a search over
+            // the surface ends up on it.
+            let on = (0..2).find_map(|k| {
+                let side = end(q[k], k).then(|| border_foot(n, k, *q, p));
+                side.flatten()
+            });
+            at = match on {
+                Some(at) => at,
+                None => surface.seam_near(p, surface.invert_beside(p, near)?, near),
+            };
+        }
+        // The parameter that says nothing at a pole goes on, then over.
+        let pole = (0..2).find(|&k| {
+            let mut other = [at.0, at.1];
+            let (lo, hi) = domain[k];
+            other[k] = if other[k] < 0.5 * (lo + hi) { hi } else { lo };
+            let mut middle = other;
+            middle[k] = 0.5 * (lo + hi);
+            let same = |a: [f64; 2]| v3::dist(n.point(a[0], a[1]), p) <= 1e-9 * (1.0 + v3::norm(p));
+            same(other) && same(middle)
+        });
+        let mut at = [at.0, at.1];
+        if let Some(k) = pole {
+            let (lo, hi) = domain[k];
+            at[k] = uv.last().map_or(lo, |q| q[k]);
+            vertices.push(v);
+            uv.push(at);
+            if !end(at[k], k) {
+                continue;
+            }
+            at[k] = if at[k] < 0.5 * (lo + hi) { hi } else { lo };
+        }
+        vertices.push(v);
+        uv.push(at);
+    }
+    let area = shoelace(&uv);
+    Some(TrimLoop { vertices, uv, area })
+}
+
 /// Signed area of a closed polygon in parameter space.
 fn shoelace(uv: &[[f64; 2]]) -> f64 {
     let n = uv.len();
@@ -1287,6 +1482,7 @@ pub struct Shape {
 pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportError> {
     let file = parse(text)?;
     let index = std::rc::Rc::new(file.index());
+    let edges = std::rc::Rc::new(bent(&file, &index));
     let get = |v: &Value| v.as_ref().and_then(|r| index.get(&r).copied());
 
     // ---- colours -----------------------------------------------------------
@@ -1462,13 +1658,13 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
         let t = e
             .part("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
             .and_then(|a| a.first())
-            .and_then(|v| get(v))
+            .and_then(&get)
             .and_then(|t| t.part("ITEM_DEFINED_TRANSFORMATION"));
         match t {
             Some(t) => {
                 let p = |i: usize| {
                     t.get(i)
-                        .and_then(|v| get(v))
+                        .and_then(&get)
                         .map(|e| placement(e, &index))
                         .unwrap_or(IDENTITY)
                 };
@@ -1545,7 +1741,7 @@ pub fn import_assembly(text: &str, tolerance: f64) -> Result<Vec<Shape>, ImportE
                 continue;
             };
             let (body, report, face_ids) =
-                Reader::sharing(&file, index.clone(), tolerance).shell(shell);
+                Reader::sharing(&file, index.clone(), edges.clone(), tolerance).shell(shell);
             let solid_colour = colour.get(&owner).or_else(|| colour.get(&s)).copied();
             let face_colors = face_ids
                 .iter()

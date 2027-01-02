@@ -104,6 +104,15 @@ trusted where it is poor: the BSDF's own lobes; the lights, including emissive
 geometry; and the environment, by a 256×128 density built over its own
 brightness.
 
+**Portals and the sky.** A room lit through a window sees the environment
+through a small hole, and sampling the whole sky wastes nearly every ray. A
+`RectAreaLight` made a portal (`as_portal()`) and placed in the opening gives
+no light of its own; it tells the tracer where the environment comes in, and
+points inside sample the sky through it. The picture it settles on is the
+same, in far fewer samples. A scene's `Sky` material lights the trace as an
+environment without being baked first, and `extras::sky::sky_environment`
+bakes one to a cube map for the rasteriser.
+
 **Many lights.** Which light a shading point samples is chosen by a light tree
 (`RaytraceSettings::light_tree`, on by default; Conty Estevez and Kulla 2018,
 as Cycles): a tree over the point, spot and rect lights and the emitting
@@ -119,6 +128,21 @@ tree's error is 7.6× lower at equal samples (about 58× fewer samples for the
 same noise), and 2× on a denser scene of three hundred lights and a hundred
 and fifty glowing tiles over a glossy floor. Converged, the two choices
 render the same image (`tests/light_tree.rs`, both backends).
+
+**Beams of rays.** The CPU backend traces the camera rays of eight neighbouring
+pixels together (`RaytraceSettings::camera_beams`, on by default): they visit
+nearly the same nodes of the BVH, so one walk serves them all, each box and
+triangle tested against eight rays at once in SIMD. The image is the same to
+the bit (`tests/ray_beams.rs`), ties between triangles included. Finding the
+camera rays' hits takes 1.5 to 1.7× less time on an M4 Pro; a whole render
+gains less, since bounces and shadow rays scatter and are still traced one by
+one: 16 to 23 % with direct light only, 7 to 9 % at six bounces. The GPU kernel
+traces the 64 pixels of a workgroup side by side, whatever the setting. (A
+packet walk like the CPU's, four rays of a pixel to one traversal, was tried
+there and was 4 to 18 % slower on a Radeon 780M: the GPU's own SIMD already
+does that work.) To trace your own rays this way, a depth scan or a
+picking grid, use `RaytraceScene::intersect_rays`, or `intersect_beam` with a
+`RayBeam` of up to eight; rays next to each other should run close together.
 
 Underneath all of them, the *numbers* are stratified rather than independent.
 Nearly every decision a path makes is two-dimensional — a point on a light, a
@@ -330,15 +354,26 @@ scene.volumes.push(
 ```
 
 **OpenVDB.** `loaders::vdb::VdbFile` reads the files Houdini, Blender and
-EmberGen write: float, double and half-float grids, uncompressed, zlib or
-Blosc (LZ4 or zlib), with OpenVDB's active-mask compression, on any linear
-transform. `file.volume(density_scale)` makes a `GridVolume` of the
-`density`, `temperature` and `flame` grids; `file.grid(name)` gives any one
-of them, sparse as stored (`VdbGrid`: tiles and 8³ leaves). Grids of other
-types (velocity, points) are skipped and listed in `file.skipped`. The
-reader is held voxel for voxel to OpenVDB 13's own reading of the files in
-`tests/vdb_fixtures`, a Blender smoke cache among them, and is fuzzed with
-corrupt files: they are errors, never panics.
+EmberGen write, and writes them: float, double and half-float grids and
+grids of vectors (velocity), uncompressed, zlib or Blosc (LZ4 or zlib), with
+OpenVDB's active-mask compression, on any linear transform.
+`file.volume(density_scale)` makes a `GridVolume` of the `density`,
+`temperature` and `flame` grids; `file.grid(name)` and
+`file.vector_grid(name)` give any one, sparse as stored (`VdbGrid`,
+`VdbVectorGrid`: tiles and 8³ leaves). Grids of other types (integers,
+points) are skipped and listed in `file.skipped`.
+
+`file.write()` gives a file's bytes, single-precision and active-mask
+compressed. `VdbFile::from_volume` makes one of a `GridVolume`,
+`Fire::vdb` of a fire (`density`, `temperature`, `fuel` and `vel`),
+`VdbGrid::from_dense` of any block of values, and
+`VdbGrid::from_node_volume` of a geometry-nodes volume, a signed distance
+as a level set; `to_node_volume` brings one back.
+
+Both directions are held to OpenVDB 13: its files, a Blender smoke cache
+among them, read voxel for voxel as it reads them, and the files written
+here read by it to the same values (`tests/vdb_loader.rs`). The reader is
+fuzzed with corrupt files: they are errors, never panics.
 
 **How it is traced.** Delta tracking against a coarse grid of per-brick
 maximum densities (8³ voxels a brick), walked by 3D DDA, so empty space costs
@@ -374,6 +409,51 @@ the same stratified sequence, so the merge is the film one machine tracing
 all `n · s` would make — to 5·10⁻⁷ (`tests/distributed_render.rs`). Sharing
 by region instead works with `accumulate_region`.
 
+**Network rendering** (`raytrace::farm`, not on wasm) is that with the
+machines and the wires, as Cinema 4D's Team Render has it. A
+`RenderClient` waits on a port; a `Farm` given the clients' addresses cuts
+each frame's samples into shares, hands them to whichever client is free
+(and traces some itself), and merges the films. There is no server in the
+middle. A still is shared sample by sample, an animation frame by frame
+(`Job::share(0)`).
+
+```rust
+use threers::raytrace::farm::{Farm, Job, Loaders, RenderClient, Shot};
+
+// Both ends: how an asset of some kind becomes a scene at a time.
+let loaders = Loaders::new().with("glb", |bytes, time| -> Result<Shot, String> { load(bytes, time) });
+
+// On each machine that helps:
+RenderClient::new(loaders.clone()).secret("studio").serve("0.0.0.0:7333")?;
+
+// On the one that wants the picture:
+let farm = Farm::new(loaders).secret("studio").client("10.0.0.12:7333").client("10.0.0.13:7333");
+let still = farm.render(&Job::new("glb", bytes, 1920, 1080, 512), 0.0)?;   // still.hdr, still.film
+farm.render_frames(&job.share(0), &times, |frame| save(frame))?;
+```
+
+The scene travels as an asset — the bytes of a file — that each end turns
+into a `Shot` (scene, camera, settings) with the loader for its kind. A
+client is sent an asset once and keeps it by its hash. A client that
+fails or goes quiet (`patience`) loses its share to the others, and the
+render finishes while any machine is left. Share `k` is the same samples
+whoever traces it and films merge in sample order, so the picture is the
+same bit for bit on one machine or ten, and within 10⁻⁴ of a single
+renderer's (`tests/network_render.rs`). Clients trace without adaptive
+sampling or denoising; the merged film is denoised once if the shot says
+so. Every share loads and builds the scene's BVH on its client the first
+time only for the asset, but starts a renderer of its own, so give a
+heavy scene few, large shares.
+
+`FarmServer` is a queue over a farm: `submit` jobs, each frame written as
+`<name>_<frame>.exr`; `jobs`, `log`, `cancel`, `wait`; and `serve_http`
+for a page that lists jobs and the farm's log, cancels them, and takes
+uploads (`POST /submit?name=…&kind=…&samples=…&frames=0-47&fps=24` with
+the asset as its body; `/status.json`). `cargo run --release --features
+raytrace --example network_render -- client|render|queue` is a
+command-line client, head and queue for `.glb` files. The secret keeps
+stray clients out, not attackers: use it on networks you trust.
+
 **OpenColorIO.** `threers::ocio::OcioConfig` loads a studio's
 `config.ocio` and builds processors from a colour space to a display and
 view (`display_view`) or to another space (`processor`), to grade a render
@@ -381,6 +461,15 @@ the way Blender, Nuke or Maya would. On Blender 5.1's own config, AgX,
 Filmic, Standard, False Color, Khronos PBR Neutral and ACES 1.3 SDR on every
 display, and every colour space, match PyOpenColorIO 2.5 (`tests/ocio.rs`);
 ACES 2.0 and the ACES 1.1 HDR outputs are refused by name.
+
+**Curves.** Line segments are traced as flat crossed ribbons unless
+`RaytraceSettings::curves` is set; then each is a round tube met exactly
+(`raytrace::curves`), round from every side and with a true silhouette
+however thin. A `radius` attribute on the geometry gives each vertex its
+thickness, so a strand can taper: `HairStrands::curve_geometry` writes
+strands that way. Unlit line materials stay unlit; a lit material shades
+the tube as the cylinder it is. Curves are on the CPU backend only: the
+GPU kernel leaves them out and says so in its notes.
 
 ## Studio controls
 

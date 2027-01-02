@@ -208,7 +208,7 @@ let ev = PointerEvent {
 controls.update(ev, &mut camera, (800.0, 600.0));
 ```
 
-Full winit example: `examples/controls_orbit.rs` (`cargo run --example controls_orbit`).
+Full example: `examples/controls_orbit.rs` (`cargo run --example controls_orbit`).
 
 ---
 

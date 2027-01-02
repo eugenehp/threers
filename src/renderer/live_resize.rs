@@ -1,6 +1,6 @@
 //! A window resized without its picture trailing its frame.
 
-use winit::window::Window;
+use crate::window::Window;
 
 /// Has what is drawn in `window` shown together with the window's own
 /// changes (on a Mac: presented in the Core Animation transaction that
@@ -17,10 +17,10 @@ pub fn in_step(window: &Window) {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use crate::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use crate::window::Window;
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject};
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use winit::window::Window;
 
     pub(super) fn in_step(window: &Window) {
         let Ok(handle) = window.window_handle() else {

@@ -25,6 +25,9 @@ physics = ["dep:threers-physics"]
 # Finite and boundary element analysis (threers-fem): `FemModel`, `FemSurface`.
 fem = ["dep:threers-fem"]
 animation = ["dep:threers-animation"]
+# Solids and their files (STEP, SAT, IGES, DWG), skeletons, bent pictures,
+# sculpting and fire: `Solid`, `Design`, `Dwg`, `rigFit`, `Puppet`, `Fire`.
+studio = ["threers/sat", "threers/iges", "threers/dwg", "threers/sealed"]
 # `.usda` / `.usdc` / `.usdz` in `Scene.load` (pure Rust; compile time only).
 usd = ["threers/usd"]
 

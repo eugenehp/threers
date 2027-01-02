@@ -132,13 +132,13 @@ impl Driver {
 
     pub(crate) fn drive(
         &mut self,
-        window: &winit::window::Window,
+        window: &threers::window::Window,
         view: &mut threers::renderer::WindowRenderer,
         world: &mut crate::World,
     ) {
         use objc2::msg_send;
         use objc2::runtime::AnyObject;
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use threers::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
         let Some(ar) = world.get_resource_mut::<Ar>() else {
             return;
@@ -149,7 +149,7 @@ impl Driver {
         }
         if ar.wanted && self.session.is_none() && ar.supported {
             let layer = window.window_handle().ok().and_then(|h| match h.as_raw() {
-                // SAFETY: winit's view, alive with the window; the main thread.
+                // SAFETY: the window's view, alive with the window; the main thread.
                 RawWindowHandle::UiKit(h) => unsafe {
                     let view = &*(h.ui_view.as_ptr() as *const AnyObject);
                     let layer: *mut AnyObject = msg_send![view, layer];

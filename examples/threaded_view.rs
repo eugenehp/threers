@@ -32,13 +32,13 @@ use threers::style;
 use threers::ui::redraw::{RedrawMode, UiRedraw};
 use threers::ui::surface_view::SurfaceView;
 use threers::ui::Ui;
+use threers::window::event::{ElementState, Event, MouseButton, WindowEvent};
+use threers::window::event_loop::ControlFlow;
+use threers::window::keyboard::{Key, NamedKey};
 use threers::{
     AmbientLight, Color, DirectionalLight, Euler, Mesh, Object3D, PerspectiveCamera, Scene,
     StandardMaterial, TorusKnotGeometry, Vector3,
 };
-use winit::event::{ElementState, Event, MouseButton, WindowEvent};
-use winit::event_loop::ControlFlow;
-use winit::keyboard::{Key, NamedKey};
 
 /// Everything the render thread owns.
 struct World {
@@ -86,9 +86,9 @@ fn world() -> World {
 
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — threaded view")
-        .with_inner_size(winit::dpi::LogicalSize::new(1000, 640));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1000, 640));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         view.set_present_mode(wgpu::PresentMode::Mailbox);

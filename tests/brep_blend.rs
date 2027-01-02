@@ -785,3 +785,125 @@ fn a_finer_tolerance_is_a_better_answer() {
         last = err;
     }
 }
+
+// -- rims on a leaning wall ---------------------------------------------------
+
+/// The volume a profile `r(h)` sweeps about the axis between two heights.
+fn turned(r: impl Fn(f64) -> f64, from: f64, to: f64) -> f64 {
+    let n = 20_000;
+    let step = (to - from) / n as f64;
+    (0..n)
+        .map(|i| {
+            let (a, m, b) = (
+                r(from + step * i as f64),
+                r(from + step * (i as f64 + 0.5)),
+                r(from + step * (i as f64 + 1.0)),
+            );
+            PI * (a * a + 4.0 * m * m + b * b) / 6.0 * step
+        })
+        .sum()
+}
+
+#[test]
+fn the_end_of_a_taper() {
+    // A shaft that narrows upwards, and one that widens: the corner at the
+    // top is wider than a right angle on the first and sharper on the second.
+    for (bottom, top) in [(2.0, 1.2), (1.2, 2.0)] {
+        let height = 3.0;
+        let taper = Body::frustum([0.0; 3], [0.0, 0.0, 1.0], bottom, top, height);
+        let k = (top - bottom) / height;
+        let lean = (1.0 + k * k).sqrt();
+        let wall = |h: f64| bottom + k * h;
+        let whole = turned(wall, 0.0, height);
+        assert_solid(&taper, whole, 1e-4);
+        let rim = closed_edges_where(&taper, |p| p[2] > 1.0);
+        assert_eq!(rim.len(), 1);
+
+        // A round: a circle of radius `r` touching the top and the wall.
+        let r = 0.3;
+        let round = taper.fillet(&rim, r, TOL).unwrap();
+        assert_eq!(kinds(&round, "torus"), 1, "{bottom} to {top}");
+        let centre = [wall(height - r) - r * lean, height - r];
+        let touches = centre[1] - r * k / lean;
+        let profile = |h: f64| {
+            if h < touches {
+                wall(h)
+            } else {
+                centre[0] + (r * r - (h - centre[1]).powi(2)).max(0.0).sqrt()
+            }
+        };
+        assert_solid(&round, turned(profile, 0.0, height), 1e-4);
+        // The tube touches the wall: its circle there is on the cone.
+        let Some(Surface::Torus {
+            center,
+            major,
+            minor,
+            ..
+        }) = round
+            .surfaces()
+            .iter()
+            .find(|s| matches!(s, Surface::Torus { .. }))
+        else {
+            panic!("no torus");
+        };
+        assert!((center[2] - centre[1]).abs() < 1e-9 && (major - centre[0]).abs() < 1e-9);
+        assert!((minor - r).abs() < 1e-12);
+        assert!((wall(touches) - (centre[0] + r / lean)).abs() < 1e-9);
+
+        // A bevel: as far down the wall as it is across the top.
+        let d = 0.3;
+        let bevel = taper.chamfer(&rim, d, TOL).unwrap();
+        assert_eq!(kinds(&bevel, "cone"), 2, "{bottom} to {top}");
+        let (from, to) = (
+            [wall(height - d / lean), height - d / lean],
+            [top - d, height],
+        );
+        let profile = |h: f64| {
+            if h < from[1] {
+                wall(h)
+            } else {
+                from[0] + (to[0] - from[0]) * (h - from[1]) / (to[1] - from[1])
+            }
+        };
+        assert_solid(&bevel, turned(profile, 0.0, height), 1e-4);
+
+        // Both ends.
+        let both = taper.fillet(&all_edges(&taper), 0.2, TOL).unwrap();
+        assert_eq!(kinds(&both, "torus"), 2);
+        assert!(both.is_valid_solid(TOL));
+    }
+}
+
+#[test]
+fn the_foot_of_a_boss_with_draft() {
+    // A peg that leans in as it rises, standing on a plate: the round at its
+    // foot touches the plate further out than the peg's radius plus its own.
+    let plate = Body::cuboid([6.0, 6.0, 2.0]);
+    let (bottom, top, height) = (1.5, 1.0, 3.0);
+    let peg = Body::frustum([0.0; 3], [0.0, 0.0, 1.0], bottom, top, height);
+    let bossed = plate.boolean(&peg, BooleanOp::Union, TOL).unwrap();
+    let k = (top - bottom) / height;
+    let lean = (1.0 + k * k).sqrt();
+    let wall = |h: f64| bottom + k * h;
+    let whole = 72.0 + turned(wall, 1.0, height);
+    assert_solid(&bossed, whole, 1e-3);
+    let foot = closed_edges_where(&bossed, |p| (p[2] - 1.0).abs() < 1e-6);
+    assert_eq!(foot.len(), 1);
+
+    let r = 0.4;
+    let out = bossed.fillet(&foot, r, TOL).unwrap();
+    assert_eq!(kinds(&out, "torus"), 1);
+    let centre = [wall(1.0 + r) + r * lean, 1.0 + r];
+    let touches = centre[1] + r * k / lean;
+    let skirt = |h: f64| centre[0] - (r * r - (h - centre[1]).powi(2)).max(0.0).sqrt();
+    let added = turned(skirt, 1.0, touches) - turned(wall, 1.0, touches);
+    assert!(added > 0.0);
+    assert_solid(&out, whole + added, 1e-3);
+
+    let d = 0.4;
+    let out = bossed.chamfer(&foot, d, TOL).unwrap();
+    let (from, to) = ([wall(1.0) + d, 1.0], [wall(1.0 + d / lean), 1.0 + d / lean]);
+    let slope = |h: f64| from[0] + (to[0] - from[0]) * (h - from[1]) / (to[1] - from[1]);
+    let added = turned(slope, 1.0, to[1]) - turned(wall, 1.0, to[1]);
+    assert_solid(&out, whole + added, 1e-3);
+}

@@ -335,11 +335,14 @@ async fn a_subdivided_cube_renders_and_outlines_its_quads() {
         Some(vec![2; 6]),
         "the box is six quads"
     );
-    let level1 = cube.subdivide(Some(1), None).expect("level 1");
+    let level1 = cube.subdivide(Some(1), None, None, None).expect("level 1");
     assert_eq!(level1.polygon_counts(), Some(vec![2; 24]));
-    let level2 = cube.subdivide(Some(2), None).expect("level 2");
+    let level2 = cube.subdivide(Some(2), None, None, None).expect("level 2");
     assert_eq!(level2.polygon_counts(), Some(vec![2; 96]));
-    assert!(cube.subdivide(Some(7), None).is_err(), "level 7 is refused");
+    assert!(
+        cube.subdivide(Some(7), None, None, None).is_err(),
+        "level 7 is refused"
+    );
     assert!(level1.has_attribute("normal"));
     // Every face a quad: `faces()` lists 24 loops of four.
     let faces = level1.faces();
@@ -373,8 +376,8 @@ async fn a_subdivided_cube_renders_and_outlines_its_quads() {
     }
 
     // The same triangles with and without the quad grouping, in wireframe.
-    let grouped = cube.subdivide(Some(1), None).expect("level 1");
-    let mut ungrouped = cube.subdivide(Some(1), None).expect("level 1");
+    let grouped = cube.subdivide(Some(1), None, None, None).expect("level 1");
+    let mut ungrouped = cube.subdivide(Some(1), None, None, None).expect("level 1");
     ungrouped.set_index(grouped.get_index_array().expect("indexed"));
     assert_eq!(ungrouped.polygon_counts(), None);
     let mut lit = Vec::new();

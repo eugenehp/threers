@@ -91,7 +91,7 @@
 // With `metal-fluid` alone (no `fluid`) only the configuration, the pointers,
 // the uniform block and the pass sources build — what `metal::MetalFluid`
 // needs — and nothing of wgpu.
-#[cfg(feature = "fluid")]
+pub(crate) mod combustion;
 mod cpu;
 pub(crate) mod passes;
 pub(crate) mod read_out;
@@ -114,6 +114,7 @@ use passes::{
     MAX_BATCH,
 };
 
+pub use combustion::Combustion;
 #[cfg(feature = "fluid")]
 pub use cpu::CpuFluid3d;
 #[cfg(feature = "fluid")]

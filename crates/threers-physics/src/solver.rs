@@ -1381,7 +1381,13 @@ impl Solver {
                     // An explicit force, not a constraint: a spring is meant to
                     // be soft, so it must not be able to win against contacts.
                     let force = -stiffness * (length - rest_length) - damping * relative.dot(dir);
-                    let impulse = dir * (force * dt);
+                    // This runs once for each velocity iteration, and the
+                    // step's impulse is `force × dt` in all: each iteration
+                    // gives its share. (Giving the whole of it every time
+                    // made a spring as many times too stiff as there are
+                    // iterations.)
+                    let share = dt / config.velocity_iterations.max(1) as f32;
+                    let impulse = dir * (force * share);
                     self.apply_pair(ia, ib, frame.r_a, frame.r_b, impulse);
                     joint.axial_impulse = force * dt;
                 }

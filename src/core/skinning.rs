@@ -149,6 +149,53 @@ pub struct SkinnedMesh {
     /// (`Attached`, three.js's default) or stays the inverse of
     /// [`bind_matrix`](Self::bind_matrix) (`Detached`).
     pub bind_mode: BindMode,
+    /// How a vertex's bones are blended: as matrices, which is three.js's
+    /// skinning and the default, or as dual quaternions, which keeps a
+    /// twisting limb from pinching. Every renderer, the raycaster and the
+    /// path tracer draw the mesh the same way.
+    pub skinning: SkinningMode,
+}
+
+/// How a [`SkinnedMesh`] blends a vertex's bones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum SkinningMode {
+    /// `Σ wᵢ · boneMatrixᵢ`: three.js's, and every engine's default. A
+    /// vertex between two bones that twist against each other is drawn
+    /// between where each would put it, which is nearer the bone: the
+    /// forearm that pinches like a sweet wrapper.
+    #[default]
+    Linear,
+    /// The bones blended as screw motions (dual quaternions, Kavan et al.
+    /// 2008): the vertex keeps its distance from the bone. Bones are taken
+    /// as turns and moves; a bone's scale is left out.
+    DualQuaternion,
+}
+
+/// A palette of bone matrices as dual quaternions, each in the place of
+/// its matrix: the turn in the first column, the dual part in the second,
+/// and nothing in the other two. A matrix's last entry is 1 and a packed
+/// bone's is 0, which is how the vertex stage, here and in the shaders,
+/// tells them apart.
+pub(crate) fn dual_quaternion_palette(bones: &[Matrix4]) -> Vec<Matrix4> {
+    (bones.iter())
+        .map(|m| {
+            let (t, q, _) = m.decompose();
+            let q = q.normalize();
+            // The dual part is half the move times the turn.
+            let d = crate::math::Quaternion::new(t.x, t.y, t.z, 0.0) * q;
+            let mut e = [0.0f32; 16];
+            e[..4].copy_from_slice(&[q.x, q.y, q.z, q.w]);
+            e[4..8].copy_from_slice(&[d.x * 0.5, d.y * 0.5, d.z * 0.5, d.w * 0.5]);
+            Matrix4 { elements: e }
+        })
+        .collect()
+}
+
+/// What pads a packed palette: no turn and no move.
+pub(crate) fn dual_quaternion_identity() -> Matrix4 {
+    let mut e = [0.0f32; 16];
+    e[3] = 1.0;
+    Matrix4 { elements: e }
 }
 
 /// three.js `SkinnedMesh.bindMode`.
@@ -185,6 +232,37 @@ impl SkinnedMesh {
             morph_target_dictionary: dictionary,
             bind_matrix: Matrix4::identity(),
             bind_mode: BindMode::Attached,
+            skinning: SkinningMode::Linear,
+        }
+    }
+
+    /// The palette as the vertex stage reads it, and what unused entries
+    /// of the bone buffer are filled with: the skeleton's bone matrices
+    /// and the identity, or both packed as dual quaternions when
+    /// [`skinning`](Self::skinning) says so.
+    pub fn vertex_palette(&self) -> (std::borrow::Cow<'_, [Matrix4]>, Matrix4) {
+        match self.skinning {
+            SkinningMode::Linear => (
+                std::borrow::Cow::Borrowed(&self.skeleton.bone_matrices[..]),
+                Matrix4::identity(),
+            ),
+            SkinningMode::DualQuaternion => (
+                std::borrow::Cow::Owned(dual_quaternion_palette(&self.skeleton.bone_matrices)),
+                dual_quaternion_identity(),
+            ),
+        }
+    }
+
+    /// The skeleton to pose vertices by on the CPU: the mesh's own, or a
+    /// copy with its palette packed for dual quaternions.
+    pub(crate) fn posing_skeleton(&self) -> std::borrow::Cow<'_, Skeleton> {
+        match self.skinning {
+            SkinningMode::Linear => std::borrow::Cow::Borrowed(&*self.skeleton),
+            SkinningMode::DualQuaternion => {
+                let mut packed = (*self.skeleton).clone();
+                packed.bone_matrices = dual_quaternion_palette(&packed.bone_matrices);
+                std::borrow::Cow::Owned(packed)
+            }
         }
     }
 
@@ -285,7 +363,7 @@ impl SkinnedMesh {
         posed_positions(
             &self.geometry,
             &self.morph_influences,
-            Some((&self.skeleton, matrix_world)),
+            Some((&*self.posing_skeleton(), matrix_world)),
         )
     }
 
@@ -295,7 +373,7 @@ impl SkinnedMesh {
         posed_geometry(
             &self.geometry,
             &self.morph_influences,
-            Some((&self.skeleton, matrix_world)),
+            Some((&*self.posing_skeleton(), matrix_world)),
         )
     }
 }
@@ -732,12 +810,65 @@ impl<'a> Skinning<'a> {
     /// The bone matrix the shaders read for a joint index.
     fn bone(&self, j: f32) -> Matrix4 {
         let j = (j.max(0.0) as usize).min(MAX_BONES - 1);
-        self.bones.get(j).copied().unwrap_or_else(Matrix4::identity)
+        // Past the palette is what the renderers pad their buffer with.
+        let packed = self.bones.first().is_some_and(|b| b.elements[15] == 0.0);
+        let pad: fn() -> Matrix4 = if packed {
+            dual_quaternion_identity
+        } else {
+            Matrix4::identity
+        };
+        self.bones.get(j).copied().unwrap_or_else(pad)
     }
 
-    /// `Σ wᵢ · boneMatrixᵢ` for vertex `v`, as the shader sums it.
+    /// A packed palette's bones blended for one vertex, as a matrix: the
+    /// screw they come to, times the weights' sum, so that what reads the
+    /// matrix finds the sum where the matrices' blend has it.
+    fn blend_dual(&self, j: [f32; 4], w: [f32; 4]) -> Matrix4 {
+        let (mut real, mut dual) = ([0.0f32; 4], [0.0f32; 4]);
+        let mut lead: Option<[f32; 4]> = None;
+        let mut sum = 0.0;
+        for k in 0..4 {
+            if w[k] == 0.0 {
+                continue;
+            }
+            let e = self.bone(j[k]).elements;
+            // A turn and its negative are one turn: all on the side of the
+            // first.
+            let lead = *lead.get_or_insert([e[0], e[1], e[2], e[3]]);
+            let same: f32 = (0..4).map(|i| lead[i] * e[i]).sum();
+            let side = if same < 0.0 { -w[k] } else { w[k] };
+            for i in 0..4 {
+                real[i] += e[i] * side;
+                dual[i] += e[4 + i] * side;
+            }
+            sum += w[k];
+        }
+        let size = real.iter().map(|c| c * c).sum::<f32>().sqrt();
+        if size.is_nan() || size <= 1e-12 {
+            return Matrix4 {
+                elements: [0.0; 16],
+            };
+        }
+        let (r, d) = (real.map(|c| c / size), dual.map(|c| c / size));
+        let q = crate::math::Quaternion::new(r[0], r[1], r[2], r[3]);
+        let (rv, dv) = (
+            Vector3::new(r[0], r[1], r[2]),
+            Vector3::new(d[0], d[1], d[2]),
+        );
+        let shift = (dv * r[3] - rv * d[3] + rv.cross(dv)) * 2.0;
+        let mut m = Matrix4::compose(shift, q, Vector3::new(1.0, 1.0, 1.0));
+        m.elements.iter_mut().for_each(|e| *e *= sum);
+        m
+    }
+
+    /// `Σ wᵢ · boneMatrixᵢ` for vertex `v`, as the shader sums it; or, for
+    /// a palette packed as dual quaternions
+    /// ([`SkinningMode::DualQuaternion`]), their blend.
     pub fn blend(&self, v: usize) -> Matrix4 {
         let (j, w) = (Self::read4(self.joints, v), Self::read4(self.weights, v));
+        if self.bones.first().is_some_and(|b| b.elements[15] == 0.0) {
+            return self.blend_dual(j, w);
+        }
         let mut m = [0.0f32; 16];
         for k in 0..4 {
             if w[k] != 0.0 {

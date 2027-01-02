@@ -1,6 +1,6 @@
 //! A native window around an [`App`].
 //!
-//! This is the only place the crate touches winit: it turns window events into
+//! This is the only place the crate touches `threers::window`: it turns window events into
 //! [`Input`], calls [`App::frame`] with the time that passed, and draws
 //! `world.scene` through [`MainCamera`]. Everything else runs the same with no
 //! window at all. With the `gamepad` feature it polls gamepads too.
@@ -12,9 +12,11 @@ use std::time::Instant;
 use threers::cameras::PerspectiveCamera;
 use threers::math::Vector2;
 use threers::renderer::{WindowBackend, WindowRenderer};
-use winit::event::{DeviceEvent, ElementState, Event, MouseScrollDelta, TouchPhase, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::CursorGrabMode;
+use threers::window::event::{
+    DeviceEvent, ElementState, Event, MouseScrollDelta, TouchPhase, WindowEvent,
+};
+use threers::window::keyboard::{KeyCode, PhysicalKey};
+use threers::window::CursorGrabMode;
 
 /// Window settings. Everything has a default worth starting from.
 #[derive(Debug, Clone)]
@@ -88,18 +90,18 @@ pub fn apply_key(input: &mut Input, code: KeyCode, pressed: bool) {
     }
 }
 
-fn mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {
+fn mouse_button(button: threers::window::event::MouseButton) -> Option<MouseButton> {
     match button {
-        winit::event::MouseButton::Left => Some(MouseButton::Left),
-        winit::event::MouseButton::Right => Some(MouseButton::Right),
-        winit::event::MouseButton::Middle => Some(MouseButton::Middle),
+        threers::window::event::MouseButton::Left => Some(MouseButton::Left),
+        threers::window::event::MouseButton::Right => Some(MouseButton::Right),
+        threers::window::event::MouseButton::Middle => Some(MouseButton::Middle),
         _ => None,
     }
 }
 
 /// Returns whether the pointer ended up captured. Platforms differ in which grab
 /// they offer: macOS has only `Locked`, X11 only `Confined`.
-fn set_pointer_lock(window: &winit::window::Window, lock: bool) -> bool {
+fn set_pointer_lock(window: &threers::window::Window, lock: bool) -> bool {
     window.set_cursor_visible(!lock);
     if !lock {
         let _ = window.set_cursor_grab(CursorGrabMode::None);
@@ -117,12 +119,15 @@ fn set_pointer_lock(window: &winit::window::Window, lock: bool) -> bool {
 ///
 /// If the window or a GPU for it cannot be had.
 pub fn run(mut app: App, options: WindowOptions) {
-    let attributes = winit::window::Window::default_attributes().with_title(options.title.clone());
+    let attributes =
+        threers::window::Window::default_attributes().with_title(options.title.clone());
     // On iOS the window is the screen: a size asked for would only shrink the
     // surface inside it.
     #[cfg(not(target_os = "ios"))]
-    let attributes =
-        attributes.with_inner_size(winit::dpi::LogicalSize::new(options.width, options.height));
+    let attributes = attributes.with_inner_size(threers::window::dpi::LogicalSize::new(
+        options.width,
+        options.height,
+    ));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = match WindowRenderer::with_backend(window.clone(), options.backend) {
             Ok(view) => view,

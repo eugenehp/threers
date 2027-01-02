@@ -30,7 +30,7 @@ export const GROUPS = [
   ['Animation and interaction', 'Animation, cameras, controls and input.',
     ['animation', 'camera-animation', 'controls', 'scroll-video', 'virtual-keyboard']],
   ['Platforms and apps', 'The web, native apps, Apple platforms, Android, XR and games.',
-    ['web', 'deploying', 'embedding', 'apple-platforms', 'android', 'xr', 'ecs', 'ecs-tutorial']],
+    ['web', 'deploying', 'windows', 'embedding', 'apple-platforms', 'android', 'xr', 'ecs', 'ecs-tutorial']],
   ['Project', 'Releases, and plans for work in progress.',
     ['releasing', 'brep-nurbs-plan', 'brep-boolean-v2-plan', 'openscad-plan']],
 ];

@@ -282,6 +282,79 @@ linear term, and a free joint combined with others on one body. Read but not
 acted on there: the `integrator` — this engine's own runs. The joint-space
 engine below runs all of those that MuJoCo itself has.
 
+## Destruction: glue that breaks
+
+`threers_physics::glue` holds the pieces of a fractured object together
+until something hits it hard enough. A `GlueNetwork` finds where pieces
+touch and puts a bond there, as strong as the touching area; every glued
+cluster is one rigid body, so a standing wall costs one body, not a
+thousand, and does not sag or jitter. After each step the contact impulses
+on a cluster are spread through its bonds, those past their strength
+break, and the cluster is split into the bodies its remaining bonds make.
+
+```rust
+use threers_physics::glue::{GlueNetwork, GlueSettings};
+use threers_physics::prelude::*;
+
+let mut world = World::new();
+world.add_body(RigidBody::fixed().shape(Shape::ground()));
+// Pieces are convex point sets; `from_fracture` takes the instances of a
+// geometry-nodes Voronoi Fracture instead.
+let mut wall = GlueNetwork::from_pieces(&pieces, &GlueSettings::default());
+wall.anchor_where(|centre| centre.y < 0.1);        // the footing stays put
+wall.spawn(&mut world);
+
+loop {
+    let broke = wall.step(&mut world);              // step, then break
+    for piece in 0..wall.pieces().len() {
+        if let Some(pose) = wall.piece_transform(&world, piece) {
+            // place the piece's mesh
+        }
+    }
+}
+```
+
+`GlueSettings::strength` is the impulse a square metre of bond carries
+(N·s/m²); `set_strengths` gives each bond its own, for a wall with a weak
+course. A bond is loaded by blows, not by weight: an object resting on a
+wall loads nothing, since the impulse that holds it up changes nobody's
+momentum. `break_bond`, `break_within` (a sphere: a blast) and `strike` (an impulse
+on a piece, from something the world does not simulate) break by hand. A
+split removes the cluster's body and makes new ones, whose ids are in the
+`Breakage` returned; `body_of(piece)` is always current.
+
+A bond need not be glue. `set_kind(bond, kind)`, before `spawn`, makes it
+a joint between the bodies either side, at the middle of the face the
+pieces share (`Bond::at`): `BondKind::Pin`, `Hinge { axis }`,
+`Soft { frequency, damping_ratio }` (a weld that gives) or
+`Spring { stiffness, damping }`. The network keeps these joints on the
+right bodies through every split, and they break when the joint's own
+impulse passes the bond's strength.
+
+```rust
+// A door on two hinges in a wall that can be knocked down.
+wall.set_kinds(|bond| {
+    if is_door_edge(bond.at) {
+        BondKind::Hinge { axis: Vector3::new(0.0, 1.0, 0.0) }
+    } else {
+        BondKind::Glue
+    }
+});
+// Concrete on steel: where the glue is overloaded, a soft weld holds on.
+wall.yield_where(|bond| {
+    Some((BondKind::Soft { frequency: 6.0, damping_ratio: 1.0 }, 40.0 * bond.area))
+});
+```
+
+`yield_to` and `yield_where` say what a bond's glue becomes when it is
+overloaded, and how strong that is: the beam bends where it cracked and
+hangs there until that breaks too. Yielded bonds are in
+`Breakage::yielded`.
+
+What it is not: glue itself does not bend or stretch before it gives, and
+a bond's load is an estimate from the blow and the mass beyond it, not a
+stress analysis.
+
 ## MuJoCo's pipeline, ported: the joint-space engine
 
 `threers_physics::mj` is MuJoCo's own pipeline in Rust, function for

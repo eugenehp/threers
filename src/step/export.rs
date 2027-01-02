@@ -115,11 +115,52 @@ pub fn export(body: &Body, name: &str, tolerance: f64) -> (String, ExportReport)
     (w.finish(name).to_string(), report)
 }
 
+/// [`export`] with tolerances, and the faces they are on that were not
+/// written.
+pub(super) fn with_tolerances(
+    body: &Body,
+    name: &str,
+    tolerance: f64,
+    all: &super::tolerances::StepTolerances,
+) -> (String, ExportReport, Vec<usize>) {
+    let mut w = Writer::new(tolerance);
+    let report = w.body(body, name);
+    let (mut file, mut w, base) = w.parts(name);
+    let left = w.tolerances(all, &base);
+    file.data = w.data;
+    if let Some(schema) = file.header.iter_mut().find(|e| e.name == "FILE_SCHEMA") {
+        schema.args = vec![Value::List(vec![Value::Text(
+            "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }".into(),
+        )])];
+    }
+    let words = [
+        (
+            "core data for automotive mechanical design processes",
+            "managed model based 3d engineering",
+        ),
+        (
+            "automotive_design",
+            "ap242_managed_model_based_3d_engineering",
+        ),
+    ];
+    for v in file.data.iter_mut().flat_map(|e| &mut e.args) {
+        for (old, new) in words {
+            if v.as_text() == Some(old) {
+                *v = Value::Text(new.into());
+            }
+        }
+        if *v == Value::Int(2000) {
+            *v = Value::Int(2014);
+        }
+    }
+    (file.to_string(), report, left)
+}
+
 // --------------------------------------------------------------------------
 
-struct Writer {
+pub(super) struct Writer {
     next: u64,
-    data: Vec<Entity>,
+    pub(super) data: Vec<Entity>,
     tolerance: f64,
     /// Deduplicated by quantised coordinates: a box has 8 corners, not 24, and a
     /// reader that welds by identity should see the same topology we meant.
@@ -127,6 +168,11 @@ struct Writer {
     directions: HashMap<(i64, i64, i64), u64>,
     /// The `CLOSED_SHELL` members.
     face_ids: Vec<u64>,
+    /// Each face of the body that was written, and as what.
+    pub(super) written: Vec<(usize, u64)>,
+    /// A face, and two vertices of its outline in the order in which the face
+    /// is on their left.
+    left: HashSet<(usize, usize, usize)>,
 }
 
 impl Writer {
@@ -138,10 +184,12 @@ impl Writer {
             points: HashMap::new(),
             directions: HashMap::new(),
             face_ids: Vec::new(),
+            written: Vec::new(),
+            left: HashSet::new(),
         }
     }
 
-    fn add(&mut self, name: &str, args: Vec<Value>) -> u64 {
+    pub(super) fn add(&mut self, name: &str, args: Vec<Value>) -> u64 {
         self.next += 1;
         self.data.push(Entity {
             id: self.next,
@@ -151,7 +199,7 @@ impl Writer {
         self.next
     }
 
-    fn complex(&mut self, parts: Vec<Value>) -> u64 {
+    pub(super) fn complex(&mut self, parts: Vec<Value>) -> u64 {
         self.next += 1;
         self.data.push(Entity {
             id: self.next,
@@ -470,6 +518,19 @@ impl Writer {
             edge_ids.push(Some(id));
         }
 
+        // Which way each face's outline goes round: with the face on its left,
+        // seen from outside, as its triangles have it.
+        let (mesh, _, of) = body.tessellate_faces(self.tolerance);
+        let mut left: HashSet<(usize, usize, usize)> = HashSet::new();
+        if let Some(index) = &mesh.index {
+            for (t, f) in index.as_chunks::<3>().0.iter().zip(&of) {
+                for k in 0..3 {
+                    left.insert((*f as usize, t[k] as usize, t[(k + 1) % 3] as usize));
+                }
+            }
+        }
+        self.left = left;
+
         for (fi, face) in body.faces().iter().enumerate() {
             let face = unseamed[fi].as_ref().unwrap_or(face);
             let surface = &body.surfaces()[face.surface];
@@ -488,8 +549,20 @@ impl Writer {
             // share and leave the reader to pick one. It picked the empty one:
             // a ball differenced with a ball came back as a solid of no volume,
             // with nothing reported at either end.
+            // A face with no edges and one outline around all there is of a
+            // ball says nothing but that it is all of it.
+            let whole = |l: &[crate::brep::TrimLoop]| {
+                let (u, v) = (face.u_range, face.v_range);
+                let all = (u.1 - u.0) * (v.1 - v.0);
+                let turn = std::f64::consts::TAU;
+                matches!(surface, Surface::Sphere { .. })
+                    && face.edges.is_empty()
+                    && l.len() == 1
+                    && (all - turn * turn / 2.0).abs() < 1e-6
+                    && (l[0].area.abs() - all).abs() < 1e-6
+            };
             let mut complement = false;
-            if let Some(loops) = face.loops.as_ref().filter(|l| !l.is_empty()) {
+            if let Some(loops) = (face.loops.as_ref()).filter(|l| !l.is_empty() && !whole(l)) {
                 let named: HashSet<usize> = face
                     .edges
                     .iter()
@@ -532,6 +605,7 @@ impl Writer {
                         // are: an iso-curve of a quadric is a circle or a line.
                         report.edges += ids.len();
                         report.analytic_edges += ids.len();
+                        self.written.extend(ids.iter().map(|id| (fi, *id)));
                         self.face_ids.extend(ids);
                     }
                     Err(u) => report.skipped.push(u),
@@ -638,6 +712,7 @@ impl Writer {
                 ],
             );
             self.face_ids.push(id);
+            self.written.push((fi, id));
             report.faces += 1;
             if !matches!(surface, Surface::Nurbs(_)) {
                 report.analytic_faces += 1;
@@ -673,7 +748,14 @@ impl Writer {
             };
             let mut found: Vec<(Vec<(usize, bool)>, f64)> = Vec::new();
             for ring in loops.iter() {
-                let n = ring.vertices.len();
+                // A pole is there twice, at either end of what the surface
+                // makes a point of, and no edge goes between the two.
+                let mut around = ring.vertices.clone();
+                around.dedup();
+                if around.len() > 1 && around.first() == around.last() {
+                    around.pop();
+                }
+                let n = around.len();
                 if n < 3 {
                     return Err(Unsupported::SeamBoundary { face: fi });
                 }
@@ -684,13 +766,12 @@ impl Writer {
                     .filter_map(|e| Some([*e.vertices.first()?, *e.vertices.last()?]))
                     .flatten()
                     .collect();
-                let Some(chain) = (0..n)
-                    .filter(|&k| ends.contains(&ring.vertices[k]))
-                    .find_map(|offset| {
-                        walk_ring(body, face, edge_ids, n, &|k| {
-                            ring.vertices[(offset + k) % n]
+                let Some(chain) =
+                    (0..n)
+                        .filter(|&k| ends.contains(&around[k]))
+                        .find_map(|offset| {
+                            walk_ring(body, face, edge_ids, n, &|k| around[(offset + k) % n])
                         })
-                    })
                 else {
                     return Err(Unsupported::SeamBoundary { face: fi });
                 };
@@ -750,7 +831,21 @@ impl Writer {
         chains.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
         let mut out = Vec::with_capacity(chains.len());
-        for (chain, length) in chains {
+        for (mut chain, length) in chains {
+            let on = |a: usize, b: usize| i64::from(self.left.contains(&(fi, a, b)));
+            let votes = chain.iter().map(|&(e, forward)| {
+                let v = body.edges()[e].vertices.windows(2);
+                let along: i64 = v.map(|w| on(w[0], w[1]) - on(w[1], w[0])).sum();
+                if forward {
+                    along
+                } else {
+                    -along
+                }
+            });
+            if votes.sum::<i64>() < 0 {
+                chain.reverse();
+                chain.iter_mut().for_each(|c| c.1 = !c.1);
+            }
             let oriented: Vec<Value> = chain
                 .iter()
                 .map(|&(e, forward)| {
@@ -896,10 +991,13 @@ impl Writer {
                             Value::Derived,
                             Value::Derived,
                             Value::Ref(ec),
-                            Value::Enum(if forward { "T" } else { "F" }.into()),
+                            Value::Enum(if forward != face.flipped { "T" } else { "F" }.into()),
                         ],
                     );
                     oriented.push(Value::Ref(oe));
+                }
+                if face.flipped {
+                    oriented.reverse();
                 }
                 if oriented.is_empty() {
                     return Err(Unsupported::UnboundedFace { face: fi });
@@ -931,7 +1029,15 @@ impl Writer {
     }
 
     /// The AP203 product/context boilerplate, and the file around it.
-    fn finish(mut self, name: &str) -> StepFile {
+    fn finish(self, name: &str) -> StepFile {
+        let (mut file, w, _) = self.parts(name);
+        file.data = w.data;
+        file
+    }
+
+    /// The file around the faces, its data still to be put in, and what more
+    /// can hang on.
+    fn parts(mut self, name: &str) -> (StepFile, Writer, super::tolerances::Base) {
         let shell = self.add(
             "CLOSED_SHELL",
             vec![
@@ -1091,7 +1197,7 @@ impl Writer {
             vec![Value::Ref(pds), Value::Ref(shape)],
         );
 
-        StepFile {
+        let file = StepFile {
             header: vec![
                 Entity {
                     id: 1,
@@ -1125,8 +1231,14 @@ impl Writer {
                     )])],
                 },
             ],
-            data: self.data,
-        }
+            data: Vec::new(),
+        };
+        let base = super::tolerances::Base {
+            product: pds,
+            shape,
+            unit: metre,
+        };
+        (file, self, base)
     }
 }
 

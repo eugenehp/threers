@@ -278,15 +278,13 @@ impl MetalRenderer {
                     // the wgpu backend uploads them: `vs_skinned` clamps joint
                     // indices to the last, so every index reads the matrix it
                     // reads there (and in the raycaster) — never past the end.
-                    let identity = Matrix4::identity();
+                    //
+                    // As matrices, or packed as dual quaternions
+                    // (`SkinnedMesh::skinning`), which `skin_matrix` tells
+                    // apart by the first bone.
+                    let (palette, identity) = sm.vertex_palette();
                     let bones: Vec<f32> = (0..crate::core::MAX_BONES)
-                        .flat_map(|i| {
-                            sm.skeleton
-                                .bone_matrices
-                                .get(i)
-                                .unwrap_or(&identity)
-                                .elements
-                        })
+                        .flat_map(|i| palette.get(i).unwrap_or(&identity).elements)
                         .collect();
                     for d in sm.draws() {
                         push_skinned(

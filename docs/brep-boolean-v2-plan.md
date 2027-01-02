@@ -147,9 +147,8 @@ through both the top and the bottom of a box, have no coincidence at all.
 
 `src/brep/fuse.rs` is stages C and most of D, built ahead of stage B: a general fuse over
 the existing `Body`, with the pool of vertices standing in for vertex identity and edges
-chained back out of shared sides. `Body::boolean` runs it first (setting `general_fuse`,
-`KernelGeneralFuse` in `freecad-rs`) and takes the face-splitting path only for what it
-declines; a graze it declines is returned as one.
+chained back out of shared sides. `Body::boolean` is it and nothing else since 2027-01-01: the
+face-splitting boolean it used to fall back to is deleted (see the end of this section).
 
 Done:
 
@@ -247,16 +246,101 @@ Ellipses and hyperbolas are now read back exactly, from the plane and the quadri
 on. Closed rims on a seamed face, and cones that do not close, read back exactly on the test
 models too, but stay off until a tangency within the tolerance is resolved as one.
 
+## Stage B, and what came with it (2027-01-01)
+
+`src/brep/topo.rs` is §1: `Vertex`, `Edge` (a `Curve3d`, its range, two vertices, a
+tolerance), `Coedge` (sense, its run in the face's parameters, next and previous), `Loop`,
+`Face`. `Topo::from_body` reads a `Body` and `to_body` writes one, each edge sampled once from
+its curve at the tolerance asked; `check` is the structural checker.
+
+- An edge's curve is read from its two surfaces (`ssi`), not fitted: a line, a circle or an
+  ellipse where the samples are within the tolerance of one. Failing that, a line or circle
+  the samples are on to rounding, an ellipse likewise (`ellipse_through`, for an outline
+  between two pieces of one plane), then `Curve3d::OnSurfaces`, then the samples.
+- A body's edge is split wherever another ends on it. A ring with its holes spliced in is
+  taken apart into its loops.
+- A pole is an edge with no length and one coedge, as OpenCASCADE has it: the fuse lays a
+  sphere's face out over the whole of its parameters, and its loop runs along the side that
+  is one point. Without it the loop did not close in parameters and the face came back with
+  no area.
+- `Settings::through_topo` (off) sends every boolean's result through the round trip;
+  `THREERS_BREP_TOPO=strict` does it from outside and panics on a result that does not
+  survive. With it on, every suite below passes: the gate for this stage.
+
+With that in hand:
+
+- **Ellipses as outlines** (3 of the list that was here). `Origins` keeps an ellipse as it
+  keeps a circle, so a corner cut across a slanted cut's outline lies on the ellipse. In
+  `an_ellipse_between_two_pieces_of_one_plane_stays_an_ellipse` it was 2.3e-4 off, on the
+  chord; `THREERS_NO_ELLIPSE=1` shows it.
+- **A sphere's poles** (`Body::off_poles`). A box face through a ball's centre along its
+  axis cuts it in a circle through both poles, which cannot be drawn in `(u, v)`. The
+  sphere is turned about another axis first, which changes nothing but its parameters.
+- **Loose solids** (§4, in part). `Topo::tighten` moves each vertex to where its edges'
+  curves meet; `Body::healed` is the body written back from that; `Body::boolean` heals
+  an operand that is a solid only at a coarser tolerance instead of answering `NotASolid`.
+  Vertices and edges carry the tolerance they were read at. The fuse itself still works at
+  one tolerance.
+- Item 1 of the old list, a tangency within the tolerance, was already in `fuse.rs` as
+  `tangent_point`.
+
+Then what the face-splitting boolean still answered and the fuse did not:
+
+- **A rod lying against a wall.** Where a cylinder touches a face along a line, the rim of
+  its end touches it at a point, and within the tolerance along a short chord; the fuse took
+  the chord for a cut that stopped short inside the face and declined (`NeedsArrangement`,
+  45 times in 180). `rests` now sees a face that touches and bends away as clear of the
+  other only further out, allows the chord to end on the face's own edge, and a cut along
+  the edge of both faces parts nothing. Guarded by
+  `a_rod_lying_against_a_wall_cuts_it_nowhere`.
+- **Two solids that only touch, joined.** A rod lying on a block, every face of both whole
+  and kept: `TangentialContact`, as a ball on a block already was. The face-splitting
+  boolean gave the two as one body.
+- **A cut over a sphere's seam near a pole.** The parameters of a curved face are scaled as
+  at its middle; towards a pole a tolerance in them is more than one in space, and a sample
+  of the seam was put on a cut the cutting plane had it 1.1 tolerances from. A point is on a
+  cut only if it is that near in space too, and the cut has a point of its own where it
+  crosses the seam (`with_seams`, which did this for splines).
+
+With those the two agreed on every case of the harness and on `--lib brep:: cad::` (581
+tests, run with the fallback off), and the face-splitting boolean was deleted: `boolean.rs`
+is the types, `Body::boolean`, the healing of loose operands, the fuse and the round trip,
+about 500 lines where there were 7,300. `Settings::general_fuse` is left as a field that
+does nothing, for code that writes the settings out in full.
+
+Measured (`BREP_PROPERTY_CASES=60`, default seeds; a contact the boolean names as
+`TangentialContact` is counted as touching, not as a decline):
+
+| Family | Right at the start | Right now | Touching | Declined |
+|---|---|---|---|---|
+| Boxes on a half-unit grid | 147 | 147 | 0 | 0 |
+| Box and cylinder | 164 | 168 | 8 | 4 |
+| Box and cone | 165 | 162 | 9 | 9 |
+| Box and ball | 111 (12 invalid) | 139 | 41 | 0 |
+| Results as operands | 106 | 112 | 0 | 0 |
+
+No wrong volume, no invalid result and no broken identity in any. Fewer are right of box
+and cone than at the start because six unions of solids that only touch are now called
+touching; the same is eight of box and cylinder.
+
+What is declined, all of it declined by the face-splitting boolean too: a rim in a face of
+the other solid that touches an edge of that face at a point, a boss on a wall with its
+circle against the wall's edge (box and cylinder cases 16 and 44, box and cone 3, 26, 47 and
+55). The circle's points within the tolerance of the edge are welded onto it and the faces
+either side of the edge do not agree on its points (`NotWatertight`). Putting the one point
+where the circle touches in place of them was tried and is not enough: the chords either
+side of it leave the edge at so small an angle that they are within the tolerance of it for
+some way still.
+
 Still to do, in order:
 
-1. A tangency within the tolerance resolved as a tangency (the bend above), then closed
-   rims on seamed faces and partial cones read back again.
-2. The fill of a trimmed curved face: a constrained Delaunay triangulation over the loops
+1. A rim touching an edge at a point: the 13 declined above.
+2. The fuse writing `Topo` itself, instead of a `Body` that is read back: `Origins` is
+   then the operands' own edges, and `settle` has nothing to find again.
+3. The fill of a trimmed curved face: a constrained Delaunay triangulation over the loops
    and points of the surface inside them, instead of an ear clip refined afterwards.
-3. Curves that are neither lines nor circles drawn as outlines between pieces of one plane
-   (an ellipse from a slanted cut, carried into a later boolean) — the same mechanism with
-   a conic in place of the circle.
-4. Stage B proper, then deleting the face-splitting path.
+4. Exact predicates in the 2D arrangement, and per-entity tolerances inside the fuse (§4).
+5. Classification of tori without a mesh (stage E).
 
 ## Non-goals
 

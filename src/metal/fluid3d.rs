@@ -46,9 +46,10 @@ use super::objc::{
 use super::pass::new_texture_2d;
 
 use crate::cameras::Camera;
+use crate::fluid::combustion::pushing;
 use crate::fluid::read_out::{Frames, Rate};
 use crate::fluid::volume_config::{self, Atlas, FluidConfig3d, Vol, MG_COARSEST_3D};
-use crate::fluid::{PressureSolver, Rng};
+use crate::fluid::{Combustion, PressureSolver, Rng};
 
 /// Vectors (velocity, curl): there is no signed three-channel float format.
 const VEC: NSUInteger = pixel_format::RGBA16_FLOAT;
@@ -343,6 +344,15 @@ struct Pipes {
     prolong: Owned,
 }
 
+/// The passes only a fire runs.
+struct FirePipes {
+    feed: Owned,
+    feed_velocity: Owned,
+    burn: Owned,
+    force: Owned,
+    divergence: Owned,
+}
+
 /// The temporal accumulation's buffers, at the size of the target.
 struct Accum {
     size: (u32, u32),
@@ -386,6 +396,12 @@ pub struct MetalFluid3d {
     /// The frame [`render_over`](Self::render_over) marches into, and its size.
     #[cfg_attr(not(metal_backend), allow(dead_code))]
     over: Option<(Owned, u32, u32)>,
+    /// What burns, for a volume made by [`fire`](Self::fire).
+    fire: Option<(Combustion, FirePipes)>,
+    /// The faces of the box that are open, a bit each; none but for a fire.
+    vents: u32,
+    /// Steps burnt, for the chance in what the burning rounds.
+    burnt: u32,
 }
 
 /// What a pass writes: one texture, or several at once.
@@ -470,12 +486,150 @@ impl MetalFluid3d {
             rng: Rng::new(config.seed),
             paused: false,
             over: None,
+            fire: None,
+            vents: 0,
+            burnt: 0,
             config,
             sim,
             dye_atlas,
         };
         fluid.clear_fields(device)?;
         Ok(fluid)
+    }
+
+    /// A volume of gas that burns: as `FluidSim3d::fire`, by the same
+    /// passes. Where the ink would be it keeps fuel, heat and soot;
+    /// [`feed`](Self::feed) puts them in and each step burns the fuel that
+    /// is hot enough.
+    pub fn fire(
+        device: &MetalDevice,
+        config: FluidConfig3d,
+        combustion: Combustion,
+    ) -> Result<Self, MetalError> {
+        let mut fluid = Self::new(device, config)?;
+        let p = |fs: &str, format: NSUInteger| -> Result<Owned, MetalError> {
+            let fs = function(&fluid.library, &fluid.names, fs)?;
+            pipeline(device, &fluid.vertex, &fs, &[format], false)
+        };
+        let pipes = FirePipes {
+            feed: p("fs_feed3", DYE)?,
+            feed_velocity: p("fs_feed_velocity3", VEC)?,
+            burn: p("fs_burn3", DYE)?,
+            force: p("fs_fire_force3", VEC)?,
+            divergence: p("fs_divergence3_fire", SCALAR)?,
+        };
+        fluid.vents = combustion.vents(&fluid.config);
+        fluid.fire = Some((combustion, pipes));
+        let wind = fluid.wind();
+        if wind != [0.0; 3] {
+            fluid.set_uniform_velocity(device, wind)?;
+        }
+        Ok(fluid)
+    }
+
+    /// How the gas burns, for a volume made by [`fire`](Self::fire).
+    pub fn combustion(&self) -> Option<&Combustion> {
+        self.fire.as_ref().map(|f| &f.0)
+    }
+
+    /// Changes how the gas burns; as `FluidSim3d::set_combustion`.
+    ///
+    /// # Errors
+    /// If the volume was not made by [`fire`](Self::fire).
+    pub fn set_combustion(&mut self, combustion: Combustion) -> Result<(), MetalError> {
+        match &mut self.fire {
+            Some(fire) => {
+                fire.0 = combustion;
+                self.vents = combustion.vents(&self.config);
+                Ok(())
+            }
+            None => Err(MetalError::Unsupported(
+                "fluid3d: only a volume made by `fire` burns".into(),
+            )),
+        }
+    }
+
+    /// The air's own movement in voxels of the solver a second.
+    fn wind(&self) -> [f32; 3] {
+        match &self.fire {
+            Some((combustion, _)) => combustion.wind(&self.config, self.sim.grid, self.vents),
+            None => [0.0; 3],
+        }
+    }
+
+    /// Puts fuel, soot and heat in a ball, for `time` seconds: a burner.
+    /// `at` and `radius` are in the unit cube; the feed's velocity is in
+    /// metres a second. Does nothing to a volume that was not made by
+    /// [`fire`](Self::fire).
+    pub fn feed(
+        &mut self,
+        device: &MetalDevice,
+        at: [f32; 3],
+        radius: f32,
+        feed: &crate::fire::Feed,
+        time: f32,
+    ) -> Result<(), MetalError> {
+        let Some((combustion, pipes)) = &self.fire else {
+            return Ok(());
+        };
+        let _pool = AutoreleasePool::new();
+        let cmd = device.command_buffer();
+        let u = self.params(self.dye_atlas, combustion.feeding(at, radius, feed, time));
+        let f = &self.fields.dye;
+        encode(
+            cmd,
+            &pipes.feed,
+            Targets::One(f.write.id()),
+            false,
+            &u,
+            [f.read.id(); 3],
+        )?;
+        if let Some(v) = feed.velocity {
+            let push = pushing(&self.config, self.sim.grid, at, radius, v.to_array());
+            let u = self.params(self.sim, push);
+            let f = &self.fields.velocity;
+            encode(
+                cmd,
+                &pipes.feed_velocity,
+                Targets::One(f.write.id()),
+                false,
+                &u,
+                [f.read.id(); 3],
+            )?;
+        }
+        commit(cmd);
+        self.fields.dye.swap();
+        if feed.velocity.is_some() {
+            self.fields.velocity.swap();
+        }
+        self.occupancy_stale = true;
+        Ok(())
+    }
+
+    /// The burning of one step and what it does to the gas's speed: the
+    /// fire's part of a step, ahead of the rest.
+    fn burn(&mut self, cmd: Id, dt: f32) -> Result<(), MetalError> {
+        let Some((combustion, pipes)) = &self.fire else {
+            return Ok(());
+        };
+        // The gas is kept in half floats.
+        let u = self.params(self.dye_atlas, combustion.burning(dt, self.burnt, true));
+        let f = &self.fields;
+        self.pass(cmd, &pipes.burn, f.dye.write.id(), &u, [f.dye.read.id(); 2])?;
+        let lift = combustion.lifting(&self.config, self.sim.grid, dt);
+        let u = self.params_mixed(self.sim, self.sim, self.dye_atlas, lift);
+        // The burnt gas is the one just written.
+        self.pass(
+            cmd,
+            &pipes.force,
+            f.velocity.write.id(),
+            &u,
+            [f.velocity.read.id(), f.dye.write.id()],
+        )?;
+        self.burnt = self.burnt.wrapping_add(1);
+        self.fields.dye.swap();
+        self.fields.velocity.swap();
+        Ok(())
     }
 
     /// A fresh `MTLTexture` holds whatever was in that memory, and every
@@ -505,6 +659,10 @@ impl MetalFluid3d {
             || config.dye_resolution != self.config.dye_resolution
             || config.multigrid_coarsest != self.config.multigrid_coarsest;
         self.config = config;
+        // Which way is up says which face is the floor.
+        if let Some((combustion, _)) = &self.fire {
+            self.vents = combustion.vents(&self.config);
+        }
         if rebuild {
             let max = max_texture_side(device);
             self.sim = Atlas::largest_within(config.resolution.max(2), max);
@@ -735,7 +893,11 @@ impl MetalFluid3d {
                 [0.0; 3]
             }
         };
-        if c.buoyancy != 0.0 && axis != [0.0; 3] {
+        // A fire burns first and rises by its heat, not by how much of it
+        // there is.
+        let burning = self.fire.is_some();
+        self.burn(cmd, dt)?;
+        if !burning && c.buoyancy != 0.0 && axis != [0.0; 3] {
             let u = self.params_mixed(
                 sim,
                 sim,
@@ -787,16 +949,27 @@ impl MetalFluid3d {
             self.fields.velocity.swap();
         }
 
-        // 3. Divergence.
-        let u = self.params(sim, Vol::default());
+        // 3. Divergence — for a fire, less the gas that burning made.
         let f = &self.fields;
-        self.pass(
-            cmd,
-            &self.pipes.divergence,
-            f.divergence.id(),
-            &u,
-            [f.velocity.read.id(); 2],
-        )?;
+        if let Some((_, fire)) = &self.fire {
+            let u = self.params_mixed(sim, sim, self.dye_atlas, Vol::default());
+            self.pass(
+                cmd,
+                &fire.divergence,
+                f.divergence.id(),
+                &u,
+                [f.velocity.read.id(), f.dye.read.id()],
+            )?;
+        } else {
+            let u = self.params(sim, Vol::default());
+            self.pass(
+                cmd,
+                &self.pipes.divergence,
+                f.divergence.id(),
+                &u,
+                [f.velocity.read.id(); 2],
+            )?;
+        }
 
         // 4. The solve.
         match c.pressure_solver {
@@ -822,10 +995,13 @@ impl MetalFluid3d {
         )?;
         self.fields.velocity.swap();
 
-        // 7. The field carries itself.
+        // 7. The field carries itself. Through an open face it carries in
+        // the wind.
+        let wind = self.wind();
         let u = self.params(
             sim,
             Vol {
+                point: [wind[0], wind[1], wind[2], 0.0],
                 texel: [0.0, 0.0, 0.0, dt],
                 params: [c.velocity_dissipation, 0.0, 0.0, 0.0],
                 ..Default::default()
@@ -1077,11 +1253,17 @@ impl MetalFluid3d {
         self.view_proj_inverse = inv.elements;
         let pos = camera.position();
         let skip_floor = if c.empty_space_skip { 0.0008 } else { 0.0 };
+        let (point, color) = match &self.fire {
+            Some((f, _)) => f.lit(),
+            None => ([0.0; 4], [0.0; 4]),
+        };
         let u = self.params_mixed(
             self.dye_atlas,
             self.dye_atlas,
             self.fields.occupancy[1].0,
             Vol {
+                point,
+                color,
                 params: [skip_floor, self.accum_frame as f32, 0.0, 0.0],
                 bounds_min: [c.bounds_min[0], c.bounds_min[1], c.bounds_min[2], 0.0],
                 bounds_max: [c.bounds_max[0], c.bounds_max[1], c.bounds_max[2], 0.0],
@@ -1352,6 +1534,13 @@ impl MetalFluid3d {
             out_grid: out.into(),
             a_grid: a.into(),
             b_grid: b.into(),
+            // Which faces of the box are open, for every pass.
+            texel: [
+                self.vents as f32,
+                rest.texel[1],
+                rest.texel[2],
+                rest.texel[3],
+            ],
             ..rest
         }
     }
@@ -1583,6 +1772,11 @@ mod tests {
             "fs_overlay3",
             "fs_raymarch",
             "fs_raymarch_depth",
+            "fs_feed3",
+            "fs_feed_velocity3",
+            "fs_burn3",
+            "fs_fire_force3",
+            "fs_divergence3_fire",
         ] {
             let name = names.get(entry).unwrap_or_else(|| panic!("no `{entry}`"));
             assert!(msl.contains(name.as_str()), "`{name}` is not in the MSL");
@@ -1733,6 +1927,121 @@ mod tests {
             // One GPU runs both, and the MSL is naga's from one WGSL with
             // wgpu's own bounds checks: nothing should differ at all.
             assert!(worst <= 1, "{solver:?}, {samples} samples: the backends drew different volumes (mean {mean:.3}, worst {worst})");
+        }
+    }
+    fn fire_config() -> FluidConfig3d {
+        FluidConfig3d {
+            resolution: 32,
+            dye_resolution: 32,
+            march_steps: 48,
+            emission: 1.5,
+            ..FluidConfig3d::default()
+        }
+    }
+
+    /// A burner makes a flame that can be seen, and a volume that is not a
+    /// fire is not fed.
+    #[cfg(metal_backend)]
+    #[test]
+    fn a_fire_burns_and_is_seen() {
+        use crate::fire::Feed;
+        let Some(device) = device() else { return };
+        let cam = camera();
+        let mut fire = MetalFluid3d::fire(&device, fire_config(), Combustion::default()).unwrap();
+        assert!(fire.combustion().is_some());
+        let dark = fire.capture_rgba(&device, &cam, 96, 96).unwrap();
+        // Fuel that is well over hot enough to burn.
+        let hot = Feed {
+            temperature: 2000.0,
+            ..Feed::flame(2.0)
+        };
+        fire.feed(&device, [0.5, 0.45, 0.5], 0.2, &hot, 1.0)
+            .unwrap();
+        for _ in 0..6 {
+            fire.step(&device, 1.0 / 60.0).unwrap();
+        }
+        let lit = fire.capture_rgba(&device, &cam, 96, 96).unwrap();
+        let bright = |rgba: &[u8]| rgba.chunks(4).filter(|p| p[0] > 40 && p[0] >= p[2]).count();
+        assert!(
+            bright(&lit) > bright(&dark) + 40,
+            "{} then {} pixels of flame",
+            bright(&dark),
+            bright(&lit)
+        );
+
+        let mut plain = MetalFluid3d::new(&device, fire_config()).unwrap();
+        assert!(plain.combustion().is_none());
+        assert!(plain.set_combustion(Combustion::default()).is_err());
+        let before = plain.capture_rgba(&device, &cam, 64, 64).unwrap();
+        plain
+            .feed(&device, [0.5; 3], 0.2, &Feed::flame(4.0), 1.0)
+            .unwrap();
+        assert_eq!(plain.capture_rgba(&device, &cam, 64, 64).unwrap(), before);
+    }
+
+    /// A fire is one simulation on both backends too: open or shut, with a
+    /// wind, the same feeds and steps draw the same picture.
+    #[cfg(all(metal_backend, feature = "fluid"))]
+    #[test]
+    fn a_metal_fire_matches_wgpu() {
+        use crate::fire::{Feed, FireOptions};
+        use crate::fluid::FluidSim3d;
+        let Some(device) = device() else { return };
+        let Some(gpu) = crate::gpu::testing::context("fire parity") else {
+            return;
+        };
+        let cam = camera();
+        let windy = FireOptions {
+            wind: Vector3::new(0.4, 0.0, 0.0),
+            ..FireOptions::default()
+        };
+        for (name, combustion) in [
+            ("open", Combustion::default()),
+            ("windy", Combustion::from(windy)),
+            (
+                "shut",
+                Combustion {
+                    shut: true,
+                    ..Combustion::default()
+                },
+            ),
+        ] {
+            let config = fire_config();
+            let mut a_sim =
+                FluidSim3d::fire(gpu.device.clone(), gpu.queue.clone(), config, combustion)
+                    .unwrap();
+            let mut b_sim = MetalFluid3d::fire(&device, config, combustion).unwrap();
+            let feed = Feed {
+                velocity: Some(Vector3::new(0.0, 0.5, 0.0)),
+                temperature: 2000.0,
+                ..Feed::flame(2.0)
+            };
+            for step in 0..8 {
+                // A burst to start with, then a burner under it.
+                let (at, radius, time) = match step {
+                    0 => ([0.5, 0.45, 0.5], 0.2, 1.0),
+                    _ => ([0.5, 0.25, 0.5], 0.1, 1.0 / 60.0),
+                };
+                a_sim.feed(at, radius, &feed, time);
+                b_sim.feed(&device, at, radius, &feed, time).unwrap();
+                a_sim.step(1.0 / 60.0);
+                b_sim.step(&device, 1.0 / 60.0).unwrap();
+            }
+            let a = a_sim.capture_rgba(&cam, 128, 128);
+            let b = b_sim.capture_rgba(&device, &cam, 128, 128).unwrap();
+            // Something was drawn: the picture is not all what its corner is.
+            let drawn = a.chunks(4).filter(|p| p[..3] != a[..3]).count();
+            assert!(drawn > 100, "{name}: wgpu drew almost nothing ({drawn})");
+            let worst = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| (*x as i32 - *y as i32).abs())
+                .max()
+                .unwrap_or(0);
+            assert!(
+                worst <= 1,
+                "{name}: the backends drew different fires (worst {worst})"
+            );
         }
     }
 }

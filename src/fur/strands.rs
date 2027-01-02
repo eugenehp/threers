@@ -445,6 +445,32 @@ impl HairStrands {
         [pos, nrm, tan]
     }
 
+    /// Every strand as line segments with a `radius` at each point,
+    /// `radius` at the root and `radius × taper` at the tip: what the path
+    /// tracer traces as round curves
+    /// (`RaytraceSettings::curves`)
+    /// — each strand exactly round at any distance, at a fraction of
+    /// [`tube_geometry`](Self::tube_geometry)'s triangles. Put it in a
+    /// scene as `Object3D::line_segments`.
+    pub fn curve_geometry(&self, radius: f32, taper: f32) -> BufferGeometry {
+        let n = self.segments + 1;
+        let (mut pos, mut radii, mut index) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..self.count() {
+            let base = (i * n) as u32;
+            for (k, p) in self.strand(i).iter().enumerate() {
+                pos.extend_from_slice(&[p.x, p.y, p.z]);
+                let along = k as f32 / self.segments.max(1) as f32;
+                radii.push(radius * (1.0 + (taper - 1.0) * along));
+            }
+            index.extend((0..self.segments as u32).flat_map(|k| [base + k, base + k + 1]));
+        }
+        let mut g = BufferGeometry::new();
+        g.set_attribute("position", BufferAttribute::new(pos, 3));
+        g.set_attribute("radius", BufferAttribute::new(radii, 1));
+        g.set_index(index);
+        g
+    }
+
     /// Every strand as a tube of `sides` sides, `radius` at the root and
     /// `radius × taper` at the tip — real triangles, for the path tracer or
     /// an exporter. Open at both ends. Gravity is not applied: these are the

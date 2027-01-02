@@ -12,6 +12,8 @@
 //! - [Cooker] turns declared sources into a pack, running an [Importer]
 //!   only for the assets whose inputs changed since the [CookCache] last
 //!   saw them — an asset's own, or those of anything it depends on.
+//! - [Wedge] declares the same few assets once for each of many settings —
+//!   a parameter sweep — sharing whatever two settings have in common.
 //! - [PackBuilder] writes a pack from bytes that are already cooked.
 //! - [Pack] opens one, from memory or anything that reads and seeks, and
 //!   reads assets whole, with their dependencies, or as a stream.
@@ -35,6 +37,7 @@ mod graph;
 mod hash;
 mod index;
 mod reader;
+mod wedge;
 mod writer;
 
 pub use codec::CodecError;
@@ -44,6 +47,7 @@ pub use format::{ChunkEntry, Codec, Header};
 pub use hash::{Hash256, Sha256};
 pub use index::AssetEntry;
 pub use reader::{AssetReader, Limits, Pack};
+pub use wedge::{Wedge, WedgeError, WedgePlan, WedgeStage, WedgeVariant, DEFAULT_VARIANT_LIMIT};
 pub use writer::{PackBuilder, PackConfig};
 
 /// Compiles and runs the README's example with the tests.

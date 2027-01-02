@@ -48,17 +48,21 @@ pub mod bake;
 pub mod curve_types;
 pub mod data_tree;
 pub mod deform;
+/// Knife, loop cut, edge slide and bridge.
+pub mod edit;
 #[cfg(feature = "ui")]
 pub mod editor;
 pub mod elements;
 pub mod eval;
 pub mod expr;
 pub mod field;
+pub mod field_layers;
 pub mod fields_more;
 pub mod functions;
 pub mod geometry;
 pub mod houdini;
 pub mod image;
+pub mod image_solvers;
 pub mod modeling;
 pub mod modifier;
 pub mod mograph;
@@ -76,6 +80,7 @@ pub mod tree;
 pub mod uv;
 pub mod vex;
 pub mod volume;
+pub mod volume_modules;
 
 pub use bake::BakedFrames;
 pub use curve_types::{CurveType, HandleSide, HandleType};
@@ -83,12 +88,16 @@ pub use deform::{Axis, FalloffShape};
 #[cfg(feature = "ui")]
 pub use editor::NodeEditor;
 pub use field::{Binary, Compare, Field, FieldContext, RandomKind, Unary};
+pub use field_layers::{
+    Contour, FieldLayer, FieldList, FreezeMode, LayerBlend, LayerOutput, ObjectMode, RandomMode,
+    Remap, Shape, SoundMode, SplineMode, Tint,
+};
 pub use fields_more::CurveSampleOutput;
 pub use geometry::{
     Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value,
 };
 pub use modifier::{GeometryNodesModifier, ModifierInput};
-pub use mograph::{Change, ClonerMode};
+pub use mograph::{Change, ClonerMode, DelayMode};
 #[cfg(feature = "render")]
 pub use render::{volume_mesh, volume_objects, volume_shadow_casters, VolumeLook};
 pub use sample::{AccumulateMode, ProximityOutput, ProximityTarget, RaycastOutput, Statistics};
@@ -98,8 +107,16 @@ pub use tree::{EvalCache, Input, Node, NodeStats, NodeTree, SceneObject, Simulat
 pub use volume::{GridKind, Volume};
 
 #[cfg(test)]
+mod field_layers_tests;
+#[cfg(test)]
+mod image_solvers_tests;
+#[cfg(test)]
+mod motion_tests;
+#[cfg(test)]
 mod parity_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vex_tests;
+#[cfg(test)]
+mod volume_modules_tests;

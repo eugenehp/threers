@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::exporters::{DxfDocument, DxfEntity, DxfLayer, DxfUnits};
+use crate::exporters::{DxfDocument, DxfEntity, DxfLayer, DxfLineType, DxfUnits};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DxfError {
@@ -170,6 +170,10 @@ pub fn parse_dxf(text: &str) -> Result<DxfRead, DxfError> {
                     read.document.layers.push(DxfLayer {
                         name: name.value.into(),
                         color,
+                        line_type: body
+                            .iter()
+                            .find(|g| g.code == 6)
+                            .map_or(DxfLineType::Continuous, |g| DxfLineType::named(g.value)),
                     });
                 }
                 i = end;

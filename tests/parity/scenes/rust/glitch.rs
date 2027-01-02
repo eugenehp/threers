@@ -1,4 +1,4 @@
-//! Parity scene `glitch` — native Rust (winit + wgpu).
+//! Parity scene `glitch` — native Rust (threers::window + wgpu).
 //!
 //! Generated from `tests/parity/scenes/threers-glitch.html`.
 //! Compare with the JavaScript tab above; adjust imports before copying to `examples/`.
@@ -11,32 +11,28 @@ use std::sync::Arc;
 
 use threers::cameras::Camera;
 use threers::{
-    BasicMaterial,
-    BoxGeometry,
-    Color,
-    Mesh,
-    Object3D,
-    PerspectiveCamera,
-    RenderTarget,
-    Renderer,
-    Scene,
-    TextureFormat,
-    Vector3,
+    BasicMaterial, BoxGeometry, Color, Mesh, Object3D, PerspectiveCamera, RenderTarget, Renderer,
+    Scene, TextureFormat, Vector3,
 };
 
-use winit::{
+use threers::window::{
     event::{Event, WindowEvent},
     event_loop::ActiveEventLoop,
 };
 
-struct ParityRng { state: u32 }
+struct ParityRng {
+    state: u32,
+}
 
 impl ParityRng {
     fn new(seed: u32) -> Self {
         Self { state: seed }
     }
     fn next_f32(&mut self) -> f32 {
-        self.state = self.state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        self.state = self
+            .state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
         self.state as f32 / 4_294_967_296.0
     }
     fn rand_float(&mut self, lo: f32, hi: f32) -> f32 {
@@ -81,15 +77,14 @@ fn bake_glitch_disp(w: u32, h: u32, seed: f32, height: &[f32], dt: u32) -> Vec<f
 
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — glitch")
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(800, 600));
     threers::sketch::run_window(attributes, |window| pollster::block_on(setup(window)));
 }
 
 /// The scene for a window that has just opened, and the handler that draws it.
-async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &ActiveEventLoop) {
-
+async fn setup(window: Arc<threers::window::Window>) -> impl FnMut(Event, &ActiveEventLoop) {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
         ..Default::default()
@@ -122,7 +117,12 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
 
     let size = window.inner_size();
     let caps = surface.get_capabilities(&adapter);
-    let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| f.is_srgb())
+        .unwrap_or(caps.formats[0]);
 
     let mut config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -136,7 +136,13 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     };
     surface.configure(&device, &config);
 
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), format, config.width, config.height);
+    let mut renderer = Renderer::new(
+        device.clone(),
+        queue.clone(),
+        format,
+        config.width,
+        config.height,
+    );
 
     // --- scene (matches threers parity iframe) ---
     let mut scene = Scene::new();
@@ -170,7 +176,13 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     let glitch_byp = 0.0f32;
 
     renderer.set_glitch_disp(&height_data, dt_size);
-    let disp_bake = bake_glitch_disp(config.width, config.height, glitch_seed, &height_data, dt_size);
+    let disp_bake = bake_glitch_disp(
+        config.width,
+        config.height,
+        glitch_seed,
+        &height_data,
+        dt_size,
+    );
     renderer.set_glitch_snow(&disp_bake, config.width, config.height);
     let scene_rt = RenderTarget::new(
         &device,
@@ -182,52 +194,46 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     scene.update_world();
     let window_for_loop = window.clone();
 
-    move |event, target| {
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window_for_loop.id() => {
-                    match event {
-                        WindowEvent::CloseRequested => target.exit(),
-                        WindowEvent::Resized(new_size) => {
-                            config.width = new_size.width.max(1);
-                            config.height = new_size.height.max(1);
-                            surface.configure(&device, &config);
-                            renderer.resize(config.width, config.height);
-                            camera.set_aspect(config.width as f32 / config.height as f32);
-                        }
-                        WindowEvent::RedrawRequested => {
-                            scene.update_world();
-                            match surface.get_current_texture() {
-                                Ok(frame) => {
-                                    let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-                                    renderer.render_to(&mut scene, &camera, &scene_rt);
-                                    renderer.apply_postfx(
-                                        &scene_rt.color_view,
-                                        &view,
-                                        26,
-                                        glitch_seed,
-                                        [
-                                            glitch_amount,
-                                            glitch_angle,
-                                            glitch_dist_x,
-                                            glitch_dist_y,
-                                        ],
-                                        [glitch_seed_x, glitch_seed_y, 0.05, glitch_byp],
-                                        config.width,
-                                        config.height,
-                                    );
-                                    frame.present();
-                                }
-                                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                                    surface.configure(&device, &config);
-                                }
-                                Err(e) => log::error!("surface: {e:?}"),
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Event::AboutToWait => window_for_loop.request_redraw(),
-                _ => {}
+    move |event, target| match event {
+        Event::WindowEvent { event, window_id } if window_id == window_for_loop.id() => match event
+        {
+            WindowEvent::CloseRequested => target.exit(),
+            WindowEvent::Resized(new_size) => {
+                config.width = new_size.width.max(1);
+                config.height = new_size.height.max(1);
+                surface.configure(&device, &config);
+                renderer.resize(config.width, config.height);
+                camera.set_aspect(config.width as f32 / config.height as f32);
             }
-        }
+            WindowEvent::RedrawRequested => {
+                scene.update_world();
+                match surface.get_current_texture() {
+                    Ok(frame) => {
+                        let view = frame
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default());
+                        renderer.render_to(&mut scene, &camera, &scene_rt);
+                        renderer.apply_postfx(
+                            &scene_rt.color_view,
+                            &view,
+                            26,
+                            glitch_seed,
+                            [glitch_amount, glitch_angle, glitch_dist_x, glitch_dist_y],
+                            [glitch_seed_x, glitch_seed_y, 0.05, glitch_byp],
+                            config.width,
+                            config.height,
+                        );
+                        frame.present();
+                    }
+                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                        surface.configure(&device, &config);
+                    }
+                    Err(e) => log::error!("surface: {e:?}"),
+                }
+            }
+            _ => {}
+        },
+        Event::AboutToWait => window_for_loop.request_redraw(),
+        _ => {}
+    }
 }

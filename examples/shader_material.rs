@@ -13,11 +13,11 @@ use std::time::Instant;
 
 use threers::cameras::Camera;
 use threers::renderer::WindowRenderer;
+use threers::window::event::{Event, WindowEvent};
 use threers::{
     AmbientLight, BoxGeometry, Color, DirectionalLight, Euler, Mesh, Object3D, PerspectiveCamera,
     Scene, ShaderMaterial, Vector3,
 };
-use winit::event::{Event, WindowEvent};
 
 const FRAGMENT: &str = r#"
 @fragment
@@ -43,9 +43,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — shader material")
-        .with_inner_size(winit::dpi::LogicalSize::new(900, 700));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(900, 700));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal` — where the custom WGSL does not run yet, and

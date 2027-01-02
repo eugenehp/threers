@@ -1,4 +1,4 @@
-//! Parity scene `lineloop` — native Rust (winit + wgpu).
+//! Parity scene `lineloop` — native Rust (threers::window + wgpu).
 //!
 //! Generated from `tests/parity/scenes/threers-lineloop.html`.
 //! Compare with the JavaScript tab above; adjust imports before copying to `examples/`.
@@ -22,22 +22,19 @@ use threers::{
     Vector3,
 };
 
-use winit::{
-    event::{Event, WindowEvent},
-    event_loop::ActiveEventLoop,
-};
+use threers::window::{event::{Event, WindowEvent}, event_loop::ActiveEventLoop};
 
 
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — lineloop")
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(800, 600));
     threers::sketch::run_window(attributes, |window| pollster::block_on(setup(window)));
 }
 
 /// The scene for a window that has just opened, and the handler that draws it.
-async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &ActiveEventLoop) {
+async fn setup(window: Arc<threers::window::Window>) -> impl FnMut(Event, &ActiveEventLoop) {
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,

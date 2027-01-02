@@ -1,6 +1,6 @@
 //! Presenting to a window, via `CAMetalLayer`.
 //!
-//! The crate does not open the window — winit (or AppKit, UIKit, SDL) does
+//! The crate does not open the window — `threers::window` (or AppKit, UIKit, SDL) does
 //! that, and hands over the view or its layer; this attaches a Metal layer to
 //! it and hands back a drawable per frame.
 
@@ -38,7 +38,7 @@ impl MetalSurface {
     /// Attach a new `CAMetalLayer` to an `NSView` and build the surface.
     /// macOS.
     ///
-    /// `ns_view` is what a window toolkit calls the view handle — winit's
+    /// `ns_view` is what a window toolkit calls the view handle —
     /// `RawWindowHandle::AppKit { ns_view, .. }`, for instance.
     ///
     /// Must be called on the main thread — `setWantsLayer:` and `setLayer:` are
@@ -65,7 +65,18 @@ impl MetalSurface {
         let view = ns_view as Id;
         if !view.is_null() {
             let _: () = unsafe { msg1(view, sel!("setWantsLayer:"), YES) };
-            let _: () = unsafe { msg1(view, sel!("setLayer:"), surface.layer.id()) };
+            // The window may have rounded the layer this takes the place of.
+            unsafe {
+                let old: Id = msg0(view, sel!("layer"));
+                let new = surface.layer.id();
+                if !old.is_null() && old != new {
+                    let radius: f64 = msg0(old, sel!("cornerRadius"));
+                    let clips: Bool = msg0(old, sel!("masksToBounds"));
+                    let _: () = msg1(new, sel!("setCornerRadius:"), radius);
+                    let _: () = msg1(new, sel!("setMasksToBounds:"), clips);
+                }
+                let _: () = msg1(view, sel!("setLayer:"), new);
+            }
         }
         Ok(surface)
     }
@@ -191,6 +202,14 @@ impl MetalSurface {
         }
         surface.resize(width, height)?;
         Ok(surface)
+    }
+
+    /// Whether what is behind the layer shows where the frame's alpha is below
+    /// one (premultiplied). Off at first.
+    pub fn set_transparent(&self, on: bool) {
+        let opaque: Bool = if on { 0 } else { YES };
+        // SAFETY: a rendering property of a live layer, for any thread.
+        let _: () = unsafe { msg1(self.layer.id(), sel!("setOpaque:"), opaque) };
     }
 
     /// Resize the layer's drawables and reallocate the depth/MSAA attachments.

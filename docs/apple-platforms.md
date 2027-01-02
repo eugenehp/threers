@@ -14,7 +14,7 @@ On any other platform the feature compiles to nothing.
 ```bash
 cargo run --release --features metal --example metal_headless          # → out/metal_headless.png
 cargo run --release --features metal --example metal_stereo            # → out/metal_stereo.png (both eyes)
-cargo run --release --features metal --example metal_window            # winit + CAMetalLayer
+cargo run --release --features metal --example metal_window            # a window + CAMetalLayer
 cargo run --release --features metal --example metal_window -- --frames 120
 cargo test --features metal --test metal_backend                       # 24 tests, on a real GPU
 ```
@@ -71,6 +71,10 @@ goes.
 
 # visionOS
 
+Two ways: a flat window, which `sketch`, `WindowRenderer` and `ThreersWindow()` in
+a SwiftUI app draw in as on an iPhone ([Windows](windows.md)), and an immersive
+space, which is the rest of this section.
+
 `--features visionos` (which implies `metal`). An immersive visionOS app owns no
 layer and no swap chain: SwiftUI hands it a `cp_layer_renderer_t` and it pulls
 frames. That API is C rather than Objective-C, so this is `extern "C"`
@@ -123,13 +127,8 @@ cargo run --release --features metal --example metal_stereo   # → out/metal_st
 > **Building for the device.** The `visionos` code is written against the XROS
 > SDK and verified against it (every `cp_*` and `ar_*` symbol checked against the
 > SDK stubs, and the whole frame loop compiled and linked against the same two
-> frameworks on macOS 26). Building the *whole crate* for
-> `aarch64-apple-visionos` does not work yet, and the reason is upstream: wgpu
-> 0.20 predates visionOS, so its `cfg(all(unix, not(ios), not(macos)))` routes
-> the target into the Vulkan backend, which pulls `ash` → `libloading 0.7`,
-> which has no `RTLD_*` constants for it. It clears when the crate moves to a
-> wgpu that knows the target, or when `wgpu` becomes an optional dependency —
-> nothing in `src/metal` needs it.
+> frameworks on macOS 26). The whole crate builds for
+> `aarch64-apple-visionos` and its simulator too, wgpu included.
 
 ## RealityKit
 

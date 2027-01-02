@@ -38,11 +38,85 @@ integers after it are, so a wrong hint reads the name as a number.
 
 ## What is read
 
-The object hierarchy, and `PolyMesh` geometry from it: `P`, `.faceCounts` and
-`.faceIndices`. A file whose completion byte is still clear — a cache that is
-mid-write — is refused rather than read from offsets that are not final.
+The object hierarchy, and from it, at any time:
 
-`Xform` transforms, UVs, normals and velocities are named in the property tree
-but not yet turned into a scene; subdivision meshes, curves and point clouds are
-not read. The HDF5 backing, which predates Ogawa, is a different container and is
-not read at all.
+- **Transforms** — `Xform` objects, made of whatever operations the file has
+  (translate, rotate about an axis or about X, Y or Z, scale, a whole
+  matrix), and whether each inherits its parent's.
+- **Meshes** — `PolyMesh` and `SubD`: points, faces, and UVs and normals at
+  each face corner (whether the file keeps them a corner, a point or a face,
+  indexed or not), and velocities.
+- **Curves** — points, how many each curve has, type, basis, whether they
+  close, widths, orders and knots.
+- **Points** — positions, ids, velocities and widths.
+
+```rust,no_run
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use threers::loaders::alembic::{Archive, Shape};
+let bytes = std::fs::read("cache.abc")?;
+let archive = Archive::open(&bytes)?;
+let (start, end) = archive.time_range().unwrap_or((0.0, 0.0));
+for node in archive.nodes((start + end) / 2.0) {
+    // `node.world` is every transform above the shape.
+    match &node.shape {
+        Shape::Mesh(mesh) => drop(mesh.surface()),        // with UVs and normals
+        Shape::Curves(curves) => drop(curves.line_segments()),
+        Shape::Points(points) => drop(points.geometry()),
+    }
+}
+# Ok(()) }
+```
+
+Each property keeps its own samples against one of the archive's time
+samplings, and only those that differ from the one before; a time between
+two samples gives the earlier (nothing is interpolated). `Archive::xform`,
+`poly_mesh`, `curves` and `points` read one object; `property_headers`
+lists what a compound holds.
+
+Alembic winds faces clockwise seen from outside. `PolyMesh::geometry` (one
+vertex a point) and `PolyMesh::surface` (split where UVs or normals differ
+at a point) turn each face round, so a closed mesh faces outward.
+
+A file whose completion byte is still clear — a cache that is mid-write — is
+refused rather than read from offsets that are not final. Cameras, lights,
+face sets, NURBS patches and arbitrary geometry parameters are named in the
+property tree and not turned into anything. The HDF5 backing, which predates
+Ogawa, is a different container and is not read at all.
+
+## Writing
+
+`ArchiveWriter` writes the same things, a sample a frame:
+
+```rust
+use threers::loaders::alembic::{ArchiveWriter, OutObject, OutShape, PolyMesh, XformOp};
+
+let frame = |f: usize| PolyMesh {
+    points: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.1 * f as f32, 1.0],
+    face_counts: vec![3],
+    face_indices: vec![0, 1, 2],
+    ..PolyMesh::default()
+};
+let bytes = ArchiveWriter::new(24.0)
+    .with_object(
+        OutObject::new("Sail")
+            .with_ops((0..10).map(|f| vec![XformOp::RotateY(9.0 * f as f64)]).collect())
+            .with_shape(OutShape::Mesh((0..10).map(frame).collect())),
+    )
+    .write()
+    .unwrap();
+# assert!(threers::loaders::alembic::Archive::open(&bytes).is_ok());
+```
+
+An `OutObject` is a transform (operations, or `with_matrices`), a shape
+under it (meshes, curves or points, one a frame; one alone holds still) and
+children. A property whose samples are all the same is stored once, and one
+that settles only until it has, as Alembic's own writer does.
+
+## How it is tested
+
+Against Blender, both ways (`tests/alembic.rs`). A file Blender wrote — a
+cube with transform keys, a deforming grid under it, curves and particles —
+is read at each frame and compared with what Blender reads from the same
+file: world matrices, points, faces, UVs and normals by corner, curves,
+widths. And a file written here, with every kind of transform operation, is
+read by Blender and compared the same way.

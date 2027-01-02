@@ -95,8 +95,7 @@
 //! native Metal compute backend separate from wgpu. Subsurface uses a short
 //! random walk plus the grazing boost in the BSDF, not a full volumetric
 //! BSSRDF. CPU and GPU still differ in per-pixel noise at low spp but converge
-//! to the same mean. Sample redistribution pools the batch budget within each
-//! 8×8 workgroup on the GPU (CPU does it per row/chunk).
+//! to the same mean.
 //!
 //! Materials with no physical reading — `MeshNormalMaterial`,
 //! `MeshToonMaterial`, `ShaderMaterial` and friends — are mapped to the nearest
@@ -104,17 +103,21 @@
 //! [`crate::raytrace::BuildReport::approximated`] rather than made silently.
 
 mod backend;
+mod beam;
 mod bsdf;
 mod bvh;
 mod camera;
 mod checkpoint;
 pub mod cryptomatte;
+pub mod curves;
 mod data_passes;
 pub mod deep;
 mod denoise;
 pub mod denoise_gpu;
 pub mod denoise_net;
 mod distribution;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod farm;
 mod film;
 mod fingerprint;
 mod glare;
@@ -126,6 +129,8 @@ mod lens;
 pub mod light_tree;
 mod lights;
 pub mod photons;
+#[cfg(test)]
+mod portal_tests;
 pub mod primitives;
 mod probe_bake;
 mod render;
@@ -142,6 +147,7 @@ pub use crate::textures::{CpuTexture, TextureCache};
 pub use backend::{
     intersect_box, probe_focus_distance, CpuBackend, RaytraceBackend, RaytraceError, RenderRect,
 };
+pub use beam::{RayBeam, BEAM_WIDTH};
 pub use bsdf::{Bsdf, BsdfSample, Surface};
 pub use bvh::{RtBvh, RtHit};
 pub use camera::RtCamera;
@@ -164,7 +170,7 @@ pub use integrator::{FirstHit, Integrator, PathResult, Scratch};
 pub use lens::LensEffects;
 pub use lights::{
     cookie_tint, distance_attenuation, emissive_pdf, sample_analytic, sample_emissive,
-    sample_world, world_pdf, EmitterSample, LightSample,
+    sample_world, sample_world_at, world_pdf, world_pdf_at, EmitterSample, LightSample,
 };
 pub use probe_bake::{bake_probe_volume, ProbeUpdater};
 pub use render::render_tiled;
@@ -177,9 +183,9 @@ pub use sampler::{
 };
 pub use scene::{
     spread_falloff, BuildReport, CopyEmitters, EmissiveSet, EmissiveTri, EmitterPick, LocalEmitter,
-    RaytraceScene, RtCookie, RtHemisphere, RtLight, RtLightLink, RtMaterial, TriShading, World,
-    COPY_ENTRY, MAX_LINK_SETS, NO_LINK, VIS_ALL, VIS_CAMERA, VIS_DIFFUSE, VIS_GLOSSY, VIS_SHADOW,
-    VIS_TRANSMISSION,
+    RaytraceScene, RtCookie, RtHemisphere, RtLight, RtLightLink, RtMaterial, RtPortal, TriShading,
+    World, COPY_ENTRY, MAX_LINK_SETS, NO_LINK, VIS_ALL, VIS_CAMERA, VIS_DIFFUSE, VIS_GLOSSY,
+    VIS_SHADOW, VIS_TRANSMISSION,
 };
 pub use settings::{
     Aov, BackgroundMode, LightAov, RaytraceSettings, ViewTransform, MAX_LIGHT_GROUPS, MAX_MATTES,

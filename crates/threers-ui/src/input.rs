@@ -1075,7 +1075,7 @@ impl<S> Input<S> {
     }
 
     /// Whether focus is on a text box or text area, where an input method
-    /// should be on (winit's `set_ime_allowed`).
+    /// should be on (`Window::set_ime_allowed`).
     pub fn wants_ime(&self, ui: &Ui) -> bool {
         self.focus.filter(|&f| ui.contains(f)).is_some_and(|f| {
             matches!(
@@ -1147,7 +1147,7 @@ impl<S> Input<S> {
     }
 
     /// Tells the platform where the caret is, so the input method's
-    /// candidate window opens beside it (winit's `set_ime_cursor_area`):
+    /// candidate window opens beside it (`Window::set_ime_cursor_area`):
     /// set by whatever draws the focused field, read by the host.
     pub fn set_ime_area(&mut self, area: Option<super::Rect>) {
         self.ime_area = area;

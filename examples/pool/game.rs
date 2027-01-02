@@ -1,5 +1,5 @@
 //! The game: rules, the scene, the HUD and the input, everything of the pool
-//! example but the window. `examples/pool.rs` runs it in a winit window and
+//! example but the window. `examples/pool.rs` runs it in a window and
 //! `crates/threers-pool` in a browser canvas; both feed [`App`] the pointer,
 //! keys and the time, and draw its scene and overlay.
 

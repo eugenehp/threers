@@ -1,4 +1,4 @@
-//! A scene drawn into a winit window, on wgpu or on the native Metal backend.
+//! A scene drawn into a window, on wgpu or on the native Metal backend.
 //!
 //! Every windowed program needs the same sixty lines: an instance, a surface
 //! for the window, an adapter that can present to it, a device with limits
@@ -9,17 +9,17 @@
 //! On Apple platforms with the `metal` feature — macOS, iOS and iPadOS, tvOS,
 //! visionOS — the same calls draw through
 //! [`MetalRenderer`](crate::metal::MetalRenderer) into a `CAMetalLayer`
-//! instead: a winit window's view under `THREERS_BACKEND=metal` or
+//! instead: a window's view under `THREERS_BACKEND=metal` or
 //! [`WindowBackend::Metal`], or an app's own `UIView`, `NSView` or layer
-//! (`WindowRenderer::from_ui_view` and friends — the way in on tvOS and
-//! visionOS, where winit does not run). A program written against this runs on
+//! (`WindowRenderer::from_ui_view` and friends — the way in on tvOS, and
+//! wherever the app has views of its own). A program written against this runs on
 //! either backend without a change.
 //!
 //! ```no_run
 //! # use std::sync::Arc;
 //! # use threers::{PerspectiveCamera, Scene};
 //! # use threers::renderer::WindowRenderer;
-//! # fn demo(window: Arc<winit::window::Window>, scene: &mut Scene, camera: &PerspectiveCamera) {
+//! # fn demo(window: Arc<threers::window::Window>, scene: &mut Scene, camera: &PerspectiveCamera) {
 //! let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
 //! // On `WindowEvent::Resized(size)`:
 //! let size = window.inner_size();
@@ -29,11 +29,11 @@
 //! # }
 //! ```
 
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 use std::sync::Arc;
 
-#[cfg(winit_window)]
-use winit::window::Window;
+#[cfg(threers_window)]
+use crate::window::Window;
 
 use super::Renderer;
 use crate::cameras::{Camera, PerspectiveCamera};
@@ -106,13 +106,13 @@ pub struct WindowRenderer {
 }
 
 enum Backend {
-    #[cfg(winit_window)]
+    #[cfg(threers_window)]
     Wgpu(Box<WgpuWindow>),
     #[cfg(metal_backend)]
     Metal(Box<MetalWindow>),
 }
 
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 struct WgpuWindow {
     /// What marks draw with: this device and its queue.
     marks: crate::marks::gpu::Gpu,
@@ -160,7 +160,7 @@ struct MetalWindow {
 }
 
 impl WindowRenderer {
-    #[cfg(winit_window)]
+    #[cfg(threers_window)]
     /// Open the GPU for `window` and size the drawing to it. Blocks while the
     /// device is acquired. Call on the thread running the event loop.
     ///
@@ -170,7 +170,7 @@ impl WindowRenderer {
         Self::with_backend(window, WindowBackend::Auto)
     }
 
-    #[cfg(winit_window)]
+    #[cfg(threers_window)]
     /// [`new`](Self::new) on the backend `backend` names. An explicit
     /// [`WindowBackend::Metal`] that cannot open is an error rather than a
     /// fallback to wgpu.
@@ -178,7 +178,7 @@ impl WindowRenderer {
         Self::open(window, backend, false)
     }
 
-    #[cfg(winit_window)]
+    #[cfg(threers_window)]
     /// [`with_backend`](Self::with_backend) with the scene's pipelines made
     /// when first drawn with ([`Renderer::new_lazy`]): a window that draws
     /// UI only (or whose 3D can wait) opens without compiling them — seconds,
@@ -187,7 +187,7 @@ impl WindowRenderer {
         Self::open(window, backend, true)
     }
 
-    #[cfg(winit_window)]
+    #[cfg(threers_window)]
     fn open(window: Arc<Window>, backend: WindowBackend, lazy: bool) -> Result<Self, String> {
         let size = window.inner_size();
         let size = (size.width.max(1), size.height.max(1));
@@ -195,7 +195,7 @@ impl WindowRenderer {
         {
             let metal = super::headless_metal::requested(backend);
             if metal {
-                match MetalWindow::from_winit(&window, size) {
+                match MetalWindow::from_window(&window, size) {
                     Ok(m) => {
                         return Ok(Self {
                             backend: Backend::Metal(Box::new(m)),
@@ -222,7 +222,7 @@ impl WindowRenderer {
 
     #[cfg(metal_backend)]
     /// A renderer drawing into the `CAMetalLayer` of a `UIView` — an iOS,
-    /// iPadOS, tvOS or visionOS app's own view, no winit needed — on the
+    /// iPadOS, tvOS or visionOS app's own view, no window of ours needed — on the
     /// native Metal backend. `width × height` in physical pixels. Call on
     /// the main thread.
     ///
@@ -276,19 +276,19 @@ impl WindowRenderer {
         })
     }
 
-    /// The system has taken the window's surface away (winit's `Suspended`:
+    /// The system has taken the window's surface away (`Suspended`:
     /// on Android, the app went to the background). Frames draw nothing until
     /// [`resume`](Self::resume). The device and everything uploaded stay.
     pub fn suspend(&mut self) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.suspended = true,
             #[cfg(metal_backend)]
             Backend::Metal(_) => {}
         }
     }
 
-    /// Makes the surface again after [`suspend`](Self::suspend) (winit's
+    /// Makes the surface again after [`suspend`](Self::suspend) (on
     /// `Resumed`). Nothing to do if it was never suspended.
     ///
     /// # Errors
@@ -296,7 +296,7 @@ impl WindowRenderer {
     /// If the window has no surface to give yet.
     pub fn resume(&mut self) -> Result<(), String> {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) if w.suspended => {
                 w.surface = w
                     .instance
@@ -319,14 +319,14 @@ impl WindowRenderer {
     /// Whether frames are drawing nothing for want of a surface.
     pub fn suspended(&self) -> bool {
         match &self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.suspended,
             #[cfg(metal_backend)]
             Backend::Metal(_) => false,
         }
     }
 
-    /// New drawable size in physical pixels (winit's `Resized`); no-op when
+    /// New drawable size in physical pixels (`Resized`); no-op when
     /// unchanged.
     pub fn resize(&mut self, width: u32, height: u32) {
         let size = (width.max(1), height.max(1));
@@ -335,7 +335,7 @@ impl WindowRenderer {
         }
         self.size = size;
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => {
                 w.config.width = size.0;
                 w.config.height = size.1;
@@ -353,12 +353,14 @@ impl WindowRenderer {
 
     /// Composite what is drawn over whatever is behind the window (a camera
     /// feed, for AR) where the scene's `background_alpha` leaves it clear;
-    /// `false` puts back the opaque default. Whether the surface can: wgpu
-    /// only, and only where the platform offers a see-through layer (Metal
-    /// does).
+    /// `false` puts back the opaque default. Alpha is premultiplied, so the
+    /// clear one's `background` has to be black. The window has to be made
+    /// [`with_transparent`](crate::window::WindowAttributes::with_transparent).
+    /// Whether the surface can: only where the platform offers a see-through
+    /// layer.
     pub fn set_transparent(&mut self, on: bool) -> bool {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => {
                 let want: &[wgpu::CompositeAlphaMode] = if on {
                     &[
@@ -381,7 +383,10 @@ impl WindowRenderer {
                 true
             }
             #[cfg(metal_backend)]
-            Backend::Metal(_) => !on,
+            Backend::Metal(m) => {
+                m.surface.set_transparent(on);
+                true
+            }
         }
     }
 
@@ -396,7 +401,7 @@ impl WindowRenderer {
     /// itself. wgpu only.
     pub fn set_blend_space(&mut self, space: crate::overlay::BlendSpace) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.blend = space,
             // (its drawable mixes light; there is no plain view of it)
             #[cfg(metal_backend)]
@@ -408,7 +413,7 @@ impl WindowRenderer {
 
     pub fn set_present_mode(&mut self, mode: wgpu::PresentMode) -> bool {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => {
                 if !w.present_modes.contains(&mode) {
                     return false;
@@ -429,7 +434,7 @@ impl WindowRenderer {
     /// the platform may not honour it exactly.
     pub fn set_frame_latency(&mut self, frames: u32) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => {
                 let frames = frames.max(1);
                 if w.config.desired_maximum_frame_latency != frames {
@@ -454,7 +459,7 @@ impl WindowRenderer {
     /// window can show, and what both submit runs in order.
     pub fn shared_gpu(&self) -> Result<super::SharedGpu, String> {
         match &self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => Ok(super::SharedGpu {
                 device: w.device.clone(),
                 queue: w.renderer.queue_arc(),
@@ -479,7 +484,7 @@ impl WindowRenderer {
     /// from another thread, so a resize never coincides with its submissions.
     pub fn submit_gate(&self) -> super::SubmitGate {
         match &self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.gate.clone(),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.gate.clone(),
@@ -492,7 +497,7 @@ impl WindowRenderer {
     /// Metal backend draws every frame in full.
     pub fn set_frozen(&mut self, on: bool) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.set_frozen(on),
             #[cfg(metal_backend)]
             Backend::Metal(_) => {
@@ -521,7 +526,7 @@ impl WindowRenderer {
         };
         self.set_msaa(level.msaa());
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.set_taa(temporal),
             #[cfg(metal_backend)]
             Backend::Metal(_) => {
@@ -534,7 +539,7 @@ impl WindowRenderer {
     pub fn set_msaa(&mut self, samples: u32) {
         let samples = if samples <= 1 { 1 } else { 4 };
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.set_msaa(samples),
             #[cfg(metal_backend)]
             Backend::Metal(m) => {
@@ -556,7 +561,7 @@ impl WindowRenderer {
     /// (a quad view's panes) can be given in logical pixels.
     pub fn set_pixel_ratio(&mut self, ratio: f32) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.set_pixel_ratio(ratio),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.renderer.set_pixel_ratio(ratio),
@@ -578,7 +583,7 @@ impl WindowRenderer {
     /// which is normal and needs nothing from the caller.
     pub fn render(&mut self, scene: &mut Scene, camera: &dyn Camera) -> bool {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.render(scene, camera),
             #[cfg(metal_backend)]
             Backend::Metal(m) => {
@@ -609,7 +614,7 @@ impl WindowRenderer {
     ) -> bool {
         let overlay = overlay.filter(|o| o.touched());
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.render_frame(scene, camera, quad, overlay),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.render_frame(scene, camera, quad, overlay),
@@ -620,7 +625,7 @@ impl WindowRenderer {
     /// native Metal backend.
     pub fn renderer(&mut self) -> Option<&mut Renderer> {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => Some(&mut w.renderer),
             #[cfg(metal_backend)]
             Backend::Metal(_) => None,
@@ -632,7 +637,7 @@ impl WindowRenderer {
     /// [`new_on`](crate::marks::MarkRenderer::new_on) it.
     pub fn marks_gpu(&self) -> crate::marks::gpu::Gpu {
         match &self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.marks.clone(),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.marks.clone(),
@@ -644,7 +649,7 @@ impl WindowRenderer {
     /// [`MapView`](crate::marks::MapView) frame.
     pub fn mark_surface(&self) -> crate::marks::MarkSurface {
         match &self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => crate::marks::MarkSurface::of(&w.renderer),
             #[cfg(metal_backend)]
             Backend::Metal(m) => crate::marks::MarkSurface {
@@ -676,7 +681,7 @@ impl WindowRenderer {
         ),
     ) -> bool {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.present_with(draw),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.present_with(self.size, draw),
@@ -692,7 +697,7 @@ impl WindowRenderer {
         over: impl FnOnce(&mut MarksFrame<'_>),
     ) -> bool {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => {
                 let Some(frame) = w.acquire() else {
                     return false;
@@ -763,7 +768,7 @@ impl WindowRenderer {
     /// Tone mapping and exposure, as [`Renderer::set_tone_mapping`].
     pub fn set_tone_mapping(&mut self, mode: crate::renderer::ToneMapping, exposure: f32) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.set_tone_mapping(mode, exposure),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.renderer.set_tone_mapping(mode, exposure),
@@ -774,7 +779,7 @@ impl WindowRenderer {
     /// pass that writes its [`vertex_buffer`](Self::vertex_buffer).
     pub fn upload_geometry(&mut self, geometry: &std::sync::Arc<crate::core::BufferGeometry>) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.upload_geometry(geometry),
             #[cfg(metal_backend)]
             Backend::Metal(m) => {
@@ -794,7 +799,7 @@ impl WindowRenderer {
         geometry: &std::sync::Arc<crate::core::BufferGeometry>,
     ) -> Option<crate::marks::gpu::Buffer> {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w
                 .renderer
                 .vertex_buffer(geometry)
@@ -822,7 +827,7 @@ impl WindowRenderer {
     /// after replacing a scene's geometry wholesale.
     pub fn clear_geometry_cache(&mut self) {
         match &mut self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(w) => w.renderer.clear_geometry_cache(),
             #[cfg(metal_backend)]
             Backend::Metal(m) => m.renderer.clear_caches(),
@@ -832,7 +837,7 @@ impl WindowRenderer {
     /// Whether this window draws through the native Metal backend.
     pub fn is_native_metal(&self) -> bool {
         match &self.backend {
-            #[cfg(winit_window)]
+            #[cfg(threers_window)]
             Backend::Wgpu(_) => false,
             #[cfg(metal_backend)]
             Backend::Metal(_) => true,
@@ -840,11 +845,19 @@ impl WindowRenderer {
     }
 }
 
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 impl WgpuWindow {
     async fn new(window: Arc<Window>, size: (u32, u32), lazy: bool) -> Result<Self, String> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
+        if window.is_transparent() {
+            // On Windows, neither Vulkan nor D3D12 straight to the window has
+            // an alpha.
+            if cfg!(windows) {
+                desc.backends = wgpu::Backends::DX12;
+            }
+            desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+        }
         let instance = wgpu::Instance::new(desc);
         let surface = instance
             .create_surface(window.clone())
@@ -892,13 +905,23 @@ impl WgpuWindow {
             .find(|f| f.is_srgb())
             .unwrap_or(caps.formats[0]);
         let srgb_format = format.add_srgb_suffix();
+        // D3D12 keeps the mode it begins with, whatever is configured later.
+        let premultiplied = wgpu::CompositeAlphaMode::PreMultiplied;
+        let alpha_mode = if cfg!(windows)
+            && window.is_transparent()
+            && caps.alpha_modes.contains(&premultiplied)
+        {
+            premultiplied
+        } else {
+            caps.alpha_modes[0]
+        };
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: size.0,
             height: size.1,
             present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode,
             // Its sRGB view (light mixed linearly) and its plain one (the
             // encoded values mixed, as CSS does), whichever it is not.
             view_formats: [srgb_format, format.remove_srgb_suffix()]
@@ -1065,18 +1088,18 @@ impl WgpuWindow {
 
 #[cfg(metal_backend)]
 impl MetalWindow {
-    /// The view under a winit window: AppKit's on macOS, UIKit's on iOS.
-    #[cfg(winit_window)]
-    fn from_winit(window: &Window, size: (u32, u32)) -> Result<Self, String> {
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    /// The view of a window: AppKit's on macOS, UIKit's on iOS and visionOS.
+    #[cfg(threers_window)]
+    fn from_window(window: &Window, size: (u32, u32)) -> Result<Self, String> {
+        use crate::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let source = match window.window_handle().map_err(|e| e.to_string())?.as_raw() {
             #[cfg(target_os = "macos")]
             RawWindowHandle::AppKit(h) => ViewSource::NsView(h.ns_view.as_ptr()),
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "visionos"))]
             RawWindowHandle::UiKit(h) => ViewSource::UiView(h.ui_view.as_ptr()),
             other => return Err(format!("no Metal surface for this window: {other:?}")),
         };
-        // SAFETY: the view is the live window's, and winit calls us on the
+        // SAFETY: the view is the live window's, and the event loop calls on the
         // main thread, which the surface constructors check.
         unsafe { Self::new(source, size) }
     }

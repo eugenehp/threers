@@ -41,6 +41,6 @@ pub(crate) use skinning::posed_positions;
 pub(crate) use skinning::MAX_BONES;
 pub use skinning::{
     morph_header, morph_uniforms, update_skeletons, BindMode, Bone, Morph, MorphAttributes,
-    MorphTarget, MorphTexels, Skeleton, SkinnedMesh, MAX_MORPH_TARGETS,
+    MorphTarget, MorphTexels, Skeleton, SkinnedMesh, SkinningMode, MAX_MORPH_TARGETS,
 };
 pub use sprite::Sprite;

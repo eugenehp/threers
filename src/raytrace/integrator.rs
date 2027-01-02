@@ -19,7 +19,7 @@ use crate::math::{Vector2, Vector3};
 use super::bsdf::{luminance, Bsdf, Surface};
 use super::bvh::RtHit;
 use super::lights::{
-    emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf, Modulate,
+    emissive_pdf, sample_analytic, sample_emissive, sample_world_at, world_pdf_at, Modulate,
 };
 use super::sampler::{cosine_hemisphere, power_heuristic, uniform_sphere, Onb, Rng};
 use super::scene::{
@@ -578,7 +578,20 @@ impl<'a> Integrator<'a> {
         rng: &mut Rng,
         scratch: &mut Scratch,
     ) -> PathResult {
-        self.trace_from(origin, dir, rng, scratch, false)
+        self.trace_from(origin, dir, rng, scratch, false, None)
+    }
+
+    /// [`Self::trace`] for a ray whose first hit is already known, from a
+    /// beam ([`RaytraceScene::intersect_beam`] from [`Self::epsilon`] on).
+    pub(crate) fn trace_with_hit(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        first_hit: Option<RtHit>,
+        rng: &mut Rng,
+        scratch: &mut Scratch,
+    ) -> PathResult {
+        self.trace_from(origin, dir, rng, scratch, false, Some(first_hit))
     }
 
     /// The light arriving at `origin` from `-dir`, as an irradiance probe
@@ -593,7 +606,8 @@ impl<'a> Integrator<'a> {
         rng: &mut Rng,
         scratch: &mut Scratch,
     ) -> Vector3 {
-        self.trace_from(origin, dir, rng, scratch, true).radiance
+        self.trace_from(origin, dir, rng, scratch, true, None)
+            .radiance
     }
 
     /// Whether the first surface along the ray shows it its back face: `None`
@@ -614,6 +628,8 @@ impl<'a> Integrator<'a> {
         rng: &mut Rng,
         scratch: &mut Scratch,
         probe: bool,
+        // The first segment's hit (or miss), when the caller has traced it.
+        mut first_hit: Option<Option<RtHit>>,
     ) -> PathResult {
         let mut throughput = Vector3::ONE;
         // Spectral mode: the path's three wavelengths, and RGB to spectral
@@ -700,9 +716,10 @@ impl<'a> Integrator<'a> {
         let mut wavelength = 0.0f32;
 
         loop {
-            let hit = self
-                .scene
-                .intersect(origin, dir, self.epsilon, f32::INFINITY);
+            let hit = first_hit.take().unwrap_or_else(|| {
+                self.scene
+                    .intersect(origin, dir, self.epsilon, f32::INFINITY)
+            });
 
             // A participating medium: the ray meets a particle at a distance
             // drawn by its density (and passes it with the probability the
@@ -853,7 +870,7 @@ impl<'a> Integrator<'a> {
                         1.0,
                         prev_bsdf_pdf,
                         1.0,
-                        world_pdf(&self.scene.world, prev_normal, dir),
+                        world_pdf_at(&self.scene.world, origin, prev_normal, dir),
                     )
                 };
                 self.emit(
@@ -1689,7 +1706,7 @@ impl<'a> Integrator<'a> {
         }
 
         // --- the world, likewise.
-        if let Some(ws) = sample_world(self.scene, info.ns_facing, rng) {
+        if let Some(ws) = sample_world_at(self.scene, info.p, info.ns_facing, rng) {
             let (f, bsdf_pdf) = lobes(ws.direction, VIS_ALL);
             let cos = ws.direction.dot(info.ns).abs();
             if cos > 0.0 && sum(&f).length_sq() > 0.0 {
@@ -1794,7 +1811,7 @@ impl<'a> Integrator<'a> {
                 );
             }
         }
-        if let Some(ws) = sample_world(self.scene, info.ns_facing, rng) {
+        if let Some(ws) = sample_world_at(self.scene, info.p, info.ns_facing, rng) {
             let (f, bsdf_pdf) = bsdf.eval(wo, ws.direction);
             let cos = ws.direction.dot(info.ns).abs();
             let mis = power_heuristic(1.0, ws.pdf, 1.0, bsdf_pdf);
@@ -1913,7 +1930,7 @@ impl<'a> Integrator<'a> {
                 );
             }
         }
-        if let Some(ws) = sample_world(self.scene, dir, rng) {
+        if let Some(ws) = sample_world_at(self.scene, p, dir, rng) {
             let phase = m.phase(dir.dot(ws.direction));
             let vis = self.visibility(p, ws.direction, f32::INFINITY, ShadowQuery::ALL, scratch);
             if phase > 0.0 && vis.length_sq() > 0.0 {
@@ -2170,6 +2187,11 @@ impl<'a> Integrator<'a> {
 
     /// Interpolate everything the shading code needs from a raw BVH hit.
     fn hit_info(&self, hit: &RtHit, dir: Vector3) -> HitInfo {
+        if hit.instance == super::curves::CURVE_HIT {
+            if let Some(info) = self.curve_info(hit, dir) {
+                return info;
+            }
+        }
         // In world space, whether stored so or hit through an instance.
         let tri = &self.scene.world_triangle(hit.triangle, hit.instance);
         let sh = &self.scene.shading[hit.triangle as usize];
@@ -2220,6 +2242,32 @@ impl<'a> Integrator<'a> {
             instance: hit.instance,
             bary: (hit.u, hit.v),
         }
+    }
+
+    /// A hit on a curve ([`super::curves`]): the point and the way the
+    /// surface faces come from the segment's own shape, round all the way
+    /// about, and the colour from its two ends.
+    fn curve_info(&self, hit: &RtHit, dir: Vector3) -> Option<HitInfo> {
+        let (p, n, along) = self.scene.curves.at(hit)?;
+        let sh = &self.scene.shading[hit.triangle as usize];
+        let front = dir.dot(n) < 0.0;
+        let facing = if front { n } else { -n };
+        Some(HitInfo {
+            p,
+            ng: n,
+            ns: n,
+            ng_facing: facing,
+            ns_facing: facing,
+            face: n,
+            // Along the segment, and about it.
+            uv: Vector2::new(along, hit.v),
+            vcolor: sh.colors[0] * (1.0 - along) + sh.colors[1] * along,
+            material: sh.material,
+            front,
+            triangle: hit.triangle as usize,
+            instance: hit.instance,
+            bary: (hit.u, hit.v),
+        })
     }
 
     /// The first surface the camera sees along a ray, with what the data
@@ -2394,6 +2442,10 @@ impl<'a> Integrator<'a> {
         }
         let amount = (2.0 - (nl + ngl) / cutoff).clamp(0.0, 1.0);
         if amount <= 0.0 {
+            return origin;
+        }
+        if info.instance == super::curves::CURVE_HIT {
+            // A curve's normals are its own: there is nothing to lift over.
             return origin;
         }
         let tri = self

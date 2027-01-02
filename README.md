@@ -122,7 +122,8 @@ self-contained subsystem; a Cargo feature it needs is in brackets.
 | [SDF](docs/sdf.md) | Exact 2D/3D signed distance fields with smooth operators, ray marching and meshing, the same in WGSL |
 | [Mesh BVH and CSG](docs/mesh-bvh-csg.md) (`mesh-bvh`, `bvh-csg`) | Accelerated raycasts, and booleans with three-bvh-csg parity |
 | [OpenSCAD](docs/openscad.md) (`openscad`) | `.scad` front end, `Solid` DSL, watertight exact-CSG kernel |
-| [NURBS, B-rep, STEP](docs/brep-nurbs-plan.md) (`nurbs`, `brep`, `step`) | Exact curved surfaces, analytic booleans, ISO 10303-21 |
+| [Parts by dimension](docs/cad.md) (`brep-kernel`, `three-dm`, `iges`, `sat`, `dwg`) | Constrained sketches, exact solids with a feature history, assemblies held by mates, dimensioned drawing sheets, screw threads, clash checks, surface checks, sheet metal, flat patterns, frames, moulds, milling paths, nesting, versions with branches and merges, snapping, dimensions and sections, Rhino `.3dm`, IGES, SAT and DWG import, SAT and DWG export; solids and their files in Python, Node and the browser too |
+| [NURBS, B-rep, STEP](docs/brep-nurbs-plan.md) (`nurbs`, `brep`, `step`) | Exact curved surfaces, sewn into solids, analytic booleans, ISO 10303-21 |
 | [Lattices](docs/lattices.md) · [Kirigami](docs/kirigami.md) | 44 lattice generators (TPMS, struts, textiles, infill, foams, grown grains) with physical properties and print checks; foldable sheets |
 
 ### Data, media and interchange
@@ -142,10 +143,12 @@ self-contained subsystem; a Cargo feature it needs is in brackets.
 |---|---|
 | [Web](docs/web.md) · [WebGL2](docs/webgl.md) (`webgl`) | WebAssembly on WebGPU, or WebGL2 where WebGPU is missing |
 | [Headless](docs/headless-render.md) | Offscreen rendering to RGBA with no window or display; choosing the GPU |
+| [Windows](docs/windows.md) (`sketch`) | Windows, input and the event loop on macOS, iOS, visionOS, Windows, Linux and Android; a threers view in a SwiftUI app. [From winit](docs/from-winit.md): what changed and how to move |
+| [Desktop apps](docs/desktop-apps.md) (`sketch`) | Sidebars, toolbars, dialogs, menus, the Dock and the taskbar, notifications and screen readers from Rust, on macOS, Windows and Linux, and a program that installs itself as an app |
 | [Embedding](docs/embedding.md) | Viewports on an app's own windows (Tauri, Wry, tao, winit, raw handles); pipelines warmed on worker threads and cached between runs |
 | [Deploying](docs/deploying.md) | A static site for Vercel, GitHub Pages, Netlify or Cloudflare |
 | [Metal and visionOS](docs/apple-platforms.md) (`metal`, `visionos`) | A second renderer on Metal, and the CompositorServices loop |
-| [Android](docs/android.md) (`android`) | Window, game layer, touch and scripts through winit's NativeActivity; [`threers-android-demo`](crates/threers-android-demo) as a template. Compile-checked, not yet run on a device |
+| [Android](docs/android.md) (`android`) | Window, game layer, touch and scripts through NativeActivity; [`threers-android-demo`](crates/threers-android-demo) as a template. Compile-checked, not yet run on a device |
 | [XR](docs/xr.md) (`xr`, `xr-visionos`) | Any scene per eye, UI panels, controllers, hands and look-and-pinch, on WebXR and Apple Vision Pro |
 | [Games](docs/ecs.md) · [tutorial](docs/ecs-tutorial.md) | `threers-ecs`: entities, components and parallel systems over the scene graph; input, sound, physics, cars, rewind and replays |
 
@@ -460,7 +463,7 @@ stands alone. Besides the ones linked above:
 
 - **Overview:** [architecture](docs/architecture.md) · [parity with three.js](docs/parity.md) · [features](docs/features.md)
 - **Interaction:** [controls](docs/controls.md) · [on-screen keyboard](docs/virtual-keyboard.md)
-- **Animation:** [animation](docs/animation.md) · [camera animation](docs/camera-animation.md) · [scroll video](docs/scroll-video.md)
+- **Animation:** [animation](docs/animation.md) · [parameters](docs/parameters.md) · [camera animation](docs/camera-animation.md) · [scroll video](docs/scroll-video.md)
 - **Assets:** [texture formats](docs/texture-formats.md) · [codec benchmark](docs/codec-benchmark.md)
 - **Project:** [releasing](docs/releasing.md)
 

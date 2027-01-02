@@ -2,8 +2,8 @@
 
 Part of the [threers](../README.md) documentation.
 
-A threers window, and a `threers-ecs` game, run on Android through winit's
-NativeActivity backend and wgpu's Vulkan back end. The renderer, the game
+A threers window, and a `threers-ecs` game, run on Android through
+NativeActivity and wgpu's Vulkan back end. The renderer, the game
 layer, touch controls and scripts are the same code as on a desktop.
 [`crates/threers-android-demo`](../crates/threers-android-demo) is a game set
 up as an app.
@@ -47,7 +47,7 @@ cargo apk run -p threers-android-demo --lib
 
 Android destroys a window's surface when the app goes to the background, and
 gives a new one when it comes back. The game window handles both:
-`WindowRenderer::suspend` on winit's `Suspended` (frames draw nothing, input
+`WindowRenderer::suspend` on `Suspended` (frames draw nothing, input
 is released) and `WindowRenderer::resume` on `Resumed` (a new surface at the
 window's size, and a game clock that skips the time away rather than running
 it all at once). The device, and everything uploaded to it, stay.
@@ -57,10 +57,11 @@ its own `Suspended` and `Resumed` events.
 
 ## What is checked, and what is not
 
-CI compiles the demo for `aarch64-linux-android`. Nothing here has been run on
-a device or an emulator: no build in this repository links an APK, and the
-renderer's choices (texture formats, limits) are those its desktop tests check.
-Expect the first run on a phone to find something.
+CI compiles the demo for `aarch64-linux-android`. It has been packaged by hand
+(`aapt2`, `zipalign`, `apksigner`) and run on the Android 16 emulator, where it
+draws, and starts again when Android replaces its activity. It has not been run
+on a phone. In the emulator's software renderer the first frame takes minutes,
+while its pipelines compile.
 
 Not on Android: gamepads through gilrs, sound through cpal (both need NDK
 pieces this crate does not set up), and `hot` reloading of game code.

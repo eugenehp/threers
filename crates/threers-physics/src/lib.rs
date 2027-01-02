@@ -94,6 +94,7 @@ pub mod decompose;
 pub mod diagnostics;
 pub mod forces;
 pub mod gjk;
+pub mod glue;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 pub mod heightfield;
@@ -143,6 +144,7 @@ pub mod prelude {
     pub use crate::contact::{CollisionEvent, ContactManifold, ContactPoint, ContactSet};
     pub use crate::decompose::{decompose, decompose_to_shape, DecompositionConfig};
     pub use crate::gjk::{closest_points, Proximity, ShapeProxy, SupportMap};
+    pub use crate::glue::{Bond, BondKind, Breakage, GlueNetwork, GlueSettings, Piece, Split};
     pub use crate::hull::{ConvexHull, HullFace};
     pub use crate::ik::{IkChain, IkConstraint, IkJoint, IkResult};
     #[cfg(feature = "mechanism")]

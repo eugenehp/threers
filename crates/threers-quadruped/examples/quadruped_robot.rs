@@ -248,9 +248,9 @@ fn render_sim_png(out: &str, environment: bool) {
 fn run_window() {
     use threers::cameras::Camera;
     use threers::renderer::WindowRenderer;
+    use threers::window::event::{ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent};
+    use threers::window::keyboard::{Key, NamedKey};
     use threers::{OrbitControls, PointerEvent};
-    use winit::event::{ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent};
-    use winit::keyboard::{Key, NamedKey};
 
     let mut robot = load();
     let mut sim = match Sim::new(&robot) {
@@ -260,9 +260,9 @@ fn run_window() {
             None
         }
     };
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — quadruped robot (S simulate · E explode · C colours)")
-        .with_inner_size(winit::dpi::LogicalSize::new(1200, 860));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1200, 860));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         let mut scene = lit_scene(true);

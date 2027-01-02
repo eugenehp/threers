@@ -108,7 +108,9 @@ impl Value {
                 // An integral float is written without its `.0`: glTF's schema
                 // types many of these as integers, and a validator rejects
                 // `"count": 36.0`.
-                if n.fract() == 0.0 && n.abs() < 9e15 {
+                if *n == 0.0 && n.is_sign_negative() {
+                    out.push_str("-0.0");
+                } else if n.fract() == 0.0 && n.abs() < 9e15 {
                     let _ = write!(out, "{}", *n as i64);
                 } else {
                     let _ = write!(out, "{n}");
@@ -165,6 +167,7 @@ pub fn parse(src: &str) -> Result<Value, &'static str> {
     let mut p = Parser {
         bytes: src.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     p.skip_ws();
     let v = p.value()?;
@@ -175,9 +178,15 @@ pub fn parse(src: &str) -> Result<Value, &'static str> {
     Ok(v)
 }
 
+/// The most arrays and objects inside one another: more would use up the
+/// stack, which nothing can recover from.
+const DEEPEST: usize = 1000;
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    /// How many arrays and objects it is inside of.
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -211,8 +220,19 @@ impl<'a> Parser<'a> {
             return Err("unexpected end");
         };
         match c {
-            b'{' => self.object(),
-            b'[' => self.array(),
+            b'{' | b'[' => {
+                if self.depth == DEEPEST {
+                    return Err("nested too deep");
+                }
+                self.depth += 1;
+                let v = if c == b'{' {
+                    self.object()
+                } else {
+                    self.array()
+                };
+                self.depth -= 1;
+                v
+            }
             b'"' => self.string().map(Value::String),
             b't' | b'f' => self.boolean(),
             b'n' => self.null(),

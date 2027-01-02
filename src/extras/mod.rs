@@ -11,6 +11,8 @@ pub mod pmrem;
 pub mod progress;
 mod room_environment;
 mod simplex_noise;
+/// A clear sky from where the sun is, as radiance and as an environment.
+pub mod sky;
 /// A product photographer's studio: a sweep, softboxes, rigs, flags.
 pub mod studio;
 mod three_simplex_noise;

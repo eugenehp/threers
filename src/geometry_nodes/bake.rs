@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use super::geometry::{Attributes, Column, Curves, Geometry, Instances, Mesh, PointCloud};
+use super::geometry::{
+    Attributes, Column, Curves, Datum, DatumKind, Geometry, Instances, Mesh, PointCloud,
+};
 use super::volume::Volume;
 use crate::math::{Matrix4, Vector3};
 
@@ -85,6 +87,39 @@ impl Writer {
                 v.iter()
                     .for_each(|q| [q.x, q.y, q.z, q.w].into_iter().for_each(|x| self.f32(x)));
             }
+            Column::Data(kind, v) => {
+                self.u8(6);
+                self.u8(match kind {
+                    DatumKind::Str => 0,
+                    DatumKind::Matrix3 => 1,
+                    DatumKind::Matrix4 => 2,
+                    DatumKind::Floats => 3,
+                    DatumKind::Ints => 4,
+                    DatumKind::Vectors => 5,
+                    DatumKind::Strs => 6,
+                });
+                self.len(v.len());
+                for d in v.iter() {
+                    match d {
+                        Datum::Str(s) => self.str(s),
+                        Datum::Matrix3(m) => m.iter().for_each(|&x| self.f32(x)),
+                        Datum::Matrix4(m) => m.iter().for_each(|&x| self.f32(x)),
+                        Datum::Floats(a) => {
+                            self.len(a.len());
+                            a.iter().for_each(|&x| self.f32(x));
+                        }
+                        Datum::Ints(a) => {
+                            self.len(a.len());
+                            a.iter().for_each(|&x| self.u32(x as u32));
+                        }
+                        Datum::Vectors(a) => self.vec3s(a),
+                        Datum::Strs(a) => {
+                            self.len(a.len());
+                            a.iter().for_each(|s| self.str(s));
+                        }
+                    }
+                }
+            }
         }
     }
     fn attributes(&mut self, a: &Attributes) {
@@ -99,7 +134,8 @@ impl Writer {
             | (g.points.is_some() as u8) << 1
             | (g.curves.is_some() as u8) << 2
             | (g.instances.is_some() as u8) << 3
-            | (g.volume.is_some() as u8) << 4;
+            | (g.volume.is_some() as u8) << 4
+            | (!g.detail.is_empty() as u8) << 5;
         self.u8(flags);
         if let Some(m) = &g.mesh {
             self.vec3s(&m.positions);
@@ -149,6 +185,9 @@ impl Writer {
                 k.iter().for_each(|&x| self.i64(x));
                 v.blocks[k].iter().for_each(|&x| self.f32(x));
             }
+        }
+        if !g.detail.is_empty() {
+            self.attributes(&g.detail);
         }
     }
 }
@@ -252,6 +291,61 @@ impl Reader<'_> {
                         })
                         .collect::<R<_>>()?,
                 )
+            }
+            6 => {
+                let kind = match self.u8()? {
+                    0 => DatumKind::Str,
+                    1 => DatumKind::Matrix3,
+                    2 => DatumKind::Matrix4,
+                    3 => DatumKind::Floats,
+                    4 => DatumKind::Ints,
+                    5 => DatumKind::Vectors,
+                    6 => DatumKind::Strs,
+                    k => return Err(format!("unknown kind of data column {k}")),
+                };
+                let n = self.len(4)?;
+                let mut values = Vec::with_capacity(n);
+                for _ in 0..n {
+                    values.push(match kind {
+                        DatumKind::Str => Datum::Str(Arc::from(self.str()?)),
+                        DatumKind::Matrix3 => {
+                            let mut m = [0.0; 9];
+                            for x in &mut m {
+                                *x = self.f32()?;
+                            }
+                            Datum::Matrix3(m)
+                        }
+                        DatumKind::Matrix4 => {
+                            let mut m = [0.0; 16];
+                            for x in &mut m {
+                                *x = self.f32()?;
+                            }
+                            Datum::Matrix4(m)
+                        }
+                        DatumKind::Floats => {
+                            let n = self.len(4)?;
+                            Datum::Floats((0..n).map(|_| self.f32()).collect::<R<_>>()?)
+                        }
+                        DatumKind::Ints => {
+                            let n = self.len(4)?;
+                            Datum::Ints(
+                                (0..n)
+                                    .map(|_| self.u32().map(|x| x as i32))
+                                    .collect::<R<_>>()?,
+                            )
+                        }
+                        DatumKind::Vectors => Datum::Vectors(self.vec3s()?.into()),
+                        DatumKind::Strs => {
+                            let n = self.len(4)?;
+                            Datum::Strs(
+                                (0..n)
+                                    .map(|_| self.str().map(|s| Arc::from(s)))
+                                    .collect::<R<_>>()?,
+                            )
+                        }
+                    });
+                }
+                Column::Data(kind, values.into())
             }
             t => return Err(format!("unknown column type {t}")),
         })
@@ -377,6 +471,11 @@ impl Reader<'_> {
                 v.blocks.insert(key, block);
             }
             g.volume = Some(v);
+        }
+        if flags & 32 != 0 {
+            g.detail = self.attributes()?;
+            // One value each, or it is not the geometry's.
+            g.detail.retain(|_, c| c.len() == 1);
         }
         Ok(g)
     }

@@ -69,7 +69,7 @@ impl ViewTarget for HeadlessRenderer {
     }
 }
 
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 impl ViewTarget for crate::renderer::WindowRenderer {
     fn renderer(&mut self) -> Option<&mut Renderer> {
         crate::renderer::WindowRenderer::renderer(self)

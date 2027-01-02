@@ -20,7 +20,7 @@ use threers::{
     StandardMaterial, Vector3,
 };
 
-use winit::{
+use threers::window::{
     dpi::PhysicalSize,
     event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
@@ -29,7 +29,7 @@ use winit::{
 struct InputState {
     rotating: bool,
     panning: bool,
-    last: Option<winit::dpi::PhysicalPosition<f64>>,
+    last: Option<threers::window::dpi::PhysicalPosition<f64>>,
     camera_dirty: bool,
     paused: bool,
     view: ViewMode,
@@ -81,7 +81,7 @@ impl InputState {
         }
     }
 
-    fn motion(&mut self, pos: winit::dpi::PhysicalPosition<f64>) -> (f32, f32) {
+    fn motion(&mut self, pos: threers::window::dpi::PhysicalPosition<f64>) -> (f32, f32) {
         let (dx, dy) = match self.last {
             Some(last) => ((pos.x - last.x) as f32, (pos.y - last.y) as f32),
             None => (0.0, 0.0),
@@ -138,7 +138,7 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — live path trace")
         .with_inner_size(PhysicalSize::new(960, 720));
     threers::sketch::run_window(attributes, move |window| {

@@ -575,3 +575,338 @@ pub(super) fn evaluate_falloff(
         .map(|p| Value::Float(falloff(shape, a, b, radius, softness, invert, p)))
         .collect()
 }
+
+/// A curve as a deformer reads it: its points, how far along each is, and a
+/// frame carried along it without twisting.
+struct Rail {
+    points: Vec<Vector3>,
+    along: Vec<f32>,
+    tangents: Vec<Vector3>,
+    normals: Vec<Vector3>,
+    cyclic: bool,
+}
+
+impl Rail {
+    /// The first curve of a geometry, with `toward` as near as may be to
+    /// its first normal.
+    fn new(curve: &Geometry, toward: Vector3) -> Option<Rail> {
+        let g = super::curve_types::poly(curve);
+        let c = g.curves.as_ref().filter(|c| c.curves_len() > 0)?;
+        let cyclic = c.cyclic[0];
+        let mut points: Vec<Vector3> = c.positions[c.points(0)].to_vec();
+        points.dedup_by(|a, b| a.distance_to(*b) <= 0.0);
+        if cyclic && points.len() > 1 {
+            points.push(points[0]);
+        }
+        if points.len() < 2 {
+            return None;
+        }
+        let n = points.len();
+        let mut along = vec![0.0; n];
+        for i in 1..n {
+            along[i] = along[i - 1] + points[i].distance_to(points[i - 1]);
+        }
+        let tangents: Vec<Vector3> = (0..n)
+            .map(|i| {
+                let (a, b) = if cyclic {
+                    (points[(i + n - 2) % (n - 1)], points[(i + 1) % (n - 1)])
+                } else {
+                    (points[i.saturating_sub(1)], points[(i + 1).min(n - 1)])
+                };
+                (b - a).normalize()
+            })
+            .collect();
+        let first = toward - tangents[0] * tangents[0].dot(toward);
+        let first = if first.length() > 1e-6 {
+            first.normalize()
+        } else {
+            let other = if tangents[0].x.abs() < 0.9 {
+                Vector3::new(1.0, 0.0, 0.0)
+            } else {
+                Vector3::UP
+            };
+            tangents[0].cross(other).normalize()
+        };
+        let mut normals = vec![first; n];
+        for i in 1..n {
+            let turn = crate::math::Quaternion::from_unit_vectors(tangents[i - 1], tangents[i]);
+            let carried = normals[i - 1].apply_quaternion(turn);
+            let square = carried - tangents[i] * tangents[i].dot(carried);
+            normals[i] = if square.length() > 1e-6 {
+                square.normalize()
+            } else {
+                normals[i - 1]
+            };
+        }
+        Some(Rail {
+            points,
+            along,
+            tangents,
+            normals,
+            cyclic,
+        })
+    }
+
+    fn length(&self) -> f32 {
+        *self.along.last().unwrap()
+    }
+
+    /// The place, tangent and normal `s` along it: round again past the end
+    /// of a closed curve, straight on past the ends of an open one.
+    fn at(&self, s: f32) -> (Vector3, Vector3, Vector3) {
+        let length = self.length();
+        let s = if self.cyclic { s.rem_euclid(length) } else { s };
+        let last = self.points.len() - 1;
+        if s <= 0.0 {
+            return (
+                self.points[0] + self.tangents[0] * s,
+                self.tangents[0],
+                self.normals[0],
+            );
+        }
+        if s >= length {
+            let over = s - length;
+            return (
+                self.points[last] + self.tangents[last] * over,
+                self.tangents[last],
+                self.normals[last],
+            );
+        }
+        let i = self.along.partition_point(|a| *a <= s).clamp(1, last);
+        let t = (s - self.along[i - 1]) / (self.along[i] - self.along[i - 1]).max(1e-20);
+        let tangent = self.tangents[i - 1].lerp(self.tangents[i], t).normalize();
+        let normal = self.normals[i - 1].lerp(self.normals[i], t);
+        let normal = (normal - tangent * tangent.dot(normal)).normalize();
+        (self.points[i - 1].lerp(self.points[i], t), tangent, normal)
+    }
+}
+
+/// Spline Wrap (Blender's Curve modifier): the geometry laid along the first
+/// curve of `curve`. Its extent on `axis` runs along the curve — from
+/// `offset` to `offset + size`, both as shares of the curve's length — and
+/// what lies off the axis keeps its distance from the curve, in a frame that
+/// follows it without twisting. Past the ends of an open curve the geometry
+/// goes straight on; a closed one it goes round again.
+pub fn spline_wrap(
+    geometry: &Geometry,
+    curve: &Geometry,
+    axis: Axis,
+    offset: f32,
+    size: f32,
+    factor: &Field,
+) -> Geometry {
+    let (a, side) = (axis.vector(), axis.toward());
+    let third = a.cross(side);
+    let Some(rail) = Rail::new(curve, side) else {
+        return geometry.clone();
+    };
+    let (lo, hi, centre) = extent(geometry, a);
+    let length = rail.length();
+    deform(geometry, factor, &|p, w| {
+        let t = (p.dot(a) - lo) / (hi - lo);
+        let (at, tangent, normal) = rail.at((offset + t * size) * length);
+        let rel = p - centre;
+        let q = at + normal * rel.dot(side) + tangent.cross(normal) * rel.dot(third);
+        blend(p, q, w)
+    })
+}
+
+/// The points of one part of a geometry and their named attributes.
+fn parts(
+    g: &mut Geometry,
+) -> Vec<(
+    &mut super::geometry::Shared<Vector3>,
+    &mut super::geometry::Attributes,
+)> {
+    let mut out = Vec::new();
+    if let Some(m) = &mut g.mesh {
+        out.push((&mut m.positions, &mut m.point_attributes));
+    }
+    if let Some(p) = &mut g.points {
+        out.push((&mut p.positions, &mut p.attributes));
+    }
+    if let Some(c) = &mut g.curves {
+        out.push((&mut c.positions, &mut c.point_attributes));
+    }
+    out
+}
+
+/// The weights of a field on each part [`parts`] gives, in its order.
+fn part_weights(g: &Geometry, factor: &Field) -> Vec<Vec<f32>> {
+    let floats = |ctx: &dyn FieldContext| -> Vec<f32> {
+        factor.evaluate(ctx).iter().map(|v| v.as_float()).collect()
+    };
+    let mut out = Vec::new();
+    if let Some(m) = &g.mesh {
+        out.push(floats(&MeshContext {
+            mesh: m,
+            domain: Domain::Point,
+        }));
+    }
+    if let Some(p) = &g.points {
+        out.push(floats(&PointContext(p)));
+    }
+    if let Some(c) = &g.curves {
+        out.push(floats(&CurveContext {
+            curves: c,
+            domain: Domain::Point,
+        }));
+    }
+    out
+}
+
+/// The attribute [`jiggle`] keeps each point's speed in.
+pub const JIGGLE_VELOCITY: &str = "jiggle_velocity";
+
+/// Jiggle: points that lag behind where they should be and swing past it, as
+/// on springs. `geometry` is this frame's shape; `previous` is what this gave
+/// for the last frame, with its speeds in [`JIGGLE_VELOCITY`] — the state of
+/// a Simulation zone. Each point is drawn to its place with `stiffness` and
+/// slowed with `damping` over `dt` seconds. `factor` is how far a point may
+/// leave its place at all: 0 holds it there.
+///
+/// Where `previous` has not the same points, the shape starts at rest.
+pub fn jiggle(
+    geometry: &Geometry,
+    previous: &Geometry,
+    stiffness: f32,
+    damping: f32,
+    dt: f32,
+    factor: &Field,
+) -> Geometry {
+    let weights = part_weights(geometry, factor);
+    let mut g = geometry.clone();
+    let mut before = previous.clone();
+    let olds = parts(&mut before);
+    let same = olds.len() == weights.len();
+    let mut olds = olds.into_iter();
+    // Steps short enough for the springs to stay steady.
+    let (stiffness, damping, dt) = (stiffness.max(0.0), damping.max(0.0), dt.max(0.0));
+    let steps = ((dt * (stiffness.sqrt() + damping) / 0.5).ceil() as usize).clamp(1, 256);
+    let h = dt / steps as f32;
+    for ((positions, attributes), w) in parts(&mut g).into_iter().zip(weights) {
+        let old = olds.next().filter(|o| same && o.0.len() == positions.len());
+        let mut speeds = vec![Vector3::ZERO; positions.len()];
+        if let Some((was, had)) = old {
+            let speed = match had.get(JIGGLE_VELOCITY) {
+                Some(Column::Vector(v)) if v.len() == was.len() => Some(v),
+                _ => None,
+            };
+            for (i, target) in positions.iter_mut().enumerate() {
+                let (mut x, mut v) = (was[i], speed.map_or(Vector3::ZERO, |s| s[i]));
+                for _ in 0..steps {
+                    v = v + ((*target - x) * stiffness - v * damping) * h;
+                    x = x + v * h;
+                }
+                speeds[i] = v * w[i].clamp(0.0, 1.0);
+                *target = blend(*target, x, w[i].clamp(0.0, 1.0));
+            }
+        }
+        attributes.insert(JIGGLE_VELOCITY.into(), Column::Vector(speeds.into()));
+    }
+    g
+}
+
+/// Collision: points inside `collider` — a closed mesh — are moved to the
+/// nearest place on its surface, and `offset` beyond it; points outside but
+/// nearer than `offset` are moved out to it. `factor` blends. Which way the
+/// collider's faces are wound does not matter.
+pub fn collision(
+    geometry: &Geometry,
+    collider: &Geometry,
+    offset: f32,
+    factor: &Field,
+) -> Geometry {
+    let Some(solid) = collider.realized_mesh().map(|m| m.to_buffer_geometry()) else {
+        return geometry.clone();
+    };
+    let Ok(surface) = crate::brush::Surface::new(&solid) else {
+        return geometry.clone();
+    };
+    // Directions no face of a made shape is likely to lie along. A ray
+    // through an edge or a corner can count it twice, so three are asked
+    // and two believed.
+    let ways = [
+        Vector3::new(0.431, 0.827, 0.361).normalize(),
+        Vector3::new(-0.713, 0.289, 0.639).normalize(),
+        Vector3::new(0.267, -0.534, -0.802).normalize(),
+    ];
+    let inside = |p: Vector3| {
+        let odd = |way: Vector3| {
+            let (mut from, mut crossings) = (p, 0);
+            while let Some(hit) = surface.cast(from, way) {
+                crossings += 1;
+                let step = hit.at.distance_to(from).max(1e-6) * 1e-3 + 1e-6;
+                from = hit.at + way * step;
+                if crossings > 256 {
+                    break;
+                }
+            }
+            crossings % 2 == 1
+        };
+        ways.iter().filter(|w| odd(**w)).count() >= 2
+    };
+    deform(geometry, factor, &|p, w| {
+        let touch = surface.nearest(p);
+        let out = touch.at - p;
+        let far = out.length();
+        // On the surface itself there is no way to it: its own way out.
+        let on = far <= 1e-5 * (1.0 + p.length());
+        let q = if on {
+            // Out is the side of the face that is not inside, whichever
+            // way the face is wound.
+            let reach = 1e-3 * (1.0 + p.length());
+            let out = if inside(touch.at + touch.normal * reach) {
+                -touch.normal
+            } else {
+                touch.normal
+            };
+            touch.at + out * offset
+        } else if inside(p) {
+            touch.at + out * (offset / far)
+        } else if far < offset {
+            touch.at - out * (offset / far)
+        } else {
+            p
+        };
+        blend(p, q, w)
+    })
+}
+
+/// Wind: a flag's ripple. Waves `wavelength` long run along `along` at
+/// `speed` wavelengths a second and move points by up to `amplitude` along
+/// `direction`; `turbulence` (0 none, 1 as much again) adds a second,
+/// slanting wave so that no two moments look alike. With `flag`, the end
+/// lowest on `along` is held and the waves grow from it.
+pub fn wind(
+    geometry: &Geometry,
+    direction: Vector3,
+    along: Axis,
+    amplitude: f32,
+    wavelength: f32,
+    speed: f32,
+    time: f32,
+    turbulence: f32,
+    flag: bool,
+    factor: &Field,
+) -> Geometry {
+    let a = along.vector();
+    let across = a.cross(along.toward());
+    let way = if direction.length() > 0.0 {
+        direction.normalize()
+    } else {
+        across
+    };
+    let (lo, hi, _) = extent(geometry, a);
+    let k = std::f32::consts::TAU / wavelength.abs().max(1e-6);
+    let turn = std::f32::consts::TAU * speed * time;
+    deform(geometry, factor, &|p, w| {
+        let s = p.dot(a);
+        let mut wave = (k * s - turn).sin();
+        if turbulence != 0.0 {
+            wave += turbulence * (1.7 * k * s + 1.3 * k * p.dot(across) - 2.3 * turn + 1.3).sin();
+        }
+        let grow = if flag { (s - lo) / (hi - lo) } else { 1.0 };
+        p + way * (amplitude * wave * grow * w)
+    })
+}

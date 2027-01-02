@@ -32,7 +32,12 @@ pub mod basis;
 pub mod construct;
 pub mod curve;
 pub mod fit;
+pub mod join;
 pub mod knot;
+pub mod network;
+pub mod offset;
+pub mod rails;
+pub mod subd;
 pub mod surface;
 pub mod tessellate;
 
@@ -44,7 +49,12 @@ pub use curve::NurbsCurve;
 pub use fit::{
     approximate, approximate_within, chord_params, midpoints, polyline_at, ToleranceFit,
 };
+pub use join::{blend, joint, match_edge, BlendOptions, Continuity, Joint, Side};
 pub use knot::{compact, remove_knot, reseam_u, reseam_v};
+pub use network::{network, NetworkError};
+pub use offset::{offset, OffsetError};
+pub use rails::{loft_guided, sweep_two, Height, RailError};
+pub use subd::{from_subdivision, SubdError};
 pub use surface::{AlongU, AtU, NurbsSurface};
 pub use tessellate::{tessellate_curve, tessellate_surface, TessellationOptions};
 

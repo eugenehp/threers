@@ -44,7 +44,8 @@ struct Vol {
     // that mix the velocity with the dye.
     a_grid        : Grid,
     b_grid        : Grid,
-    // dt in w; xyz unused
+    // dt in w; in x which faces of the box are open, a bit each: −x, +x,
+    // −y, +y, −z, +z. yz unused
     texel         : vec4<f32>,
     // splat centre in uvw, w = radius
     point         : vec4<f32>,
@@ -177,6 +178,53 @@ fn load_b(c : vec3<i32>) -> vec4<f32> {
     return textureLoad(tex_b, atlas_texel(v.b_grid, c), 0);
 }
 
+// Whether voxel `c` of a grid `n` a side is outside the box past a face that
+// is open. Nothing is, in a box that is shut: the one test then.
+fn vented(c : vec3<i32>, n : i32) -> bool {
+    let m = u32(v.texel.x);
+    if (m == 0u) {
+        return false;
+    }
+    return (c.x < 0 && (m & 1u) != 0u) || (c.x >= n && (m & 2u) != 0u)
+        || (c.y < 0 && (m & 4u) != 0u) || (c.y >= n && (m & 8u) != 0u)
+        || (c.z < 0 && (m & 16u) != 0u) || (c.z >= n && (m & 32u) != 0u);
+}
+
+// The same of a place in the unit cube.
+fn vented_at(p : vec3<f32>) -> bool {
+    let m = u32(v.texel.x);
+    if (m == 0u) {
+        return false;
+    }
+    return (p.x < 0.0 && (m & 1u) != 0u) || (p.x > 1.0 && (m & 2u) != 0u)
+        || (p.y < 0.0 && (m & 4u) != 0u) || (p.y > 1.0 && (m & 8u) != 0u)
+        || (p.z < 0.0 && (m & 16u) != 0u) || (p.z > 1.0 && (m & 32u) != 0u);
+}
+
+// The pressure in `tex_a` at voxel `c`. Past a wall it is the wall's, by the
+// clamp; past an open face it is the air's, which is none.
+fn load_p(c : vec3<i32>) -> f32 {
+    if (vented(c, i32(v.a_grid.size.x))) {
+        return 0.0;
+    }
+    return load_a(c).x;
+}
+
+// Three numbers from 0 to 1 that differ from voxel to voxel and from `seed`
+// to `seed` (PCG, three at once).
+fn hash3(c : vec3<i32>, seed : f32) -> vec3<f32> {
+    var h = vec3<u32>(c) + vec3<u32>(u32(seed)) * vec3<u32>(1u, 7919u, 104729u);
+    h = h * 1664525u + 1013904223u;
+    h.x += h.y * h.z;
+    h.y += h.z * h.x;
+    h.z += h.x * h.y;
+    h = h ^ (h >> vec3<u32>(16u));
+    h.x += h.y * h.z;
+    h.y += h.z * h.x;
+    h.z += h.x * h.y;
+    return vec3<f32>(h >> vec3<u32>(8u)) / 16777216.0;
+}
+
 // The centre of this voxel in the unit cube, for the passes that need both.
 fn voxel_centre(c : vec3<i32>) -> vec3<f32> {
     return (vec3<f32>(c) + 0.5) * v.out_grid.size.w;
@@ -248,7 +296,8 @@ fn fs_advect3(i : FullscreenVertex) -> @location(0) vec4<f32> {
     // the velocity grid's texel and not by the advected field's.
     let u = sample_a(p).xyz;
     let back = p - u * (v.texel.w * v.a_grid.size.w);
-    let result = sample_b(back);
+    // What comes in through an open face is the air outside: `point.xyz`.
+    let result = select(sample_b(back), vec4<f32>(v.point.xyz, 0.0), vented_at(back));
     let decay = 1.0 + v.params.x * v.texel.w;
     return result / decay;
 }
@@ -261,15 +310,128 @@ fn fs_advect3_self(i : FullscreenVertex) -> @location(0) vec4<f32> {
     let g = voxel_index(i.clip.xy);
     let u = load_a(g).xyz;
     let back = voxel_centre(g) - u * (v.texel.w * v.a_grid.size.w);
-    let result = sample_b(back);
+    let result = select(sample_b(back), vec4<f32>(v.point.xyz, 0.0), vented_at(back));
     let decay = 1.0 + v.params.x * v.texel.w;
     return result / decay;
+}
+
+// ---------------------------------------------------------------------------
+// Fire
+// ---------------------------------------------------------------------------
+//
+// A burning gas keeps its state where the ink would be: fuel in x, how hot it
+// is in y — over the air around it, as a share of the hottest it gets — soot
+// in z, and in w how fast gas comes to be there, which is what the burn pass
+// leaves for the divergence to read. The arithmetic is `src/fire.rs`'s.
+
+// Fuel, soot and heat put in a ball. `tex_a` the gas; `point` the centre and
+// in w the radius, both in the unit cube; `color` the fuel and the soot this
+// step and, in y, how hot it is made.
+@fragment
+fn fs_feed3(i : FullscreenVertex) -> @location(0) vec4<f32> {
+    let c = voxel_index(i.clip.xy);
+    let far = length(voxel_centre(c) - v.point.xyz);
+    // Voxels the edge goes through get a share.
+    let share = clamp(0.5 - (far - v.point.w) * v.out_grid.size.x, 0.0, 1.0);
+    let base = load_a(c);
+    return vec4<f32>(
+        base.x + v.color.x * share,
+        max(base.y, v.color.y * share),
+        base.z + v.color.z * share,
+        base.w,
+    );
+}
+
+// The same ball's gas made to go one way. `tex_a` velocity, `color` the
+// velocity it is given.
+@fragment
+fn fs_feed_velocity3(i : FullscreenVertex) -> @location(0) vec4<f32> {
+    let c = voxel_index(i.clip.xy);
+    let far = length(voxel_centre(c) - v.point.xyz);
+    let share = clamp(0.5 - (far - v.point.w) * v.out_grid.size.x, 0.0, 1.0);
+    let base = load_a(c).xyz;
+    return vec4<f32>(base + (v.color.xyz - base) * share, 0.0);
+}
+
+// Fuel hotter than its ignition burns: heat, soot, and new gas; and what
+// glows cools. `tex_a` the gas. `color`: the share of the fuel that burns
+// this step, the ignition, the heat of a unit of fuel and its soot. `point`:
+// the cooling, the share of the smoke kept, and the gas a unit burnt makes
+// each second.
+//
+// The gas is kept in floats of few bits, and a change smaller than their
+// last bit — slow cooling, slow fading — would round away step after step
+// and never happen. So each number is rounded here, to a number those
+// floats have, up or down by chance: up as often as the part that would be
+// lost is large, so that over steps and voxels nothing is lost. Rounding
+// here and not leaving it to the store matters: a store may round to the
+// nearest or cut off, and cutting off what chance has moved loses half a bit
+// a step. `params.x` is a number new each step and `params.y` the last bit
+// over the number's own power of two; none for floats with bits to spare.
+@fragment
+fn fs_burn3(i : FullscreenVertex) -> @location(0) vec4<f32> {
+    let here = voxel_index(i.clip.xy);
+    let s = load_a(here);
+    var fuel = max(s.x, 0.0);
+    var heat = max(s.y, 0.0);
+    var burnt = 0.0;
+    if (heat > v.color.y && fuel > 1e-6) {
+        burnt = fuel * v.color.x;
+        fuel = fuel - burnt;
+        heat = min(heat + v.color.z * burnt, max(1.0, heat));
+    }
+    let soot = max(s.z, 0.0) * v.point.y + v.color.w * burnt;
+    if (heat > 1e-4) {
+        // As the fourth power of how hot it is.
+        heat = pow(pow(heat, -3.0) + v.point.x, -1.0 / 3.0);
+    }
+    var kept = vec3<f32>(fuel, heat, soot);
+    if (v.params.y > 0.0) {
+        // Below 2⁻¹⁴ a half float's steps stay the size they are there.
+        let power = max(floor(log2(max(kept, vec3<f32>(1e-30)))), vec3<f32>(-14.0));
+        let bit = exp2(power) * v.params.y;
+        kept = floor(kept / bit + hash3(here, v.params.x)) * bit;
+    }
+    return vec4<f32>(kept, v.point.z * burnt);
+}
+
+// Hot gas up and soot down. `tex_a` velocity, `tex_b` the gas. `color.xyz`
+// is up; `params.y` the lift and `params.z` the weight of soot, in voxels;
+// `point.x` the hottest over the air and `point.y` the air, in kelvin.
+@fragment
+fn fs_fire_force3(i : FullscreenVertex) -> @location(0) vec4<f32> {
+    let c = voxel_index(i.clip.xy);
+    let gas = sample_b(voxel_centre(c));
+    let hot = max(gas.y, 0.0) * v.point.x;
+    let rise = v.params.y * hot / (v.point.y + hot) - v.params.z * max(gas.z, 0.0);
+    return vec4<f32>(load_a(c).xyz + v.color.xyz * (rise * v.texel.w), 0.0);
+}
+
+// The divergence, less the gas that burning makes: the solve then leaves the
+// field spreading by just that much. `tex_a` velocity, `tex_b` the gas.
+@fragment
+fn fs_divergence3_fire(i : FullscreenVertex) -> @location(0) vec4<f32> {
+    let g = voxel_index(i.clip.xy);
+    let swell = sample_b(voxel_centre(g)).w;
+    return vec4<f32>(divergence3(g) - swell, 0.0, 0.0, 1.0);
+}
+
+// What gas at `t` kelvin glows with, over the green of gas at `top`: Planck's
+// law at 610, 550 and 465 nm.
+fn glow3(t : f32, top : f32) -> vec3<f32> {
+    let c = vec3<f32>(23587.0, 26160.0, 30942.0);
+    let weight = vec3<f32>(0.596, 1.0, 2.315);
+    let full = exp(min(c.y / max(top, 1.0), 80.0)) - 1.0;
+    return weight * full / (exp(min(c / max(t, 1.0), vec3<f32>(80.0))) - vec3<f32>(1.0));
 }
 
 // How much the field is creating or destroying fluid at this voxel.
 @fragment
 fn fs_divergence3(i : FullscreenVertex) -> @location(0) vec4<f32> {
-    let g = voxel_index(i.clip.xy);
+    return vec4<f32>(divergence3(voxel_index(i.clip.xy)), 0.0, 0.0, 1.0);
+}
+
+fn divergence3(g : vec3<i32>) -> f32 {
     let c = load_a(g).xyz;
     var l = load_a(g + vec3<i32>(-1, 0, 0)).x;
     var r = load_a(g + vec3<i32>(1, 0, 0)).x;
@@ -277,16 +439,18 @@ fn fs_divergence3(i : FullscreenVertex) -> @location(0) vec4<f32> {
     var u = load_a(g + vec3<i32>(0, 1, 0)).y;
     var b = load_a(g + vec3<i32>(0, 0, -1)).z;
     var f = load_a(g + vec3<i32>(0, 0, 1)).z;
-    // Free-slip walls on all six faces: outside the box the normal component
-    // is mirrored, so the boundary neither leaks nor drags.
+    // Free-slip walls: outside the box the normal component is mirrored, so
+    // the boundary neither leaks nor drags. Past an open face the gas goes
+    // on as it was going.
     let last = i32(v.a_grid.size.x) - 1;
-    if (g.x == 0) { l = -c.x; }
-    if (g.x == last) { r = -c.x; }
-    if (g.y == 0) { d = -c.y; }
-    if (g.y == last) { u = -c.y; }
-    if (g.z == 0) { b = -c.z; }
-    if (g.z == last) { f = -c.z; }
-    return vec4<f32>(0.5 * ((r - l) + (u - d) + (f - b)), 0.0, 0.0, 1.0);
+    let m = u32(v.texel.x);
+    if (g.x == 0) { l = select(-c.x, c.x, (m & 1u) != 0u); }
+    if (g.x == last) { r = select(-c.x, c.x, (m & 2u) != 0u); }
+    if (g.y == 0) { d = select(-c.y, c.y, (m & 4u) != 0u); }
+    if (g.y == last) { u = select(-c.y, c.y, (m & 8u) != 0u); }
+    if (g.z == 0) { b = select(-c.z, c.z, (m & 16u) != 0u); }
+    if (g.z == last) { f = select(-c.z, c.z, (m & 32u) != 0u); }
+    return 0.5 * ((r - l) + (u - d) + (f - b));
 }
 
 // Vorticity is a *vector* in three dimensions, not a scalar: the curl of the
@@ -361,12 +525,12 @@ fn fs_pressure3(i : FullscreenVertex) -> @location(0) vec4<f32> {
     if (scale == 0.0) {
         return vec4<f32>(-load_b(g).x / 6.0, 0.0, 0.0, 1.0);
     }
-    let l = load_a(g + vec3<i32>(-1, 0, 0)).x;
-    let r = load_a(g + vec3<i32>(1, 0, 0)).x;
-    let d = load_a(g + vec3<i32>(0, -1, 0)).x;
-    let u = load_a(g + vec3<i32>(0, 1, 0)).x;
-    let b = load_a(g + vec3<i32>(0, 0, -1)).x;
-    let f = load_a(g + vec3<i32>(0, 0, 1)).x;
+    let l = load_p(g + vec3<i32>(-1, 0, 0));
+    let r = load_p(g + vec3<i32>(1, 0, 0));
+    let d = load_p(g + vec3<i32>(0, -1, 0));
+    let u = load_p(g + vec3<i32>(0, 1, 0));
+    let b = load_p(g + vec3<i32>(0, 0, -1));
+    let f = load_p(g + vec3<i32>(0, 0, 1));
     let div = load_b(g).x;
     return vec4<f32>((scale * (l + r + d + u + b + f) - div) / 6.0, 0.0, 0.0, 1.0);
 }
@@ -378,12 +542,12 @@ fn fs_pressure3(i : FullscreenVertex) -> @location(0) vec4<f32> {
 @fragment
 fn fs_gradient3(i : FullscreenVertex) -> @location(0) vec4<f32> {
     let g = voxel_index(i.clip.xy);
-    let l = load_a(g + vec3<i32>(-1, 0, 0)).x;
-    let r = load_a(g + vec3<i32>(1, 0, 0)).x;
-    let d = load_a(g + vec3<i32>(0, -1, 0)).x;
-    let u = load_a(g + vec3<i32>(0, 1, 0)).x;
-    let b = load_a(g + vec3<i32>(0, 0, -1)).x;
-    let f = load_a(g + vec3<i32>(0, 0, 1)).x;
+    let l = load_p(g + vec3<i32>(-1, 0, 0));
+    let r = load_p(g + vec3<i32>(1, 0, 0));
+    let d = load_p(g + vec3<i32>(0, -1, 0));
+    let u = load_p(g + vec3<i32>(0, 1, 0));
+    let b = load_p(g + vec3<i32>(0, 0, -1));
+    let f = load_p(g + vec3<i32>(0, 0, 1));
     let vel = load_b(g).xyz - v.params.z * vec3<f32>(r - l, u - d, f - b);
     return vec4<f32>(vel, 0.0);
 }
@@ -409,12 +573,12 @@ fn fs_gradient3(i : FullscreenVertex) -> @location(0) vec4<f32> {
 @fragment
 fn fs_residual3(i : FullscreenVertex) -> @location(0) vec4<f32> {
     let g = voxel_index(i.clip.xy);
-    let l = load_a(g + vec3<i32>(-1, 0, 0)).x;
-    let r = load_a(g + vec3<i32>(1, 0, 0)).x;
-    let d = load_a(g + vec3<i32>(0, -1, 0)).x;
-    let u = load_a(g + vec3<i32>(0, 1, 0)).x;
-    let b = load_a(g + vec3<i32>(0, 0, -1)).x;
-    let f = load_a(g + vec3<i32>(0, 0, 1)).x;
+    let l = load_p(g + vec3<i32>(-1, 0, 0));
+    let r = load_p(g + vec3<i32>(1, 0, 0));
+    let d = load_p(g + vec3<i32>(0, -1, 0));
+    let u = load_p(g + vec3<i32>(0, 1, 0));
+    let b = load_p(g + vec3<i32>(0, 0, -1));
+    let f = load_p(g + vec3<i32>(0, 0, 1));
     let c = load_a(g).x;
     let rhs = load_b(g).x;
     return vec4<f32>(rhs - (l + r + d + u + b + f - 6.0 * c), 0.0, 0.0, 1.0);
@@ -714,12 +878,26 @@ fn march(uv : vec2<f32>, clip : vec2<f32>) -> MarchResult {
             continue;
         }
         let s = sample_a(uvw).xyz;
-        // Density from the brightest channel, so coloured dye is as opaque as
-        // white dye of the same intensity rather than a third as opaque.
-        let density = max(max(s.x, s.y), s.z) * v.march.y;
-        let a = 1.0 - exp(-density * dt);
-        let contribution = transmittance * a;
-        acc = acc + contribution * s * v.march.z;
+        var a = 0.0;
+        var contribution = 0.0;
+        if (v.point.w > 0.5) {
+            // A burning gas: soot hides what is behind it and shows in the
+            // colour `color` gives it, and hot gas glows whether or not
+            // there is soot in it.
+            a = 1.0 - exp(-max(s.z, 0.0) * v.march.y * dt);
+            let hot = v.point.y + max(s.y, 0.0) * v.point.x;
+            let glow = glow3(hot, v.point.y + v.point.x) * (v.march.z * dt);
+            acc = acc + transmittance * (glow + a * v.color.xyz);
+            contribution = transmittance * max(a, min(max(glow.x, glow.y), 1.0));
+        } else {
+            // Density from the brightest channel, so coloured dye is as
+            // opaque as white dye of the same intensity rather than a third
+            // as opaque.
+            let density = max(max(s.x, s.y), s.z) * v.march.y;
+            a = 1.0 - exp(-density * dt);
+            contribution = transmittance * a;
+            acc = acc + contribution * s * v.march.z;
+        }
         weighted = weighted + contribution * t;
         total = total + contribution;
         transmittance = transmittance * (1.0 - a);

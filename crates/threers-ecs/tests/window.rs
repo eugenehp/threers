@@ -1,11 +1,11 @@
 //! The part of the window that can run without one.
 
+use threers::window::keyboard::KeyCode;
 use threers_ecs::prelude::*;
 use threers_ecs::window::apply_key;
-use winit::keyboard::KeyCode;
 
 #[test]
-fn winit_key_names_reach_the_same_keys() {
+fn window_key_names_reach_the_same_keys() {
     for (code, key) in [
         (KeyCode::KeyW, Key::KeyW),
         (KeyCode::Space, Key::Space),

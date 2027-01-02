@@ -10,7 +10,7 @@
 //! at its rate regardless, which a UI showing a clock or video wants. Either
 //! way the rate is capped.
 //!
-//! With winit:
+//! With `threers::window`:
 //!
 //! ```ignore
 //! let mut redraw = UiRedraw::new(RedrawMode::OnChange, 60.0);

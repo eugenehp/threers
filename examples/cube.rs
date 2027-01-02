@@ -13,7 +13,7 @@ use threers::{
     Scene, StandardMaterial, Vector3,
 };
 
-use winit::event::{Event, WindowEvent};
+use threers::window::event::{Event, WindowEvent};
 
 fn main() {
     env_logger::init();
@@ -21,9 +21,9 @@ fn main() {
 }
 
 async fn run() {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — spinning cube")
-        .with_inner_size(winit::dpi::LogicalSize::new(900, 700));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(900, 700));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

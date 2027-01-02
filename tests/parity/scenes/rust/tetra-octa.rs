@@ -1,4 +1,4 @@
-//! Parity scene `tetra-octa` — native Rust (winit + wgpu).
+//! Parity scene `tetra-octa` — native Rust (threers::window + wgpu).
 //!
 //! Generated from `tests/parity/scenes/threers-tetra-octa.html`.
 //! Compare with the JavaScript tab above; adjust imports before copying to `examples/`.
@@ -11,38 +11,25 @@ use std::sync::Arc;
 
 use threers::cameras::Camera;
 use threers::{
-    AmbientLight,
-    Color,
-    DirectionalLight,
-    Euler,
-    Mesh,
-    Object3D,
-    OctahedronGeometry,
-    PerspectiveCamera,
-    Renderer,
-    Scene,
-    StandardMaterial,
-    TetrahedronGeometry,
-    Vector3,
+    AmbientLight, Color, DirectionalLight, Euler, Mesh, Object3D, OctahedronGeometry,
+    PerspectiveCamera, Renderer, Scene, StandardMaterial, TetrahedronGeometry, Vector3,
 };
 
-use winit::{
+use threers::window::{
     event::{Event, WindowEvent},
     event_loop::ActiveEventLoop,
 };
 
-
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — tetra-octa")
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(800, 600));
     threers::sketch::run_window(attributes, |window| pollster::block_on(setup(window)));
 }
 
 /// The scene for a window that has just opened, and the handler that draws it.
-async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &ActiveEventLoop) {
-
+async fn setup(window: Arc<threers::window::Window>) -> impl FnMut(Event, &ActiveEventLoop) {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
         ..Default::default()
@@ -75,7 +62,12 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
 
     let size = window.inner_size();
     let caps = surface.get_capabilities(&adapter);
-    let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| f.is_srgb())
+        .unwrap_or(caps.formats[0]);
 
     let mut config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -89,7 +81,13 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     };
     surface.configure(&device, &config);
 
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), format, config.width, config.height);
+    let mut renderer = Renderer::new(
+        device.clone(),
+        queue.clone(),
+        format,
+        config.width,
+        config.height,
+    );
 
     // --- scene (matches threers parity iframe) ---
     // const canvas = document.getElementById('c');
@@ -99,11 +97,23 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     let mut dl = Object3D::light(DirectionalLight::new(Color::from_hex(0xffffff), 1.0));
     dl.position = Vector3::new(2.0, 3.0, 4.0);
     scene.add(dl);
-    let mut tetra = Object3D::mesh(Mesh::new(TetrahedronGeometry::new(0.9, 0.0), StandardMaterial::new(Color::from_hex(0xff7755)).with_roughness(0.5).with_metalness(0.0).into()));
+    let mut tetra = Object3D::mesh(Mesh::new(
+        TetrahedronGeometry::new(0.9, 0.0),
+        StandardMaterial::new(Color::from_hex(0xff7755))
+            .with_roughness(0.5)
+            .with_metalness(0.0)
+            .into(),
+    ));
     tetra.position = Vector3::new(-1.0, 0.0, 0.0);
     tetra.quaternion = Euler::new(0.3, 0.5, 0.0).to_quaternion();
     scene.add(tetra);
-    let mut octa = Object3D::mesh(Mesh::new(OctahedronGeometry::new(0.9, 0.0), StandardMaterial::new(Color::from_hex(0x77cc55)).with_roughness(0.4).with_metalness(0.0).into()));
+    let mut octa = Object3D::mesh(Mesh::new(
+        OctahedronGeometry::new(0.9, 0.0),
+        StandardMaterial::new(Color::from_hex(0x77cc55))
+            .with_roughness(0.4)
+            .with_metalness(0.0)
+            .into(),
+    ));
     octa.position = Vector3::new(1.0, 0.0, 0.0);
     octa.quaternion = Euler::new(0.3, 0.6, 0.0).to_quaternion();
     scene.add(octa);
@@ -114,37 +124,36 @@ async fn setup(window: Arc<winit::window::Window>) -> impl FnMut(Event<()>, &Act
     scene.update_world();
     let window_for_loop = window.clone();
 
-    move |event, target| {
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window_for_loop.id() => {
-                    match event {
-                        WindowEvent::CloseRequested => target.exit(),
-                        WindowEvent::Resized(new_size) => {
-                            config.width = new_size.width.max(1);
-                            config.height = new_size.height.max(1);
-                            surface.configure(&device, &config);
-                            renderer.resize(config.width, config.height);
-                            camera.set_aspect(config.width as f32 / config.height as f32);
-                        }
-                        WindowEvent::RedrawRequested => {
-                            scene.update_world();
-                            match surface.get_current_texture() {
-                                Ok(frame) => {
-                                    let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-                                    renderer.render(&mut scene, &camera, &view, false);
-                                    frame.present();
-                                }
-                                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                                    surface.configure(&device, &config);
-                                }
-                                Err(e) => log::error!("surface: {e:?}"),
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Event::AboutToWait => window_for_loop.request_redraw(),
-                _ => {}
+    move |event, target| match event {
+        Event::WindowEvent { event, window_id } if window_id == window_for_loop.id() => match event
+        {
+            WindowEvent::CloseRequested => target.exit(),
+            WindowEvent::Resized(new_size) => {
+                config.width = new_size.width.max(1);
+                config.height = new_size.height.max(1);
+                surface.configure(&device, &config);
+                renderer.resize(config.width, config.height);
+                camera.set_aspect(config.width as f32 / config.height as f32);
             }
-        }
+            WindowEvent::RedrawRequested => {
+                scene.update_world();
+                match surface.get_current_texture() {
+                    Ok(frame) => {
+                        let view = frame
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default());
+                        renderer.render(&mut scene, &camera, &view, false);
+                        frame.present();
+                    }
+                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                        surface.configure(&device, &config);
+                    }
+                    Err(e) => log::error!("surface: {e:?}"),
+                }
+            }
+            _ => {}
+        },
+        Event::AboutToWait => window_for_loop.request_redraw(),
+        _ => {}
+    }
 }

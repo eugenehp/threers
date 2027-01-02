@@ -510,6 +510,47 @@ pub struct RtHemisphere {
     pub up: Vector3,
 }
 
+/// The side of the cube a `SkyMaterial` dome is traced from.
+const SKY_SIZE: u32 = 256;
+
+/// A light portal in the world ([`crate::lights::RectAreaLight::portal`]):
+/// a rectangle about `position` with half-extents `right` and `up`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RtPortal {
+    pub position: Vector3,
+    pub right: Vector3,
+    pub up: Vector3,
+}
+
+impl RtPortal {
+    fn area(&self) -> f32 {
+        4.0 * self.right.cross(self.up).length()
+    }
+
+    /// The density, over directions from `point`, of aiming at a place
+    /// picked evenly on the portal: 0 for a direction that misses it.
+    fn pdf(&self, point: Vector3, dir: Vector3) -> f32 {
+        let normal = self.right.cross(self.up);
+        let area = 4.0 * normal.length();
+        if area <= 0.0 {
+            return 0.0;
+        }
+        let normal = normal * (4.0 / area);
+        let down = normal.dot(dir);
+        let t = normal.dot(self.position - point) / down;
+        if !(t.is_finite() && t > 0.0) {
+            return 0.0;
+        }
+        let q = point + dir * t - self.position;
+        let a = q.dot(self.right) / self.right.length_sq();
+        let b = q.dot(self.up) / self.up.length_sq();
+        if a.abs() > 1.0 || b.abs() > 1.0 {
+            return 0.0;
+        }
+        t * t / (area * down.abs())
+    }
+}
+
 /// Everything a ray sees when it hits nothing.
 #[derive(Debug, Clone)]
 pub struct World {
@@ -530,6 +571,9 @@ pub struct World {
     /// A density over the environment's own brightness, for importance
     /// sampling. `None` when there is no environment, or it is black.
     env_distribution: Option<EnvDistribution>,
+    /// Openings the world's light comes in by: half of the world's samples
+    /// are aimed through them ([`Self::sample_direction_at`]).
+    pub portals: Vec<RtPortal>,
     /// Participating medium from `scene.fog`. Mode `0` = off, `1` = linear,
     /// `2` = exponential squared.
     pub fog_color: Vector3,
@@ -551,6 +595,7 @@ impl Default for World {
             mode: BackgroundMode::Color,
             env_faces: None,
             env_distribution: None,
+            portals: Vec::new(),
             fog_color: Vector3::ZERO,
             fog_mode: 0,
             fog_near: 1.0,
@@ -632,6 +677,53 @@ impl World {
             Some(d) => Self::ENV_STRATEGY * d.pdf(dir) + (1.0 - Self::ENV_STRATEGY) * cosine,
             None => cosine,
         }
+    }
+
+    /// How often a sample is aimed through a portal, where there are any.
+    const PORTAL_STRATEGY: f32 = 0.5;
+
+    /// [`Self::sample_direction`] from a place: with portals, half the
+    /// directions are towards a place picked evenly on one of them.
+    pub fn sample_direction_at(
+        &self,
+        point: Vector3,
+        normal: Vector3,
+        pick: f32,
+        u1: f32,
+        u2: f32,
+    ) -> Option<(Vector3, f32)> {
+        if self.portals.is_empty() {
+            return self.sample_direction(normal, pick, u1, u2);
+        }
+        let dir = if pick < Self::PORTAL_STRATEGY {
+            let n = self.portals.len();
+            let k = ((pick / Self::PORTAL_STRATEGY * n as f32) as usize).min(n - 1);
+            let p = &self.portals[k];
+            let to = p.position + p.right * (2.0 * u1 - 1.0) + p.up * (2.0 * u2 - 1.0) - point;
+            if to.length_sq() <= 0.0 {
+                return None;
+            }
+            to.normalize()
+        } else {
+            let rest = (pick - Self::PORTAL_STRATEGY) / (1.0 - Self::PORTAL_STRATEGY);
+            match &self.env_distribution {
+                Some(d) if rest < Self::ENV_STRATEGY => d.sample(u1, u2).0,
+                _ => Onb::new(normal).to_world(cosine_hemisphere(u1, u2)),
+            }
+        };
+        let pdf = self.direction_pdf_at(point, normal, dir);
+        (pdf > 1e-9 && pdf.is_finite()).then_some((dir, pdf))
+    }
+
+    /// The density [`Self::sample_direction_at`] has for `dir` from `point`.
+    pub fn direction_pdf_at(&self, point: Vector3, normal: Vector3, dir: Vector3) -> f32 {
+        let rest = self.direction_pdf(normal, dir);
+        if self.portals.is_empty() {
+            return rest;
+        }
+        let through: f32 = self.portals.iter().map(|p| p.pdf(point, dir)).sum();
+        Self::PORTAL_STRATEGY * through / self.portals.len() as f32
+            + (1.0 - Self::PORTAL_STRATEGY) * rest
     }
 
     /// The environment's sampling distribution, if one was built.
@@ -1505,6 +1597,9 @@ pub struct RaytraceScene {
     pub emissive: EmissiveSet,
     pub world: World,
     pub bvh: RtBvh,
+    /// Line segments traced as round curves
+    /// ([`RaytraceSettings::curves`]), with a tree of their own.
+    pub curves: super::curves::RtCurves,
     pub report: BuildReport,
     /// True when no material can let a shadow ray through, which lets the
     /// occlusion test stop at the first hit instead of walking every layer.
@@ -1632,6 +1727,7 @@ impl RaytraceScene {
                 mode: settings.background,
                 env_faces: None,
                 env_distribution: None,
+                portals: Vec::new(),
                 fog_color: v3(scene.fog.color),
                 fog_mode: scene.fog.mode,
                 fog_near: scene.fog.near,
@@ -1649,6 +1745,9 @@ impl RaytraceScene {
         // drawn by a shadow catcher and by an ordinary object is two slots.
         let mut material_slots: HashMap<(usize, ObjFlags), u32> = HashMap::new();
         let mut collected: Vec<CollectedMesh> = Vec::new();
+        // Line sets to trace as curves: geometry, world matrix, material,
+        // tag, flags and width.
+        let mut curve_jobs = Vec::new();
         // Each collected mesh's light group and matte (`tag_of`).
         let mut collected_tags: Vec<ObjTag> = Vec::new();
         // And its path-tracing options, likewise.
@@ -1690,6 +1789,10 @@ impl RaytraceScene {
             &mut out.measured,
         );
 
+        // A sky dome, where the scene has no environment of its own: it is
+        // the environment, and no surface.
+        let mut sky: Option<crate::materials::SkyMaterial> = None;
+        let sky_is_world = scene.environment.is_none();
         let root = scene.root;
         scene.arena.traverse_visible(root, &mut |id, obj| {
             if !layers.test(&obj.layers) {
@@ -1704,6 +1807,10 @@ impl RaytraceScene {
                     // shared pose every consumer draws.
                     let geom = mesh.posed_geometry();
                     for d in mesh.draws() {
+                        if let (true, Material::Sky(m)) = (sky_is_world, d.material.as_ref()) {
+                            sky.get_or_insert(*m);
+                            continue;
+                        }
                         collected.push((
                             geom.clone(),
                             obj.matrix_world,
@@ -1826,6 +1933,20 @@ impl RaytraceScene {
                         // A face a ray can hit, as Cycles's area lights are:
                         // reflected by chrome and glass, seen by the camera,
                         // importance-sampled with the emitters.
+                        Light::RectArea(l) if l.portal => {
+                            let m = &obj.matrix_world;
+                            let p = RtPortal {
+                                position: Vector3::ZERO.apply_matrix4(m),
+                                right: transform_direction(
+                                    m,
+                                    Vector3::new(0.5 * l.width, 0.0, 0.0),
+                                ),
+                                up: transform_direction(m, Vector3::new(0.0, 0.5 * l.height, 0.0)),
+                            };
+                            if p.area() > 0.0 {
+                                out.world.portals.push(p);
+                            }
+                        }
                         Light::RectArea(l) => {
                             area_lights.push((l.clone(), obj.matrix_world, tag, flags))
                         }
@@ -1866,7 +1987,11 @@ impl RaytraceScene {
                 ObjectKind::LineSegments(ls) => {
                     let width = line_width_for(&ls.material);
                     let source = line_span(&ls.geometry);
-                    if let Some(geom) = line_segment_quads(&source, &obj.matrix_world, width) {
+                    if settings.curves {
+                        let material = ls.material.clone();
+                        curve_jobs.push((source, obj.matrix_world, material, tag, flags, width));
+                    } else if let Some(geom) = line_segment_quads(&source, &obj.matrix_world, width)
+                    {
                         collected.push((geom, Matrix4::identity(), ls.material.clone(), None));
                         collected_tags.push(tag);
                         collected_flags.push(flags);
@@ -2022,6 +2147,18 @@ impl RaytraceScene {
             out.append_area_light(&light, &world, tag, flags, &mut cache, settings);
         }
 
+        if let Some(sky) = &sky {
+            out.world.environment =
+                Some(Arc::new(crate::extras::sky::sky_environment(sky, SKY_SIZE)));
+            // The dome was what the camera saw behind everything.
+            if out.world.mode == BackgroundMode::Color {
+                out.world.mode = BackgroundMode::Environment;
+            }
+            out.report.approximated.push(
+                "SkyMaterial: traced as the environment, by the model the raster renderers draw"
+                    .into(),
+            );
+        }
         out.world.env_faces = out
             .world
             .environment
@@ -2121,6 +2258,27 @@ impl RaytraceScene {
         if settings.cryptomatte {
             out.tri_crypto.resize(out.tris.len(), NO_CRYPTO);
         }
+        // Lines as curves: each segment's shading kept after every
+        // triangle, where no tree reaches it.
+        let mut segments = Vec::new();
+        for (geometry, world, material, tag, flags, width) in curve_jobs {
+            let slot = material_slot(&mut out, &mut material_slots, &mut cache, &material, flags);
+            let added = super::curves::append_line_segments(
+                &geometry,
+                &world,
+                width,
+                slot,
+                &mut out.tris,
+                &mut out.shading,
+                &mut segments,
+            );
+            out.tri_tags.resize(out.tris.len(), tag.tag);
+            if settings.cryptomatte {
+                out.tri_crypto.resize(out.tris.len(), tag.crypto);
+            }
+            out.report.meshes += (added > 0) as usize;
+        }
+        out.curves = super::curves::RtCurves::new(segments);
         out.shadows_all_opaque = !out.materials.iter().any(|m| m.is_shadow_transparent());
         out.shadows_filtered = out
             .materials
@@ -2144,6 +2302,21 @@ impl RaytraceScene {
     /// Total world-space extent, used to pick sensible ray epsilons and to
     /// normalise the depth AOV.
     pub fn bounds(&self) -> (Vector3, Vector3) {
+        if self.curves.is_empty() {
+            return self.triangle_bounds();
+        }
+        let (clo, chi) = self.curves.bounds();
+        if self.flat_count == 0 && self.instances.is_empty() {
+            return (clo, chi);
+        }
+        let (lo, hi) = self.triangle_bounds();
+        (
+            Vector3::new(lo.x.min(clo.x), lo.y.min(clo.y), lo.z.min(clo.z)),
+            Vector3::new(hi.x.max(chi.x), hi.y.max(chi.y), hi.z.max(chi.z)),
+        )
+    }
+
+    fn triangle_bounds(&self) -> (Vector3, Vector3) {
         let (lo, hi) = self.bvh.bounds();
         if self.instances.is_empty() {
             return (lo, hi);
@@ -2159,8 +2332,35 @@ impl RaytraceScene {
     }
 
     /// The closest hit along the ray in `[t_min, t_max)`, through the
-    /// world-space triangles and every instance.
+    /// world-space triangles, every instance and the curves.
     pub fn intersect(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<RtHit> {
+        let best = self.intersect_triangles(origin, dir, t_min, t_max);
+        let far = best.map_or(t_max, |h| h.t);
+        self.curve_hit(origin, dir, t_min, far).or(best)
+    }
+
+    /// The closest curve along the ray in `[t_min, t_max)`.
+    pub(super) fn curve_hit(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<RtHit> {
+        if self.curves.is_empty() {
+            return None;
+        }
+        let found = self.curves.intersect(origin, dir, t_min, t_max)?;
+        Some(self.curves.hit(found))
+    }
+
+    fn intersect_triangles(
         &self,
         origin: Vector3,
         dir: Vector3,
@@ -2216,6 +2416,13 @@ impl RaytraceScene {
         {
             return true;
         }
+        if !self.curves.is_empty()
+            && self
+                .curves
+                .occluded_where(origin, dir, t_min, t_max, &blocks)
+        {
+            return true;
+        }
         let mut hit = false;
         let mut far = t_max;
         self.tlas.visit(origin, dir, t_min, &mut far, |i, _| {
@@ -2256,6 +2463,12 @@ impl RaytraceScene {
                 .append_all(tris, o, d, t_min, t_max, blas.first, i, out);
             false
         });
+        if !self.curves.is_empty() {
+            let mut met = Vec::new();
+            self.curves
+                .intersect_all(origin, dir, t_min, t_max, &mut met);
+            out.extend(met.into_iter().map(|m| self.curves.hit(m)));
+        }
         out.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
     }
 
@@ -3302,7 +3515,7 @@ fn normalize_or(v: Vector3, fallback: Vector3) -> Vector3 {
 }
 
 /// Rotate a direction by a matrix's upper 3×3, ignoring translation.
-fn transform_direction(m: &Matrix4, v: Vector3) -> Vector3 {
+pub(super) fn transform_direction(m: &Matrix4, v: Vector3) -> Vector3 {
     let e = &m.elements;
     Vector3::new(
         e[0] * v.x + e[4] * v.y + e[8] * v.z,

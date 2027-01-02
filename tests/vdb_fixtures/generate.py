@@ -42,27 +42,33 @@ def fnv(values):
 def dump(grids, path):
     out = {}
     for g in grids:
-        if g.valueTypeName not in ("float", "double"):
+        vector = g.valueTypeName in ("vec3s", "vec3d")
+        if not vector and g.valueTypeName not in ("float", "double"):
             continue
         (x0, y0, z0), (x1, y1, z1) = g.evalActiveVoxelBoundingBox()
         shape = (x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1)
-        arr = np.zeros(shape, dtype=np.float32)
+        arr = np.zeros(shape + ((3,) if vector else ()), dtype=np.float32)
         g.copyToArray(arr, ijk=(x0, y0, z0))
         t = g.transform
         o = t.indexToWorld((0.0, 0.0, 0.0))
         axes = [t.indexToWorld(a) for a in [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]]
+        # x fastest as `VoxelGrid` stores them; a vector's floats together.
+        order = (2, 1, 0, 3) if vector else (2, 1, 0)
         out[g.name] = {
             "min": [x0, y0, z0],
             "max": [x1, y1, z1],
             "origin": list(o),
             "axes": [[a[c] - o[c] for c in range(3)] for a in axes],
             "active": g.activeVoxelCount(),
-            "background": g.background,
-            # The dense values, x fastest as `VoxelGrid` stores them, as an
-            # FNV-1a hash of their f32 bits: exact, and a kilobyte, not 60.
-            "values_fnv1a": fnv(arr.transpose(2, 1, 0).reshape(-1)),
-            "count": int(arr.size),
+            "background": list(g.background) if vector else g.background,
+            "class": g.gridClass,
+            # The dense values as an FNV-1a hash of their f32 bits: exact,
+            # and a kilobyte, not 60.
+            "values_fnv1a": fnv(arr.transpose(order).reshape(-1)),
+            "count": int(arr.size // (3 if vector else 1)),
         }
+        if vector:
+            out[g.name]["vector_type"] = g.vectorType
     with open(path, "w") as f:
         json.dump(out, f)
 

@@ -10,7 +10,7 @@
 //! The simulation modules are **included from the native example** rather than
 //! copied — `#[path]` points each `mod` at `examples/ocean_water/`. There is one
 //! ocean, and a browser build that drifts from the desktop one is worse than no
-//! browser build. Only the shell differs: the native example opens a winit window
+//! browser build. Only the shell differs: the native example opens a window
 //! and runs an event loop; this asks the canvas for a WebGPU surface and runs on
 //! `requestAnimationFrame`.
 //!

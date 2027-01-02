@@ -46,15 +46,22 @@ pub struct Settings {
     pub max_refine_depth: usize,
     /// The shape of a corner where three chamfers meet.
     pub chamfer_corner: ChamferCorner,
-    /// Whether a boolean goes through the general fuse ([`super::fuse`])
-    /// before the face-splitting boolean, which then takes only what the fuse
-    /// declines. Off, every boolean takes the older path.
+    /// Nothing any more: every boolean is the general fuse
+    /// ([`super::fuse`]), and the face-splitting boolean this used to choose
+    /// over it is gone. Kept so that settings written out in full still
+    /// build.
     pub general_fuse: bool,
     /// Whether the general fuse leaves the pieces of a face that closes on
     /// itself apart at its seam, as OpenCASCADE's General Fuse does: one that
     /// goes all the way round keeps the seam, two that meet across it are two
     /// faces. Off, they are joined into one.
     pub split_at_seams: bool,
+    /// Whether a boolean's result is read as topology ([`super::topo`]) and
+    /// written back from it: its edges then are sampled from their curves,
+    /// a circle's points on the circle, and not carried over from the
+    /// operands' own sampling. A result that does not read soundly is
+    /// returned as it was.
+    pub through_topo: bool,
 }
 
 impl Default for Settings {
@@ -65,6 +72,7 @@ impl Default for Settings {
             chamfer_corner: ChamferCorner::Point,
             general_fuse: true,
             split_at_seams: false,
+            through_topo: false,
         }
     }
 }

@@ -4,7 +4,7 @@
 //! before the first frame, and they are kept in a pipeline cache for the next
 //! launch (Vulkan).
 //!
-//! winit stands in for tao here; anything with raw-window-handle 0.6 window
+//! `threers::window` stands in for tao here; anything with raw-window-handle 0.6 window
 //! and display handles does.
 //!
 //! ```text
@@ -17,18 +17,18 @@ use std::time::Instant;
 
 use threers::cameras::Camera as _;
 use threers::renderer::{SurfaceGpu, SurfaceOptions, SurfaceRenderer};
+use threers::window::event::{Event, WindowEvent};
 use threers::{
     AmbientLight, BoxGeometry, Color, DirectionalLight, Euler, Mesh, Object3D, PerspectiveCamera,
     Scene, StandardMaterial, Vector3,
 };
-use winit::event::{Event, WindowEvent};
 
 fn main() {
     env_logger::init();
     let frames: Option<u64> = std::env::var("FRAMES").ok().and_then(|v| v.parse().ok());
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — surface viewport")
-        .with_inner_size(winit::dpi::LogicalSize::new(900, 700));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(900, 700));
     threers::sketch::run_window(attributes, move |window| {
         let t = Instant::now();
         let cache_dir = std::env::temp_dir().join("threers-surface-viewport-cache");

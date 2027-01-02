@@ -22,9 +22,9 @@ use threers::renderer::{FramePacer, ThreadEvent, UiPass, WindowRenderer, WindowT
 use threers::style;
 use threers::ui::input::{Event as UiEvent, Input, PointerButton};
 use threers::ui::{Length, Ui};
-use winit::event::{ElementState, Event, MouseButton, WindowEvent};
-use winit::event_loop::ControlFlow;
-use winit::keyboard::Key;
+use threers::window::event::{ElementState, Event, MouseButton, WindowEvent};
+use threers::window::event_loop::ControlFlow;
+use threers::window::keyboard::Key;
 
 /// What the main thread and the UI thread share.
 struct Shared {
@@ -38,9 +38,9 @@ const RATES: [u32; 6] = [10, 24, 30, 60, 120, 240];
 
 fn main() {
     env_logger::init();
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — UI on its own thread")
-        .with_inner_size(winit::dpi::LogicalSize::new(720, 420));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(720, 420));
     threers::sketch::run_window(attributes, move |window| {
         // Made on the main thread, then handed to the UI thread.
         let mut renderer = WindowRenderer::new(window.clone()).expect("a GPU for the window");

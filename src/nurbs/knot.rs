@@ -420,6 +420,85 @@ pub fn insert_knot_surface_v(surface: &NurbsSurface, v: f64, times: usize) -> Nu
     )
 }
 
+/// A surface going on past one of its sides by `by` in its parameter, as the
+/// same polynomials: it is the same where it was before. None where its weights
+/// would not stay above 0.
+pub(crate) fn extend(
+    surface: &NurbsSurface,
+    along_u: bool,
+    high: bool,
+    by: f64,
+) -> Option<NurbsSurface> {
+    // Its last span as a Bezier's.
+    let knots = if along_u {
+        surface.knots_u()
+    } else {
+        surface.knots_v()
+    };
+    let p = if along_u {
+        surface.degree_u()
+    } else {
+        surface.degree_v()
+    };
+    let all = distinct_knots(knots);
+    let (end, beside) = if high {
+        (all.last()?.0, all.get(all.len().checked_sub(2)?)?)
+    } else {
+        (all[0].0, all.get(1)?)
+    };
+    let mut s = surface.clone();
+    if all.len() > 2 && beside.1 < p {
+        let times = p - beside.1;
+        s = if along_u {
+            insert_knot_surface_u(&s, beside.0, times)
+        } else {
+            insert_knot_surface_v(&s, beside.0, times)
+        };
+    }
+    let (n_u, n_v) = (s.n_u(), s.n_v());
+    let mut control = s.homogeneous().to_vec();
+    let (n, m) = if along_u { (n_u, n_v) } else { (n_v, n_u) };
+    // Further than its end, in shares of the span.
+    let t = 1.0 + by / (end - beside.0).abs();
+    for j in 0..m {
+        let id = |k: usize| {
+            let i = if high { n - 1 - p + k } else { p - k };
+            if along_u {
+                i * n_v + j
+            } else {
+                j * n_v + i
+            }
+        };
+        let mut row: Vec<V4> = (0..=p).map(|k| control[id(k)]).collect();
+        // The first of each round is the new span's.
+        let mut new = vec![row[0]];
+        for l in (1..=p).rev() {
+            for k in 0..l {
+                row[k] = [0, 1, 2, 3].map(|e| row[k][e] + (row[k + 1][e] - row[k][e]) * t);
+            }
+            new.push(row[0]);
+        }
+        for (k, c) in new.into_iter().enumerate() {
+            if !(c[3] > 0.0) {
+                return None;
+            }
+            control[id(k)] = c;
+        }
+    }
+    let mut knots = [s.knots_u().to_vec(), s.knots_v().to_vec()];
+    let own = &mut knots[usize::from(!along_u)];
+    let len = own.len();
+    for k in 0..=p {
+        if high {
+            own[len - 1 - k] = end + by;
+        } else {
+            own[k] = end - by;
+        }
+    }
+    let [ku, kv] = knots;
+    NurbsSurface::from_homogeneous(s.degree_u(), s.degree_v(), ku, kv, n_u, n_v, control).ok()
+}
+
 /// A clamped surface that closes on itself in `u`, opened at `u0` instead of
 /// at the ends of its knots: the same surface, its domain `[u0, u0 + span]`,
 /// with a parameter below `u0` a span further on. `None` where `u0` is not
@@ -1036,5 +1115,36 @@ mod tests {
     fn distinct_knots_counts_multiplicity() {
         let d = distinct_knots(&[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0]);
         assert_eq!(d, vec![(0.0, 3), (0.5, 2), (1.0, 3)]);
+    }
+}
+
+#[cfg(test)]
+mod extend_tests {
+    use super::*;
+    use crate::nurbs::v3;
+
+    #[test]
+    fn a_longer_surface_is_the_same_where_it_was() {
+        let c = |v: f64| {
+            crate::nurbs::construct::arc(
+                [0.0, v, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.3, 1.0],
+                1.0 + v,
+                0.0,
+                1.2,
+            )
+        };
+        let s2 = crate::nurbs::loft(&[c(0.0), c(1.0), c(1.5), c(3.0)], 3).unwrap();
+        for along_u in [true, false] {
+            for high in [true, false] {
+                let l = extend(&s2, along_u, high, 0.1).unwrap();
+                for (u, v) in [(0.0, 0.0), (0.3, 0.7), (1.0, 1.0), (0.9, 0.2)] {
+                    assert!(v3::dist(l.point(u, v), s2.point(u, v)) < 1e-9);
+                }
+                let d = if along_u { l.domain_u() } else { l.domain_v() };
+                assert!((d.1 - d.0 - 1.1).abs() < 1e-12);
+            }
+        }
     }
 }

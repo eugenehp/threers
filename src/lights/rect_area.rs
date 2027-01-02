@@ -48,6 +48,13 @@ pub struct RectAreaLight {
     /// local (−x, −y). Read as linear colour (an sRGB texture is decoded).
     /// See [`crate::textures::procedural::softbox_gradient`].
     pub map: Option<Arc<Texture>>,
+    /// A light portal: an opening — a window, a skylight — that the sky's
+    /// light comes in by. It gives no light of its own. The path tracer aims
+    /// sky samples through it, which is what clears the noise from a room
+    /// lit through a small window; the picture it settles on is the same.
+    /// The raster renderers ignore a portal. Place it in the opening, facing
+    /// either way. See [`as_portal`](Self::as_portal).
+    pub portal: bool,
 }
 
 /// The outline of a [`RectAreaLight`].
@@ -75,7 +82,23 @@ impl RectAreaLight {
             shape: AreaShape::Rectangle,
             spread: std::f32::consts::PI,
             map: None,
+            portal: false,
         }
+    }
+
+    /// A light portal of this width and height: see [`portal`](Self::portal).
+    pub const fn portal(width: f32, height: f32) -> Self {
+        let mut p = Self::new(Color::WHITE, 0.0, width, height);
+        p.portal = true;
+        p
+    }
+
+    /// This light's outline as a portal: no light of its own (its intensity
+    /// becomes 0, so the raster renderers draw nothing for it).
+    pub fn as_portal(mut self) -> Self {
+        self.portal = true;
+        self.intensity = 0.0;
+        self
     }
 
     /// A disc (or, unequal, an ellipse) of these width and height.

@@ -1,0 +1,115 @@
+[package]
+name = "threers-window"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+homepage = "https://threers.dev"
+documentation = "https://docs.rs/threers-window"
+readme = "README.md"
+description = "Windows, input and the event loop for threers: macOS, iOS, visionOS, Windows, X11, Wayland and Android, with menus, dialogs, panes and installed apps, and raw window handles for any renderer"
+keywords = ["window", "event-loop", "input", "gui", "graphics"]
+categories = ["gui", "game-development", "os"]
+
+[lib]
+bench = false
+
+[features]
+default = []
+# Android's activity through NativeActivity; an app that uses GameActivity
+# turns on android-activity's `game-activity` itself instead.
+native-activity = ["android-activity/native-activity"]
+
+[dependencies]
+raw-window-handle = { version = "0.6", features = ["std"] }
+log = "0.4"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSRange", "NSArray", "NSAttributedString", "NSObjCRuntime", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_Ime",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Touch",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# What of the desktop is objects: wgpu brings the same crate.
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Data_Xml_Dom",
+    "Foundation_Collections",
+    "UI_Notifications",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
+# X11 and Wayland are both opened at run time: a build links neither.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+libc = "0.2"
+x11-dl = "2.21"
+xkbcommon-dl = "0.4"
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-client = "0.31"
+wayland-cursor = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = "0.6"
+
+# On the main thread, which the test harness does not give.
+[[test]]
+name = "macos"
+harness = false
+
+[[test]]
+name = "swiftui"
+harness = false
+
+[[test]]
+name = "macos_looks"
+harness = false
+
+[[test]]
+name = "macos_apps"
+harness = false

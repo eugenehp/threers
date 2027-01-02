@@ -25,7 +25,26 @@ pub fn inflate_zlib(input: &[u8]) -> Result<Vec<u8>, DeflateError> {
     inflate_raw(payload)
 }
 
+/// One zlib stream from the start of `input`, which may go on after it:
+/// what it holds, and how many bytes of `input` it took up.
+pub(crate) fn inflate_zlib_stream(input: &[u8]) -> Result<(Vec<u8>, usize), DeflateError> {
+    if input.len() < 6 {
+        return Err(DeflateError::Truncated);
+    }
+    if (input[0] & 0x0f) != 8 {
+        return Err(DeflateError::BadHeader);
+    }
+    let (out, used) = inflate_counted(&input[2..])?;
+    // The header, the stream, and the four bytes of its sum.
+    Ok((out, (2 + used + 4).min(input.len())))
+}
+
 pub fn inflate_raw(input: &[u8]) -> Result<Vec<u8>, DeflateError> {
+    inflate_counted(input).map(|o| o.0)
+}
+
+/// [`inflate_raw`], and how many bytes of the input the stream was.
+fn inflate_counted(input: &[u8]) -> Result<(Vec<u8>, usize), DeflateError> {
     let mut r = BitReader::new(input);
     let mut out = Vec::new();
     loop {
@@ -41,7 +60,9 @@ pub fn inflate_raw(input: &[u8]) -> Result<Vec<u8>, DeflateError> {
             break;
         }
     }
-    Ok(out)
+    // Whole bytes read ahead and not used are not the stream's.
+    let used = r.pos - (r.bit_count / 8) as usize;
+    Ok((out, used))
 }
 
 fn inflate_stored(r: &mut BitReader, out: &mut Vec<u8>) -> Result<(), DeflateError> {

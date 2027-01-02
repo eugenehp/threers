@@ -21,9 +21,11 @@
 //!   two mitre into each other, three meet in a point or, with
 //!   [`ChamferCorner::Facet`](super::ChamferCorner), a triangular facet
 //!   (chamfer), or a spherical patch (fillet).
-//! * **A circular rim** where a plane caps a cylinder square to its axis: the
-//!   end of a shaft, the mouth of a hole, the foot of a boss, the floor of a
-//!   blind bore. A chamfer there is a cone and a fillet a torus.
+//! * **A circular rim** where a plane caps a cylinder or a cone square to its
+//!   axis: the end of a shaft, the mouth of a hole, the foot of a boss, the
+//!   floor of a blind bore, and the same on a wall that leans — a peg with
+//!   draft, a countersink, a taper. A chamfer there is a cone and a fillet a
+//!   torus, which touches a leaning wall further along it than its radius.
 //! * **A smooth ring round a flat face**, each of its edges between the face
 //!   and a plane or a cylinder square to it, the sides tangent where they meet:
 //!   the top of a rounded rectangle, a slot, the mouth or floor of a pocket with
@@ -1383,24 +1385,32 @@ fn blend_rim(
         )
     };
     let (cap, wall) = if is_plane(f0) { (f0, f1) } else { (f1, f0) };
-    let (
-        Surface::Plane {
-            origin: cap_origin,
-            normal: cap_normal,
-            ..
-        },
+    let Surface::Plane {
+        origin: cap_origin,
+        normal: cap_normal,
+        ..
+    } = parts.surfaces[parts.faces[cap].surface].clone()
+    else {
+        return Err(unsupported);
+    };
+    // The wall as a surface of revolution about `axis`: its radius where it
+    // is `h` along the axis from `origin` is `start + slope * h`. A cylinder
+    // keeps its radius; a cone starts at its apex with none. `h` is the
+    // wall's own `v` on both.
+    let (origin, axis, x_dir, start, slope) = match parts.surfaces[parts.faces[wall].surface] {
         Surface::Cylinder {
             origin,
             axis,
             x_dir,
             radius,
-        },
-    ) = (
-        parts.surfaces[parts.faces[cap].surface].clone(),
-        parts.surfaces[parts.faces[wall].surface].clone(),
-    )
-    else {
-        return Err(unsupported);
+        } => (origin, axis, x_dir, radius, 0.0),
+        Surface::Cone {
+            apex,
+            axis,
+            x_dir,
+            half_angle,
+        } => (apex, axis, x_dir, 0.0, half_angle.tan()),
+        _ => return Err(unsupported),
     };
     if v3::dot(cap_normal, axis).abs() < 1.0 - 1e-9 {
         return Err(unsupported);
@@ -1416,6 +1426,10 @@ fn blend_rim(
 
     // Heights along the axis, which is the wall's `v`.
     let height = v3::dot(v3::sub(cap_origin, origin), axis);
+    let radius = start + slope * height;
+    if radius <= eps {
+        return Err(unsupported);
+    }
     let (v0, v1) = parts.faces[wall].v_range;
     let near_end = if (v0 - height).abs() <= (v1 - height).abs() {
         0
@@ -1424,9 +1438,6 @@ fn blend_rim(
     };
     let far = if near_end == 0 { v1 } else { v0 };
     let into_wall = if far > height { 1.0 } else { -1.0 };
-    if (far - height).abs() <= size + eps {
-        return Err(too_large);
-    }
 
     let cap_out = if parts.faces[cap].flipped {
         v3::scale(cap_normal, -1.0)
@@ -1439,12 +1450,32 @@ fn blend_rim(
     } else {
         -1.0
     };
-    // A shaft is solid inside its cylinder, a bore solid outside it.
+    // A shaft is solid inside its wall, a bore solid outside it.
     let shaft = if parts.faces[wall].flipped { -1.0 } else { 1.0 };
     let grows = -shaft * convex;
-    let cap_radius = radius + grows * size;
-    let wall_height = height + into_wall * size;
-    if cap_radius <= eps {
+    // In the half-plane through the axis the cap is a line across it and
+    // the wall a line leaning `slope` from it; the blend sits in the corner
+    // between the two, which is a right angle only for a cylinder. Along the
+    // cap the corner opens towards `grows`, along the wall towards
+    // `into_wall`.
+    let lean = (1.0 + slope * slope).sqrt();
+    let corner = (grows * into_wall * slope / lean).clamp(-1.0, 1.0).acos();
+    // How far from the corner the blend meets each: a bevel as far as it is
+    // wide, a round where a circle of its radius touches both.
+    let reach = match kind {
+        Kind::Chamfer => size,
+        Kind::Fillet => size / (0.5 * corner).tan(),
+    };
+    if !reach.is_finite() {
+        return Err(unsupported);
+    }
+    let cap_radius = radius + grows * reach;
+    let wall_height = height + into_wall * reach / lean;
+    let wall_radius = start + slope * wall_height;
+    if (far - height).abs() <= (wall_height - height).abs() + eps {
+        return Err(too_large);
+    }
+    if cap_radius <= eps || wall_radius <= eps {
         return Err(too_large);
     }
     // Whatever else bounds the cap must be clear of the ring the rim sweeps.
@@ -1470,26 +1501,40 @@ fn blend_rim(
     }
     let (surface, v_range, flipped) = match kind {
         Kind::Chamfer => {
-            // A 45° cone opening from the smaller circle to the larger.
-            let widens = if cap_radius > radius {
-                -into_wall
+            // The surface of revolution through the two new rims: a cone
+            // opening from the smaller to the larger, or a cylinder where a
+            // leaning wall brings them to one radius.
+            let (across, along) = (wall_radius - cap_radius, wall_height - height);
+            if across.abs() <= eps {
+                (
+                    Surface::cylinder(origin, axis, cap_radius).with_x_dir(x_dir),
+                    (height.min(wall_height), height.max(wall_height)),
+                    shaft < 0.0,
+                )
             } else {
-                into_wall
-            };
-            let apex = on_axis(wall_height - widens * radius);
-            (
-                Surface::cone(apex, v3::scale(axis, widens), FRAC_PI_4).with_x_dir(x_dir),
-                (radius.min(cap_radius), radius.max(cap_radius)),
-                shaft < 0.0,
-            )
+                let widens = if across * along > 0.0 { 1.0 } else { -1.0 };
+                let apex = on_axis(height - cap_radius * along / across);
+                let half_angle = (across / along).abs().atan();
+                // A cone's `v` is how far along its axis from the apex.
+                let at = |r: f64| r / half_angle.tan();
+                let (a, b) = (at(cap_radius), at(wall_radius));
+                (
+                    Surface::cone(apex, v3::scale(axis, widens), half_angle).with_x_dir(x_dir),
+                    (a.min(b), a.max(b)),
+                    shaft < 0.0,
+                )
+            }
         }
         Kind::Fillet => {
-            // The tube's centre is under the cap's new rim and beside the
-            // wall's: `size` from each.
+            // The tube's centre is `size` under the cap's new rim, and
+            // `size` from the wall where it touches that.
+            let centre = height + into_wall * size;
             let at_cap = -into_wall * FRAC_PI_2;
-            let at_wall = if grows < 0.0 { 0.0 } else { -into_wall * PI };
+            let at_wall = (wall_height - centre).atan2(wall_radius - cap_radius);
+            // On the turn beside the cap's, so the two bound one stretch.
+            let at_wall = at_wall - TAU * ((at_wall - at_cap) / TAU).round();
             (
-                Surface::torus(on_axis(wall_height), axis, cap_radius, size).with_x_dir(x_dir),
+                Surface::torus(on_axis(centre), axis, cap_radius, size).with_x_dir(x_dir),
                 (at_cap.min(at_wall), at_cap.max(at_wall)),
                 convex < 0.0,
             )
@@ -1497,7 +1542,7 @@ fn blend_rim(
     };
 
     // Both rims at the same angles, fine enough for the larger.
-    let widest = radius.max(cap_radius);
+    let widest = radius.max(cap_radius).max(wall_radius);
     let n = if tolerance < widest {
         ((PI / (1.0 - tolerance / widest).acos()).ceil() as usize).clamp(16, 4096)
     } else {
@@ -1516,7 +1561,7 @@ fn blend_rim(
         ids
     };
     let cap_rim = ring(height, cap_radius, parts);
-    let wall_rim = ring(wall_height, radius, parts);
+    let wall_rim = ring(wall_height, wall_radius, parts);
 
     parts.surfaces.push(surface);
     let blend = parts.surfaces.len() - 1;

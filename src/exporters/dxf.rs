@@ -65,6 +65,48 @@ impl DxfUnits {
 pub struct DxfLayer {
     pub name: String,
     pub color: u8,
+    pub line_type: DxfLineType,
+}
+
+/// How a layer's lines are drawn, in the drawing's units.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DxfLineType {
+    #[default]
+    Continuous,
+    /// 3 drawn, 1.5 not.
+    Dashed,
+    /// 8 drawn, 1.5 not, 1 drawn, 1.5 not.
+    Center,
+}
+
+impl DxfLineType {
+    const ALL: [DxfLineType; 3] = [
+        DxfLineType::Continuous,
+        DxfLineType::Dashed,
+        DxfLineType::Center,
+    ];
+
+    /// The one of that name; continuous for any not known here.
+    pub(crate) fn named(name: &str) -> DxfLineType {
+        let mut all = DxfLineType::ALL.into_iter();
+        all.find(|t| t.table().0.eq_ignore_ascii_case(name))
+            .unwrap_or_default()
+    }
+
+    /// What is drawn, less than 0 where nothing is; empty for all.
+    pub fn lengths(self) -> &'static [f64] {
+        self.table().2
+    }
+
+    /// Its name, a description, and what is drawn, less than 0 where nothing
+    /// is.
+    fn table(self) -> (&'static str, &'static str, &'static [f64]) {
+        match self {
+            DxfLineType::Continuous => ("CONTINUOUS", "Solid line", &[]),
+            DxfLineType::Dashed => ("DASHED", "__ __ __", &[3.0, -1.5]),
+            DxfLineType::Center => ("CENTER", "____ _ ____", &[8.0, -1.5, 1.0, -1.5]),
+        }
+    }
 }
 
 /// What a drawing holds. Angles are degrees, counter-clockwise from +X.
@@ -97,6 +139,14 @@ pub enum DxfEntity {
         start_angle: f64,
         end_angle: f64,
     },
+    /// One line of text, `at` the middle of its baseline.
+    Text {
+        layer: String,
+        at: [f64; 3],
+        height: f64,
+        angle: f64,
+        text: String,
+    },
 }
 
 impl DxfEntity {
@@ -105,7 +155,8 @@ impl DxfEntity {
             DxfEntity::Line { layer, .. }
             | DxfEntity::Polyline { layer, .. }
             | DxfEntity::Circle { layer, .. }
-            | DxfEntity::Arc { layer, .. } => layer,
+            | DxfEntity::Arc { layer, .. }
+            | DxfEntity::Text { layer, .. } => layer,
         }
     }
 
@@ -115,6 +166,7 @@ impl DxfEntity {
     pub fn flatten(&self, tolerance: f64) -> Vec<[f64; 3]> {
         match self {
             DxfEntity::Line { start, end, .. } => vec![*start, *end],
+            DxfEntity::Text { at, .. } => vec![*at],
             DxfEntity::Circle { center, radius, .. } => {
                 let n = arc_divisions(*radius, std::f64::consts::TAU, tolerance);
                 let mut pts = arc_points(*center, *radius, 0.0, std::f64::consts::TAU, n);
@@ -224,6 +276,7 @@ impl DxfDocument {
             None => self.layers.push(DxfLayer {
                 name: name.into(),
                 color,
+                line_type: DxfLineType::Continuous,
             }),
         }
         self
@@ -313,6 +366,24 @@ impl DxfDocument {
     }
 }
 
+/// Text as DXF writes it: its own codes for ⌀, ° and ±, others by number.
+fn dxf_text(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '⌀' | 'Ø' => out.push_str("%%c"),
+            '°' => out.push_str("%%d"),
+            '±' => out.push_str("%%p"),
+            ' '..='~' => out.push(c),
+            c if c.is_control() => out.push(' '),
+            c => {
+                let _ = write!(out, "\\U+{:04X}", c as u32);
+            }
+        }
+    }
+    out
+}
+
 /// The drawing as R12 ASCII DXF.
 pub fn write_dxf(doc: &DxfDocument) -> String {
     let mut out = String::new();
@@ -348,6 +419,7 @@ pub fn write_dxf(doc: &DxfDocument) -> String {
             layers.push(DxfLayer {
                 name: e.layer().into(),
                 color: 7,
+                line_type: DxfLineType::Continuous,
             });
         }
     }
@@ -357,11 +429,36 @@ pub fn write_dxf(doc: &DxfDocument) -> String {
             DxfLayer {
                 name: "0".into(),
                 color: 7,
+                line_type: DxfLineType::Continuous,
             },
         );
     }
     code(0, "SECTION");
     code(2, "TABLES");
+    let used = |t: &DxfLineType| layers.iter().any(|l| l.line_type == *t);
+    if layers
+        .iter()
+        .any(|l| l.line_type != DxfLineType::Continuous)
+    {
+        let types: Vec<DxfLineType> = DxfLineType::ALL.into_iter().filter(used).collect();
+        code(0, "TABLE");
+        code(2, "LTYPE");
+        code(70, &types.len().to_string());
+        for t in types {
+            let (name, says, dashes) = t.table();
+            code(0, "LTYPE");
+            code(2, name);
+            code(70, "0");
+            code(3, says);
+            code(72, "65");
+            code(73, &dashes.len().to_string());
+            code(40, &num(dashes.iter().map(|d| d.abs()).sum()));
+            for d in dashes {
+                code(49, &num(*d));
+            }
+        }
+        code(0, "ENDTAB");
+    }
     code(0, "TABLE");
     code(2, "LAYER");
     code(70, &layers.len().to_string());
@@ -370,7 +467,7 @@ pub fn write_dxf(doc: &DxfDocument) -> String {
         code(2, &l.name);
         code(70, "0");
         code(62, &l.color.max(1).to_string());
-        code(6, "CONTINUOUS");
+        code(6, l.line_type.table().0);
     }
     code(0, "ENDTAB");
     code(0, "ENDSEC");
@@ -416,6 +513,26 @@ pub fn write_dxf(doc: &DxfDocument) -> String {
                 code(40, &num(*radius));
                 code(50, &num(*start_angle));
                 code(51, &num(*end_angle));
+            }
+            DxfEntity::Text {
+                layer,
+                at,
+                height,
+                angle,
+                text,
+            } => {
+                code(0, "TEXT");
+                code(8, layer);
+                for (k, v) in at.iter().enumerate() {
+                    code(10 + 10 * k as i32, &num(*v));
+                }
+                code(40, &num(*height));
+                code(1, &dxf_text(text));
+                code(50, &num(*angle));
+                code(72, "1");
+                for (k, v) in at.iter().enumerate() {
+                    code(11 + 10 * k as i32, &num(*v));
+                }
             }
             DxfEntity::Polyline {
                 layer,

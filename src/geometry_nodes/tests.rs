@@ -4291,3 +4291,35 @@ fn subdivision_surface_matches_blender() {
     }
     assert_eq!(checked.len(), 10, "{checked:?}");
 }
+
+/// A node's settings take what other nodes work out, not just constants.
+#[test]
+fn settings_take_computed_values() {
+    let run = |setting: &str| {
+        let json = format!(
+            r#"{{"inputs": {{"Width": 3.0}}, "nodes": [
+              {{"id": "half", "type": "Math", "inputs": {{"Operation": "Multiply", "A": {{"group": "Width"}}, "B": 0.5}}}},
+              {{"id": "end", "type": "CombineXYZ", "inputs": {{"X": {{"node": "half"}}, "Y": 2.0, "Z": 0.0}}}},
+              {{"id": "position", "type": "Position"}},
+              {{"id": "line", "type": "CurveLine", "inputs": {{"Start": [0, 0, 0], "End": {setting}}}}}],
+              "output": {{"node": "line"}}}}"#
+        );
+        NodeTree::from_json(&json).unwrap().evaluate()
+    };
+    let line = run(r#"{"node": "end"}"#).unwrap();
+    let points = super::sample::all_positions(&line);
+    assert_eq!(points.last(), Some(&Vector3::new(1.5, 2.0, 0.0)));
+    // What varies from point to point has no one value to give.
+    let error = run(r#"{"node": "position"}"#).unwrap_err();
+    assert!(error.contains("\"End\" must be a value"), "{error}");
+}
+
+/// An infinite radius asks for more voxels than there may be.
+#[test]
+fn infinite_radii_are_refused() {
+    let points = nodes::mesh_grid(1.0, 1.0, 2, 2);
+    for r in [f32::INFINITY, f32::MAX] {
+        assert!(nodes::points_to_volume(&points, 0.1, &r.into()).is_err());
+        assert!(super::sdf::points_to_sdf(&points, &r.into(), 0.1, 3).is_err());
+    }
+}

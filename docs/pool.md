@@ -22,7 +22,7 @@ SERVE=1 web/pool/build.sh                             # → http://localhost:878
 The code is three files: [`examples/pool/physics.rs`](../examples/pool/physics.rs)
 (the models), [`examples/pool/game.rs`](../examples/pool/game.rs) (rules,
 scene, HUD and input, as one `App` a window or a canvas drives) and two thin
-shells, [`examples/pool.rs`](../examples/pool.rs) for winit and
+shells, [`examples/pool.rs`](../examples/pool.rs) for the desktop and
 [`crates/threers-pool`](../crates/threers-pool) for the browser. Both shells
 include the same two files.
 

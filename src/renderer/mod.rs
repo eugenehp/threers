@@ -82,7 +82,7 @@ pub use pipeline_cache::{
     CallbackStore, FileStore, IntoPipelineCache, MemoryStore, PipelineCache, PipelineCacheStore,
 };
 // A scene in a native window or child view someone else owns (Tauri, Wry,
-// tao, winit, raw handles), several on one device, from any thread.
+// tao, ours, raw handles), several on one device, from any thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod surface;
 #[cfg(not(target_arch = "wasm32"))]
@@ -100,22 +100,22 @@ pub mod render_loop;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render_loop::RenderThread;
 pub use render_loop::{Redraw, RenderLoop, ViewDraw};
-// A scene in a window, on wgpu or the native Metal backend: a winit window
-// wherever winit runs, and an app's own view or layer on every Apple
-// platform with the `metal` feature (tvOS and visionOS have no winit).
-#[cfg(any(winit_window, all(not(target_arch = "wasm32"), metal_backend)))]
+// A scene in a window, on wgpu or the native Metal backend: a window of
+// `threers::window`, and an app's own view or layer on every Apple
+// platform with the `metal` feature.
+#[cfg(any(threers_window, all(not(target_arch = "wasm32"), metal_backend)))]
 pub mod window;
-#[cfg(any(winit_window, all(not(target_arch = "wasm32"), metal_backend)))]
+#[cfg(any(threers_window, all(not(target_arch = "wasm32"), metal_backend)))]
 pub use window::{MarksFrame, WindowBackend, WindowRenderer};
-// A winit window drawn and presented on a thread of its own, with the event
+// A window drawn and presented on a thread of its own, with the event
 // loop forwarding to it.
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 pub mod live_resize;
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 pub mod titlebar;
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 pub mod window_thread;
-#[cfg(winit_window)]
+#[cfg(threers_window)]
 pub use window_thread::{ThreadControl, ThreadEvent, ThreadWaker, WindowThread};
 
 // `THREERS_BACKEND=metal`: the headless renderer on the native Metal backend.

@@ -52,7 +52,8 @@ impl<'a> Ogawa<'a> {
     }
 
     fn u64_at(&self, at: usize) -> Result<u64, AlembicError> {
-        let b = self.data.get(at..at + 8).ok_or(AlembicError::Truncated)?;
+        let end = at.checked_add(8).ok_or(AlembicError::Truncated)?;
+        let b = self.data.get(at..end).ok_or(AlembicError::Truncated)?;
         Ok(u64::from_le_bytes(b.try_into().unwrap()))
     }
 
@@ -66,7 +67,9 @@ impl<'a> Ogawa<'a> {
         }
         let mut out = Vec::with_capacity(count.min(4096));
         for i in 0..count {
-            let reference = self.u64_at(at + 8 + i * 8)?;
+            // `count * 8` fits; `at` is whatever a reference said.
+            let reference =
+                self.u64_at(at.checked_add(8 + i * 8).ok_or(AlembicError::Truncated)?)?;
             let offset = (reference & !(1u64 << 63)) as usize;
             out.push(if offset == 0 {
                 Child::Empty
@@ -81,10 +84,11 @@ impl<'a> Ogawa<'a> {
 
     /// A data block's bytes.
     pub fn data_at(&self, at: usize) -> Result<&'a [u8], AlembicError> {
-        let size = self.u64_at(at)? as usize;
-        self.data
-            .get(at + 8..at + 8 + size)
-            .ok_or(AlembicError::Truncated)
+        // A size from a damaged file can be anything, a wrap round included.
+        let size = usize::try_from(self.u64_at(at)?).map_err(|_| AlembicError::Truncated)?;
+        let start = at.checked_add(8).ok_or(AlembicError::Truncated)?;
+        let end = start.checked_add(size).ok_or(AlembicError::Truncated)?;
+        self.data.get(start..end).ok_or(AlembicError::Truncated)
     }
 
     /// The bytes of a group's child, when it is data.

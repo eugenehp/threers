@@ -354,7 +354,7 @@ release_npm_node() {
     local cross=()
     [[ "$t" == "$(rustc -vV | sed -n 's/^host: //p')" || "$t" == *-apple-darwin ]] || cross=(-x)
     (quiet_zig_linker "$t"; cd "$ROOT/crates/threers-node" && run npx napi build --platform --release --target "$t" ${cross[@]+"${cross[@]}"} \
-       --features headless,physics,animation,fem)
+       --features headless,physics,animation,fem,studio)
     built+=("$plat")
   done
 
@@ -507,7 +507,7 @@ release_pypi() {
     [[ "$t" == *-linux-* ]] && zig=(--zig)
     # shellcheck disable=SC2054  # one cargo feature list, not three elements
     (quiet_zig_linker "$t"; cd "$ROOT/crates/threers-py" && run "${MATURIN:-maturin}" build --release --target "$t" ${zig[@]+"${zig[@]}"} \
-       --features headless,physics,animation,fem -o "$dist")
+       --features headless,physics,animation,fem,studio -o "$dist")
     nbuilt=$((nbuilt + 1))
   done
   ls -la "$dist"/threers-"$VERSION"-*.whl 2>/dev/null || true

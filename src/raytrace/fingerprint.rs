@@ -29,6 +29,7 @@ impl SceneFingerprint {
         settings.displacement_edge.to_bits().hash(&mut h);
         settings.dicing_rate.to_bits().hash(&mut h);
         settings.light_tree.hash(&mut h);
+        settings.curves.hash(&mut h);
         settings.light_groups.hash(&mut h);
         settings.mattes.hash(&mut h);
         settings.cryptomatte.hash(&mut h);

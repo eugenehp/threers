@@ -11,6 +11,9 @@ pub mod jpeg;
 
 pub mod parallel;
 
+pub(crate) mod sparse;
+pub(crate) mod weld;
+
 pub mod fft;
 
 #[cfg(feature = "captions")]

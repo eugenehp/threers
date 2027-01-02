@@ -1,7 +1,7 @@
 //! Sets `metal_backend` where the native Metal backend builds: the `metal`
 //! feature on macOS, iOS, tvOS or visionOS, and `metal_core` where it or
-//! `metal-fluid` does. Sets `winit_window` where the
-//! `sketch` feature brings in winit, and `threers_lean` where `THREERS_LEAN=1`.
+//! `metal-fluid` does. Sets `threers_window` where the
+//! `sketch` feature brings in `threers-window`, and `threers_lean` where `THREERS_LEAN=1`.
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -28,13 +28,12 @@ fn main() {
     if apple && (metal || std::env::var_os("CARGO_FEATURE_METAL_FLUID").is_some()) {
         println!("cargo::rustc-cfg=metal_core");
     }
-    // The winit window renderer and `sketch`: the `sketch` feature, wherever
-    // winit builds (not wasm, tvOS or visionOS).
+    // The window renderer and `sketch`: the `sketch` feature, wherever
+    // `threers-window` has windows (not wasm or tvOS).
     if std::env::var_os("CARGO_FEATURE_SKETCH").is_some()
         && os != "tvos"
-        && os != "visionos"
         && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32")
     {
-        println!("cargo::rustc-cfg=winit_window");
+        println!("cargo::rustc-cfg=threers_window");
     }
 }

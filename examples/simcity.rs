@@ -34,7 +34,7 @@ use threers::cameras::Camera;
 use threers::renderer::WindowRenderer;
 use threers::{OrbitControls, PerspectiveCamera, PointerEvent, ToneMapping};
 
-use winit::{
+use threers::window::{
     dpi::PhysicalPosition,
     event::{ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{Key, NamedKey},
@@ -117,9 +117,9 @@ async fn run() {
             .unwrap_or(defaults.layout),
     };
 
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — simcity")
-        .with_inner_size(winit::dpi::LogicalSize::new(1280, 800));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1280, 800));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

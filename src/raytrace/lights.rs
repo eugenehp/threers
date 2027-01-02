@@ -413,6 +413,40 @@ pub fn sample_world(scene: &RaytraceScene, normal: Vector3, rng: &mut Rng) -> Op
     })
 }
 
+/// [`sample_world`] from a place, which is what lets light portals
+/// ([`World::portals`](super::scene::World)) take their share of the samples.
+pub fn sample_world_at(
+    scene: &RaytraceScene,
+    point: Vector3,
+    normal: Vector3,
+    rng: &mut Rng,
+) -> Option<LightSample> {
+    if scene.world.is_black() {
+        return None;
+    }
+    let pick = rng.next_f32();
+    let (u1, u2) = rng.next_2d();
+    let (dir, pdf) = scene
+        .world
+        .sample_direction_at(point, normal, pick, u1, u2)?;
+    let radiance = scene.world.lighting_radiance(dir);
+    if radiance.length_sq() <= 0.0 {
+        return None;
+    }
+    Some(LightSample {
+        direction: dir,
+        distance: f32::INFINITY,
+        weight: radiance * (1.0 / pdf),
+        pdf,
+        delta: false,
+    })
+}
+
+/// The density [`sample_world_at`] would have had for `dir` from `point`.
+pub fn world_pdf_at(world: &World, point: Vector3, normal: Vector3, dir: Vector3) -> f32 {
+    world.direction_pdf_at(point, normal, dir)
+}
+
 /// The density [`sample_world`] would have had for `dir` off a surface whose
 /// normal is `normal` — the other half of the MIS weight.
 pub fn world_pdf(world: &World, normal: Vector3, dir: Vector3) -> f32 {

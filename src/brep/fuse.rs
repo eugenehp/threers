@@ -52,6 +52,9 @@ use super::curve3d::Curve3d;
 use super::intersect::{march, ssi, SsiResult};
 use super::Surface;
 
+pub mod enclose;
+pub mod onto;
+
 type P2 = [f64; 2];
 
 /// A ring of a face: its points in space and in the surface's parameters.
@@ -157,6 +160,7 @@ fn lerp3(a: V3, b: V3, t: f64) -> V3 {
 /// Parameters are *scaled* by the surface's speed at the face's middle, so a
 /// distance in them is roughly a distance in space and one tolerance serves
 /// for both.
+#[derive(Clone)]
 struct Patch {
     surface: Surface,
     flipped: bool,
@@ -291,9 +295,19 @@ impl Patch {
     }
 
     /// Points of a polyline with one more wherever it goes over the seam of
-    /// a spline that closes on itself. `other` is the surface it lies on too.
+    /// a spline that closes on itself, or of a sphere that is whole round.
+    /// `other` is the surface it lies on too.
+    ///
+    /// A sphere, because towards its poles the place half way between two
+    /// samples in its parameters is far from the curve between them, and the
+    /// point its arrangement would find on the seam is not one the other
+    /// face has.
     fn with_seams(&self, pts: Vec<V3>, closed: bool, other: &Surface, tolerance: f64) -> Vec<V3> {
-        if self.closes == [None; 2] {
+        let round = matches!(self.surface, Surface::Sphere { .. });
+        let ends = [0, 1].map(|k| {
+            self.closes[k].or((round && self.wraps[k]).then_some((self.dlo[k], self.dhi[k])))
+        });
+        if ends == [None; 2] {
             return pts;
         }
         let Some(uv) = pts.iter().map(|p| self.uv(*p)).collect::<Option<Vec<P2>>>() else {
@@ -308,7 +322,7 @@ impl Patch {
                 break;
             }
             for k in 0..2 {
-                let Some((a, b)) = self.closes[k] else {
+                let Some((a, b)) = ends[k] else {
                     continue;
                 };
                 let on = |q: P2| (q[k] - a).abs() <= tolerance || (q[k] - b).abs() <= tolerance;
@@ -703,6 +717,43 @@ fn unlaid(fi: usize, surface: &Surface, why: &str, loops: &[TrimLoop], face: &Fa
     }
 }
 
+/// Puts what is a rounding past the seam of a face a whole period across back
+/// on it: a corner by the seam was moved onto another face, and that far over.
+/// The seam is the end that most points are at.
+fn onto_seam(loops: &mut [TrimLoop], k: usize, period: f64, near: impl Fn(P2, usize) -> bool) {
+    let all = || loops.iter().flat_map(|l| &l.uv).map(|q| q[k]);
+    let (lo, hi) = all().fold((f64::INFINITY, f64::NEG_INFINITY), |m, c| {
+        (m.0.min(c), m.1.max(c))
+    });
+    let over = hi - lo - period;
+    if over <= period * 1e-6 || over > period * 0.05 {
+        return;
+    }
+    let at = |c: f64| all().filter(|q| (q - c).abs() <= period * 1e-6).count();
+    // From which end: on the seam a run of points agrees.
+    let ends = all().map(|c| if c < 0.5 * (lo + hi) { c } else { c - period });
+    let Some(low) = ends.max_by_key(|&c| at(c) + at(c + period)) else {
+        return;
+    };
+    let mut moves: Vec<(usize, usize, f64)> = Vec::new();
+    for (l, ring) in loops.iter().enumerate() {
+        for (i, q) in ring.uv.iter().enumerate() {
+            let c = q[k].clamp(low, low + period);
+            if c != q[k] {
+                let mut there = *q;
+                there[k] = c;
+                if !near(there, ring.vertices[i]) {
+                    return;
+                }
+                moves.push((l, i, c));
+            }
+        }
+    }
+    for (l, i, c) in moves {
+        loops[l].uv[i][k] = c;
+    }
+}
+
 fn patches(body: &Body, tolerance: f64) -> Option<Vec<Patch>> {
     let mut out = Vec::with_capacity(body.faces().len());
     for (fi, face) in body.faces().iter().enumerate() {
@@ -766,6 +817,12 @@ fn patches(body: &Body, tolerance: f64) -> Option<Vec<Patch>> {
                         }
                     }
                 }
+            }
+            for (k, p) in [pu, pv].into_iter().enumerate() {
+                let Some(t) = p else { continue };
+                onto_seam(&mut moved, k, t, |q, v| {
+                    v3::dist(surface.point(q[0], q[1]), body.vertices()[v]) <= 2.0 * tolerance
+                });
             }
             let real: Vec<&TrimLoop> = moved.iter().collect();
             let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -1024,7 +1081,9 @@ enum Section {
     Nested(Inner),
     /// The two lie on one surface; whether they face the same way.
     Wall(bool),
-    Cuts(Vec<Vec<V3>>),
+    /// The runs they cut each other along, and whether they also touch
+    /// somewhere without cutting.
+    Cuts(Vec<Vec<V3>>, bool),
 }
 
 /// Where the line `p0 + t·d` (lying in the plane of `f`, `d` unit) is on the
@@ -1106,7 +1165,7 @@ fn plane_section(f: &Patch, g: &Patch, tolerance: f64) -> Section {
             }
         }
     }
-    Section::Cuts(cuts)
+    Section::Cuts(cuts, false)
 }
 
 /// A curve as points, within a box: `None` for a point of contact.
@@ -1169,6 +1228,41 @@ fn polyline(curve: &Curve3d, lo: V3, hi: V3, tolerance: f64) -> Option<(Vec<V3>,
     }
 }
 
+/// Where along a line, from 0 to 1, it comes to the outline of either face, in
+/// order and with its two ends.
+fn crossings(a: V3, b: V3, faces: [&Patch; 2], tolerance: f64) -> Vec<f64> {
+    let d = v3::sub(b, a);
+    let dd = v3::dot(d, d);
+    let mut out = vec![0.0, 1.0];
+    if dd <= 0.0 {
+        return out;
+    }
+    for ring in faces.iter().flat_map(|f| &f.rings3) {
+        for i in 0..ring.len() {
+            let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+            let e = v3::sub(q, p);
+            let r = v3::sub(p, a);
+            let (ee, de) = (v3::dot(e, e), v3::dot(d, e));
+            let det = dd * ee - de * de;
+            // Along each other they do not cross.
+            if det <= 1e-12 * dd * ee {
+                continue;
+            }
+            let (rd, re) = (v3::dot(r, d), v3::dot(r, e));
+            let s = ((de * rd - dd * re) / det).clamp(0.0, 1.0);
+            let on = v3::add(p, v3::scale(e, s));
+            let t = (v3::dot(v3::sub(on, a), d) / dd).clamp(0.0, 1.0);
+            if v3::dist(on, lerp3(a, b, t)) <= tolerance * 4.0 {
+                out.push(t);
+            }
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    let apart = tolerance / dd.sqrt();
+    out.dedup_by(|x, y| *x - *y < apart);
+    out
+}
+
 /// The stretches of a polyline lying on both patches.
 fn clip(poly: &[V3], closed: bool, f: &Patch, g: &Patch, tolerance: f64) -> Vec<Vec<V3>> {
     let mut pts = poly.to_vec();
@@ -1191,8 +1285,23 @@ fn clip(poly: &[V3], closed: bool, f: &Patch, g: &Patch, tolerance: f64) -> Vec<
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
         let m = ((v3::dist(a, b) / (size * 0.02).max(tolerance)).ceil() as usize).clamp(1, 64);
-        for j in 1..=m {
-            let p = lerp3(a, b, j as f64 / m as f64);
+        let mut stops: Vec<f64> = (1..=m).map(|j| j as f64 / m as f64).collect();
+        // Both faces are by it.
+        let beside = |p: &Patch| {
+            (0..3).all(|k| {
+                a[k].min(b[k]) <= p.hi[k] + tolerance && a[k].max(b[k]) >= p.lo[k] - tolerance
+            })
+        };
+        let out = !prev.1 && !on(b) && beside(f) && beside(g);
+        if m > 1 || pts.len() <= 3 || out {
+            // A strip narrower than that is between two crossings.
+            let at = crossings(a, b, [f, g], tolerance);
+            stops.extend(at.windows(2).map(|w| 0.5 * (w[0] + w[1])));
+            stops.sort_by(f64::total_cmp);
+        }
+        let last = stops.len();
+        for (j, t) in stops.into_iter().enumerate() {
+            let p = lerp3(a, b, t);
             let s = on(p);
             if s != prev.1 {
                 // Where it changes, by halving: against the boundary itself
@@ -1223,7 +1332,19 @@ fn clip(poly: &[V3], closed: bool, f: &Patch, g: &Patch, tolerance: f64) -> Vec<
                         }
                     }
                 }
-                let test: &dyn Fn(V3) -> bool = if exact(x) != exact(y) { &exact } else { &on };
+                // Along an edge that is itself only as straight as rounding
+                // left it, a little looser, before the whole tolerance.
+                let loose = |q: V3| {
+                    f.holds_within(q, tolerance, tolerance * 0.1)
+                        && g.holds_within(q, tolerance, tolerance * 0.1)
+                };
+                let test: &dyn Fn(V3) -> bool = if exact(x) != exact(y) {
+                    &exact
+                } else if loose(x) != loose(y) {
+                    &loose
+                } else {
+                    &on
+                };
                 let side = test(x);
                 for _ in 0..50 {
                     let mid = lerp3(x, y, 0.5);
@@ -1240,7 +1361,7 @@ fn clip(poly: &[V3], closed: bool, f: &Patch, g: &Patch, tolerance: f64) -> Vec<
                     cur = vec![y];
                 }
             }
-            if j == m && s {
+            if j + 1 == last && s {
                 cur.push(b);
             }
             prev = (p, s);
@@ -1255,6 +1376,19 @@ fn clip(poly: &[V3], closed: bool, f: &Patch, g: &Patch, tolerance: f64) -> Vec<
         let mut joined = last;
         joined.extend(runs[0].iter().skip(1).copied());
         runs[0] = joined;
+    }
+    // Where a spline is met at a shallow angle, a tolerance beyond a boundary is
+    // many of them along the line.
+    if [f, g].iter().any(|p| p.surface.kind() == "nurbs") {
+        let tight = tolerance * 1e-3;
+        let exact =
+            |q: V3| f.holds_within(q, tolerance, tight) && g.holds_within(q, tolerance, tight);
+        for r in &mut runs {
+            for _ in 0..2 {
+                trim_back(r, &exact, tolerance * 64.0);
+                r.reverse();
+            }
+        }
     }
     runs.retain(|r| r.windows(2).map(|w| v3::dist(w[0], w[1])).sum::<f64>() > tolerance);
     // A stretch that never goes into one of the faces and strays from its edge,
@@ -1308,6 +1442,204 @@ fn clip(poly: &[V3], closed: bool, f: &Patch, g: &Patch, tolerance: f64) -> Vec<
         }
     }
     runs
+}
+
+/// Takes the end off a line that is past the boundary, where the boundary is
+/// no more than `reach` back along it.
+fn trim_back(run: &mut Vec<V3>, exact: &dyn Fn(V3) -> bool, reach: f64) {
+    let Some(&end) = run.last() else { return };
+    if exact(end) {
+        return;
+    }
+    let mut back = 0.0;
+    for i in (1..run.len()).rev() {
+        let (mut x, mut y) = (run[i - 1], run[i]);
+        back += v3::dist(x, y);
+        if exact(x) {
+            for _ in 0..50 {
+                let mid = lerp3(x, y, 0.5);
+                if exact(mid) {
+                    x = mid;
+                } else {
+                    y = mid;
+                }
+            }
+            run.truncate(i);
+            run.push(x);
+            return;
+        }
+        if back > reach {
+            return;
+        }
+    }
+}
+
+/// Two faces that meet cut a third along two lines that end at one point,
+/// where all three surfaces meet. Each line's end is as good as the outline it
+/// was clipped to, and at a shallow angle that is a long way along it: put both
+/// at the point itself. Only where a spline is one of the three.
+fn meet_at_corners(
+    all: &[&Patch],
+    cuts: &mut [(usize, usize, Vec<V3>)],
+    tolerance: f64,
+) -> Vec<(V3, f64)> {
+    let reach = tolerance * 64.0;
+    let spline = |i: usize| all[i].surface.kind() == "nurbs";
+    let mut ends: Vec<(usize, bool, V3)> = Vec::new();
+    for (n, (_, _, c)) in cuts.iter().enumerate() {
+        if let [a, .., b] = c[..]
+            && v3::dist(a, b) > tolerance
+        {
+            ends.extend([(n, false, a), (n, true, b)]);
+        }
+    }
+    let mut moves: Vec<(usize, bool, V3, f64)> = Vec::new();
+    for (x, &(n, last, p)) in ends.iter().enumerate() {
+        for &(m, other, q) in &ends[x + 1..] {
+            let apart = v3::dist(p, q);
+            if n == m || apart > reach || apart <= tolerance * 1e-3 {
+                continue;
+            }
+            // Of a line shorter than that both ends are near: it is the nearer
+            // one that meets the other line.
+            let back = |i: usize, last: bool| {
+                let c = &cuts[i].2;
+                if last {
+                    c[0]
+                } else {
+                    c[c.len() - 1]
+                }
+            };
+            if v3::dist(back(n, last), q) < apart || v3::dist(p, back(m, other)) < apart {
+                continue;
+            }
+            let (a, b) = ((cuts[n].0, cuts[n].1), (cuts[m].0, cuts[m].1));
+            let three = match (a.0 == b.0, a.1 == b.1) {
+                (true, false) => [a.0, a.1, b.1],
+                (false, true) => [a.1, a.0, b.0],
+                _ => continue,
+            };
+            if !three.iter().any(|&i| spline(i)) {
+                continue;
+            }
+            let surfaces = three.map(|i| &all[i].surface);
+            if let Some((t, apart)) = common_point(surfaces, p, reach)
+                && three.iter().all(|&i| all[i].holds(t, tolerance))
+            {
+                // Nearer than this the two lines are one to within the
+                // tolerance.
+                let clear = (2.5 * tolerance / apart).min(reach);
+                moves.extend([(n, last, t, clear), (m, other, t, clear)]);
+            }
+        }
+    }
+    let corners = moves.iter().map(|m| (m.2, m.3)).collect();
+    for (n, last, t, clear) in moves {
+        let run = &mut cuts[n].2;
+        if !last {
+            run.reverse();
+        }
+        while let [.., a, b] = run[..] {
+            let past = v3::dot(v3::sub(b, t), v3::sub(b, a)) > 0.0;
+            if !past && v3::dist(b, t) > clear {
+                break;
+            }
+            run.pop();
+        }
+        run.push(t);
+        if !last {
+            run.reverse();
+        }
+    }
+    corners
+}
+
+/// A face's outline through corners found on it, without the samples of a curve
+/// that are too near one to be told from the lines that end there.
+fn through_corners(f: &Patch, corners: &[(V3, f64)], tolerance: f64) -> Option<Patch> {
+    let mut out: Option<Patch> = None;
+    for &(t, clear) in corners {
+        let now = out.as_ref().unwrap_or(f);
+        let near = |p: V3| v3::dist(p, t) <= clear;
+        let mut change = None;
+        for (r, ring) in now.rings3.iter().enumerate() {
+            let n = ring.len();
+            // A run of near ones, from the first that has a far one before it.
+            let Some(first) = (0..n).find(|&i| near(ring[i]) && !near(ring[(i + n - 1) % n]))
+            else {
+                continue;
+            };
+            let run = (0..n).take_while(|k| near(ring[(first + k) % n])).count();
+            let (a, b) = ((first + n - 1) % n, (first + run) % n);
+            if n < run + 3 || a == b {
+                continue;
+            }
+            // Only where the outline runs by without a corner of its own.
+            let bent = |p: V3| to_polyline(p, &[ring[a], t, ring[b]]) > 0.5 * tolerance;
+            if (0..run).any(|k| bent(ring[(first + k) % n])) {
+                continue;
+            }
+            let mut at = now.uv(t)?;
+            let beside = now.rings2[r][a];
+            for k in 0..2 {
+                if let Some(period) = now.period[k] {
+                    at[k] -= period * ((at[k] - beside[k]) / period).round();
+                }
+            }
+            change = Some((r, first, run, at));
+            break;
+        }
+        let Some((r, first, run, at)) = change else {
+            continue;
+        };
+        let mut new = now.clone();
+        let n = new.rings3[r].len();
+        let keep = |i: usize| (i + n - first) % n >= run;
+        let points = (0..n).filter(|&i| keep(i) || i == first);
+        let swap = |i: usize| (new.rings3[r][i], new.rings2[r][i]);
+        let both: Vec<(V3, P2)> = points
+            .map(|i| if i == first { (t, at) } else { swap(i) })
+            .collect();
+        (new.rings3[r], new.rings2[r]) = both.into_iter().unzip();
+        out = Some(new);
+    }
+    out
+}
+
+/// Where three surfaces meet, near `start`, and the sine of the angle there
+/// between the lines the first makes with the other two.
+fn common_point(surfaces: [&Surface; 3], start: V3, reach: f64) -> Option<(V3, f64)> {
+    let mut p = start;
+    for _ in 0..20 {
+        let mut d = [0.0; 3];
+        let mut n = [[0.0; 3]; 3];
+        for (k, s) in surfaces.iter().enumerate() {
+            let ((u, v), _, normal) = s.foot(p, None)?;
+            n[k] = normal?;
+            // From its plane there: past the end of a spline, as at the corner
+            // it shares with another, that is where it goes on.
+            d[k] = v3::dot(v3::sub(p, s.point(u, v)), n[k]);
+        }
+        let det = v3::dot(n[0], v3::cross(n[1], n[2]));
+        if det.abs() < 1e-4 {
+            return None;
+        }
+        let across = [
+            v3::cross(n[1], n[2]),
+            v3::cross(n[2], n[0]),
+            v3::cross(n[0], n[1]),
+        ];
+        let step = [0, 1, 2].map(|k| -(0..3).map(|i| d[i] * across[i][k]).sum::<f64>() / det);
+        p = v3::add(p, step);
+        if v3::dist(p, start) > reach {
+            return None;
+        }
+        if v3::norm(step) <= 1e-12 * (1.0 + v3::norm(p)) {
+            let lines = [v3::norm(across[2]), v3::norm(across[1])];
+            return Some((p, det.abs() / (lines[0] * lines[1])));
+        }
+    }
+    None
 }
 
 /// When `run` lies along the closed polyline `ring`, the ring's own points
@@ -1547,15 +1879,39 @@ fn onto_rings(ring: &[V3], to: &Patch, tolerance: f64) -> Vec<Vec<V3>> {
 /// beside the edge which side it goes to, and where the run is inside a face
 /// of the other solid that face goes to both.
 fn rests(run: &[V3], f: &Patch, others: &[Patch], tolerance: f64) -> bool {
-    let inside = |p: V3| {
-        f.uv(p).is_some_and(|q| {
+    // Which of the ways of not resting it was, for the trace.
+    let why = |n: u32| {
+        if std::env::var_os("THREERS_BREP_DEBUG").is_some() {
+            eprintln!("  [fuse] not resting on {}: {n}", f.surface.kind());
+        }
+        false
+    };
+    // On the face, its ends perhaps on its edge: where the other solid
+    // touches this one along an edge of this one.
+    let gap = |p: V3| {
+        f.uv(p).and_then(|q| {
             f.images(q)
                 .into_iter()
-                .any(|q| in_rings(&f.rings2, q) && ring_distance(&f.rings2, q) > tolerance * 4.0)
+                .map(|q| {
+                    let d = ring_distance(&f.rings2, q);
+                    if in_rings(&f.rings2, q) {
+                        d
+                    } else {
+                        -d
+                    }
+                })
+                .max_by(f64::total_cmp)
         })
     };
-    if run.len() < 2 || !run.iter().all(|p| inside(*p)) {
-        return false;
+    let within = |p: V3, by: f64| gap(p).is_some_and(|d| d > by);
+    if run.len() < 2
+        || !run.iter().all(|p| within(*p, -tolerance * 4.0))
+        || !(run.iter().any(|p| within(*p, tolerance * 4.0))
+            || run
+                .windows(2)
+                .any(|w| within(lerp3(w[0], w[1], 0.5), tolerance * 4.0)))
+    {
+        return why(1);
     }
     let mut side = 0.0f64;
     let quarter = |k: usize| {
@@ -1575,35 +1931,48 @@ fn rests(run: &[V3], f: &Patch, others: &[Patch], tolerance: f64) -> bool {
                 let near = ring_distance(&g.rings2, q);
                 if near > tolerance * 4.0 {
                     if in_rings(&g.rings2, q) {
-                        return false;
+                        return why(2);
                     }
                     continue;
                 }
                 // Into the face from its edge: each way about, as far as tells
                 // the face from its edge, or at a corner from both.
-                let h = tolerance * 64.0;
                 let mut found = false;
                 for k in 0..16 {
                     let a = std::f64::consts::TAU * k as f64 / 16.0;
-                    let x = [q[0] + h * a.cos(), q[1] + h * a.sin()];
-                    if !in_rings(&g.rings2, x) || ring_distance(&g.rings2, x) < h * 0.5 {
-                        continue;
+                    // A face that touches `f` here and bends away from it, a
+                    // rod's wall where the rod lies on a floor, is clear of
+                    // it only further out; along the line it lies on, never,
+                    // and that way tells nothing.
+                    let mut off = None;
+                    for h in [64.0, 256.0, 1024.0].map(|m| tolerance * m) {
+                        let x = [q[0] + h * a.cos(), q[1] + h * a.sin()];
+                        if !in_rings(&g.rings2, x) || ring_distance(&g.rings2, x) < h * 0.5 {
+                            break;
+                        }
+                        let at = g.point(x);
+                        let d = f.surface.signed_distance(at);
+                        if d.abs() > tolerance * 4.0 {
+                            off = Some(d);
+                            break;
+                        }
                     }
-                    let off = f.surface.signed_distance(g.point(x));
-                    if off.abs() <= tolerance * 4.0 || off * side < 0.0 {
-                        return false;
+                    if let Some(d) = off {
+                        if d * side < 0.0 {
+                            return why(3);
+                        }
+                        side = d;
+                        found = true;
                     }
-                    side = off;
-                    found = true;
                 }
                 if !found {
-                    return false;
+                    return why(4);
                 }
                 faces += 1;
             }
         }
         if faces < 2 {
-            return false;
+            return why(5);
         }
     }
     true
@@ -1720,6 +2089,7 @@ fn section(f: &Patch, g: &Patch, tolerance: f64) -> Section {
     }
     let mut touches: Vec<Inner> = Vec::new();
     let mut cuts = Vec::new();
+    let mut lies_along = false;
     for c in &curves {
         if let Curve3d::Point(p) = c {
             if f.holds(*p, tolerance) && g.holds(*p, tolerance) {
@@ -1758,7 +2128,7 @@ fn section(f: &Patch, g: &Patch, tolerance: f64) -> Section {
                 match touch(&run, f, g) {
                     Touch::Crosses => cuts.push(run),
                     // Resting along a ruling: neither face is cut.
-                    Touch::AllAlong => {}
+                    Touch::AllAlong => lies_along = true,
                     Touch::Somewhere => match nested(&run, f, g, tolerance) {
                         Some(inner) => touches.push(inner),
                         None => return Section::Graze,
@@ -1772,7 +2142,7 @@ fn section(f: &Patch, g: &Patch, tolerance: f64) -> Section {
             Section::Nested(inner)
         }
         Some(_) => Section::Graze,
-        None => Section::Cuts(cuts),
+        None => Section::Cuts(cuts, lies_along),
     }
 }
 
@@ -1849,6 +2219,9 @@ struct Node {
 struct Cell {
     rings: Vec<Vec<Node>>,
     probe: V3,
+    /// Cuts that end inside it, where they are allowed to: they divide
+    /// nothing, but what cut there comes up to both sides of them.
+    slits: Vec<[Node; 2]>,
 }
 
 /// Places well inside a piece, off the middle of it.
@@ -1934,6 +2307,8 @@ struct Grid2 {
     cells: HashMap<(i64, i64), Vec<usize>>,
     /// Boxes too big to file, offered to every query.
     big: Vec<usize>,
+    /// How many boxes there are.
+    count: usize,
 }
 
 impl Grid2 {
@@ -1944,16 +2319,27 @@ impl Grid2 {
             .map(|b| (b.1[0] - b.0[0]).max(b.1[1] - b.0[1]))
             .collect();
         sizes.sort_by(f64::total_cmp);
-        let cell = sizes
-            .get(sizes.len() / 2)
-            .copied()
-            .unwrap_or(1.0)
-            .max(tolerance * 4.0)
-            .max(1e-12);
+        let mut cell = sizes.get(sizes.len() / 2).copied().unwrap_or(1.0);
+        if cell <= tolerance * 4.0 && !boxes.is_empty() {
+            // Points, mostly: cells that hold a few each, from how far they
+            // spread. Cells of the tolerance would make every query "all".
+            let mut lo = [f64::INFINITY; 2];
+            let mut hi = [f64::NEG_INFINITY; 2];
+            for b in boxes {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(b.0[k]);
+                    hi[k] = hi[k].max(b.1[k]);
+                }
+            }
+            let spread = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+            cell = spread / (boxes.len() as f64).sqrt();
+        }
+        let cell = cell.max(tolerance * 4.0).max(1e-12);
         let mut grid = Grid2 {
             cell,
             cells: HashMap::new(),
             big: Vec::new(),
+            count: boxes.len(),
         };
         for (i, b) in boxes.iter().enumerate() {
             let (lo, hi) = grid.span(*b, tolerance);
@@ -1981,15 +2367,12 @@ impl Grid2 {
     /// Every box filed near `b`, some more than once.
     fn near(&self, b: (P2, P2), pad: f64) -> Vec<usize> {
         let (lo, hi) = self.span(b, pad);
-        let mut out = self.big.clone();
         if (hi.0 - lo.0 + 1) * (hi.1 - lo.1 + 1) > 4096 {
-            // A box as big as the face: everything.
-            let mut all: Vec<usize> = self.cells.values().flatten().copied().collect();
-            all.extend(&self.big);
-            all.sort_unstable();
-            all.dedup();
-            return all;
+            // A box as big as the face: everything. Each box is filed in a
+            // cell or among the big, so that is every number there is.
+            return (0..self.count).collect();
         }
+        let mut out = self.big.clone();
         for x in lo.0..=hi.0 {
             for y in lo.1..=hi.1 {
                 if let Some(list) = self.cells.get(&(x, y)) {
@@ -2001,12 +2384,14 @@ impl Grid2 {
     }
 }
 
-/// Cut a patch by its sections and return its pieces.
+/// Cut a patch by its sections and return its pieces. A cut that ends inside
+/// the face is a section that failed, unless they may be `loose`.
 fn cells(
     f: &Patch,
     index: usize,
     cuts: &[Vec<V3>],
     pool: &mut Pool,
+    loose: bool,
     tolerance: f64,
 ) -> Result<Vec<Cell>, Declined> {
     let mut nodes = Nodes {
@@ -2028,6 +2413,10 @@ fn cells(
     }
     segs.retain(|(a, b)| a != b);
     let own = segs.len();
+    let outline: HashSet<usize> = segs
+        .iter()
+        .flat_map(|&(a, b)| [nodes.list[a].point, nodes.list[b].point])
+        .collect();
     let pad = tolerance * 2.0;
     for cut in cuts {
         let Some(uv) = f.unwrapped(cut) else { continue };
@@ -2122,6 +2511,22 @@ fn cells(
                     };
                     let (pa, pb) = (nodes.list[s.0].point, nodes.list[s.1].point);
                     lerp3(pool.points[pa], pool.points[pb], t)
+                } else if i < own && j >= own {
+                    // Half way between two samples in the parameters of a
+                    // curved face is not half way along the curve between
+                    // them, and near a pole is far from it: a cut over a
+                    // sphere's seam got a point there more than the
+                    // tolerance off the plane that made the cut. Where it
+                    // is that far, the point on the cut's own chord, which
+                    // the face across the cut has too.
+                    let (pa, pb) = (nodes.list[segs[j].0].point, nodes.list[segs[j].1].point);
+                    let (on_chord, on_face) =
+                        (lerp3(pool.points[pa], pool.points[pb], u), f.point(q));
+                    if v3::dist(on_chord, on_face) > tolerance * 0.25 {
+                        on_chord
+                    } else {
+                        on_face
+                    }
                 } else {
                     f.point(q)
                 };
@@ -2152,6 +2557,17 @@ fn cells(
             }
             let (d, t) = to_segment(q, pa, pb);
             if d <= tolerance && t * l > tolerance && (1.0 - t) * l > tolerance {
+                // As near in space too. The parameters of a curved face are
+                // scaled as at its middle, and towards a pole a tolerance in
+                // them is more than one in space: a point of a sphere's seam
+                // was put on a cut that the plane making the cut had it
+                // more than the tolerance from.
+                if f.plane.is_none() {
+                    let at = |n: usize| pool.points[nodes.list[n].point];
+                    if to_polyline(at(v), &[at(a), at(b)]) > tolerance {
+                        continue;
+                    }
+                }
                 splits[i].push(v);
             }
         }
@@ -2180,6 +2596,7 @@ fn cells(
     // bounds nothing there. One that ends *inside* the face is a section
     // that stopped short, a trace that could not get through a pinch, and
     // the pieces either side of it are not pieces at all.
+    let mut slits: Vec<[Node; 2]> = Vec::new();
     loop {
         let mut degree: HashMap<usize, usize> = HashMap::new();
         for &(a, b) in &edges {
@@ -2188,7 +2605,11 @@ fn cells(
         }
         for (&v, &d) in &degree {
             let q = nodes[v].uv;
-            if d == 1 && in_rings(&f.rings2, q) && ring_distance(&f.rings2, q) > tolerance * 4.0 {
+            if !loose
+                && d == 1
+                && in_rings(&f.rings2, q)
+                && ring_distance(&f.rings2, q) > tolerance * 4.0
+            {
                 if std::env::var_os("THREERS_BREP_DEBUG").is_some() {
                     let nearest = nodes
                         .iter()
@@ -2207,6 +2628,28 @@ fn cells(
             }
         }
         let before = edges.len();
+        // Its own outline is whole, or something came apart in it.
+        if loose
+            && let Some(&(a, _)) = edges.iter().find(|e| {
+                let m = [0, 1].map(|k| 0.5 * (nodes[e.0].uv[k] + nodes[e.1].uv[k]));
+                (degree[&e.0] < 2 || degree[&e.1] < 2)
+                    && outline.contains(&nodes[e.0].point)
+                    && outline.contains(&nodes[e.1].point)
+                    && ring_distance(&f.rings2, m) <= tolerance * 1e-3
+            })
+        {
+            if std::env::var_os("THREERS_BREP_DEBUG").is_some() {
+                eprintln!(
+                    "  [fuse] face {index}: its outline is open at {:?}",
+                    pool.points[nodes[a].point]
+                );
+            }
+            return Err(Declined::NeedsArrangement { face: index });
+        }
+        if loose {
+            let ends = edges.iter().filter(|(a, b)| degree[a] < 2 || degree[b] < 2);
+            slits.extend(ends.map(|&(a, b)| [nodes[a], nodes[b]]));
+        }
         edges.retain(|(a, b)| degree[a] > 1 && degree[b] > 1);
         if edges.len() == before {
             break;
@@ -2300,9 +2743,14 @@ fn cells(
             .chain(&holes)
             .map(|r| r.iter().map(|&i| nodes[i]).collect())
             .collect();
+        let slits = slits.iter().copied().filter(|[a, b]| {
+            let m = [0, 1].map(|k| 0.5 * (a.uv[k] + b.uv[k]));
+            in_rings(&rings2, m) && ring_distance(&rings2, m) > tolerance
+        });
         out.push(Cell {
             rings,
             probe: f.point(q),
+            slits: slits.collect(),
         });
     }
     Ok(out)
@@ -2735,6 +3183,9 @@ pub fn general(
 ) -> Option<Result<Body, Declined>> {
     // A face across the seam of a spline would be laid out torn.
     let (a, b) = (&*a.off_seams(), &*b.off_seams());
+    // Nor a curve through the pole of a sphere drawn at all.
+    let (turned_a, turned_b) = (a.off_poles(b, tolerance), b.off_poles(a, tolerance));
+    let (a, b) = (&*turned_a, &*turned_b);
     // Between flat faces nothing is sampled, so what the tolerance is for —
     // a chord's sag — does not arise, and welding at it only merges what is
     // thinner than it: a wall's 4 mm membrane cut at a tolerance of 4.7 came
@@ -2852,10 +3303,13 @@ fn fuse(
 ) -> Result<Body, Declined> {
     let na = pa.len();
     let all: Vec<&Patch> = pa.iter().chain(pb).collect();
+    // A pair that touch without either being cut by it.
+    let mut touched: Option<(usize, usize)> = None;
     let mut cuts: Vec<Vec<Vec<V3>>> = vec![Vec::new(); all.len()];
     // Patches of the other solid each one shares its surface with, and
     // whether the two face the same way.
     let mut walls: Vec<Vec<(usize, bool)>> = vec![Vec::new(); all.len()];
+    let mut found: Vec<(usize, usize, Vec<V3>)> = Vec::new();
 
     for i in 0..na {
         for j in na..all.len() {
@@ -2893,18 +3347,56 @@ fn fuse(
                         });
                     }
                 }
-                Section::Cuts(cs) => {
+                Section::Cuts(cs, lies_along) => {
+                    if lies_along {
+                        touched = Some((i, j - na));
+                    }
                     for c in cs {
                         // An edge that only comes up to a face cuts nothing.
-                        if rests(&c, all[i], pb, tolerance) || rests(&c, all[j], pa, tolerance) {
+                        // Along the edge of both, it parts nothing of either:
+                        // a rim that comes up to a corner.
+                        let edge_of = |f: &Patch| {
+                            f.rings3
+                                .iter()
+                                .any(|r| along_ring(&c, r, tolerance).is_some())
+                        };
+                        let resting = rests(&c, all[i], pb, tolerance)
+                            || rests(&c, all[j], pa, tolerance)
+                            || (edge_of(all[i]) && edge_of(all[j]));
+                        if std::env::var_os("THREERS_BREP_DEBUG").is_some() {
+                            eprintln!(
+                                "  [fuse] cut of {} face {i} by {} face {j}: {} points {:?} .. {:?}, resting {resting}",
+                                all[i].surface.kind(),
+                                all[j].surface.kind(),
+                                c.len(),
+                                c[0],
+                                c[c.len() - 1]
+                            );
+                        }
+                        if resting {
+                            touched = Some((i, j - na));
                             continue;
                         }
-                        cuts[i].push(c.clone());
-                        cuts[j].push(c);
+                        found.push((i, j, c));
                     }
                 }
             }
         }
+    }
+
+    let corners = meet_at_corners(&all, &mut found, tolerance);
+    let changed: Vec<Option<Patch>> = all
+        .iter()
+        .map(|f| through_corners(f, &corners, tolerance))
+        .collect();
+    let all: Vec<&Patch> = all
+        .iter()
+        .zip(&changed)
+        .map(|(f, new)| new.as_ref().unwrap_or(f))
+        .collect();
+    for (i, j, c) in found {
+        cuts[i].push(c.clone());
+        cuts[j].push(c);
     }
 
     let mut pool = Pool::new(tolerance);
@@ -2915,10 +3407,18 @@ fn fuse(
         }
     }
     let mut kept: Vec<Kept> = Vec::new();
+    let mut whole = true;
     for (i, f) in all.iter().enumerate() {
         let from_a = i < na;
         let other = if from_a { sb } else { sa };
-        let pieces = cells(f, i, &cuts[i], &mut pool, tolerance)?;
+        let pieces = cells(f, i, &cuts[i], &mut pool, false, tolerance)?;
+        // A piece on a wall the two share is more than a touch.
+        whole &= pieces.len() == 1
+            && !pieces.iter().any(|cell| {
+                walls[i]
+                    .iter()
+                    .any(|&(j, _)| all[j].interior(cell.probe, tolerance))
+            });
         if std::env::var_os("THREERS_BREP_DEBUG").is_some() && !f.plane.is_some() {
             eprintln!(
                 "  [fuse] {} face {i} of {}: {} pieces from {} cuts",
@@ -2976,10 +3476,22 @@ fn fuse(
             }
         }
     }
+    // Two solids joined that touch and no more, a rod lying on a block: every
+    // face of both is whole and kept, and what they would be together is two
+    // solids with a line between them.
+    if let Some((face_a, face_b)) = touched
+        && op == BooleanOp::Union
+        && whole
+        && kept.iter().any(|k| k.patch < na)
+        && kept.iter().any(|k| k.patch >= na)
+    {
+        return Err(Declined::TangentialContact { face_a, face_b });
+    }
     let kept = rejoin_seams(&all, kept, tolerance);
-    assemble(&all, kept, &pool, origins, tolerance)
+    assemble(&all, kept, &pool, origins, None, tolerance)
 }
 
+#[derive(Clone)]
 struct Kept {
     patch: usize,
     flip: bool,
@@ -2994,7 +3506,9 @@ type SideAt = (usize, usize, usize);
 /// Each piece is moved by whole periods so that it continues its neighbour
 /// across the seam, and the seam sides the two then share are dropped. A
 /// piece that reaches itself that way goes all the way round: it keeps the
-/// seam, which it then uses twice, as OpenCASCADE has a cylinder's wall.
+/// seam, which it then uses twice, as OpenCASCADE has a cylinder's wall. One
+/// that winds on past itself, as what a thread leaves of a rod does, stays in
+/// its pieces: no layout holds more than a turn.
 fn rejoin_seams(all: &[&Patch], kept: Vec<Kept>, tolerance: f64) -> Vec<Kept> {
     let mut out: Vec<Kept> = Vec::new();
     let mut by_patch: HashMap<usize, Vec<Kept>> = HashMap::new();
@@ -3115,13 +3629,28 @@ fn rejoin_seams(all: &[&Patch], kept: Vec<Kept>, tolerance: f64) -> Vec<Kept> {
                     .enumerate()
                     .any(|(r, ring)| (0..ring.len()).any(|i| dropped.contains(&(c, r, i))))
             });
-            if !touched {
-                let c = list[0];
-                out.push(Kept {
-                    patch: pi,
-                    flip: cells[c].flip,
-                    rings: cells[c].rings.clone(),
-                });
+            let winds = (0..2).any(|k| {
+                let Some(period) = f.period[k] else {
+                    return false;
+                };
+                let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+                for &c in list {
+                    let by = offset[c].unwrap()[k] as f64 * period;
+                    for n in cells[c].rings.iter().flatten() {
+                        lo = lo.min(n.uv[k] + by);
+                        hi = hi.max(n.uv[k] + by);
+                    }
+                }
+                hi - lo > period + tolerance
+            });
+            if !touched || winds {
+                for &c in list {
+                    out.push(Kept {
+                        patch: pi,
+                        flip: cells[c].flip,
+                        rings: cells[c].rings.clone(),
+                    });
+                }
                 continue;
             }
             // Directed sides, moved by their piece's offset, walked into
@@ -3185,68 +3714,98 @@ fn rejoin_seams(all: &[&Patch], kept: Vec<Kept>, tolerance: f64) -> Vec<Kept> {
     out
 }
 
-/// The kept pieces as a body.
-fn assemble(
-    all: &[&Patch],
-    kept: Vec<Kept>,
-    pool: &Pool,
-    origins: &Origins,
+/// Splits sides at every vertex lying on them, looked for in the cells of a
+/// grid round the side, not among every vertex there is.
+struct Splitter<'a> {
+    pts: &'a [V3],
+    used: Vec<usize>,
+    cell: f64,
+    filed: HashMap<[i64; 3], Vec<usize>>,
     tolerance: f64,
-) -> Result<Body, Declined> {
-    let pts = &pool.points;
-    let used: Vec<usize> = {
-        let mut u: Vec<usize> = kept
-            .iter()
-            .flat_map(|k| k.rings.iter().flatten().map(|n| n.point))
-            .collect();
-        u.sort_unstable();
-        u.dedup();
-        u
-    };
-    // Every side split at every vertex lying on it — looked for in the cells
-    // of a grid round the side, not among every vertex there is.
-    let cell = {
-        let mut lengths: Vec<f64> = kept
-            .iter()
-            .flat_map(|k| k.rings.iter())
+    /// Split what comes of it again, until there is nothing on any side. Going
+    /// by way of one point can bring a side to the next, and what two faces
+    /// split from different ends has to come out the same.
+    deep: bool,
+}
+
+impl<'a> Splitter<'a> {
+    fn new<'b>(
+        rings: impl Iterator<Item = &'b [Node]> + Clone,
+        pts: &'a [V3],
+        tolerance: f64,
+        deep: bool,
+    ) -> Splitter<'a> {
+        let mut used: Vec<usize> = rings.clone().flatten().map(|n| n.point).collect();
+        used.sort_unstable();
+        used.dedup();
+        let mut lengths: Vec<f64> = rings
             .flat_map(|r| {
                 r.windows(2)
                     .map(|w| v3::dist(pts[w[0].point], pts[w[1].point]))
             })
             .collect();
         lengths.sort_by(f64::total_cmp);
-        lengths
+        let cell = lengths
             .get(lengths.len() / 2)
             .copied()
             .unwrap_or(1.0)
             .max(tolerance * 4.0)
-            .max(1e-12)
-    };
-    let key = |p: V3| p.map(|x| (x / cell).floor() as i64);
-    let mut filed: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
-    for &v in &used {
-        filed.entry(key(pts[v])).or_default().push(v);
+            .max(1e-12);
+        let mut out = Splitter {
+            pts,
+            used,
+            cell,
+            filed: HashMap::new(),
+            tolerance,
+            deep,
+        };
+        for i in 0..out.used.len() {
+            let v = out.used[i];
+            out.filed.entry(out.key(pts[v])).or_default().push(v);
+        }
+        out
     }
-    let near = |pa: V3, pb: V3| -> Vec<usize> {
-        let lo = key([0, 1, 2].map(|k| pa[k].min(pb[k]) - tolerance));
-        let hi = key([0, 1, 2].map(|k| pa[k].max(pb[k]) + tolerance));
+
+    fn key(&self, p: V3) -> [i64; 3] {
+        p.map(|x| (x / self.cell).floor() as i64)
+    }
+
+    fn near(&self, pa: V3, pb: V3) -> Vec<usize> {
+        let lo = self.key([0, 1, 2].map(|k| pa[k].min(pb[k]) - self.tolerance));
+        let hi = self.key([0, 1, 2].map(|k| pa[k].max(pb[k]) + self.tolerance));
         let count: i64 = (0..3).map(|k| hi[k] - lo[k] + 1).product();
         if count > 4096 {
-            return used.clone();
+            return self.used.clone();
         }
         let mut out = Vec::new();
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
-                    if let Some(list) = filed.get(&[x, y, z]) {
+                    if let Some(list) = self.filed.get(&[x, y, z]) {
                         out.extend(list);
                     }
                 }
             }
         }
         out
-    };
-    let split = |ring: &[Node]| -> Vec<Node> {
+    }
+
+    fn split(&self, ring: &[Node]) -> Vec<Node> {
+        let mut out = self.split_once(ring);
+        let mut before = ring.len();
+        // Each time goes further from where the side was: no more than a few.
+        for _ in 0..64 {
+            if !self.deep || out.len() == before {
+                break;
+            }
+            before = out.len();
+            out = self.split_once(&out);
+        }
+        out
+    }
+
+    fn split_once(&self, ring: &[Node]) -> Vec<Node> {
+        let (pts, tolerance) = (self.pts, self.tolerance);
         let n = ring.len();
         let mut out: Vec<Node> = Vec::with_capacity(n);
         for i in 0..n {
@@ -3258,7 +3817,8 @@ fn assemble(
             if l <= tolerance {
                 continue;
             }
-            let mut on: Vec<(f64, usize)> = near(pa, pb)
+            let mut on: Vec<(f64, usize)> = self
+                .near(pa, pb)
                 .iter()
                 .filter(|&&v| v != a.point && v != b.point)
                 .filter_map(|&v| {
@@ -3279,7 +3839,55 @@ fn assemble(
             }));
         }
         out
-    };
+    }
+}
+
+/// A ring without where it goes out along a side and straight back, as the end
+/// of one between two curves that run into each other does once they are one
+/// there.
+fn without_spikes(mut ring: Vec<Node>, tolerance: f64) -> Vec<Node> {
+    let mut i = 0;
+    let mut since = 0;
+    while ring.len() >= 3 && since <= ring.len() {
+        let n = ring.len();
+        i %= n;
+        let (a, b) = (ring[i], ring[(i + 2) % n]);
+        if a.point == b.point && len2(sub2(a.uv, b.uv)) <= tolerance * 8.0 {
+            let (x, y) = ((i + 1) % n, (i + 2) % n);
+            ring.remove(x.max(y));
+            ring.remove(x.min(y));
+            i = i.saturating_sub(2);
+            since = 0;
+        } else {
+            i += 1;
+            since += 1;
+        }
+    }
+    ring
+}
+
+/// What pieces of sheets are put together as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sheets {
+    Closed,
+    /// A side may have one face only.
+    Open,
+}
+
+/// The kept pieces as a body.
+fn assemble(
+    all: &[&Patch],
+    kept: Vec<Kept>,
+    pool: &Pool,
+    origins: &Origins,
+    sheets: Option<Sheets>,
+    tolerance: f64,
+) -> Result<Body, Declined> {
+    let pts = &pool.points;
+    let rings = kept
+        .iter()
+        .flat_map(|k| k.rings.iter().map(|r| r.as_slice()));
+    let splitter = Splitter::new(rings, pts, tolerance, sheets.is_some());
 
     struct Built {
         patch: usize,
@@ -3295,7 +3903,14 @@ fn assemble(
         let rings: Vec<Vec<Node>> = k
             .rings
             .iter()
-            .map(|r| split(r))
+            .map(|r| {
+                let r = splitter.split(r);
+                if sheets.is_some() {
+                    without_spikes(r, tolerance)
+                } else {
+                    r
+                }
+            })
             .filter(|r| r.len() >= 3)
             .collect();
         if rings.is_empty() {
@@ -3366,8 +3981,10 @@ fn assemble(
                     }
                 }
             }
-            let open = uses.values().filter(|u| u.len() != 2).count();
-            if open > 0 {
+            let fits =
+                |u: &Vec<usize>| u.len() == 2 || sheets == Some(Sheets::Open) && u.len() == 1;
+            let wrong = uses.values().filter(|u| !fits(u)).count();
+            if wrong > 0 {
                 if std::env::var_os("THREERS_BREP_DEBUG").is_some() {
                     for (fi, b) in built.iter().enumerate() {
                         let zs: Vec<f64> =
@@ -3396,7 +4013,7 @@ fn assemble(
                         }
                     }
                 }
-                return Err(Declined::NotWatertight { open_edges: open });
+                return Err(Declined::NotWatertight { open_edges: wrong });
             }
 
             // Chain sides into edges through points where nothing else meets.
@@ -3551,7 +4168,10 @@ fn assemble(
         let closed = points.len() > 2 && points.first() == points.last();
         let vs: Vec<usize> = points.iter().map(|&v| name(v, &mut vertices)).collect();
         edges.push(Edge {
-            surfaces: (faces[users[0]].surface, faces[users[1]].surface),
+            surfaces: (
+                faces[users[0]].surface,
+                faces[users[users.len() - 1]].surface,
+            ),
             vertices: vs,
             closed,
         });
@@ -3567,6 +4187,7 @@ fn assemble(
         &mut faces,
         &edges,
         origins,
+        sheets.is_some(),
         tolerance,
     );
     merge_coincident(&vertices, &mut faces, &mut edges, tolerance);
@@ -3691,6 +4312,10 @@ struct Origins {
     segments: Vec<(V3, V3, usize, usize, Option<usize>)>,
     /// Centre, normal, radius, and how far a chord of the edge sags.
     circles: Vec<(V3, V3, f64, f64)>,
+    /// Those of them that are ellipses, by their place in `circles`, where
+    /// the radius is the longer half-axis: the outline of a slanted cut,
+    /// which is as much an edge's own curve as a circle is.
+    ellipses: HashMap<usize, Curve3d>,
     grid: HashMap<[i64; 3], Vec<usize>>,
     /// Segments too long to file by cell, checked every time.
     long: Vec<usize>,
@@ -3702,6 +4327,7 @@ impl Origins {
         let mut surfaces = Vec::new();
         let mut segments = Vec::new();
         let mut circles = Vec::new();
+        let mut ellipses = HashMap::new();
         for b in bodies {
             let base = surfaces.len();
             surfaces.extend(b.surfaces().iter().cloned());
@@ -3731,10 +4357,41 @@ impl Origins {
                         );
                     }
                 }
-                let circle = circle_through(&pts).map(|c| {
-                    circles.push(c);
-                    circles.len() - 1
-                });
+                let circle = circle_through(&pts)
+                    .or_else(|| {
+                        // THREERS_NO_ELLIPSE=1 leaves ellipses as polylines,
+                        // for comparing with and without.
+                        if std::env::var_os("THREERS_NO_ELLIPSE").is_some() {
+                            return None;
+                        }
+                        let n = pts.len();
+                        let unique = if n > 1 && pts[0] == pts[n - 1] {
+                            &pts[..n - 1]
+                        } else {
+                            &pts[..]
+                        };
+                        let ellipse = super::topo::ellipse_through(unique)?;
+                        let Curve3d::Ellipse {
+                            center,
+                            x_dir,
+                            y_dir,
+                            a,
+                            ..
+                        } = ellipse
+                        else {
+                            return None;
+                        };
+                        let sag = pts
+                            .windows(2)
+                            .map(|w| ellipse.distance(lerp3(w[0], w[1], 0.5)))
+                            .fold(0.0, f64::max);
+                        ellipses.insert(circles.len(), ellipse);
+                        Some((center, v3::cross(x_dir, y_dir), a, sag))
+                    })
+                    .map(|c| {
+                        circles.push(c);
+                        circles.len() - 1
+                    });
                 for w in pts.windows(2) {
                     segments.push((w[0], w[1], base + e.surfaces.0, base + e.surfaces.1, circle));
                 }
@@ -3774,6 +4431,7 @@ impl Origins {
             surfaces,
             segments,
             circles,
+            ellipses,
             grid,
             long,
             cell,
@@ -3799,6 +4457,9 @@ impl Origins {
 impl Origins {
     /// `p` moved onto a circle, in its plane, out from its centre.
     fn onto_circle(&self, c: usize, p: V3) -> V3 {
+        if let Some(e) = self.ellipses.get(&c) {
+            return e.project(p);
+        }
         let (centre, normal, r, _) = self.circles[c];
         let d = v3::sub(p, centre);
         let flat = v3::sub(d, v3::scale(normal, v3::dot(d, normal)));
@@ -3822,6 +4483,32 @@ impl Origins {
         // on the other plane, square to the line.
         let across = v3::cross(dir, n);
         let k = v3::dot(normal, v3::sub(origin, centre)) / v3::dot(normal, across);
+        if let Some(Curve3d::Ellipse {
+            x_dir, y_dir, a, b, ..
+        }) = self.ellipses.get(&c)
+        {
+            // The same line, in the frame where the ellipse is a circle of
+            // radius one.
+            if !k.is_finite() {
+                return None;
+            }
+            let foot = v3::scale(across, k);
+            let squash = |d: V3| [v3::dot(d, *x_dir) / a, v3::dot(d, *y_dir) / b];
+            let (f, d) = (squash(foot), squash(dir));
+            let (qa, qb, qc) = (dot2(d, d), 2.0 * dot2(f, d), dot2(f, f) - 1.0);
+            let disc = qb * qb - 4.0 * qa * qc;
+            if qa <= 0.0 || disc < 0.0 {
+                return None;
+            }
+            let root = disc.sqrt();
+            return [1.0, -1.0]
+                .map(|sign| {
+                    let t = (-qb + sign * root) / (2.0 * qa);
+                    v3::add(centre, v3::add(foot, v3::scale(dir, t)))
+                })
+                .into_iter()
+                .min_by(|u, w| v3::dist(*u, p).total_cmp(&v3::dist(*w, p)));
+        }
         if !k.is_finite() || k.abs() > r {
             return None;
         }
@@ -3835,6 +4522,9 @@ impl Origins {
 
     /// Where two circles in one plane cross, nearest `p`.
     fn crossing(&self, a: usize, b: usize, p: V3) -> Option<V3> {
+        if self.ellipses.contains_key(&a) || self.ellipses.contains_key(&b) {
+            return None;
+        }
         let (ca, na, ra, _) = self.circles[a];
         let (cb, nb, rb, _) = self.circles[b];
         let scale = ra.max(rb).max(1.0);
@@ -4013,6 +4703,7 @@ fn settle(
     faces: &mut [Face],
     edges: &[Edge],
     origins: &Origins,
+    held: bool,
     tolerance: f64,
 ) {
     let mut claims: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -4198,6 +4889,22 @@ fn settle(
                     break;
                 }
             }
+            // Where a line meets a face at a shallow angle, as a thread's meets
+            // the end it runs out of, that crawls: there by all three at once.
+            if (3..=5).contains(&ss.len()) && cs.is_empty() && worst(q) > 1e-9 {
+                for (i, &a) in ss.iter().enumerate() {
+                    for (j, &b) in ss.iter().enumerate().skip(i + 1) {
+                        for &c in &ss[j + 1..] {
+                            let three = [a, b, c].map(|s| surfaces[s]);
+                            if let Some((there, _)) = common_point(three, p, tolerance * 64.0)
+                                && worst(there) < worst(q)
+                            {
+                                q = there;
+                            }
+                        }
+                    }
+                }
+            }
             q
         };
         // As far as the tolerance, or as far as a chord of the circle sags:
@@ -4222,7 +4929,20 @@ fn settle(
         // they touch, a curve within the tolerance of it runs the square
         // root of the gap — a fifth of a millimetre for a thousandth.
         let exact = worst(q) <= tolerance * 1e-9;
-        let far = if tangent.is_some() {
+        // Nor where two run into each other, when `held`: anywhere along them is
+        // as good, and a vertex slides past the next one there.
+        let running = || {
+            let normal = |s: &usize| surfaces[*s].foot(p, None).and_then(|f| f.2);
+            let all: Vec<V3> = ss.iter().filter_map(normal).collect();
+            let level = |(i, a): (usize, &V3)| {
+                let mut rest = all[i + 1..].iter();
+                rest.any(|b| v3::norm(v3::cross(*a, *b)) < 0.1)
+            };
+            all.iter().enumerate().any(level)
+        };
+        let far = if held && running() {
+            tolerance * 4.0
+        } else if tangent.is_some() {
             tolerance * 1e3
         } else if exact {
             reach * 50.0

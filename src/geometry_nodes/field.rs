@@ -259,6 +259,12 @@ pub enum Field {
     /// features, Map Range and Compare modes, blend modes… (see
     /// [`super::functions`]).
     Function(Arc<super::functions::Function>),
+    /// A stack of field layers — C4D's Fields: its value, colour or
+    /// direction (see [`super::field_layers`]).
+    Layers(
+        Arc<super::field_layers::FieldList>,
+        super::field_layers::LayerOutput,
+    ),
 }
 
 /// What a [`Field::Random`] gives.
@@ -639,6 +645,7 @@ impl Field {
             Field::Input(kind) => texture::input(*kind, ctx),
             Field::Topology(t) => super::topology::evaluate(t, ctx),
             Field::Function(f) => super::functions::evaluate(f, ctx),
+            Field::Layers(list, output) => super::field_layers::evaluate(list, *output, ctx),
             Field::SampleVolume { geometry, position } => {
                 super::volume::sample_volume(geometry, position, ctx)
             }

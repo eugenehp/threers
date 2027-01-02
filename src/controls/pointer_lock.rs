@@ -4,7 +4,7 @@ use crate::math::Vector3;
 
 /// FPS-style controls where the cursor is locked and any cursor motion is a
 /// yaw/pitch delta. Caller is responsible for actually locking the pointer
-/// (winit's `Window::set_cursor_grab` + `set_cursor_visible(false)` on native;
+/// (`threers::window`'s `Window::set_cursor_grab` + `set_cursor_visible(false)` on native;
 /// `requestPointerLock` on web). Mirrors three.js's `PointerLockControls`.
 pub struct PointerLockControls {
     pub move_input: Vector3,

@@ -126,6 +126,7 @@ fn key(f: &Field) -> Option<Key> {
         Field::Function(f) => k(&[23, ptr(f)]),
         Field::Topology(t) => k(&[24, ptr(t)]),
         Field::Input(kind) => k(&[25, *kind as u64]),
+        Field::Layers(list, output) => k(&[26, ptr(list), *output as u64]),
         _ => None,
     }
 }
@@ -287,6 +288,83 @@ pub(super) fn pointwise(f: &Field) -> bool {
         ok
     }
     walk(f, &mut HashSet::new())
+}
+
+/// One element nobody reads from.
+struct Alone {
+    size: usize,
+}
+
+impl FieldContext for Alone {
+    fn size(&self) -> usize {
+        self.size
+    }
+    fn position(&self) -> Vec<Vector3> {
+        vec![Vector3::ZERO; self.size]
+    }
+    fn normal(&self) -> Vec<Vector3> {
+        vec![Vector3::ZERO; self.size]
+    }
+    fn attribute(&self, _: &str) -> Option<Column> {
+        None
+    }
+}
+
+/// A field's value where it reads nothing of the element it is evaluated
+/// on, and so is the same everywhere: arithmetic on constants, or another
+/// geometry sampled at a constant place. `None` for one that varies.
+pub(super) fn uniform(f: &Field) -> Option<Value> {
+    fn walk(f: &Field, seen: &mut HashSet<Key>) -> bool {
+        // A node met before was found uniform, or the walk had stopped.
+        if let Some(k) = key(f)
+            && !seen.insert(k)
+        {
+            return true;
+        }
+        match f {
+            Field::Constant(_) => true,
+            Field::Unary(..)
+            | Field::Binary(..)
+            | Field::Compare(..)
+            | Field::Switch(..)
+            | Field::Mix(..)
+            | Field::MapRange(..)
+            | Field::Combine(..)
+            | Field::Separate(..)
+            | Field::Noise(..)
+            | Field::AlignToVector(_)
+            | Field::Texture { .. }
+            | Field::ColorRamp(..)
+            | Field::FloatCurve(..)
+            | Field::VectorRotate { .. }
+            | Field::Hash(..)
+            | Field::Function(_) => {
+                let mut ok = true;
+                children(f, &mut |c| ok = ok && walk(c, seen));
+                ok
+            }
+            // `value` is evaluated on the geometry sampled.
+            Field::SampleIndex { index: at, .. }
+            | Field::SampleNearest { position: at, .. }
+            | Field::Proximity { position: at, .. }
+            | Field::SampleVolume { position: at, .. }
+            | Field::Image { uv: at, .. } => walk(at, seen),
+            Field::Raycast {
+                position,
+                direction,
+                ..
+            } => walk(position, seen) && walk(direction, seen),
+            Field::SampleCurve { at, curve, .. } => walk(at, seen) && walk(curve, seen),
+            _ => false,
+        }
+    }
+    if let Field::Constant(v) = f {
+        return Some(*v);
+    }
+    if !walk(f, &mut HashSet::new()) {
+        return None;
+    }
+    evaluate(f, &Alone { size: 1 }).first().copied()
 }
 
 struct Entry {

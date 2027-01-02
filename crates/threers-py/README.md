@@ -6,7 +6,7 @@ Python bindings for [threers](https://threers.dev) via
 ```bash
 pip install threers          # when published
 # or from this crate:
-maturin develop --features headless,physics,animation,fem
+maturin develop --features headless,physics,animation,fem,studio
 ```
 
 ## Quick start
@@ -193,10 +193,53 @@ while not tween.is_finished():
 print(tween.value())
 ```
 
+### Solids, files and figures
+
+With the `studio` feature (on in the wheels):
+
+```python
+import threers
+
+plate = threers.Solid.cuboid((40, 30, 5))
+hole = threers.Solid.cylinder((0, 0, -5), (0, 0, 1), 6, 10)
+part = plate.subtract(hole)
+print(part.volume(), part.face_count)
+open("plate.step", "w").write(part.to_step("plate"))
+positions, normals, indices = part.mesh(0.05)      # flat lists
+
+rig = threers.Skeleton.fit(positions, indices, fingers=True)   # a figure's mesh
+joints, weights = rig.weigh(positions, indices)
+```
+
+Also `Dwg`, `Puppet`, `Sculpt`, `Fire`, `flatten_mesh` and `quad_remesh`.
+
+A part can be made step by step, put together with others, drawn, unfolded,
+given a mould, milled, and edited by several people at once:
+
+```python
+d = threers.Design(0.001)
+s = d.sketch("outline", outlines=[[(0, 0), (40, 0), (40, 30), (0, 30)]])
+d.extrude("block", s, "thick")                     # a size is a number or a formula
+part = d.rebuild({"thick": 5})
+open("plate.svg", "w").write(part.drawing().to_svg())
+paths = threers.Milling(part).rough(6, down=2.5, over=3)
+open("plate.nc", "w").write(threers.gcode(paths, 600, safe_z=25))
+
+secret, public = threers.new_key()
+host = threers.Host("0.0.0.0:7000", "a long word", secret=secret)
+host.share("plate", d, {"thick": 5})
+mine = threers.Meeting("127.0.0.1:7000", "a long word", "plate", secret=threers.new_key()[0], host=public)
+```
+
+Also `Assembly` (mates, solving, clashes), `Solid.unfold` and `Solid.mould`,
+and `Colors` and `Weights` for painting a mesh. What cannot be done raises
+`ValueError` with the reason. See
+[docs/bindings.md](../../docs/bindings.md#solids-files-and-figures-studio).
+
 ## Tests
 
 ```bash
-maturin develop --features headless,physics,animation,fem
+maturin develop --features headless,physics,animation,fem,studio
 pytest tests
 ```
 
@@ -205,11 +248,11 @@ pytest tests
 ```bash
 cd crates/threers-py
 # editable install for local work
-maturin develop --features headless,physics,animation,fem
+maturin develop --features headless,physics,animation,fem,studio
 
 # wheels for PyPI
-maturin build --release --features headless,physics,animation,fem
-maturin publish --features headless,physics,animation,fem
+maturin build --release --features headless,physics,animation,fem,studio
+maturin publish --features headless,physics,animation,fem,studio
 ```
 
 Requires a working Rust toolchain and, for `HeadlessRenderer`, a GPU that wgpu
@@ -229,7 +272,7 @@ Wheels are built per platform (see
 | Windows x64 | `x86_64-pc-windows-msvc` |
 
 ```bash
-maturin build --release --features headless,physics,animation,fem --target aarch64-apple-darwin
+maturin build --release --features headless,physics,animation,fem,studio --target aarch64-apple-darwin
 ```
 
 Language binding overview: [`docs/bindings.md`](https://threers.dev/docs/bindings.html).

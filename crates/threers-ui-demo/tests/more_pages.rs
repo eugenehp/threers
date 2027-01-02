@@ -2,6 +2,7 @@
 //! uses them.
 
 use threers_ui::input::{DroppedFile, PointerButton};
+use threers_ui::text_shortcuts::Platform;
 use threers_ui::{FixedWidthText, KeyModifiers, NodeId, Role};
 use threers_ui_demo::app::App;
 use threers_ui_demo::pages;
@@ -97,10 +98,13 @@ fn the_tables_page_renames_a_file_and_selects_several() {
     frame(&mut app, &mut t);
     assert_eq!(app.state.more.files_picked.len(), 2);
     keys(&mut app, &mut t, "F2");
+    // Select all: ⌘A on a Mac, Ctrl+A elsewhere.
+    let mac = Platform::current() == Platform::Mac;
     app.key(
         "a",
         KeyModifiers {
-            meta: true,
+            meta: mac,
+            control: !mac,
             ..Default::default()
         },
     );

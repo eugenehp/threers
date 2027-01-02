@@ -2125,10 +2125,46 @@ fn skin_matrix(joints : vec4<f32>, weights : vec4<f32>) -> mat4x4<f32> {
     // Clamped, because a fixed array has no bounds check to fall back on and a
     // rig with more bones than the limit would read past the end.
     let last = MAX_BONES - 1u;
-    return bone_matrices.m[min(j.x, last)] * weights.x
-         + bone_matrices.m[min(j.y, last)] * weights.y
-         + bone_matrices.m[min(j.z, last)] * weights.z
-         + bone_matrices.m[min(j.w, last)] * weights.w;
+    let b0 = bone_matrices.m[min(j.x, last)];
+    let b1 = bone_matrices.m[min(j.y, last)];
+    let b2 = bone_matrices.m[min(j.z, last)];
+    let b3 = bone_matrices.m[min(j.w, last)];
+    // A matrix's last entry is 1. A palette whose first bone's is 0 holds
+    // dual quaternions (`SkinnedMesh::skinning`): the turn in each bone's
+    // first column, the dual part in its second.
+    if (bone_matrices.m[0][3][3] != 0.0) {
+        return b0 * weights.x + b1 * weights.y + b2 * weights.z + b3 * weights.w;
+    }
+    // A turn and its negative are one turn: all on the side of the first
+    // bone that has any weight.
+    var lead = b3[0];
+    lead = select(lead, b2[0], weights.z != 0.0);
+    lead = select(lead, b1[0], weights.y != 0.0);
+    lead = select(lead, b0[0], weights.x != 0.0);
+    let w = vec4<f32>(
+        select(weights.x, -weights.x, dot(lead, b0[0]) < 0.0),
+        select(weights.y, -weights.y, dot(lead, b1[0]) < 0.0),
+        select(weights.z, -weights.z, dot(lead, b2[0]) < 0.0),
+        select(weights.w, -weights.w, dot(lead, b3[0]) < 0.0));
+    var real = b0[0] * w.x + b1[0] * w.y + b2[0] * w.z + b3[0] * w.w;
+    var dual = b0[1] * w.x + b1[1] * w.y + b2[1] * w.z + b3[1] * w.w;
+    let size = length(real);
+    if (size <= 1e-12) {
+        return mat4x4<f32>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    }
+    real = real / size;
+    dual = dual / size;
+    let r = real.xyz;
+    let shift = 2.0 * (real.w * dual.xyz - dual.w * r + cross(r, dual.xyz));
+    // The screw as a matrix, times the weights' sum, which is where the
+    // blend of matrices has it.
+    let sum = weights.x + weights.y + weights.z + weights.w;
+    let x = r.x; let y = r.y; let z = r.z; let s = real.w;
+    return mat4x4<f32>(
+        vec4<f32>(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * s), 2.0 * (x * z - y * s), 0.0),
+        vec4<f32>(2.0 * (x * y - z * s), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * s), 0.0),
+        vec4<f32>(2.0 * (x * z + y * s), 2.0 * (y * z - x * s), 1.0 - 2.0 * (x * x + y * y), 0.0),
+        vec4<f32>(shift, 1.0)) * sum;
 }
 
 /// A skinned vertex in world space; see `vs_skinned`.

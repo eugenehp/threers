@@ -1,4 +1,4 @@
-//! `WindowRenderer` on the native Metal backend without winit: a
+//! `WindowRenderer` on the native Metal backend without `threers::window`: a
 //! `CAMetalLayer` of the app's own — the way in on iOS, tvOS and visionOS
 //! apps — drawing a scene and marks over it, on every Apple platform.
 //!

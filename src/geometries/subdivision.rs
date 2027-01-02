@@ -58,6 +58,30 @@ pub struct Cage {
     pub indices: Vec<u32>,
 }
 
+impl Cage {
+    /// A mesh to draw: each face with its polygon kept, and smooth normals.
+    pub fn to_geometry(&self) -> BufferGeometry {
+        let mut index = Vec::with_capacity(self.indices.len() * 3 / 2);
+        let mut polygons = Vec::with_capacity(self.counts.len());
+        let mut at = 0;
+        for &n in &self.counts {
+            let face = &self.indices[at..at + n as usize];
+            at += n as usize;
+            for k in 2..face.len() {
+                index.extend([face[0], face[k - 1], face[k]]);
+            }
+            polygons.push(n.saturating_sub(2));
+        }
+        let mut g = BufferGeometry::new();
+        let p = self.positions.iter().flatten().copied().collect();
+        g.set_attribute("position", BufferAttribute::new(p, 3));
+        g.set_index(index);
+        g.set_polygons(polygons);
+        crate::utils::compute_vertex_normals(&mut g);
+        g
+    }
+}
+
 /// Creases, corners and boundary rule for a refinement.
 #[derive(Debug, Clone, Default)]
 pub struct SubdivisionOptions {
@@ -95,7 +119,7 @@ fn key(a: u32, b: u32) -> (u32, u32) {
 
 /// Sharpness as the kernel holds it: NaN and negatives are smooth,
 /// [`SHARPNESS_INFINITE`] and up are `INFINITY`, so that decay leaves them be.
-fn sharpness(s: f32) -> f32 {
+pub(crate) fn sharpness(s: f32) -> f32 {
     if s >= SHARPNESS_INFINITE {
         f32::INFINITY
     } else if s > 0.0 {
@@ -291,9 +315,9 @@ pub(crate) fn refine_points(l: &Level) -> Refined {
 /// the child sits on. The child's corners are that corner, the edge point
 /// after it, the face point and the edge point before it.
 #[derive(Clone, Copy)]
-struct Origin {
-    face: usize,
-    corner: usize,
+pub(crate) struct Origin {
+    pub(crate) face: usize,
+    pub(crate) corner: usize,
 }
 
 /// Refine `level` times, telling `level_done` where each level's faces came
@@ -304,27 +328,7 @@ fn refine(
     options: &SubdivisionOptions,
     level_done: &mut dyn FnMut(&[(Vec<u32>, Origin)]),
 ) -> Cage {
-    let mut edge_sharp: HashMap<(u32, u32), f32> = HashMap::new();
-    for &(a, b) in &options.creases {
-        edge_sharp.insert(key(a, b), f32::INFINITY);
-    }
-    for &(a, b, s) in &options.edge_sharpness {
-        let s = sharpness(s);
-        let slot = edge_sharp.entry(key(a, b)).or_insert(0.0);
-        *slot = slot.max(s);
-    }
-    let mut vert_sharp = vec![0.0f32; cage.positions.len()];
-    let mut set = |v: u32, s: f32| {
-        if let Some(slot) = vert_sharp.get_mut(v as usize) {
-            *slot = slot.max(s);
-        }
-    };
-    for &v in &options.corners {
-        set(v, f32::INFINITY);
-    }
-    for &(v, s) in &options.vertex_sharpness {
-        set(v, sharpness(s));
-    }
+    let (mut edge_sharp, mut vert_sharp) = sharpnesses(cage.positions.len(), options);
     let mut cage = cage;
     for _ in 0..level {
         let Some((next, origins, e, v)) = once(&cage, &edge_sharp, &vert_sharp, options) else {
@@ -338,8 +342,39 @@ fn refine(
     cage
 }
 
+/// The sharpness of each edge that has some, its lower vertex first, and of
+/// each vertex.
+pub(crate) fn sharpnesses(
+    vertices: usize,
+    options: &SubdivisionOptions,
+) -> (HashMap<(u32, u32), f32>, Vec<f32>) {
+    let mut edge_sharp: HashMap<(u32, u32), f32> = HashMap::new();
+    for &(a, b) in &options.creases {
+        edge_sharp.insert(key(a, b), f32::INFINITY);
+    }
+    for &(a, b, s) in &options.edge_sharpness {
+        let s = sharpness(s);
+        let slot = edge_sharp.entry(key(a, b)).or_insert(0.0);
+        *slot = slot.max(s);
+    }
+    let mut vert_sharp = vec![0.0f32; vertices];
+    let mut set = |v: u32, s: f32| {
+        if let Some(slot) = vert_sharp.get_mut(v as usize) {
+            *slot = slot.max(s);
+        }
+    };
+    for &v in &options.corners {
+        set(v, f32::INFINITY);
+    }
+    for &(v, s) in &options.vertex_sharpness {
+        set(v, sharpness(s));
+    }
+    (edge_sharp, vert_sharp)
+}
+
+/// One level: the cage, where each face is from, and what sharpness is left.
 #[allow(clippy::type_complexity)]
-fn once(
+pub(crate) fn once(
     cage: &Cage,
     edge_sharp: &HashMap<(u32, u32), f32>,
     vert_sharp: &[f32],

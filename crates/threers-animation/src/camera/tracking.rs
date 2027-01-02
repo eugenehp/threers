@@ -1,7 +1,8 @@
 //! Matchmove / tracking data — consume solved cameras and 2D tracks.
 //!
-//! Full CV solving lives outside this crate; these types hold the *results*
-//! (Blender Camera Solver / Follow Track equivalents).
+//! These types hold the *results* (Blender Camera Solver / Follow Track
+//! equivalents). The solving itself is [`solve_camera`](super::solve_camera),
+//! from tracks that [`Tracker`](super::Tracker) follows through footage.
 
 use super::pose::CameraPose;
 use threers::math::Vector3;

@@ -347,7 +347,7 @@ FEATURES=fluid,webgl TEST=fluid_webgl scripts/wasm-browser-test.sh
 
 `web/fluid.html` is the demo page: a canvas, the knobs, and the grid sizes the
 device actually gave. The browser shell is `src/fluid/web.rs` — it does what the
-winit example does, with the platform's own primitives, over the same
+native example does, with the platform's own primitives, over the same
 `FluidSim`.
 
 ```sh
@@ -411,6 +411,11 @@ volume.impulse_at_screen(&device, &camera, uv, drag, 6.0, colour)?;
 volume.update(&device, dt)?;
 volume.render_on(&device, cmd, &camera, drawable_texture, format, size)?;
 ```
+
+A fire burns there as well: `MetalFluid3d::fire` takes the same
+`Combustion` as `FluidSim3d::fire`, `feed` is its burner, and
+`a_metal_fire_matches_wgpu` holds the two to one picture with the box open,
+in a wind, and shut.
 
 [`threers-fluid-ios`](../crates/threers-fluid-ios) is the volume as a C
 library on top of it.
@@ -1233,6 +1238,126 @@ composites over what the scene left instead of onto a flat colour of its own.
 * The one case the original handles that this does not is a device that can
   render to a half-float target but cannot *filter* one. WebGPU guarantees the
   filtering, and WebGL2 has it in core for half float.
+
+## Liquids, coupled solvers and sparse fire
+
+Three simulations on the CPU, in the core crate with no feature to turn
+on. They are for baking and for offline work: each is a plain struct that
+is stepped, read, meshed and written to a file.
+
+**A liquid: `flip::FlipLiquid`.** Particles carry the liquid and a grid
+makes it incompressible — FLIP, or APIC (the default, `Transfer::Apic`),
+which keeps rotation without FLIP's noise. The pressure solve is the fire
+solver's multigrid-preconditioned conjugate gradient. A density correction
+holds the volume: a dam break ends within a few percent of the volume it
+began with.
+
+```rust
+use threers::flip::{FlipLiquid, FlipOptions};
+
+let mut tank = FlipLiquid::new(lo, hi, 0.02, FlipOptions::default());
+tank.block(&|p| pillar(p));                 // a solid, as a signed distance
+tank.fill(&|p| (p.x - 0.3).max(p.y - 0.4)); // liquid where this is negative
+for frame in 0..240 {
+    tank.pour(&|p| spout(p), Vector3::new(0.0, -1.0, 0.0)); // a source
+    tank.step(1.0 / 60.0);
+    let surface = tank.mesh(2);             // positions, normals, indices
+}
+let file = tank.vdb();                      // density and velocity grids
+```
+
+Eight particles a cell (`per_side: 2`); substeps follow the fastest
+particle (`cfl`, `max_substeps`). No surface tension, and one liquid: air
+is empty space.
+
+`FlipOptions::viscosity` thickens it — a kinematic viscosity, 1e-3 for
+oil, 1e-2 and up for honey — by an implicit solve, so any value is stable.
+A thick liquid sticks to walls and solids. Each part of the velocity is
+smoothed on its own: it runs slowly and damps as it should, but a thread
+of honey does not coil, and the viscosity is one number for the whole
+tank.
+
+**Whitewater** is a second set of particles that follows the liquid
+without pushing back: made where the flow churns and at crests, spray in
+the air (it falls), foam at the surface (it rides, and bursts after
+`lifetime`), bubbles under it (they are dragged, and rise).
+
+```rust
+use threers::flip::{WhiteKind, Whitewater, WhitewaterOptions};
+
+let mut white = Whitewater::new(WhitewaterOptions::default());
+// each frame, after the liquid:
+tank.step(1.0 / 60.0);
+white.step(&tank, 1.0 / 60.0);
+for (p, kind) in white.positions().iter().zip(white.kinds()) {
+    // draw as points: WhiteKind::Spray, Foam or Bubble
+}
+```
+
+`churn_rate` and `crest_rate` set how much is made, `speed` the speeds
+between which the liquid makes none and all of it, `max_particles` a
+ceiling. Still water makes none.
+
+**Everything at once: `pbd::Solver`.** Cloth, soft bodies, strands, sand
+and liquid as particles in one XPBD loop (small steps, one iteration
+each), every particle colliding with every other body's, so the bodies act
+on each other without a coupling step: a hammock holds water, sand piles
+on a sheet and weighs it down, hair lies on a shoulder.
+
+```rust
+use threers::pbd::{Collider, Options, SheetOptions, Solver, StrandOptions};
+
+let mut world = Solver::new(Options::default());
+world.colliders.push(Collider::floor(0.0));
+let sheet = world.add_sheet(corner, along, across, [33, 33], &SheetOptions::default());
+world.pin_where(sheet, |p| p.x.abs() > 0.49 && p.z.abs() > 0.49);
+let sand = world.add_sand(&shape, lo, hi, 1600.0);
+let water = world.add_liquid(&pool, lo, hi, 1000.0);
+let hair = world.add_hair(&groom, &StrandOptions::default()); // a fur groom
+world.step(1.0 / 60.0);
+world.write_hair(hair, &mut groom);         // and back, to draw
+```
+
+Cloth tears where it is pulled harder than `SheetOptions::tear` (newtons
+for each metre of its width, as the mean over a step): the edge lets go,
+and `triangles(body)` gives the triangles still whole, to draw. A closed
+cloth holds air with `inflate(body, pressure, compliance)` — `pressure`
+times the volume it had — so a ball keeps its shape under a load, blows
+up as far as its cloth stretches, and lets go when it tears.
+
+`add_cloth` and `add_solid` take meshes (triangles, tetrahedra). All
+particles are `Options::radius` across, which sets the resolution of
+everything. The liquid is position-based (density constraints), good for
+splashes and pools at thousands to tens of thousands of particles;
+`FlipLiquid` is the one for a tank. Collision between bodies is particle
+against particle, so a cloth must be sampled no coarser than the radius or
+grains fall between its points, and grains more than about ten times
+heavier than the cloth's particles push through it: give the cloth more
+points or the grains less density.
+
+**Fire without a box: `sparse_fire::SparseFire`.** `fire::Fire` simulates a
+box, all of it, every step. `SparseFire` has the same physics, options and
+`Feed`, on 8³ bricks that are made where fire or smoke arrives and freed
+where it has thinned out, so a plume in a wind, or two fires a long way
+apart, cost what they fill.
+
+```rust
+use threers::fire::{Feed, FireOptions};
+use threers::sparse_fire::SparseFire;
+
+let mut fire = SparseFire::new(Vector3::ZERO, 0.05, FireOptions::default());
+for frame in 0..240 {
+    fire.feed(&burner, lo, hi, &Feed::flame(4.0), 1.0 / 30.0);
+    fire.step(1.0 / 30.0);
+}
+let volume = fire.volume(8.0);   // a GridVolume for the path tracer, if anything burns
+let file = fire.vdb();           // sparse density, temperature, fuel, velocity
+```
+
+`threshold` (soot) and `warm` (kelvin over ambient) decide which bricks
+stay. The pressure solve is Jacobi-preconditioned over the active bricks,
+open at their edge: fine for plumes, slower to converge than the dense
+solver's multigrid in a closed room, which is what `Fire` is for.
 
 ## Reference
 

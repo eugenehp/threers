@@ -139,7 +139,7 @@ use threers::renderer::WindowRenderer;
 use threers::cameras::Camera;
 use threers::{encode_png, HeadlessRenderer, OrbitControls, PointerEvent, Renderer};
 
-use winit::{
+use threers::window::{
     dpi::PhysicalPosition,
     event::{ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::Key,
@@ -652,9 +652,9 @@ impl Input {
 }
 
 async fn windowed(args: Args) {
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title(format!("threers — ocean water ({})", args.preset.name))
-        .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1280, 720));
     threers::sketch::run_window(attributes, move |window| {
         // wgpu by default; the native Metal backend with `--features metal` and
         // `THREERS_BACKEND=metal`.

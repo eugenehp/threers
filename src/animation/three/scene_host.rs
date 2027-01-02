@@ -13,8 +13,10 @@
 //! - `material.color` / `emissive` / `opacity` / `roughness` / `metalness`
 //!   / `emissiveIntensity` (and `material[i].…` for a material array): a
 //!   material shared by several nodes changes for all of them, as a shared
-//!   three.js material does;
-//! - a light's `color` and `intensity`.
+//!   three.js material does. A physical material's other numbers too
+//!   (`transmission`, `clearcoat`, `ior`…, see [`MaterialProperty`]);
+//! - a light's `color` and `intensity`, and the `distance`, `decay`,
+//!   `angle`, `penumbra`, `width` and `height` of those that have them.
 //!
 //! Anything else binds to a named scalar slot in a [`PropertySlots`] when the
 //! host has one — three.js lets a track animate any property of any object,
@@ -26,6 +28,7 @@ use std::sync::Arc;
 use super::binding::{find_node, AnimationHost, HostKind, NodeTree, ParsedPath};
 use super::track::ValueType;
 use crate::core::{ObjectArena, ObjectId, ObjectKind};
+use crate::lights::Light;
 use crate::materials::Material;
 use crate::math::{Color, Euler, Quaternion, Vector3};
 
@@ -47,6 +50,39 @@ pub enum MaterialProperty {
     Opacity,
     Roughness,
     Metalness,
+    /// Standard and physical materials; the rest are physical only.
+    EnvMapIntensity,
+    Transmission,
+    Thickness,
+    Ior,
+    Dispersion,
+    AttenuationDistance,
+    Clearcoat,
+    ClearcoatRoughness,
+    Sheen,
+    SheenRoughness,
+    Iridescence,
+    IridescenceIor,
+    SpecularIntensity,
+    Anisotropy,
+    AnisotropyRotation,
+}
+
+/// A number some kinds of light have, besides their intensity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightProperty {
+    /// Point and spot lights.
+    Distance,
+    /// Point and spot lights.
+    Decay,
+    /// Spot lights.
+    Angle,
+    /// Spot lights.
+    Penumbra,
+    /// Area lights.
+    Width,
+    /// Area lights.
+    Height,
 }
 
 /// A bound property of a native scene.
@@ -70,6 +106,8 @@ pub enum SceneTarget {
     },
     LightColor(ObjectId),
     LightIntensity(ObjectId),
+    /// Another of a light's numbers.
+    Light(ObjectId, LightProperty),
     /// A named slot in the host's [`PropertySlots`], `width` values wide.
     Slot(ObjectId, String, usize),
 }
@@ -159,8 +197,83 @@ fn material_property(name: &str) -> Option<MaterialProperty> {
         "opacity" => MaterialProperty::Opacity,
         "roughness" => MaterialProperty::Roughness,
         "metalness" => MaterialProperty::Metalness,
+        "envMapIntensity" => MaterialProperty::EnvMapIntensity,
+        "transmission" => MaterialProperty::Transmission,
+        "thickness" => MaterialProperty::Thickness,
+        "ior" => MaterialProperty::Ior,
+        "dispersion" => MaterialProperty::Dispersion,
+        "attenuationDistance" => MaterialProperty::AttenuationDistance,
+        "clearcoat" => MaterialProperty::Clearcoat,
+        "clearcoatRoughness" => MaterialProperty::ClearcoatRoughness,
+        "sheen" => MaterialProperty::Sheen,
+        "sheenRoughness" => MaterialProperty::SheenRoughness,
+        "iridescence" => MaterialProperty::Iridescence,
+        "iridescenceIOR" => MaterialProperty::IridescenceIor,
+        "specularIntensity" => MaterialProperty::SpecularIntensity,
+        "anisotropy" => MaterialProperty::Anisotropy,
+        "anisotropyRotation" => MaterialProperty::AnisotropyRotation,
         _ => return None,
     })
+}
+
+fn light_property(name: &str) -> Option<LightProperty> {
+    Some(match name {
+        "distance" => LightProperty::Distance,
+        "decay" => LightProperty::Decay,
+        "angle" => LightProperty::Angle,
+        "penumbra" => LightProperty::Penumbra,
+        "width" => LightProperty::Width,
+        "height" => LightProperty::Height,
+        _ => return None,
+    })
+}
+
+/// Where a light keeps `p`, if it is a kind that does.
+fn light_number(l: &mut Light, p: LightProperty) -> Option<&mut f32> {
+    use LightProperty as P;
+    Some(match (l, p) {
+        (Light::Point(l), P::Distance) => &mut l.distance,
+        (Light::Point(l), P::Decay) => &mut l.decay,
+        (Light::Spot(l), P::Distance) => &mut l.distance,
+        (Light::Spot(l), P::Decay) => &mut l.decay,
+        (Light::Spot(l), P::Angle) => &mut l.angle,
+        (Light::Spot(l), P::Penumbra) => &mut l.penumbra,
+        (Light::RectArea(l), P::Width) => &mut l.width,
+        (Light::RectArea(l), P::Height) => &mut l.height,
+        _ => return None,
+    })
+}
+
+fn node_light(arena: &mut ObjectArena, node: ObjectId) -> Option<&mut Light> {
+    match &mut arena.nodes.get_mut(node)?.kind {
+        ObjectKind::Light(l) => Some(l),
+        _ => None,
+    }
+}
+
+/// The field of a physical material that is `p`, by reference or by mutable
+/// reference as `$m` is bound: one table for reading and writing.
+macro_rules! physical_number {
+    ($m:ident, $p:expr, $($r:tt)+) => {
+        match $p {
+            MaterialProperty::EnvMapIntensity => Some($($r)+ $m.env_map_intensity),
+            MaterialProperty::Transmission => Some($($r)+ $m.transmission),
+            MaterialProperty::Thickness => Some($($r)+ $m.thickness),
+            MaterialProperty::Ior => Some($($r)+ $m.ior),
+            MaterialProperty::Dispersion => Some($($r)+ $m.dispersion),
+            MaterialProperty::AttenuationDistance => Some($($r)+ $m.attenuation_distance),
+            MaterialProperty::Clearcoat => Some($($r)+ $m.clearcoat),
+            MaterialProperty::ClearcoatRoughness => Some($($r)+ $m.clearcoat_roughness),
+            MaterialProperty::Sheen => Some($($r)+ $m.sheen),
+            MaterialProperty::SheenRoughness => Some($($r)+ $m.sheen_roughness),
+            MaterialProperty::Iridescence => Some($($r)+ $m.iridescence),
+            MaterialProperty::IridescenceIor => Some($($r)+ $m.iridescence_ior),
+            MaterialProperty::SpecularIntensity => Some($($r)+ $m.specular_intensity),
+            MaterialProperty::Anisotropy => Some($($r)+ $m.anisotropy),
+            MaterialProperty::AnisotropyRotation => Some($($r)+ $m.anisotropy_rotation),
+            _ => None,
+        }
+    };
 }
 
 fn material_get(m: &Material, p: MaterialProperty) -> Option<Vec<f64>> {
@@ -189,6 +302,16 @@ fn material_get(m: &Material, p: MaterialProperty) -> Option<Vec<f64>> {
             Material::Standard(_) | Material::Physical(_) => Some(vec![m.metalness() as f64]),
             _ => None,
         },
+        p => {
+            let n = match m {
+                Material::Physical(x) => physical_number!(x, p, &),
+                Material::Standard(x) if p == MaterialProperty::EnvMapIntensity => {
+                    Some(&x.env_map_intensity)
+                }
+                _ => None,
+            };
+            n.map(|&n| vec![n as f64])
+        }
     }
 }
 
@@ -262,6 +385,19 @@ fn material_set(m: &mut Material, p: MaterialProperty, v: &[f64]) -> bool {
             Material::Physical(x) => x.metalness = s,
             _ => return false,
         },
+        p => {
+            let n = match m {
+                Material::Physical(x) => physical_number!(x, p, &mut),
+                Material::Standard(x) if p == MaterialProperty::EnvMapIntensity => {
+                    Some(&mut x.env_map_intensity)
+                }
+                _ => None,
+            };
+            match n {
+                Some(n) => *n = s,
+                None => return false,
+            }
+        }
     }
     true
 }
@@ -464,6 +600,15 @@ impl AnimationHost<SceneKind> for SceneHost<'_> {
             ("intensity", None) if matches!(obj.kind, ObjectKind::Light(_)) => {
                 SceneTarget::LightIntensity(node)
             }
+            (name, None) => {
+                let found = light_property(name).filter(|&p| {
+                    node_light(self.arena, node).is_some_and(|l| light_number(l, p).is_some())
+                });
+                match found {
+                    Some(p) => SceneTarget::Light(node, p),
+                    None => return slot(self, node),
+                }
+            }
             _ => return slot(self, node),
         };
         Some(target)
@@ -535,6 +680,11 @@ impl AnimationHost<SceneKind> for SceneHost<'_> {
             SceneTarget::LightIntensity(n) => {
                 if let Some(ObjectKind::Light(l)) = self.arena.nodes.get(*n).map(|o| &o.kind) {
                     put(&[l.intensity() as f64]);
+                }
+            }
+            SceneTarget::Light(n, p) => {
+                if let Some(v) = node_light(self.arena, *n).and_then(|l| light_number(l, *p)) {
+                    put(&[*v as f64]);
                 }
             }
             SceneTarget::Slot(n, key, _) => {
@@ -639,6 +789,11 @@ impl AnimationHost<SceneKind> for SceneHost<'_> {
                     && let ObjectKind::Light(l) = &mut o.kind
                 {
                     l.set_intensity(g(0));
+                }
+            }
+            SceneTarget::Light(n, p) => {
+                if let Some(v) = node_light(self.arena, *n).and_then(|l| light_number(l, *p)) {
+                    *v = g(0);
                 }
             }
             SceneTarget::Slot(n, key, width) => {

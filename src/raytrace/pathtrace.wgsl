@@ -106,7 +106,7 @@ struct Uniforms {
     motion_prev_forward: vec4<f32>,
     // Pixel clip: xy = origin, zw = size. Size zero means the full frame.
     clip: vec4<u32>,
-    // x = scene scale, y = sample redistribution on, z = diaphragm blades,
+    // x = scene scale, y = unused, z = diaphragm blades,
     // w = anamorphic squeeze.
     render_params: vec4<f32>,
     // fog rgb + mode (0 off, 1 linear, 2 exp2)
@@ -5062,16 +5062,6 @@ fn adaptive_converged(color: vec3<f32>, m2: f32, n: f32, hits: f32) -> bool {
     return sqrt(variance) / max(mean, 1e-3) < threshold;
 }
 
-const WG_PIXELS: u32 = 64u;
-
-var<workgroup> wg_budget: atomic<u32>;
-var<workgroup> wg_active: array<u32, WG_PIXELS>;
-var<workgroup> wg_active_count: u32;
-var<workgroup> wg_pick: u32;
-var<workgroup> wg_rng: u32;
-var<workgroup> wg_per_remaining: array<u32, WG_PIXELS>;
-var<workgroup> wg_participates: array<u32, WG_PIXELS>;
-
 struct PixelState {
     color: vec3<f32>,
     alpha: f32,
@@ -5196,132 +5186,8 @@ fn trace_one_sample(
     }
 }
 
-fn wg_pcg_step(state: u32) -> u32 {
-    let s = state * 747796405u + 2891336453u;
-    let word = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-fn redistribute_workgroup(
-    lid: u32,
-    wgid: vec3<u32>,
-    count: u32,
-    px: u32,
-    py: u32,
-    scramble: u32,
-    stream: u32,
-    participates: bool,
-    state: ptr<function, PixelState>,
-) {
-    wg_participates[lid] = select(0u, 1u, participates);
-    workgroupBarrier();
-
-    if (lid == 0u) {
-        var n = 0u;
-        var budget = 0u;
-        for (var i = 0u; i < WG_PIXELS; i = i + 1u) {
-            if (wg_participates[i] != 0u) {
-                wg_active[n] = i;
-                n = n + 1u;
-                wg_per_remaining[i] = count;
-                budget = budget + count;
-            } else {
-                wg_per_remaining[i] = 0u;
-            }
-        }
-        wg_active_count = n;
-        atomicStore(&wg_budget, budget);
-        wg_rng = hash32(uni.flags.x ^ uni.flags.y ^ wgid.x ^ wgid.y);
-        wg_pick = 255u;
-    }
-    workgroupBarrier();
-
-    // A uniform trip count, not a data-dependent break.
-    //
-    // Tint requires every `workgroupBarrier()` to sit in uniform control flow,
-    // and a loop whose exit depends on `wg_pick` — workgroup memory written
-    // under `if (lid == 0u)` — is not provably uniform, so every barrier inside
-    // it is rejected and the module fails to compile on WebGPU. Moving the
-    // break around does not help: the loop's *continuation* is the thing being
-    // judged.
-    //
-    // The budget is `count` samples for each of `WG_PIXELS` pixels and a round
-    // retires at most one, so that product bounds the rounds. `count` comes
-    // from the uniform buffer, which is uniform by construction. Rounds after
-    // the work runs out cost three barriers and nothing else.
-    let max_rounds = WG_PIXELS * count;
-    for (var round = 0u; round < max_rounds; round = round + 1u) {
-        workgroupBarrier();
-        if (lid == 0u) {
-            wg_pick = 255u;
-            let budget = atomicLoad(&wg_budget);
-            let n_active = wg_active_count;
-            if (budget > 0u && n_active > 0u) {
-                wg_rng = wg_pcg_step(wg_rng);
-                wg_pick = wg_active[wg_rng % n_active];
-            }
-        }
-        workgroupBarrier();
-
-        // The exit is taken at the END of the body, and the work below is
-        // guarded instead. Breaking here put `workgroupBarrier()` after a
-        // conditional exit whose condition comes from workgroup memory, which
-        // Tint rejects outright:
-        //
-        //   error: 'workgroupBarrier' must only be called from uniform control
-        //          flow
-        //
-        // The whole module then failed to compile on WebGPU. naga accepts it,
-        // so this only ever showed up in a browser — as a black image, because
-        // a kernel that will not compile still dispatches happily into nothing.
-        let pick = wg_pick;
-        if (pick != 255u) {
-        if (lid == pick) {
-            let remaining = wg_per_remaining[lid];
-            if (remaining > 0u) {
-                if (adaptive_converged((*state).color, (*state).m2, (*state).taken, (*state).depth_n)) {
-                    wg_per_remaining[lid] = 0u;
-                    atomicAdd(&wg_budget, remaining);
-                } else {
-                    let sample = u32((*state).taken);
-                    trace_one_sample(px, py, sample, scramble, stream, state);
-                    wg_per_remaining[lid] = remaining - 1u;
-                    atomicSub(&wg_budget, 1u);
-                    if (adaptive_converged((*state).color, (*state).m2, (*state).taken, (*state).depth_n)) {
-                        let unused = wg_per_remaining[lid];
-                        wg_per_remaining[lid] = 0u;
-                        atomicAdd(&wg_budget, unused);
-                    }
-                }
-            }
-        }
-        }
-        // Reached unconditionally by every invocation in the workgroup.
-        workgroupBarrier();
-
-        if (pick != 255u) {
-        if (lid == 0u) {
-            var write = 0u;
-            let n_active = wg_active_count;
-            for (var i = 0u; i < n_active; i = i + 1u) {
-                let idx = wg_active[i];
-                if (wg_per_remaining[idx] > 0u) {
-                    wg_active[write] = idx;
-                    write = write + 1u;
-                }
-            }
-            wg_active_count = write;
-        }
-        }
-    }
-}
-
 @compute @workgroup_size(8, 8, 1)
-fn trace(
-    @builtin(global_invocation_id) gid: vec3<u32>,
-    @builtin(local_invocation_index) lid: u32,
-    @builtin(workgroup_id) wgid: vec3<u32>,
-) {
+fn trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let width = uni.dims.x;
     let height = uni.dims.y;
     var px: u32 = 0u;
@@ -5369,21 +5235,14 @@ fn trace(
     let scramble = pixel_scramble(px, py);
     let stream = pcg_stream_tag(px, py);
     let sample0 = u32(state.taken);
-    let redistribute = uni.render_params.y > 0.5 && uni.adaptive.x > 0.0;
 
-    if (redistribute) {
-        redistribute_workgroup(
-            lid,
-            wgid,
-            count,
-            px,
-            py,
-            scramble,
-            stream,
-            participates,
-            &state,
-        );
-    } else if (participates) {
+    // Every invocation traces its own pixel, so a workgroup's 64 camera rays
+    // walk the BVH side by side. `sample_redistribution` needs nothing here:
+    // a pixel takes at most `count` samples and stops when it has converged,
+    // in whatever order the pixels go. (Handing the samples out one pixel at
+    // a time made the same film some 25 times slower, and long enough a
+    // dispatch to trip a GPU watchdog.)
+    if (participates) {
         for (var s = 0u; s < count; s = s + 1u) {
             if (adaptive_converged(state.color, state.m2, state.taken, state.depth_n)) {
                 break;

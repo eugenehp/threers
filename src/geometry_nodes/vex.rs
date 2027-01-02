@@ -46,8 +46,9 @@
 //!
 //! Where it differs from Houdini: `^` is a power (VEX has `pow`); an
 //! untyped `@name` that does not exist yet takes the type of what is
-//! written to it, where Houdini makes a float; detail attributes do not
-//! exist (threers has none), and function arguments are passed by value.
+//! written to it, where Houdini makes a float; arrays of matrices and of
+//! four-vectors cannot be attributes; and function arguments are passed
+//! by value.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -58,6 +59,7 @@ use super::field::{
 use super::geometry::{
     Attributes, Column, Curves, Domain, Geometry, Instances, Mesh, PointCloud, Value,
 };
+use super::geometry::{Datum, DatumKind};
 use crate::math::{Quaternion, Vector3};
 
 /// How many loop iterations and calls one element may run, so a loop that
@@ -115,6 +117,14 @@ impl Ty {
 
     fn of(base: Base) -> Ty {
         Ty { base, array: false }
+    }
+
+    /// An array of these.
+    fn list(self) -> Ty {
+        Ty {
+            base: self.base,
+            array: true,
+        }
     }
 
     fn name(self) -> String {
@@ -338,6 +348,92 @@ fn column_ty(c: &Column) -> Ty {
         Column::Int(_) | Column::Bool(_) => Ty::INT,
         Column::Vector(_) => Ty::VECTOR,
         Column::Color(_) | Column::Rotation(_) => Ty::VECTOR4,
+        Column::Data(k, _) => match k {
+            DatumKind::Str => Ty::STR,
+            DatumKind::Matrix3 => Ty::of(Base::Matrix3),
+            DatumKind::Matrix4 => Ty::of(Base::Matrix4),
+            DatumKind::Floats => Ty::FLOAT.list(),
+            DatumKind::Ints => Ty::INT.list(),
+            DatumKind::Vectors => Ty::VECTOR.list(),
+            DatumKind::Strs => Ty::STR.list(),
+        },
+    }
+}
+
+/// The kind of data column that holds values of `ty`: text, matrices and
+/// arrays. `None` for the types the numeric columns hold.
+fn datum_kind(ty: Ty) -> Result<Option<DatumKind>, String> {
+    Ok(Some(match (ty.base, ty.array) {
+        (Base::Str, false) => DatumKind::Str,
+        (Base::Matrix3, false) => DatumKind::Matrix3,
+        (Base::Matrix4, false) => DatumKind::Matrix4,
+        (Base::Float, true) => DatumKind::Floats,
+        (Base::Int, true) => DatumKind::Ints,
+        (Base::Vector, true) => DatumKind::Vectors,
+        (Base::Str, true) => DatumKind::Strs,
+        (_, true) => return Err(format!("{} attributes are not supported", ty.name())),
+        _ => return Ok(None),
+    }))
+}
+
+/// A value as an element of a data column of `kind`.
+fn datum(kind: DatumKind, v: &Val) -> Result<Datum, String> {
+    let list = |elem: Ty| -> Result<Vec<Val>, String> {
+        match cast(v.clone(), elem.list())? {
+            Val::Arr(a) => Ok(a.to_vec()),
+            _ => unreachable!("cast to an array gives one"),
+        }
+    };
+    Ok(match kind {
+        DatumKind::Str => Datum::Str(v.string()?),
+        DatumKind::Matrix3 => match cast(v.clone(), Ty::of(Base::Matrix3))? {
+            Val::Mat3(m) => Datum::Matrix3(m),
+            _ => unreachable!(),
+        },
+        DatumKind::Matrix4 => match cast(v.clone(), Ty::of(Base::Matrix4))? {
+            Val::Mat4(m) => Datum::Matrix4(m),
+            _ => unreachable!(),
+        },
+        DatumKind::Floats => Datum::Floats(
+            list(Ty::FLOAT)?
+                .iter()
+                .map(Val::float)
+                .collect::<Result<_, _>>()?,
+        ),
+        DatumKind::Ints => Datum::Ints(
+            list(Ty::INT)?
+                .iter()
+                .map(Val::int)
+                .collect::<Result<_, _>>()?,
+        ),
+        DatumKind::Vectors => Datum::Vectors(
+            list(Ty::VECTOR)?
+                .iter()
+                .map(Val::vector)
+                .collect::<Result<_, _>>()?,
+        ),
+        DatumKind::Strs => Datum::Strs(
+            list(Ty::STR)?
+                .iter()
+                .map(Val::string)
+                .collect::<Result<_, _>>()?,
+        ),
+    })
+}
+
+/// Element `i` of a column as a value.
+fn cell(col: &Column, i: usize) -> Val {
+    let Column::Data(_, v) = col else {
+        return Val::from_value(col.get(i));
+    };
+    match &v[i] {
+        Datum::Str(s) => Val::Str(s.clone()),
+        Datum::Matrix3(m) => Val::Mat3(*m),
+        Datum::Matrix4(m) => Val::Mat4(*m),
+        Datum::Floats(a) => Val::Arr(Arc::new(a.iter().map(|x| Val::Float(*x)).collect())),
+        Datum::Ints(a) => Val::Arr(Arc::new(a.iter().map(|x| Val::Int(*x)).collect())),
+        Datum::Vectors(a) => Val::Arr(Arc::new(a.iter().map(|x| Val::Vec(*x)).collect())),
+        Datum::Strs(a) => Val::Arr(Arc::new(a.iter().map(|x| Val::Str(x.clone())).collect())),
     }
 }
 
@@ -346,29 +442,30 @@ fn new_column(ty: Ty, group: bool, n: usize) -> Result<Column, String> {
     if group {
         return Ok(Column::Bool(vec![false; n].into()));
     }
-    if ty.array {
-        return Err("array attributes are not supported".into());
+    if let Some(kind) = datum_kind(ty)? {
+        return Ok(Column::Data(kind, vec![kind.zero(); n].into()));
     }
     Ok(match ty.base {
         Base::Int => Column::Int(vec![0; n].into()),
         Base::Float => Column::Float(vec![0.0; n].into()),
         Base::Vector => Column::Vector(vec![Vector3::ZERO; n].into()),
         Base::Vector4 => Column::Color(vec![[0.0; 4]; n].into()),
-        Base::Str => return Err("string attributes are not supported".into()),
-        Base::Matrix3 | Base::Matrix4 => {
-            return Err("matrix attributes are not supported (instances have @transform)".into())
-        }
+        Base::Str | Base::Matrix3 | Base::Matrix4 => unreachable!("data columns hold these"),
     })
 }
 
 /// `col` with every value as a `ty` (or a boolean, for a group).
 fn convert_column(col: &Column, ty: Ty, group: bool) -> Result<Column, String> {
     let mut out = new_column(ty, group, col.len())?;
-    if std::mem::discriminant(&out) == std::mem::discriminant(col) {
+    let same = match (&out, col) {
+        (Column::Data(a, _), Column::Data(b, _)) => a == b,
+        (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
+    };
+    if same {
         return Ok(col.clone());
     }
     for i in 0..col.len() {
-        set_cell(&mut out, i, &Val::from_value(col.get(i)))?;
+        set_cell(&mut out, i, &cell(col, i))?;
     }
     Ok(out)
 }
@@ -381,12 +478,20 @@ fn set_cell(col: &mut Column, i: usize, v: &Val) -> Result<(), String> {
         Column::Vector(c) => c[i] = v.vector()?,
         Column::Color(c) => c[i] = v.vec4()?,
         Column::Rotation(c) => c[i] = quaternion(v.vec4()?),
+        Column::Data(k, c) => c[i] = datum(*k, v)?,
     }
     Ok(())
 }
 
-fn push_cell(col: &mut Column, v: Option<Value>) {
-    let v = v.unwrap_or_else(|| col.zero());
+/// One more element at a column's end: a copy of element `from`, or the
+/// column's zero.
+fn push_cell(col: &mut Column, from: Option<usize>) {
+    if let Column::Data(k, c) = col {
+        let d = from.map_or_else(|| k.zero(), |f| c[f].clone());
+        c.push(d);
+        return;
+    }
+    let v = from.map_or_else(|| col.zero(), |f| col.get(f));
     match col {
         Column::Float(c) => c.push(v.as_float()),
         Column::Int(c) => c.push(v.as_int()),
@@ -394,6 +499,7 @@ fn push_cell(col: &mut Column, v: Option<Value>) {
         Column::Vector(c) => c.push(v.as_vector()),
         Column::Color(c) => c.push(v.as_color()),
         Column::Rotation(c) => c.push(v.as_rotation()),
+        Column::Data(..) => unreachable!(),
     }
 }
 
@@ -451,6 +557,21 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
             return Err((
                 i,
                 "preprocessor lines (#include, #define) are not supported".into(),
+            ));
+        } else if matches!(c, b'3' | b'4')
+            && b.get(i + 1) == Some(&b'@')
+            && b.get(i + 2).is_some_and(|d| ident_char(*d))
+        {
+            // `3@name`, `4@name`: a matrix3 or matrix attribute.
+            let start = i;
+            i += 2;
+            let name_at = i;
+            while i < b.len() && ident_char(b[i]) {
+                i += 1;
+            }
+            out.push((
+                Tok::Attr(Some(c as char), src[name_at..i].to_string()),
+                start,
             ));
         } else if c.is_ascii_digit()
             || (c == b'.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
@@ -534,6 +655,11 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, (usize, String)> {
             {
                 letter = Some(c as char);
                 i += 1;
+            } else if matches!(c, b'f' | b'i' | b'v' | b's') && b.get(i + 1..i + 4) == Some(b"[]@")
+            {
+                // `f[]@name`: an array attribute, as the letter in capitals.
+                letter = Some(c.to_ascii_uppercase() as char);
+                i += 3;
             }
             if b[i] == b'@' {
                 i += 1;
@@ -818,6 +944,12 @@ pub(super) const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("removeprim", 3, 3),
     ("setpointattrib", 4, 5),
     ("setprimattrib", 4, 5),
+    ("setdetailattrib", 3, 4),
+    ("detail", 2, 3),
+    ("haspointattrib", 2, 2),
+    ("hasprimattrib", 2, 2),
+    ("hasvertexattrib", 2, 2),
+    ("hasdetailattrib", 2, 2),
     ("setpointgroup", 4, 5),
     ("setprimgroup", 4, 5),
     ("primuv", 4, 4),
@@ -832,7 +964,7 @@ pub(super) const FUNCTIONS: &[(&str, usize, usize)] = &[
 
 /// Functions that make or delete geometry: code calling them runs in
 /// element order, on one thread.
-const EDITING: [&str; 9] = [
+const EDITING: [&str; 10] = [
     "addpoint",
     "addprim",
     "addvertex",
@@ -840,6 +972,7 @@ const EDITING: [&str; 9] = [
     "removeprim",
     "setpointattrib",
     "setprimattrib",
+    "setdetailattrib",
     "setpointgroup",
     "setprimgroup",
 ];
@@ -986,6 +1119,12 @@ impl<'s> Parser<'s> {
             Some('v') => Some(Ty::VECTOR),
             Some('p') => Some(Ty::VECTOR4),
             Some('s') => Some(Ty::STR),
+            Some('3') => Some(Ty::of(Base::Matrix3)),
+            Some('4') => Some(Ty::of(Base::Matrix4)),
+            Some('F') => Some(Ty::FLOAT.list()),
+            Some('I') => Some(Ty::INT.list()),
+            Some('V') => Some(Ty::VECTOR.list()),
+            Some('S') => Some(Ty::STR.list()),
             Some(c) => return Err((at, format!("{c}@ attributes are not supported"))),
         };
         if let Some(k) = self.attrs.iter().position(|a| a.name == name) {
@@ -1956,11 +2095,19 @@ impl Program {
         inputs: &[Geometry],
         channels: &Channels,
     ) -> Result<Geometry, String> {
-        let extra: Vec<View> = inputs.iter().take(3).map(|g| View::new(home(g))).collect();
+        let extra: Vec<View> = inputs
+            .iter()
+            .take(3)
+            .map(|g| View::new(home(g), &g.detail))
+            .collect();
         let mut g = geometry.clone();
         let mut pieces = Vec::new();
+        // The geometry's own attributes go from each part's run into the
+        // next, so what one part adds to the next adds to.
+        let mut detail = geometry.detail.clone();
         let mut each = |src: Src, class: Class, g: &mut Geometry| -> Result<(), String> {
-            let piece = self.run_part(src, class, &extra, channels)?;
+            let mut piece = self.run_part(src, class, &detail, &extra, channels)?;
+            detail = std::mem::take(&mut piece.detail);
             pieces.push(piece);
             match src {
                 Src::Mesh(_) => g.mesh = None,
@@ -2010,17 +2157,20 @@ impl Program {
             return Ok(g);
         }
         pieces.insert(0, g);
-        Ok(super::nodes::join(&pieces))
+        let mut out = super::nodes::join(&pieces);
+        out.detail = detail;
+        Ok(out)
     }
 
     fn run_part(
         &self,
         src: Src,
         class: Class,
+        detail: &Attributes,
         extra: &[View],
         channels: &Channels,
     ) -> Result<Geometry, String> {
-        let view = View::new(src);
+        let view = View::new(src, detail);
         let at_err = |at: usize, m: String| format!("{}: {m}", where_is(&self.src, at));
         let bound = self
             .attrs
@@ -2037,7 +2187,7 @@ impl Program {
         let asrc: Vec<Option<Arc<Column>>> = bound
             .iter()
             .map(|b| match b {
-                Bound::Named { name, .. } if class != Class::Detail => view.column(name, class),
+                Bound::Named { name, .. } => view.column(name, class),
                 _ => None,
             })
             .collect();
@@ -2228,18 +2378,24 @@ fn merge(
         let (name, ty, group) = (name.clone(), *ty, *group);
         let mut full = match &asrc[k] {
             Some(c) => convert_column(c, ty, group)?,
-            None if name == "normal" && !group && view.normals(class).len() == n => convert_column(
-                &Column::Vector(view.normals(class).clone().into()),
-                ty,
-                false,
-            )?,
+            None if name == "normal"
+                && !group
+                && class != Class::Detail
+                && view.normals(class).len() == n =>
+            {
+                convert_column(
+                    &Column::Vector(view.normals(class).clone().into()),
+                    ty,
+                    false,
+                )?
+            }
             None => new_column(ty, group, n)?,
         };
         for (c, &(b, _)) in chunks.iter().zip(parts) {
             if let Some(col) = &c.abufs[k] {
                 let col = convert_column(col, ty, group)?;
                 for j in 0..col.len() {
-                    set_cell(&mut full, b + j, &Val::from_value(col.get(j)))?;
+                    set_cell(&mut full, b + j, &cell(&col, j))?;
                 }
             }
         }
@@ -2392,6 +2548,8 @@ struct Tables {
     va: Attributes,
     loose: Vec<[u32; 2]>,
     inst: Option<Instances>,
+    /// The geometry's own attributes: one value each.
+    da: Attributes,
 }
 
 impl Tables {
@@ -2408,6 +2566,7 @@ impl Tables {
             va: Attributes::new(),
             loose: Vec::new(),
             inst: None,
+            da: Attributes::new(),
         };
         match src {
             Src::Mesh(m) => {
@@ -2479,6 +2638,7 @@ impl Tables {
     /// A class's attributes: curves keep vertex attributes on their points.
     fn attrs_mut(&mut self, class: Class) -> &mut Attributes {
         match class {
+            Class::Detail => &mut self.da,
             Class::Prim => &mut self.ra,
             Class::Vertex if self.home == Home::Mesh => &mut self.va,
             _ => &mut self.pa,
@@ -2487,6 +2647,7 @@ impl Tables {
 
     fn attrs(&self, class: Class) -> &Attributes {
         match class {
+            Class::Detail => &self.da,
             Class::Prim => &self.ra,
             Class::Vertex if self.home == Home::Mesh => &self.va,
             _ => &self.pa,
@@ -2674,9 +2835,12 @@ struct View<'g> {
 }
 
 impl<'g> View<'g> {
-    fn new(src: Src<'g>) -> View<'g> {
+    /// `src` with the attributes of the geometry it is part of.
+    fn new(src: Src<'g>, detail: &Attributes) -> View<'g> {
+        let mut t = Tables::new(src);
+        t.da = detail.clone();
         View {
-            t: Tables::new(src),
+            t,
             src,
             cols: Mutex::new(Default::default()),
             point_prims: OnceLock::new(),
@@ -2787,6 +2951,9 @@ impl<'g> View<'g> {
         let own = t.attrs(class).get(name);
         let moved = if let Some(c) = own {
             Some(c.clone())
+        } else if class == Class::Detail {
+            // The geometry's attributes are its own: nothing is moved up.
+            None
         } else {
             let from = [Class::Point, Class::Prim, Class::Vertex]
                 .into_iter()
@@ -2843,14 +3010,17 @@ impl<'g> View<'g> {
     /// `P` and `N` included; `None` if there is no such attribute or
     /// element.
     fn read(&self, name: &str, class: Class, i: usize) -> Option<Val> {
-        if i >= self.len(class) || class == Class::Detail {
+        if i >= self.len(class) {
             return None;
+        }
+        if class == Class::Detail {
+            return self.column(name, class).map(|c| cell(&c, 0));
         }
         let (name, group) = threers_name(name);
         match name {
             "P" => Some(Val::Vec(self.position(class, i))),
             "normal" if !group => Some(Val::Vec(self.normal(class, i))),
-            _ => self.column(name, class).map(|c| Val::from_value(c.get(i))),
+            _ => self.column(name, class).map(|c| cell(&c, i)),
         }
     }
 
@@ -2993,7 +3163,7 @@ impl<'g> View<'g> {
             && !self.t.pa.contains_key(tname)
             && tname != "normal"
         {
-            return self.t.ra.get(tname).map(|c| Val::from_value(c.get(p)));
+            return self.t.ra.get(tname).map(|c| cell(c, p));
         }
         let vals: Vec<(Value, f32)> = weights
             .iter()
@@ -3234,7 +3404,14 @@ fn bind(a: &AttrUse, class: Class, view: &View) -> Result<Bound, String> {
         _ => {}
     }
     if class == Class::Detail {
-        return Err(format!("@{}: detail attributes are not supported; run over points or primitives, or use setpointattrib", a.name));
+        // The geometry's own attribute, by the name as written.
+        let ty =
+            a.ty.or_else(|| view.column(&a.name, class).map(|c| column_ty(&c)));
+        return Ok(Bound::Named {
+            name: a.name.clone(),
+            ty,
+            group: false,
+        });
     }
     if a.name == "P" {
         if a.ty.is_some_and(|t| t != Ty::VECTOR) {
@@ -3261,14 +3438,8 @@ fn bind(a: &AttrUse, class: Class, view: &View) -> Result<Bound, String> {
         a.ty.or_else(|| known_type(&a.name))
             .or_else(|| view.column(name, class).map(|c| column_ty(&c)))
     };
-    if let Some(t) = ty
-        && (t.base == Base::Str || t.array)
-    {
-        return Err(format!(
-            "@{}: {} attributes are not supported",
-            a.name,
-            t.name()
-        ));
+    if let Some(t) = ty {
+        datum_kind(t).map_err(|m| format!("@{}: {m}", a.name))?;
     }
     Ok(Bound::Named {
         name: name.to_string(),
@@ -3327,8 +3498,10 @@ impl Out {
             }
         }
         for ((class, name), col) in self.bufs {
+            // An attribute lives in one class of elements; the geometry's
+            // own are apart from those.
             for c in [Class::Point, Class::Prim, Class::Vertex] {
-                if !std::ptr::eq(t.attrs(c), t.attrs(class)) {
+                if class != Class::Detail && !std::ptr::eq(t.attrs(c), t.attrs(class)) {
                     t.attrs_mut(c).remove(&name);
                 }
             }
@@ -3337,8 +3510,8 @@ impl Out {
         // New points: copies of a point's attributes, or zeros.
         for (p, from) in &self.new_points {
             for col in t.pa.values_mut() {
-                let v = from.filter(|&f| f < col.len()).map(|f| col.get(f));
-                push_cell(col, v);
+                let from = from.filter(|&f| f < col.len());
+                push_cell(col, from);
             }
             t.pos.push(*p);
         }
@@ -3381,7 +3554,7 @@ impl Out {
             }
             let col = attrs.get_mut(&name).unwrap();
             let v = if add {
-                binop(Op::Add, Val::from_value(col.get(i)), v)?
+                binop(Op::Add, cell(col, i), v)?
             } else {
                 v
             };
@@ -3439,7 +3612,10 @@ impl Out {
                 }
             }
         }
-        Ok(t.into_geometry(&point_alive, &prim_alive, old_points))
+        let detail = std::mem::take(&mut t.da);
+        let mut g = t.into_geometry(&point_alive, &prim_alive, old_points);
+        g.detail = detail;
+        Ok(g)
     }
 }
 
@@ -3796,7 +3972,7 @@ impl<'p, 'g> Exec<'p, 'g> {
             }
             Bi::Elem => Val::Int(self.elem as i32),
             Bi::Id => match self.view().column("id", self.class) {
-                Some(c) => Val::from_value(c.get(self.elem)),
+                Some(c) => cell(&c, self.elem),
                 None => Val::Int(self.elem as i32),
             },
         }
@@ -3859,13 +4035,15 @@ impl<'p, 'g> Exec<'p, 'g> {
             },
             Bound::Named { name, ty, group } => {
                 let raw = match &self.abufs[k] {
-                    Some(c) => Some(Val::from_value(c.get(e - self.base))),
-                    None => self.asrc[k].as_ref().map(|c| Val::from_value(c.get(e))),
+                    Some(c) => Some(cell(c, e - self.base)),
+                    None => self.asrc[k].as_ref().map(|c| cell(c, e)),
                 };
                 let v = match (raw, ty) {
                     (Some(r), Some(t)) => cast(r, *t)?,
                     (Some(r), None) => r,
-                    (None, _) if name == "normal" && !group => Val::Vec(v.normal(self.class, e)),
+                    (None, _) if name == "normal" && !group && self.class != Class::Detail => {
+                        Val::Vec(v.normal(self.class, e))
+                    }
                     (None, Some(t)) => t.default(),
                     (None, None) => Val::Float(0.0),
                 };
@@ -3916,7 +4094,7 @@ impl<'p, 'g> Exec<'p, 'g> {
                 }
                 let col = self.abufs[k].as_mut().unwrap();
                 set_cell(col, e - b, &v)?;
-                Ok(Val::from_value(col.get(e - b)).clone_group(group))
+                Ok(cell(col, e - b).clone_group(group))
             }
         }
     }
@@ -3929,12 +4107,7 @@ impl<'p, 'g> Exec<'p, 'g> {
         };
         let group = *group;
         let ty = ty.unwrap_or_else(|| v.ty());
-        if ty.array || ty.base == Base::Str || matches!(ty.base, Base::Matrix3 | Base::Matrix4) {
-            return Err(format!(
-                "@{name}: {} attributes are not supported",
-                ty.name()
-            ));
-        }
+        datum_kind(ty).map_err(|m| format!("@{name}: {m}"))?;
         let view = self.view();
         let (b, l) = (self.base, self.len);
         let col = match &self.asrc[k] {
@@ -3942,6 +4115,7 @@ impl<'p, 'g> Exec<'p, 'g> {
             // Normals start as the computed ones.
             None if name == "normal"
                 && !group
+                && self.class != Class::Detail
                 && view.normals(self.class).len() == view.len(self.class) =>
             {
                 convert_column(
@@ -4334,6 +4508,48 @@ impl<'p, 'g> Exec<'p, 'g> {
                     .push((int(1)?.max(0) as usize, a[2].truthy()));
                 Val::Int(0)
             }
+            "detail" => {
+                let v = self.input(&a[0])?;
+                let attr = a[1].string()?;
+                v.read(&attr, Class::Detail, 0).unwrap_or(Val::Float(0.0))
+            }
+            "haspointattrib" | "hasprimattrib" | "hasvertexattrib" | "hasdetailattrib" => {
+                let v = self.input(&a[0])?;
+                let class = match name {
+                    "haspointattrib" => Class::Point,
+                    "hasprimattrib" => Class::Prim,
+                    "hasvertexattrib" => Class::Vertex,
+                    _ => Class::Detail,
+                };
+                let attr = a[1].string()?;
+                let found = if class == Class::Detail {
+                    v.t.da.contains_key(&*attr)
+                } else {
+                    let (tname, _) = threers_name(&attr);
+                    tname == "P" || v.t.attrs(class).contains_key(tname)
+                };
+                Val::Int(found as i32)
+            }
+            "setdetailattrib" => {
+                self.writable(&a[0])?;
+                let add = match a.get(3) {
+                    None => false,
+                    Some(m) => match &*m.string()? {
+                        "set" => false,
+                        "add" => true,
+                        other => return Err(format!("mode {other:?}: use \"set\" or \"add\"")),
+                    },
+                };
+                self.out.sets.push((
+                    Class::Detail,
+                    a[1].string()?.to_string(),
+                    false,
+                    0,
+                    a[2].clone(),
+                    add,
+                ));
+                Val::Int(0)
+            }
             "setpointattrib" | "setprimattrib" | "setpointgroup" | "setprimgroup" => {
                 self.writable(&a[0])?;
                 let class = if name.starts_with("setpoint") {
@@ -4354,9 +4570,6 @@ impl<'p, 'g> Exec<'p, 'g> {
                         other => return Err(format!("mode {other:?}: use \"set\" or \"add\"")),
                     },
                 };
-                if let Val::Str(_) | Val::Arr(_) = a[3] {
-                    return Err(format!("{} attributes are not supported", a[3].kind()));
-                }
                 if i >= 0 {
                     self.out.sets.push((
                         class,

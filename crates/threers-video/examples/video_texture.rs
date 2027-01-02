@@ -24,12 +24,12 @@ use std::time::Instant;
 use threers::cameras::Camera;
 use threers::codec::h264::{encode_mp4, Yuv420Frame};
 use threers::renderer::WindowRenderer;
+use threers::window::event::{Event, WindowEvent};
 use threers::{
     AmbientLight, BoxGeometry, Color, DirectionalLight, Mesh, Object3D, PerspectiveCamera,
     PlaneGeometry, Quaternion, Scene, StandardMaterial, Vector3,
 };
 use threers_video::player::VideoPlayer;
-use winit::event::{Event, WindowEvent};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -49,9 +49,9 @@ fn main() {
     let (w, h) = player.size();
     println!("{}x{}, {:.1} s", w, h, player.duration());
 
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — video on a mesh")
-        .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1280, 720));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
 

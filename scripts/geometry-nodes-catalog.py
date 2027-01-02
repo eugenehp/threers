@@ -43,7 +43,7 @@ OVERRIDES = {
 }
 
 # Inputs that carry geometry (or images) rather than values.
-GEOMETRY = re.compile(r"^(Geometry|Mesh( \d)?|Curve|Curves|Points|Instance|Instances|Volume|Grid( \d)?|Image|Particles|Target Geometry|Source|Profile Curve|Profile|Foreground|Background|Clones|Collider|Input \d|Points 2|Target|Guide Curves)$")
+GEOMETRY = re.compile(r"^(Geometry|Mesh( \d)?|Curve|Curves|Points|Instance|Instances|Volume|Grid( \d)?|Image|Particles|Target Geometry|Source|Profile Curve|Profile|Foreground|Background|Clones|Collider|Input \d|Points 2|Target|Guide Curves|Previous|Spectrum)$")
 
 
 def split_top(s):

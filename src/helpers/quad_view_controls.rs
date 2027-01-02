@@ -2,7 +2,7 @@
 //!
 //! Feed it pointer events in **canvas coordinates** — logical pixels, origin
 //! at the **top left**, `y` down, which is what DOM `offsetX`/`offsetY` and
-//! winit's cursor position (over the scale factor) both give — and it routes
+//! a window's cursor position (over the scale factor) both give — and it routes
 //! each gesture to the pane it started in ([`QuadView::pane_at`]):
 //!
 //! | pane          | primary drag | secondary / middle drag | wheel                 |

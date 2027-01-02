@@ -1,6 +1,7 @@
 //! VEX wrangles and Copy to Points, checked against values worked out by
 //! hand or by brute force, not against the interpreter itself.
 
+use super::geometry::Datum;
 use super::houdini::copy_to_points;
 use super::vex::{self, wrangle, Channels, Program, RunOver};
 use super::*;
@@ -521,12 +522,11 @@ fn errors_say_where_and_never_hang() {
     )
     .unwrap_err();
     assert!(e.contains("bad point 2") && e.contains("(point 2)"), "{e}");
-    let e = wrangle(&grid, RunOver::Detail, "@foo = 1;").unwrap_err();
-    assert!(e.contains("detail attributes"), "{e}");
-    assert!(
-        wrangle(&grid, RunOver::Points, "@s = \"text\";").is_err(),
-        "string attributes are refused"
-    );
+    // One attribute is one type.
+    let e = wrangle(&grid, RunOver::Points, "s@a = \"text\"; f@a = 1;").unwrap_err();
+    assert!(e.contains("is used as a"), "{e}");
+    let e = wrangle(&grid, RunOver::Points, "@P = \"text\";").unwrap_err();
+    assert!(e.contains("line 1"), "{e}");
     // Deep nesting is an error, not a stack overflow.
     let deep = format!("float x = {}1{};", "(".repeat(5000), ")".repeat(5000));
     assert!(wrangle(&grid, RunOver::Points, &deep)
@@ -919,13 +919,14 @@ fn matrices_transform_row_vectors_as_vex_does() {
         v("v@out = {0, 1, 0} * qconvert(quaternion(maketransform({0, 0, 1}, {1, 0, 0})));"),
         Vector3::new(1.0, 0.0, 0.0)
     ));
-    assert!(wrangle(
+    // Arrays of four-vectors have no attribute type.
+    let e = wrangle(
         &cloud(&[Vector3::ZERO]),
         RunOver::Points,
-        "matrix m; @m = m;"
+        "vector4 q[] = array({0, 0, 0, 1}); @m = q;",
     )
-    .unwrap_err()
-    .contains("matrix attributes"));
+    .unwrap_err();
+    assert!(e.contains("attributes are not supported"), "{e}");
 }
 
 #[test]
@@ -1457,4 +1458,241 @@ fn voronoi_fracture_gives_the_same_pieces_every_time() {
     for _ in 0..4 {
         assert_eq!(nodes::voronoi_fracture(&ball, &seeds), first);
     }
+}
+
+// ---- string, matrix, array and detail attributes ---------------------------
+
+fn square() -> Geometry {
+    Geometry::from_mesh(Mesh::new(
+        vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ],
+        &[vec![0, 1, 2, 3]],
+    ))
+}
+
+/// Text on points: written by one wrangle, read by the next.
+#[test]
+fn string_attributes_are_written_and_read() {
+    let g = wrangle(
+        &square(),
+        RunOver::Points,
+        r#"s@name = sprintf("corner_%d", @ptnum); @label = "untyped";"#,
+    )
+    .unwrap();
+    let m = mesh(&g);
+    let names: Vec<&str> = (0..4)
+        .map(|i| m.point_attributes["name"].string(i).unwrap())
+        .collect();
+    assert_eq!(names, ["corner_0", "corner_1", "corner_2", "corner_3"]);
+    // Without a type letter the attribute is what was written to it.
+    assert_eq!(m.point_attributes["label"].string(2), Some("untyped"));
+
+    // Read back, typed or not, and through point().
+    let g = wrangle(
+        &g,
+        RunOver::Points,
+        r#"@n = len(s@name); @same = @name == "corner_2";
+           s@next = point(0, "name", (@ptnum + 1) % 4);"#,
+    )
+    .unwrap();
+    let m = mesh(&g);
+    assert_eq!(floats(&m.point_attributes["n"]), [8.0; 4]);
+    assert_eq!(floats(&m.point_attributes["same"]), [0.0, 0.0, 1.0, 0.0]);
+    assert_eq!(m.point_attributes["next"].string(3), Some("corner_0"));
+    // And on primitives.
+    let g = wrangle(&g, RunOver::Primitives, r#"s@kind = "quad";"#).unwrap();
+    assert_eq!(mesh(&g).face_attributes["kind"].string(0), Some("quad"));
+}
+
+/// Matrices on points, by letter and by declaration.
+#[test]
+fn matrix_attributes_are_written_and_read() {
+    let g = wrangle(
+        &square(),
+        RunOver::Points,
+        "3@m = ident() * (@ptnum + 1);
+         4@xf = maketransform(0, 0, set(@ptnum, 2, 3), set(0, 0, 0), set(1, 1, 1));",
+    )
+    .unwrap();
+    let m = mesh(&g);
+    match m.point_attributes["m"].datum(2) {
+        Some(Datum::Matrix3(v)) => assert_eq!(*v, [3.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 3.0]),
+        other => panic!("{other:?}"),
+    }
+    match m.point_attributes["xf"].datum(3) {
+        // Row-major, translation in the last row.
+        Some(Datum::Matrix4(v)) => assert_eq!(&v[12..15], &[3.0, 2.0, 3.0]),
+        other => panic!("{other:?}"),
+    }
+    let g = wrangle(
+        &g,
+        RunOver::Points,
+        "@det = determinant(3@m); v@moved = set(0, 0, 0) * 4@xf;",
+    )
+    .unwrap();
+    let m = mesh(&g);
+    assert_eq!(floats(&m.point_attributes["det"]), [1.0, 8.0, 27.0, 64.0]);
+    assert!(close(
+        m.point_attributes["moved"].get(1).as_vector(),
+        Vector3::new(1.0, 2.0, 3.0)
+    ));
+}
+
+/// Arrays on points.
+#[test]
+fn array_attributes_are_written_and_read() {
+    let g = wrangle(
+        &square(),
+        RunOver::Points,
+        r#"i[]@near = neighbours(0, @ptnum);
+           f[]@weights = array(0.5, 1.5 + @ptnum);
+           v[]@path = array(@P, @P + set(0, 1, 0));
+           s[]@tags = array("a", sprintf("p%d", @ptnum));"#,
+    )
+    .unwrap();
+    let m = mesh(&g);
+    match m.point_attributes["near"].datum(0) {
+        Some(Datum::Ints(v)) => {
+            let mut v = v.to_vec();
+            v.sort();
+            assert_eq!(v, [1, 3]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        m.point_attributes["weights"].datum(2),
+        Some(&Datum::Floats([0.5, 3.5].into()))
+    );
+    match m.point_attributes["tags"].datum(3) {
+        Some(Datum::Strs(v)) => assert_eq!(&*v[1], "p3"),
+        other => panic!("{other:?}"),
+    }
+    let g = wrangle(
+        &g,
+        RunOver::Points,
+        r#"@count = len(i[]@near); @sum = f[]@weights[0] + f[]@weights[1];
+           v@top = v[]@path[1]; @tagged = s[]@tags[1] == "p1";
+           append(f[]@weights, 9.0);"#,
+    )
+    .unwrap();
+    let m = mesh(&g);
+    assert_eq!(floats(&m.point_attributes["count"]), [2.0; 4]);
+    assert_eq!(floats(&m.point_attributes["sum"]), [2.0, 3.0, 4.0, 5.0]);
+    assert!(close(
+        m.point_attributes["top"].get(2).as_vector(),
+        Vector3::new(1.0, 1.0, 1.0)
+    ));
+    assert_eq!(floats(&m.point_attributes["tagged"]), [0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(
+        m.point_attributes["weights"].datum(0),
+        Some(&Datum::Floats([0.5, 1.5, 9.0].into()))
+    );
+}
+
+/// The geometry's own attributes: a Detail wrangle's `@name`, and
+/// `detail` and `setdetailattrib` from any other.
+#[test]
+fn detail_attributes_are_written_and_read() {
+    let g = wrangle(
+        &square(),
+        RunOver::Detail,
+        r#"i@count = npoints(0); s@label = "a square"; @size = 2.5; v@up = set(0, 1, 0);"#,
+    )
+    .unwrap();
+    assert_eq!(g.detail["count"].get(0), Value::Int(4));
+    assert_eq!(g.detail["label"].string(0), Some("a square"));
+    assert_eq!(g.detail["up"].get(0), Value::Vector(Vector3::UP));
+    // The points are as they were.
+    assert_eq!(mesh(&g).positions.len(), 4);
+
+    // Read from points; a missing one is 0.
+    let g = wrangle(
+        &g,
+        RunOver::Points,
+        r#"@c = detail(0, "count") + detail(0, "nothing"); s@l = detail(0, "label");
+           @has = hasdetailattrib(0, "size") + 2 * hasdetailattrib(0, "nope")
+                + 4 * haspointattrib(0, "P") + 8 * haspointattrib(0, "nope");
+           setdetailattrib(0, "sum", @P.x + @P.z, "add");
+           setdetailattrib(0, "last", @ptnum);"#,
+    )
+    .unwrap();
+    let m = mesh(&g);
+    assert_eq!(floats(&m.point_attributes["c"]), [4.0; 4]);
+    assert_eq!(m.point_attributes["l"].string(1), Some("a square"));
+    assert_eq!(floats(&m.point_attributes["has"]), [5.0; 4]);
+    assert_eq!(g.detail["sum"].get(0).as_float(), 4.0);
+    assert_eq!(g.detail["last"].get(0).as_int(), 3);
+    // What was there stays.
+    assert_eq!(g.detail["count"].get(0), Value::Int(4));
+
+    // A Detail wrangle reads and changes its own.
+    let g = wrangle(
+        &g,
+        RunOver::Detail,
+        r#"@size *= 2; s@label += "!"; @count += 1;"#,
+    )
+    .unwrap();
+    assert_eq!(g.detail["size"].get(0).as_float(), 5.0);
+    assert_eq!(g.detail["label"].string(0), Some("a square!"));
+    assert_eq!(g.detail["count"].get(0), Value::Int(5));
+    // A point attribute of the same name is another thing.
+    let g = wrangle(&g, RunOver::Points, "@size = 1;").unwrap();
+    assert_eq!(g.detail["size"].get(0).as_float(), 5.0);
+    assert_eq!(floats(&mesh(&g).point_attributes["size"]), [1.0; 4]);
+}
+
+/// Over a mesh and a point cloud at once, what one adds to the geometry's
+/// attribute the other adds to.
+#[test]
+fn detail_attributes_span_components() {
+    let mut g = square();
+    g.points = cloud(&[Vector3::ZERO, Vector3::UP, Vector3::UP]).points;
+    let g = wrangle(&g, RunOver::Points, r#"setdetailattrib(0, "n", 1, "add");"#).unwrap();
+    assert_eq!(g.detail["n"].get(0).as_float(), 7.0);
+    assert!(g.mesh.is_some() && g.points.is_some());
+}
+
+/// New points copy the text of the point they are made from, and such
+/// attributes go through baking and joining.
+#[test]
+fn data_attributes_are_carried() {
+    let g = wrangle(
+        &square(),
+        RunOver::Points,
+        r#"s@name = sprintf("p%d", @ptnum); f[]@w = array(@ptnum);"#,
+    )
+    .unwrap();
+    let g = wrangle(
+        &g,
+        RunOver::Detail,
+        "addpoint(0, 2); addpoint(0, set(5, 5, 5));",
+    )
+    .unwrap();
+    let m = mesh(&g);
+    assert_eq!(m.positions.len(), 6);
+    assert_eq!(m.point_attributes["name"].string(4), Some("p2"));
+    assert_eq!(m.point_attributes["name"].string(5), Some(""));
+    assert_eq!(
+        m.point_attributes["w"].datum(5),
+        Some(&Datum::Floats([].into()))
+    );
+
+    let mut g = g;
+    g.detail.insert("title".into(), Column::strings(["a bake"]));
+    assert_eq!(bake::decode(&bake::encode(&g)).unwrap(), g);
+
+    // Joined to a mesh without them, the other's points have none.
+    let joined = nodes::join(&[g.clone(), square()]);
+    let m = mesh(&joined);
+    assert_eq!(m.positions.len(), 10);
+    assert_eq!(m.point_attributes["name"].string(1), Some("p1"));
+    assert_eq!(m.point_attributes["name"].string(8), Some(""));
+    // And the other way round.
+    let joined = nodes::join(&[square(), g]);
+    assert_eq!(mesh(&joined).point_attributes["name"].string(5), Some("p1"));
+    assert_eq!(mesh(&joined).point_attributes["name"].string(0), Some(""));
 }

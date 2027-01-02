@@ -21,6 +21,9 @@
 //! directly and exactly, and so do the circles and lines that bound them. A
 //! NURBS surface maps to `B_SPLINE_SURFACE_WITH_KNOTS`, rational or not.
 //!
+//! Geometric tolerances, datums and toleranced sizes go with the faces they
+//! are on: [`crate::step::tolerances`].
+//!
 //! ## What is not
 //!
 //! The same rule as everywhere else in this stack: decline rather than
@@ -46,7 +49,12 @@
 pub mod export;
 pub mod import;
 pub mod part21;
+pub mod tolerances;
 
 pub use export::{export, ExportReport, Unsupported};
 pub use import::{import, import_assembly, ImportError, ImportReport, Shape};
 pub use part21::{parse, Entity, ParseError, StepFile, Value};
+pub use tolerances::{
+    export_toleranced, import_toleranced, StepDatum, StepDrawn, StepNoted, StepSize, StepTolerance,
+    StepTolerances,
+};

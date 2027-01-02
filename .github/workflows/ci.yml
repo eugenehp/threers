@@ -289,6 +289,26 @@ jobs:
       - name: Replays are exact
         run: cargo test -p threers-ecs --release --features physics,window,audio --test race -- recorded rewinding
 
+  # Windows and input. A Mac's runner has a screen, so its tests open real
+  # windows; elsewhere this is the unit tests and that each backend compiles.
+  window:
+    name: threers-window on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-ios' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p threers-window
+      - if: matrix.os == 'macos-latest'
+        run: cargo check -p threers-window --target aarch64-apple-ios
+
   # The JavaScript shim over a fresh wasm build, and the Python package.
   bindings:
     name: JS and Python bindings

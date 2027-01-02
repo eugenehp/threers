@@ -28,6 +28,10 @@ use threers::math::{Quaternion, Vector2};
 
 #[cfg(feature = "fem")]
 mod fem;
+#[cfg(feature = "studio")]
+mod studio;
+#[cfg(feature = "studio")]
+mod studio_cad;
 
 #[pyfunction]
 fn version() -> &'static str {
@@ -3853,6 +3857,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     #[cfg(feature = "fem")]
     fem::register(m)?;
+    #[cfg(feature = "studio")]
+    studio::register(m)?;
 
     Ok(())
 }

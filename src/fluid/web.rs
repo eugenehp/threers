@@ -1,7 +1,7 @@
 //! The browser shell: a canvas, a device, and `requestAnimationFrame`.
 //!
 //! The only web-specific part of the fluid. It does what `examples/fluid.rs`
-//! does with winit — make a surface, size it, feed the pointer in, pump frames
+//! does with a window — make a surface, size it, feed the pointer in, pump frames
 //! — with the platform's own primitives, over the same [`FluidSim`].
 //!
 //! Backend selection goes through [`crate::wasm::open_browser_gpu`], which
@@ -792,7 +792,7 @@ fn install_input(
                     let ev = OrbitEvent {
                         dx: 0.0,
                         dy: 0.0,
-                        // Browsers report wheel deltas an order larger than winit.
+                        // Browsers report wheel deltas an order larger than a window's.
                         wheel: -e.delta_y() as f32 * 0.4,
                         rotating: false,
                         panning: false,

@@ -36,9 +36,11 @@ use std::time::Instant;
 
 use threers::overlay::Overlay;
 use threers::renderer::WindowRenderer;
+use threers::window::event::{
+    ElementState, Event as WindowSystemEvent, MouseButton, MouseScrollDelta, WindowEvent,
+};
+use threers::window::keyboard::{Key as WindowKey, NamedKey};
 use threers::PerspectiveCamera;
-use winit::event::{ElementState, Event as WinitEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{Key as WinitKey, NamedKey};
 
 /// The table after a break, lined up on the next shot, rendered headless.
 fn still(path: &str) {
@@ -103,9 +105,9 @@ fn main() {
         still(args.get(i + 1).map(String::as_str).unwrap_or("pool.png"));
         return;
     }
-    let attributes = winit::window::Window::default_attributes()
+    let attributes = threers::window::Window::default_attributes()
         .with_title("threers — pool")
-        .with_inner_size(winit::dpi::LogicalSize::new(1280, 800));
+        .with_inner_size(threers::window::dpi::LogicalSize::new(1280, 800));
     threers::sketch::run_window(attributes, move |window| {
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         view.set_msaa(4);
@@ -118,7 +120,7 @@ fn main() {
         let win = window.clone();
 
         move |event, target| {
-            let WinitEvent::WindowEvent { event, window_id } = event else {
+            let WindowSystemEvent::WindowEvent { event, window_id } = event else {
                 return;
             };
             if window_id != win.id() {
@@ -137,14 +139,14 @@ fn main() {
                     if key.state == ElementState::Pressed =>
                 {
                     let key = match key.logical_key.as_ref() {
-                        WinitKey::Named(NamedKey::ArrowUp) => Key::Up,
-                        WinitKey::Named(NamedKey::ArrowDown) => Key::Down,
-                        WinitKey::Named(NamedKey::ArrowRight) => Key::Right,
-                        WinitKey::Named(NamedKey::ArrowLeft) => Key::Left,
-                        WinitKey::Named(NamedKey::Escape) => Key::Cancel,
-                        WinitKey::Character("0") => Key::Centre,
-                        WinitKey::Character("v" | "V") => Key::View,
-                        WinitKey::Character("n" | "N") => Key::NewGame,
+                        WindowKey::Named(NamedKey::ArrowUp) => Key::Up,
+                        WindowKey::Named(NamedKey::ArrowDown) => Key::Down,
+                        WindowKey::Named(NamedKey::ArrowRight) => Key::Right,
+                        WindowKey::Named(NamedKey::ArrowLeft) => Key::Left,
+                        WindowKey::Named(NamedKey::Escape) => Key::Cancel,
+                        WindowKey::Character("0") => Key::Centre,
+                        WindowKey::Character("v" | "V") => Key::View,
+                        WindowKey::Character("n" | "N") => Key::NewGame,
                         _ => return,
                     };
                     app.key(key);
@@ -165,7 +167,7 @@ fn main() {
                 }
                 // A touch screen: each finger a pointer of its own.
                 WindowEvent::Touch(t) => {
-                    use winit::event::TouchPhase;
+                    use threers::window::event::TouchPhase;
                     let f = Pointer {
                         id: t.id as i32,
                         touch: true,

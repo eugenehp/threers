@@ -1897,10 +1897,13 @@ impl Renderer {
                     // to match the size the layout declares.
                     const MAX_BONES: usize = 128;
                     let mut bone_data: Vec<f32> = Vec::with_capacity(MAX_BONES * 16);
-                    for m in sm.skeleton.bone_matrices.iter().take(MAX_BONES) {
+                    // As matrices, or packed as dual quaternions
+                    // (`SkinnedMesh::skinning`), which `skin_matrix` tells
+                    // apart by the first bone.
+                    let (palette, identity) = sm.vertex_palette();
+                    for m in palette.iter().take(MAX_BONES) {
                         bone_data.extend_from_slice(&m.elements);
                     }
-                    let identity = crate::math::Matrix4::identity();
                     while bone_data.len() < MAX_BONES * 16 {
                         bone_data.extend_from_slice(&identity.elements);
                     }
